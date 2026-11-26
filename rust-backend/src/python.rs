@@ -3379,6 +3379,13 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn channel_folder_get_envelope<'py>(rows: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let envelope = PyDict::new(rows.py());
+        envelope.set_item("channel_folders", rows)?;
+        Ok(envelope)
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

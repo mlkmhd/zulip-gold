@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 from django.http import HttpRequest, HttpResponse
 from django.utils.translation import gettext as _
@@ -21,6 +21,7 @@ from zerver.lib.channel_folders import (
     get_channel_folders_in_realm,
 )
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models.channel_folders import ChannelFolder
@@ -43,6 +44,18 @@ def create_channel_folder(
     return json_success(request, data={"channel_folder_id": channel_folder.id})
 
 
+_native_folder_response = load_native_contract(
+    "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_RESPONSE_API"
+)
+_channel_folder_get_envelope = getattr(_native_folder_response, "channel_folder_get_envelope", None)
+
+
+def _get_channel_folder_envelope(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    if _channel_folder_get_envelope is not None:
+        return _channel_folder_get_envelope(rows)
+    return {"channel_folders": rows}
+
+
 @typed_endpoint
 def get_channel_folders(
     request: HttpRequest,
@@ -53,7 +66,7 @@ def get_channel_folders(
     channel_folders = get_channel_folders_in_realm(user_profile.realm, include_archived)
     return json_success(
         request,
-        data={"channel_folders": format_channel_folder_payloads(channel_folders)},
+        data=_get_channel_folder_envelope(format_channel_folder_payloads(channel_folders)),
     )
 
 
