@@ -3589,6 +3589,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn rewrite_prepared_static_doc_images(
+        root: &Bound<'_, PyAny>,
+        storage: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let prefix = "/static/";
+        for img in root.call_method1("iter", ("img",))?.try_iter()? {
+            let img = img?;
+            let url = img.call_method1("get", ("src",))?;
+            if !url.is_none() && url.call_method1("startswith", (prefix,))?.is_truthy()? {
+                let set = img.getattr("set")?;
+                let storage_url = storage.getattr("url")?;
+                let path = url.call_method1("removeprefix", (prefix,))?;
+                set.call1(("src", storage_url.call1((path,))?))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,
