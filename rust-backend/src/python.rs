@@ -71,6 +71,49 @@ type SerializationNode = (
     usize,
 );
 
+/// Preserve exact-model gating, row order and the prepared-value fallback used by GET adapters.
+fn render_prepared_required_get_rows<'py>(
+    queryset: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyAny>,
+    render: &Bound<'py, PyAny>,
+    keys: &[&str],
+    prepare: impl Fn(Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>>,
+    fallback: impl Fn(Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = queryset.py();
+    let models = py
+        .get_type::<PyList>()
+        .call1((queryset.try_iter()?,))?
+        .cast_into::<PyList>()?;
+    let output = PyList::empty(py);
+    if models.iter().any(|row| !row.get_type().is(model)) {
+        for row in models.iter() {
+            output.append(fallback(row)?)?;
+        }
+        return Ok(output);
+    }
+
+    let rows = PyList::empty(py);
+    for row in models.iter() {
+        rows.append(prepare(row)?)?;
+    }
+    let rendered = render.call1((&rows,))?;
+    if let Ok(result) = rendered.cast_exact::<PyList>()
+        && result.len() == rows.len()
+        && result.iter().all(|row| row.cast_exact::<PyDict>().is_ok())
+    {
+        return Ok(result.clone());
+    }
+    for row in rows.iter() {
+        let item = PyDict::new(py);
+        for (index, key) in keys.iter().enumerate() {
+            item.set_item(*key, row.get_item(index)?)?;
+        }
+        output.append(item)?;
+    }
+    Ok(output)
+}
+
 type NativeInlineText = (String, bool);
 type NativeInlineNode = (
     String,
@@ -3189,50 +3232,26 @@ mod _zulip_backend {
         render: &Bound<'py, PyAny>,
         as_int: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
-        let py = queryset.py();
-        let snippets = py
-            .get_type::<PyList>()
-            .call1((queryset.try_iter()?,))?
-            .cast_into::<PyList>()?;
-        let output = PyList::empty(py);
-        if snippets.iter().any(|snippet| !snippet.get_type().is(model)) {
-            for snippet in snippets.iter() {
-                output.append(snippet.call_method0("to_api_dict")?)?;
-            }
-            return Ok(output);
-        }
-
-        let rows = PyList::empty(py);
-        for snippet in snippets.iter() {
-            rows.append(PyTuple::new(
-                py,
-                [
-                    snippet.getattr("id")?,
-                    snippet.getattr("title")?,
-                    snippet.getattr("content")?,
-                    as_int
-                        .call1((snippet.getattr("date_created")?.call_method0("timestamp")?,))?,
-                ],
-            )?)?;
-        }
-        let rendered = render.call1((&rows,))?;
-        if let Ok(result) = rendered.cast_exact::<PyList>()
-            && result.len() == rows.len()
-            && result.iter().all(|row| row.cast_exact::<PyDict>().is_ok())
-        {
-            return Ok(result.clone());
-        }
-        for row in rows.iter() {
-            let result = PyDict::new(py);
-            for (index, key) in ["id", "title", "content", "date_created"]
-                .into_iter()
-                .enumerate()
-            {
-                result.set_item(key, row.get_item(index)?)?;
-            }
-            output.append(result)?;
-        }
-        Ok(output)
+        render_prepared_required_get_rows(
+            queryset,
+            model,
+            render,
+            &["id", "title", "content", "date_created"],
+            |snippet| {
+                PyTuple::new(
+                    snippet.py(),
+                    [
+                        snippet.getattr("id")?,
+                        snippet.getattr("title")?,
+                        snippet.getattr("content")?,
+                        as_int.call1((snippet
+                            .getattr("date_created")?
+                            .call_method0("timestamp")?,))?,
+                    ],
+                )
+            },
+            |snippet| snippet.call_method0("to_api_dict"),
+        )
     }
 
     #[pyfunction]
@@ -3251,45 +3270,23 @@ mod _zulip_backend {
         render: &Bound<'py, PyAny>,
         fallback_model: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
-        let py = queryset.py();
-        let views = py
-            .get_type::<PyList>()
-            .call1((queryset.try_iter()?,))?
-            .cast_into::<PyList>()?;
-        let output = PyList::empty(py);
-        if views.iter().any(|view| !view.get_type().is(model)) {
-            for view in views.iter() {
-                output.append(fallback_model.call1((view,))?)?;
-            }
-            return Ok(output);
-        }
-
-        let rows = PyList::empty(py);
-        for view in views.iter() {
-            rows.append(PyTuple::new(
-                py,
-                [
-                    view.getattr("fragment")?,
-                    view.getattr("is_pinned")?,
-                    view.getattr("name")?,
-                ],
-            )?)?;
-        }
-        let rendered = render.call1((&rows,))?;
-        if let Ok(result) = rendered.cast_exact::<PyList>()
-            && result.len() == rows.len()
-            && result.iter().all(|row| row.cast_exact::<PyDict>().is_ok())
-        {
-            return Ok(result.clone());
-        }
-        for row in rows.iter() {
-            let result = PyDict::new(py);
-            for (index, key) in ["fragment", "is_pinned", "name"].into_iter().enumerate() {
-                result.set_item(key, row.get_item(index)?)?;
-            }
-            output.append(result)?;
-        }
-        Ok(output)
+        render_prepared_required_get_rows(
+            queryset,
+            model,
+            render,
+            &["fragment", "is_pinned", "name"],
+            |view| {
+                PyTuple::new(
+                    view.py(),
+                    [
+                        view.getattr("fragment")?,
+                        view.getattr("is_pinned")?,
+                        view.getattr("name")?,
+                    ],
+                )
+            },
+            |view| fallback_model.call1((view,)),
+        )
     }
 
     #[pyfunction]
