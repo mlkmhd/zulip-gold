@@ -3608,6 +3608,30 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn apply_prepared_markdown_code_plan<'py>(
+        parent: &Bound<'py, PyAny>,
+        blocks: &Bound<'py, PyAny>,
+        code: &Bound<'py, PyAny>,
+        text: &Bound<'py, PyAny>,
+        remainder: &Bound<'py, PyAny>,
+        make_child: &Bound<'py, PyAny>,
+        make_atomic: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        blocks.call_method1("pop", (0,))?;
+        let code = if code.is_none() {
+            let pre = make_child.call1((parent, "pre"))?;
+            make_child.call1((pre, "code"))?
+        } else {
+            code.clone()
+        };
+        code.setattr("text", make_atomic.call1((text,))?)?;
+        if remainder.is_truthy()? {
+            blocks.call_method1("insert", (0, remainder))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

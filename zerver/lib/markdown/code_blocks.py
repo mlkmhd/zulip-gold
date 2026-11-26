@@ -11,6 +11,9 @@ from zerver.lib.native_backend import load_native_contract
 _rust_code_blocks = load_native_contract(
     "ZULIP_RUST_MARKDOWN_CODE_BLOCKS", "MARKDOWN_CODE_BLOCKS_API"
 )
+_apply_prepared_markdown_code_plan = getattr(
+    _rust_code_blocks, "apply_prepared_markdown_code_plan", None
+)
 _REFERENCE_CODE_ESCAPE = util.code_escape
 _REFERENCE_CODE_DETAB = PythonCodeBlockProcessor.detab
 _REFERENCE_CODE_LAST_CHILD = PythonCodeBlockProcessor.lastChild
@@ -57,6 +60,11 @@ class CodeBlockProcessor(PythonCodeBlockProcessor):
             super().run(parent, blocks)
             return
         text, remainder = result
+        if _apply_prepared_markdown_code_plan is not None:
+            _apply_prepared_markdown_code_plan(
+                parent, blocks, code, text, remainder, SubElement, AtomicString
+            )
+            return
         blocks.pop(0)
         if code is None:
             code = SubElement(SubElement(parent, "pre"), "code")
