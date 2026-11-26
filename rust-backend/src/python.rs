@@ -114,6 +114,15 @@ fn render_prepared_required_get_rows<'py>(
     Ok(output)
 }
 
+fn prepared_get_envelope<'py>(
+    rows: &Bound<'py, PyAny>,
+    key: impl IntoPyObject<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let envelope = PyDict::new(rows.py());
+    envelope.set_item(key, rows)?;
+    Ok(envelope)
+}
+
 type NativeInlineText = (String, bool);
 type NativeInlineNode = (
     String,
@@ -3258,9 +3267,7 @@ mod _zulip_backend {
     fn render_prepared_saved_snippet_get_envelope<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let data = PyDict::new(rows.py());
-        data.set_item("saved_snippets", rows)?;
-        Ok(data)
+        prepared_get_envelope(rows, "saved_snippets")
     }
 
     #[pyfunction]
@@ -3293,9 +3300,7 @@ mod _zulip_backend {
     fn render_prepared_navigation_get_envelope<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let data = PyDict::new(rows.py());
-        data.set_item("navigation_views", rows)?;
-        Ok(data)
+        prepared_get_envelope(rows, "navigation_views")
     }
 
     #[pyfunction]
@@ -3377,9 +3382,7 @@ mod _zulip_backend {
 
     #[pyfunction]
     fn channel_folder_get_envelope<'py>(rows: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-        let envelope = PyDict::new(rows.py());
-        envelope.set_item("channel_folders", rows)?;
-        Ok(envelope)
+        prepared_get_envelope(rows, "channel_folders")
     }
 
     #[pyfunction]
@@ -3474,9 +3477,7 @@ mod _zulip_backend {
         field: &Bound<'py, PyAny>,
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let result = PyDict::new(field.py());
-        result.set_item(field, rows)?;
-        Ok(result)
+        prepared_get_envelope(rows, field)
     }
 
     #[pyfunction]
