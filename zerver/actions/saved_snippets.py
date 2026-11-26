@@ -87,6 +87,9 @@ except ImportError:
 _render_saved_snippet_display_rows = getattr(
     _rust_saved_snippet_display, "render_saved_snippet_display_rows", None
 )
+_render_prepared_saved_snippet_get_rows = getattr(
+    _rust_saved_snippet_display, "render_prepared_saved_snippet_get_rows", None
+)
 
 
 def do_get_saved_snippets(
@@ -95,6 +98,10 @@ def do_get_saved_snippets(
     saved_snippets = SavedSnippet.objects.filter(user_profile=user_profile)
 
     if rust_display_for_get and callable(_render_saved_snippet_display_rows):
+        if _render_prepared_saved_snippet_get_rows is not None:
+            return _render_prepared_saved_snippet_get_rows(
+                saved_snippets, SavedSnippet, _render_saved_snippet_display_rows, int
+            )
         # The existing queryset fetches all rows before exposing its iterator.
         # Only renderer input, not the queryset or timestamp semantics, is native.
         snippets = list(iter(saved_snippets))

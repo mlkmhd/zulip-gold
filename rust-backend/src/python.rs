@@ -3183,6 +3183,59 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_saved_snippet_get_rows<'py>(
+        queryset: &Bound<'py, PyAny>,
+        model: &Bound<'py, PyAny>,
+        render: &Bound<'py, PyAny>,
+        as_int: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = queryset.py();
+        let snippets = py
+            .get_type::<PyList>()
+            .call1((queryset.try_iter()?,))?
+            .cast_into::<PyList>()?;
+        let output = PyList::empty(py);
+        if snippets.iter().any(|snippet| !snippet.get_type().is(model)) {
+            for snippet in snippets.iter() {
+                output.append(snippet.call_method0("to_api_dict")?)?;
+            }
+            return Ok(output);
+        }
+
+        let rows = PyList::empty(py);
+        for snippet in snippets.iter() {
+            rows.append(PyTuple::new(
+                py,
+                [
+                    snippet.getattr("id")?,
+                    snippet.getattr("title")?,
+                    snippet.getattr("content")?,
+                    as_int
+                        .call1((snippet.getattr("date_created")?.call_method0("timestamp")?,))?,
+                ],
+            )?)?;
+        }
+        let rendered = render.call1((&rows,))?;
+        if let Ok(result) = rendered.cast_exact::<PyList>()
+            && result.len() == rows.len()
+            && result.iter().all(|row| row.cast_exact::<PyDict>().is_ok())
+        {
+            return Ok(result.clone());
+        }
+        for row in rows.iter() {
+            let result = PyDict::new(py);
+            for (index, key) in ["id", "title", "content", "date_created"]
+                .into_iter()
+                .enumerate()
+            {
+                result.set_item(key, row.get_item(index)?)?;
+            }
+            output.append(result)?;
+        }
+        Ok(output)
+    }
+
+    #[pyfunction]
     fn render_prepared_navigation_get_rows<'py>(
         queryset: &Bound<'py, PyAny>,
         model: &Bound<'py, PyAny>,
