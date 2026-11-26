@@ -240,6 +240,121 @@ pub(crate) fn render_prepared_api_return_oneof<'py>(
     Ok(lines)
 }
 
+/// Orchestrate the complete response table, delegating existing renderers and validation.
+#[pyfunction]
+pub(crate) fn render_prepared_api_return_table<'py>(
+    values: &Bound<'py, PyDict>,
+    spacing: &Bound<'py, PyAny>,
+    renderer: &Bound<'py, PyAny>,
+    generate_type: &Bound<'py, PyAny>,
+    check_deprecated: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = values.py();
+    let lines = PyList::empty(py);
+    let ignored = PyList::new(py, ["result", "msg", "ignored_parameters_unsupported"])?;
+    for row in values.call_method0("items")?.try_iter()? {
+        let row = row?;
+        let name = row.get_item(0)?;
+        let schema = row.get_item(1)?;
+        if ignored.contains(&name)? {
+            continue;
+        }
+        if schema.contains("oneOf")? {
+            let label = generate_type.call1((&schema,))?;
+            lines.append(renderer.getattr("render_desc")?.call1((
+                schema.get_item("description")?,
+                spacing,
+                label,
+                &name,
+            ))?)?;
+            let nested = renderer
+                .getattr("render_oneof_block")?
+                .call1((&schema, spacing.add(4)?))?;
+            lines.call_method1("extend", (nested,))?;
+            continue;
+        }
+
+        let desc = schema.get_item("description")?;
+        let label = generate_type.call1((&schema,))?;
+        check_deprecated.call1((schema.call_method1("get", ("deprecated", false))?, &desc))?;
+        lines.append(
+            renderer
+                .getattr("render_desc")?
+                .call1((desc, spacing, label, &name))?,
+        )?;
+        if schema.contains("properties")? {
+            let nested = renderer
+                .getattr("render_table")?
+                .call1((schema.get_item("properties")?, spacing.add(4)?))?;
+            lines.call_method1("extend", (nested,))?;
+        }
+        let additional = "additionalProperties";
+        if schema
+            .call_method1("get", (additional, false))?
+            .is_truthy()?
+        {
+            let label = generate_type.call1((schema.get_item(additional)?,))?;
+            lines.append(renderer.getattr("render_desc")?.call1((
+                schema.get_item(additional)?.get_item("description")?,
+                spacing.add(4)?,
+                label,
+            ))?)?;
+            if schema.get_item(additional)?.contains("properties")? {
+                let nested = renderer.getattr("render_table")?.call1((
+                    schema.get_item(additional)?.get_item("properties")?,
+                    spacing.add(8)?,
+                ))?;
+                lines.call_method1("extend", (nested,))?;
+            } else if schema.get_item(additional)?.contains("oneOf")? {
+                let nested = renderer
+                    .getattr("render_oneof_block")?
+                    .call1((schema.get_item(additional)?, spacing.add(8)?))?;
+                lines.call_method1("extend", (nested,))?;
+            } else if schema
+                .get_item(additional)?
+                .call_method1("get", (additional, false))?
+                .is_truthy()?
+            {
+                let label =
+                    generate_type.call1((schema.get_item(additional)?.get_item(additional)?,))?;
+                lines.append(
+                    renderer.getattr("render_desc")?.call1((
+                        schema
+                            .get_item(additional)?
+                            .get_item(additional)?
+                            .get_item("description")?,
+                        spacing.add(8)?,
+                        label,
+                    ))?,
+                )?;
+                let nested = renderer.getattr("render_table")?.call1((
+                    schema
+                        .get_item(additional)?
+                        .get_item(additional)?
+                        .get_item("properties")?,
+                    spacing.add(12)?,
+                ))?;
+                lines.call_method1("extend", (nested,))?;
+            }
+        }
+        if schema.contains("items")? {
+            if schema.get_item("items")?.contains("properties")? {
+                let nested = renderer.getattr("render_table")?.call1((
+                    schema.get_item("items")?.get_item("properties")?,
+                    spacing.add(4)?,
+                ))?;
+                lines.call_method1("extend", (nested,))?;
+            } else if schema.get_item("items")?.contains("oneOf")? {
+                let nested = renderer
+                    .getattr("render_oneof_block")?
+                    .call1((schema.get_item("items")?, spacing.add(4)?))?;
+                lines.call_method1("extend", (nested,))?;
+            }
+        }
+    }
+    Ok(lines)
+}
+
 #[pyfunction]
 pub(crate) fn decorate_prepared_api_description<'py>(
     mut text: Bound<'py, PyAny>,

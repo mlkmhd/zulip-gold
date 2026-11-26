@@ -47,6 +47,9 @@ _rust_render_prepared_api_event_sections = getattr(
 _rust_render_prepared_api_return_oneof = getattr(
     _rust_api_doc_type_tree, "render_prepared_api_return_oneof", None
 )
+_rust_render_prepared_api_return_table = getattr(
+    _rust_api_doc_type_tree, "render_prepared_api_return_table", None
+)
 
 REGEXP = re.compile(r"\{generate_return_values_table\|\s*(.+?)\s*\|\s*(.+)\s*\}")
 
@@ -245,6 +248,14 @@ class APIReturnValuesTablePreprocessor(Preprocessor):
         return ans
 
     def render_table(self, return_values: dict[str, Any], spacing: int) -> list[str]:
+        if (
+            _rust_render_prepared_api_return_table is not None
+            and type(return_values) is dict
+            and type(spacing) is int
+        ):
+            return _rust_render_prepared_api_return_table(
+                return_values, spacing, self, generate_data_type, check_deprecated_consistency
+            )
         IGNORE = ["result", "msg", "ignored_parameters_unsupported"]
         ans = []
         for return_value, schema in return_values.items():
