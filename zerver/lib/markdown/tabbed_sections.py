@@ -1,11 +1,11 @@
 import re
 from collections.abc import Mapping
-from typing import Any, Never
+from typing import Any
 
 import markdown
 from markdown.extensions import Extension
 from markdown.preprocessors import Preprocessor
-from typing_extensions import override
+from typing_extensions import Never, override
 
 from zerver.lib.markdown.priorities import PREPROCESSOR_PRIORITIES
 from zerver.lib.native_backend import load_native_contract
