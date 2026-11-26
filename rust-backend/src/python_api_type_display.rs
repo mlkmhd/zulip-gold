@@ -609,9 +609,32 @@ pub(crate) fn render_prepared_api_object_properties<'py>(
 
 #[pyfunction]
 pub(crate) fn expand_prepared_api_doc_macros<'py>(
-    mut lines: Bound<'py, PyAny>,
+    lines: Bound<'py, PyAny>,
     pattern: &Bound<'py, PyAny>,
     renderer: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    expand_prepared_doc_macros(lines, pattern, |found| {
+        let doc = found.call_method1("group", (2,))?;
+        renderer.call_method1("_render_macro_document", (doc,))
+    })
+}
+
+#[pyfunction]
+pub(crate) fn expand_prepared_settings_help_macros<'py>(
+    lines: Bound<'py, PyAny>,
+    pattern: &Bound<'py, PyAny>,
+    renderer: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    expand_prepared_doc_macros(lines, pattern, |found| {
+        let value = renderer.call_method1("handleMatch", (found,))?;
+        Ok(PyList::new(renderer.py(), [value])?.into_any())
+    })
+}
+
+fn expand_prepared_doc_macros<'py>(
+    mut lines: Bound<'py, PyAny>,
+    pattern: &Bound<'py, PyAny>,
+    render: impl Fn(Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py = lines.py();
     let slice = py.get_type::<pyo3::types::PySlice>();
@@ -626,8 +649,7 @@ pub(crate) fn expand_prepared_api_doc_macros<'py>(
             if !found.is_truthy()? {
                 continue;
             }
-            let doc = found.call_method1("group", (2,))?;
-            let text = renderer.call_method1("_render_macro_document", (doc,))?;
+            let text = render(found)?;
             let split = pattern.call_method("split", (&line,), Some(&split_kwargs))?;
             let replacement = PyList::empty(py);
             replacement.append(split.get_item(0)?)?;

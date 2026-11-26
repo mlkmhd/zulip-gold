@@ -8,6 +8,14 @@ from markdown.preprocessors import Preprocessor
 from typing_extensions import override
 
 from zerver.lib.markdown.priorities import PREPROCESSOR_PRIORITIES
+from zerver.lib.native_backend import load_native_contract
+
+_native_settings_help = load_native_contract(
+    "ZULIP_RUST_API_DOC_TYPE_TREE", "API_DOC_TYPE_TREE_API"
+)
+_expand_prepared_settings_help_macros = getattr(
+    _native_settings_help, "expand_prepared_settings_help_macros", None
+)
 
 REGEXP = re.compile(r"\{settings_tab\|(?P<setting_identifier>.*?)\}")
 
@@ -156,6 +164,8 @@ def set_relative_settings_links(value: bool) -> None:
 class Setting(Preprocessor):
     @override
     def run(self, lines: list[str]) -> list[str]:
+        if _expand_prepared_settings_help_macros is not None:
+            return _expand_prepared_settings_help_macros(lines, REGEXP, self)
         done = False
         while not done:
             for line in lines:
