@@ -2705,6 +2705,32 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_topic_link_label<'py>(
+        stream: &Bound<'py, PyAny>,
+        topic: &Bound<'py, PyAny>,
+        message: &Bound<'py, PyAny>,
+        escape: &Bound<'py, PyAny>,
+        empty_topic_name: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = stream.py();
+        let mut label =
+            PyString::new(py, "#{0}").call_method1("format", (escape.call1((stream,))?,))?;
+        if !topic.is_none() {
+            let shown = if topic.eq("")? {
+                empty_topic_name.call0()?
+            } else {
+                topic.clone()
+            };
+            label = PyString::new(py, "{0} > {1}")
+                .call_method1("format", (label, escape.call1((shown,))?))?;
+        }
+        if !message.is_none() {
+            label = PyString::new(py, "{0} @ 💬").call_method1("format", (label,))?;
+        }
+        Ok(label)
+    }
+
+    #[pyfunction]
     fn escape_exact_topic_link_label<'py>(
         py: Python<'py>,
         label: &Bound<'py, PyAny>,

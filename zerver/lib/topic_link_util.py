@@ -45,6 +45,9 @@ _caption_escape_backend = load_native_contract(
 _native_topic_link_has_breaking_syntax = getattr(
     _caption_escape_backend, "exact_topic_link_has_breaking_syntax", None
 )
+_render_prepared_topic_link_label = getattr(
+    _caption_escape_backend, "render_prepared_topic_link_label", None
+)
 
 
 def escape_invalid_stream_topic_characters(text: str) -> str:
@@ -77,6 +80,10 @@ def get_message_link_label(
     escaped, and an empty topic is shown using its fallback display name.
     """
     escape = escape_invalid_stream_topic_characters
+    if _render_prepared_topic_link_label is not None:
+        return _render_prepared_topic_link_label(
+            stream_name, topic_name, message_id, escape, lambda: Message.EMPTY_TOPIC_FALLBACK_NAME
+        )
     text = f"#{escape(stream_name)}"
     if topic_name is not None:
         if topic_name == "":
