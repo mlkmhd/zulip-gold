@@ -2,9 +2,17 @@ from datetime import datetime
 
 from zerver.lib.cache import cache_with_key, get_muting_users_cache_key
 from zerver.lib.event_types import MutedUser as MutedUserData
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.utils import assert_is_not_none
 from zerver.models import MutedUser, UserProfile
+
+_native_muted_user_presentation = load_native_contract(
+    "ZULIP_RUST_PREPARED_MUTED_USER_PRESENTATION", "PREPARED_MUTED_USER_PRESENTATION_API"
+)
+_render_prepared_muted_users = getattr(
+    _native_muted_user_presentation, "render_prepared_muted_users", None
+)
 
 
 def get_user_mutes(user_profile: UserProfile) -> list[MutedUserData]:
@@ -12,6 +20,10 @@ def get_user_mutes(user_profile: UserProfile) -> list[MutedUserData]:
         "muted_user_id",
         "date_muted",
     )
+    if _render_prepared_muted_users is not None:
+        return _render_prepared_muted_users(
+            rows, MutedUserData, assert_is_not_none, datetime_to_timestamp
+        )
     return [
         MutedUserData(
             id=row["muted_user_id"],

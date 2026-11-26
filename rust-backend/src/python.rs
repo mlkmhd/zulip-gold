@@ -492,6 +492,7 @@ mod _zulip_backend {
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
         module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
+        module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_SCHEDULED_INPUT_API", 1)?;
         module.add("PREPARED_TOPIC_LINK_SELECTION_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_FLAGS_API", 1)?;
@@ -3179,6 +3180,26 @@ mod _zulip_backend {
             Err(RecipientError::EmptyDirectList) => (None, Some("empty_direct_list")),
             Err(RecipientError::InvalidType) => (None, Some("invalid_type")),
         }
+    }
+
+    #[pyfunction]
+    fn render_prepared_muted_users<'py>(
+        rows: &Bound<'py, PyAny>,
+        make_model: &Bound<'py, PyAny>,
+        require_date: &Bound<'py, PyAny>,
+        convert_date: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let keys = PyDict::new(py);
+            keys.set_item("id", row.get_item("muted_user_id")?)?;
+            let date = require_date.call1((row.get_item("date_muted")?,))?;
+            keys.set_item("timestamp", convert_date.call1((date,))?)?;
+            output.append(make_model.call((), Some(&keys))?)?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]
