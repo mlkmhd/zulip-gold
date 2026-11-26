@@ -76,10 +76,8 @@ pub(crate) fn encode_exact_emoji_codepoints(input: &Bound<'_, PyAny>) -> Option<
         .cast_into_exact::<PyBytes>()
         .ok()?;
     let bytes = encoded.as_bytes();
-    let points = bytes
-        .chunks_exact(4)
-        .map(|part| u32::from_le_bytes([part[0], part[1], part[2], part[3]]));
-    format_emoji_points(points, bytes.len())
+    let (points, _) = bytes.as_chunks::<4>();
+    format_emoji_points(points.iter().copied().map(u32::from_le_bytes), bytes.len())
 }
 
 fn parse_ascii_emoji_point(part: &str) -> Option<u32> {

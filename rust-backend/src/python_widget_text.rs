@@ -48,8 +48,9 @@ impl<'a> WidgetText<'a> {
             .call_method1("encode", (value, "utf-32-le", "surrogatepass"))?
             .cast_into::<PyBytes>()?;
         let mut text = String::new();
-        for chunk in encoded.as_bytes().chunks_exact(4) {
-            let point = u32::from_le_bytes(chunk.try_into().expect("four-byte chunk"));
+        let (chunks, _) = encoded.as_bytes().as_chunks::<4>();
+        for &chunk in chunks {
+            let point = u32::from_le_bytes(chunk);
             if (SURROGATE_BASE..SURROGATE_BASE + SURROGATE_COUNT).contains(&point) {
                 text.push(SURROGATE_ESCAPE);
                 text.push(
