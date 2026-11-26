@@ -53,6 +53,14 @@ _render_prepared_topic_markdown_fallback = getattr(
 )
 
 
+_syntax_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_TOPIC_LINK_SYNTAX", "PREPARED_TOPIC_LINK_SYNTAX_API"
+)
+_render_prepared_topic_link_syntax = getattr(
+    _syntax_backend, "render_prepared_topic_link_syntax", None
+)
+
+
 def escape_invalid_stream_topic_characters(text: str) -> str:
     native = getattr(_caption_escape_backend, "escape_exact_topic_link_label", None)
     if (
@@ -148,6 +156,20 @@ def topic_link_needs_fallback_markdown_link(stream_name: str, topic_name: str) -
 def get_message_link_syntax(
     stream_id: int, stream_name: str, topic_name: str, message_id: int
 ) -> str:
+    if (
+        _render_prepared_topic_link_syntax is not None
+        and type(topic_name) is str
+        and type(message_id) is int
+    ):
+        result = _render_prepared_topic_link_syntax(
+            stream_name,
+            topic_name,
+            message_id,
+            lambda: topic_link_needs_fallback_markdown_link(stream_name, topic_name),
+            lambda: get_fallback_markdown_link(stream_id, stream_name, topic_name, message_id),
+        )
+        if result is not None:
+            return result[0]
     # If the stream/topic name is such that it will
     # generate an invalid #**stream>topic@message_id** syntax,
     # we revert to generating the normal markdown syntax for a link.
@@ -159,6 +181,18 @@ def get_message_link_syntax(
 def get_stream_topic_link_syntax(
     stream_id: int, stream_name: str, topic_name: str, *, with_message_id: int | None = None
 ) -> str:
+    if _render_prepared_topic_link_syntax is not None and type(topic_name) is str:
+        result = _render_prepared_topic_link_syntax(
+            stream_name,
+            topic_name,
+            None,
+            lambda: topic_link_needs_fallback_markdown_link(stream_name, topic_name),
+            lambda: get_fallback_markdown_link(
+                stream_id, stream_name, topic_name, with_message_id=with_message_id
+            ),
+        )
+        if result is not None:
+            return result[0]
     # If the stream/topic name is such that it will generate an invalid #**stream>topic** syntax,
     # we revert to generating the normal markdown syntax for a link.
     if topic_link_needs_fallback_markdown_link(stream_name, topic_name):
@@ -169,6 +203,16 @@ def get_stream_topic_link_syntax(
 
 
 def get_stream_link_syntax(stream_id: int, stream_name: str) -> str:
+    if _render_prepared_topic_link_syntax is not None:
+        result = _render_prepared_topic_link_syntax(
+            stream_name,
+            None,
+            None,
+            lambda: will_produce_broken_stream_topic_link(stream_name),
+            lambda: get_fallback_markdown_link(stream_id, stream_name),
+        )
+        if result is not None:
+            return result[0]
     # If the stream name is such that it will generate an invalid #**stream** syntax,
     # we revert to generating the normal markdown syntax for a link.
     if will_produce_broken_stream_topic_link(stream_name):

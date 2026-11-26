@@ -508,6 +508,7 @@ mod _zulip_backend {
         module.add("REMINDER_WIDGET_LABEL_API", 1)?;
         module.add("REMINDER_TOPIC_CAPTION_API", 1)?;
         module.add("TOPIC_LINK_LABEL_ESCAPE_API", 1)?;
+        module.add("PREPARED_TOPIC_LINK_SYNTAX_API", 1)?;
         module.add("REMINDER_RECIPIENT_LABELS_API", 1)?;
         module.add("DRAFT_TOPIC_TEXT_API", 1)?;
         module.add("PREPARED_EMOJI_METADATA_API", 1)?;
@@ -2776,6 +2777,64 @@ mod _zulip_backend {
                 .any(|b| matches!(b, b'`' | b'>' | b'*' | b'&' | b'[' | b']'))
                 || bytes.windows(2).any(|w| w == b"$$"),
         )
+    }
+
+    #[pyfunction]
+    fn render_prepared_topic_link_syntax<'py>(
+        stream: &Bound<'py, PyAny>,
+        topic: &Bound<'py, PyAny>,
+        message_id: &Bound<'py, PyAny>,
+        needs_fallback: &Bound<'py, PyAny>,
+        fallback: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<(Bound<'py, PyAny>,)>> {
+        // Delegate before callbacks for nonstandard values, including Python
+        // subclasses, lone surrogates, and IDs outside the i64 contract.
+        let Some(stream_text) = stream
+            .cast_exact::<PyString>()
+            .ok()
+            .and_then(|text| text.to_str().ok())
+        else {
+            return Ok(None);
+        };
+        let topic_text = if topic.is_none() {
+            None
+        } else {
+            let Some(topic_text) = topic
+                .cast_exact::<PyString>()
+                .ok()
+                .and_then(|text| text.to_str().ok())
+            else {
+                return Ok(None);
+            };
+            Some(topic_text)
+        };
+        let id = if message_id.is_none() {
+            None
+        } else {
+            if topic_text.is_none() {
+                return Ok(None);
+            }
+            let Ok(message_id) = message_id.cast_exact::<PyInt>() else {
+                return Ok(None);
+            };
+            let Ok(id) = message_id.extract::<i64>() else {
+                return Ok(None);
+            };
+            Some(id)
+        };
+
+        if needs_fallback.call0()?.is_truthy()? {
+            // A callback can return None, a subclass, or even a sentinel:
+            // wrapping it prevents the caller from attempting the route again.
+            return Ok(Some((fallback.call0()?,)));
+        }
+        let markdown = match (topic_text, id) {
+            (Some(topic), Some(id)) => format!("#**{stream_text}>{topic}@{id}**"),
+            (Some(topic), None) => format!("#**{stream_text}>{topic}**"),
+            (None, None) => format!("#**{stream_text}**"),
+            (None, Some(_)) => unreachable!(),
+        };
+        Ok(Some((PyString::new(stream.py(), &markdown).into_any(),)))
     }
 
     #[pyfunction]
