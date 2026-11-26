@@ -95,9 +95,9 @@ from zerver.models.streams import StreamTopicsPolicyEnum
 ReturnT = TypeVar("ReturnT")
 
 _rust_tex_handlers = (
-    import_module("_zulip_backend")
-    if os.environ.get("ZULIP_RUST_MARKDOWN_TEX_HANDLERS") == "1"
-    else None
+    None
+    if os.environ.get("ZULIP_RUST_MARKDOWN_TEX_HANDLERS") == "0"
+    else load_native_contract("ZULIP_RUST_MARKDOWN_TEX_HANDLERS", "MARKDOWN_INLINE_TEX_HANDLER_API")
 )
 
 _rust_markdown_upload_paths = (
