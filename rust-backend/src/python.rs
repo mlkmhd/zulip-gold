@@ -476,6 +476,7 @@ mod _zulip_backend {
         module.add("FENCED_QUOTE_DELIMITER_API", 1)?;
         module.add("FENCED_QUOTE_TEXT_API", 1)?;
         module.add("FENCED_SPOILER_API", 1)?;
+        module.add("FENCED_NESTED_LINE_API", 1)?;
         module.add("FENCED_INPUT_DISPATCH_API", 1)?;
         module.add("FENCED_BASE_LINE_API", 1)?;
         module.add("FENCED_INPUT_COMPLETION_API", 1)?;

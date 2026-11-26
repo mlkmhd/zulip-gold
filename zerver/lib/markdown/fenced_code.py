@@ -140,6 +140,12 @@ _rust_fenced_input_dispatch = (
     else load_native_contract("ZULIP_RUST_FENCED_INPUT_DISPATCH", "FENCED_INPUT_DISPATCH_API")
 )
 
+_rust_fenced_nested_line = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_NESTED_LINE") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_NESTED_LINE", "FENCED_NESTED_LINE_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -495,6 +501,10 @@ class QuoteHandler(ZulipBaseHandler):
     @override
     def handle_line(self, line: str) -> None:
         handle_native = getattr(_rust_markdown_fences, "handle_nested_fenced_block_line", None)
+        if handle_native is None:
+            handle_native = getattr(
+                _rust_fenced_nested_line, "handle_nested_fenced_block_line", None
+            )
         if handle_native is not None:
             handle_native(self, line, globals(), True)
             return
@@ -524,6 +534,10 @@ class SpoilerHandler(ZulipBaseHandler):
     @override
     def handle_line(self, line: str) -> None:
         handle_native = getattr(_rust_markdown_fences, "handle_nested_fenced_block_line", None)
+        if handle_native is None:
+            handle_native = getattr(
+                _rust_fenced_nested_line, "handle_nested_fenced_block_line", None
+            )
         if handle_native is not None:
             handle_native(self, line, globals(), False)
             return

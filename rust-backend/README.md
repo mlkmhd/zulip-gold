@@ -4379,8 +4379,10 @@ dynamic equality and exact error propagation at each dispatch stage.
 
 ## Dispatch nested quote and spoiler lines through Rust
 
-Under the same opt-in flag, capable wheels share Rust's closing marker
-check across the base, quote, and spoiler handlers. A nested line is
+A compatible wheel on Ubuntu 24.04 x86-64 shares Rust's closing marker
+check across the base, quote, and spoiler handlers. Set
+`ZULIP_RUST_FENCED_NESTED_LINE=0` to use Python for nested lines unless the
+broader fenced Markdown opt-in is enabled. A nested line is
 passed unchanged to the live `check_for_new_fence` callback with its
 original processor and output. Quotes pass their current
 `default_language` keyword; spoilers do not pass that keyword. The
