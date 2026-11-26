@@ -13,6 +13,7 @@ from django.core import mail
 from django.core.mail.message import EmailMultiAlternatives
 from django.test import override_settings
 from django_stubs_ext import StrPromise
+from markupsafe import Markup
 
 from zerver.actions.create_user import do_create_user
 from zerver.actions.message_send import internal_send_private_message
@@ -27,6 +28,7 @@ from zerver.lib.email_notifications import (
     include_realm_name_in_missedmessage_emails_subject,
     prepare_synthetic_root_message_id,
     relative_to_full_url,
+    render_message_html_with_sender,
 )
 from zerver.lib.send_email import FromAddress
 from zerver.lib.test_classes import ZulipTestCase
@@ -39,6 +41,22 @@ from zerver.models.streams import get_stream
 
 
 class TestMessageNotificationEmails(ZulipTestCase):
+    def test_sender_html_placement_and_escaping(self) -> None:
+        by_message = {
+            "<p>first</p>": "<p>{prefix}first</p>",
+            "<div><p>first</p></div>": "<div><p>{prefix}first</p></div>",
+            "<div><ul><li>first</li></ul></div>": "{prefix}<div><ul><li>first</li></ul></div>",
+            "<div><div><p>first</p></div></div>": "{prefix}<div><div><p>first</p></div></div>",
+            "<div></div>": "{prefix}<div></div>",
+            "متن": "{prefix}متن",
+            "": "{prefix}",
+        }
+        for body, template in by_message.items():
+            with self.subTest(body=body):
+                rendered = render_message_html_with_sender(body, "ماهی <&>")
+                self.assertIsInstance(rendered, Markup)
+                self.assertEqual(rendered, template.format(prefix="<b>ماهی &lt;&amp;&gt;</b>: "))
+
     def test_read_message(self) -> None:
         hamlet = self.example_user("hamlet")
         cordelia = self.example_user("cordelia")

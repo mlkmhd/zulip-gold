@@ -101,6 +101,12 @@ _rust_email_spoiler_label = load_native_contract(
 _append_prepared_email_spoiler_label = getattr(
     _rust_email_spoiler_label, "append_prepared_email_spoiler_label", None
 )
+_rust_email_sender_html = load_native_contract(
+    "ZULIP_RUST_PREPARED_EMAIL_SENDER_HTML", "PREPARED_EMAIL_SENDER_HTML_API"
+)
+_prepend_prepared_email_sender_html = getattr(
+    _rust_email_sender_html, "prepend_prepared_email_sender_html", None
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -364,6 +370,24 @@ def _format_plaintext_message_urls(content: str, realm_url: str) -> str:
     return re.sub(r"/user_uploads/(\S*)", realm_url + r"/user_uploads/\1", content)
 
 
+def render_message_html_with_sender(message_html: str, sender: str) -> Markup:
+    message_soup = BeautifulSoup(message_html, "html.parser")
+    sender_name_soup = BeautifulSoup(
+        Markup("<b>{sender}</b>: ").format(sender=sender), "html.parser"
+    )
+    if _prepend_prepared_email_sender_html is not None:
+        _prepend_prepared_email_sender_html(message_soup, sender_name_soup)
+    else:
+        first_tag = message_soup.find()
+        if first_tag and first_tag.name == "div":
+            first_tag = first_tag.find()
+        if first_tag and first_tag.name == "p":
+            first_tag.insert(0, sender_name_soup)
+        else:
+            message_soup.insert(0, sender_name_soup)
+    return Markup(BeautifulSoup.decode(message_soup))
+
+
 def build_message_list(
     user: UserProfile,
     messages: list[Message],
@@ -396,18 +420,7 @@ def build_message_list(
         message_plain = (
             f"{sender}:\n{message_plain}" if decorated_plain is None else decorated_plain
         )
-        message_soup = BeautifulSoup(message_html, "html.parser")
-        sender_name_soup = BeautifulSoup(
-            Markup("<b>{sender}</b>: ").format(sender=sender), "html.parser"
-        )
-        first_tag = message_soup.find()
-        if first_tag and first_tag.name == "div":
-            first_tag = first_tag.find()
-        if first_tag and first_tag.name == "p":
-            first_tag.insert(0, sender_name_soup)
-        else:
-            message_soup.insert(0, sender_name_soup)
-        return message_plain, Markup(BeautifulSoup.decode(message_soup))
+        return message_plain, render_message_html_with_sender(message_html, sender)
 
     def build_message_payload(message: Message, sender: str | None = None) -> FormattedText:
         plain = _format_plaintext_message_urls(message.content, user.realm.url)

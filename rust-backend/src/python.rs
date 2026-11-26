@@ -394,6 +394,7 @@ mod _zulip_backend {
         module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
         module.add("PREPARED_EMAIL_LOCAL_TIME_API", 1)?;
         module.add("PREPARED_EMAIL_SPOILER_LABEL_API", 1)?;
+        module.add("PREPARED_EMAIL_SENDER_HTML_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -819,6 +820,24 @@ mod _zulip_backend {
                 warn.call1((value, error.value(fragment.py())))?;
             }
         }
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn prepend_prepared_email_sender_html(
+        message: &Bound<'_, PyAny>,
+        sender_name: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let mut first = message.call_method0("find")?;
+        if first.is_truthy()? && first.getattr("name")?.eq("div")? {
+            first = first.call_method0("find")?;
+        }
+        let target = if first.is_truthy()? && first.getattr("name")?.eq("p")? {
+            &first
+        } else {
+            message
+        };
+        target.call_method1("insert", (0, sender_name))?;
         Ok(())
     }
 
