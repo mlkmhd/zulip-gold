@@ -2,7 +2,7 @@
 #
 # Keep this synchronized with web/src/topic_link_util.ts
 
-import re
+import re as re
 from typing import cast
 
 from zerver.lib.native_backend import load_native_contract

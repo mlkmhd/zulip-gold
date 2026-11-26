@@ -2806,6 +2806,22 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn format_prepared_reminder_lead<'py>(
+        note: &Bound<'py, PyAny>,
+        plain_translation: &Bound<'py, PyAny>,
+        note_translation: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if note.is_truthy()? {
+            let template = note_translation.call0()?;
+            let values = PyDict::new(note.py());
+            values.set_item("note", note)?;
+            template.call_method("format", (), Some(&values))
+        } else {
+            plain_translation.call0()
+        }
+    }
+
+    #[pyfunction]
     fn format_prepared_reminder_body<'py>(
         heading: &Bound<'py, PyAny>,
         caption: &Bound<'py, PyAny>,

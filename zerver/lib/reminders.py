@@ -1,5 +1,6 @@
 import os
 import sys
+from collections.abc import Callable
 from enum import Enum
 from importlib import import_module
 from typing import cast
@@ -57,6 +58,9 @@ _rust_exact_reminder_quote = load_native_contract(
 )
 _rust_prepared_reminder_body = load_native_contract(
     "ZULIP_RUST_PREPARED_REMINDER_BODY", "PREPARED_REMINDER_BODY_API"
+)
+_render_prepared_reminder_lead = getattr(
+    _rust_prepared_reminder_body, "format_prepared_reminder_lead", None
 )
 _reference_quote_body = MESSAGE_QUOTE_BODY
 _reference_unused_fence = get_unused_fence
@@ -179,6 +183,16 @@ def _reminder_recipient_mentions(
     )
 
 
+def _format_reminder_lead(
+    note: str | None, plain_translation: Callable[[], str], note_translation: Callable[[], str]
+) -> str:
+    if _render_prepared_reminder_lead is not None:
+        return _render_prepared_reminder_lead(note, plain_translation, note_translation)
+    if note:
+        return note_translation().format(note=note)
+    return plain_translation()
+
+
 def get_reminder_formatted_content(
     message: Message, current_user: UserProfile, note: str | None = None
 ) -> str:
@@ -207,14 +221,11 @@ def get_reminder_formatted_content(
             conversation_link=True,
         )
         topic_pretty_link = _reminder_topic_link(stream.name, message.topic_name(), url)
-        if note:
-            content = _(
-                "You requested a reminder for the following message. Note:\n > {note}"
-            ).format(
-                note=note,
-            )
-        else:
-            content = _("You requested a reminder for the following message.")
+        content = _format_reminder_lead(
+            note,
+            lambda: _("You requested a reminder for the following message."),
+            lambda: _("You requested a reminder for the following message. Note:\n > {note}"),
+        )
 
         format_recipient_type_key = ReminderRecipientType.CHANNEL
         context = dict(
@@ -223,14 +234,13 @@ def get_reminder_formatted_content(
             topic_pretty_link=topic_pretty_link,
         )
     else:
-        if note:
-            content = _(
+        content = _format_reminder_lead(
+            note,
+            lambda: _("You requested a reminder for the following direct message."),
+            lambda: _(
                 "You requested a reminder for the following direct message. Note:\n > {note}"
-            ).format(
-                note=note,
-            )
-        else:
-            content = _("You requested a reminder for the following direct message.")
+            ),
+        )
         recipients: list[UserDisplayRecipient] = get_display_recipient(message.recipient)
         mentions = _reminder_recipient_mentions(message.sender_id, recipients)
 
