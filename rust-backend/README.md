@@ -4365,8 +4365,9 @@ with dynamic output replacements and a failure injected at each stage.
 
 ## Dispatch fenced block lines through Rust
 
-With `ZULIP_RUST_MARKDOWN_FENCES=1`, a capable wheel can dispatch each
-line in the base fenced block handler. It preserves dynamic Python
+A compatible wheel on Ubuntu 24.04 x86-64 prepares each line in the
+base fenced block handler in Rust. Set `ZULIP_RUST_FENCED_BASE_LINE=0` to use
+Python unless the broader fenced Markdown opt-in is enabled. It preserves dynamic Python
 `rstrip` and rich comparison (including the comparison's truth test).
 On a closing marker it calls the live `done` method. Otherwise it resolves
 the live append method and only then performs the second `rstrip`,

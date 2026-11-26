@@ -128,6 +128,12 @@ _rust_fenced_input_completion = (
     else load_native_contract("ZULIP_RUST_FENCED_INPUT_COMPLETION", "FENCED_INPUT_COMPLETION_API")
 )
 
+_rust_fenced_base_line = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_BASE_LINE") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_BASE_LINE", "FENCED_BASE_LINE_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -290,6 +296,8 @@ class ZulipBaseHandler:
 
     def handle_line(self, line: str) -> None:
         handle_native = getattr(_rust_markdown_fences, "handle_fenced_block_line", None)
+        if handle_native is None:
+            handle_native = getattr(_rust_fenced_base_line, "handle_fenced_block_line", None)
         if handle_native is not None:
             handle_native(self, line)
             return
