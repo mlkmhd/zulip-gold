@@ -46,6 +46,12 @@ _rust_scheduled_message_recipient = (
     if os.environ.get("ZULIP_RUST_SCHEDULED_MESSAGE_RECIPIENT") == "1"
     else None
 )
+_rust_prepared_scheduled_response = load_native_contract(
+    "ZULIP_RUST_PREPARED_SCHEDULED_RESPONSE", "PREPARED_SCHEDULED_RESPONSE_API"
+)
+_serialize_prepared_scheduled_rows = getattr(
+    _rust_prepared_scheduled_response, "serialize_prepared_scheduled_rows", None
+)
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _REFERENCE_TIMESTAMP_CONVERTER = timestamp_to_datetime
 
@@ -196,6 +202,8 @@ def get_undelivered_scheduled_messages(
         delivered=False,
         delivery_type=ScheduledMessage.SEND_LATER,
     ).order_by("scheduled_timestamp")
+    if _serialize_prepared_scheduled_rows is not None:
+        return _serialize_prepared_scheduled_rows(scheduled_messages, "to_dict")
     scheduled_message_dicts: list[APIScheduledDirectMessageDict | APIScheduledStreamMessageDict] = [
         scheduled_message.to_dict() for scheduled_message in scheduled_messages
     ]
@@ -213,6 +221,8 @@ def get_undelivered_reminders(
         delivered=False,
         delivery_type=ScheduledMessage.REMIND,
     ).order_by("scheduled_timestamp")
+    if _serialize_prepared_scheduled_rows is not None:
+        return _serialize_prepared_scheduled_rows(reminders, "to_reminder_dict")
     reminder_dicts: list[APIReminderDirectMessageDict] = [
         reminder.to_reminder_dict() for reminder in reminders
     ]

@@ -3156,6 +3156,18 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn serialize_prepared_scheduled_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        serializer: &str,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let result = PyList::empty(rows.py());
+        for row in rows.try_iter()? {
+            result.append(row?.call_method0(serializer)?)?;
+        }
+        Ok(result)
+    }
+
+    #[pyfunction]
     fn format_prepared_scheduled_response<'py>(
         py: Python<'py>,
         fields: &Bound<'py, PyAny>,
