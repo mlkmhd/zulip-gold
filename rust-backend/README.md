@@ -2265,8 +2265,8 @@ combinations with serialization and character restoration:
 
 ## Resolve Markdown inline placeholders through Rust
 
-Rebuild and install the Python extension, then set
-`ZULIP_RUST_MARKDOWN_INLINE_STASH=1` in Django processes. Rust scans inline
+On Ubuntu 24.04 x86-64, install a Python extension with the inline stash
+contract. Rust scans inline
 placeholders and selects the text consumed after each accepted or rejected
 identifier. Python looks up each identifier in the live stash and performs the
 existing recursive element updates. This stash contains inline elements and
@@ -2278,9 +2278,9 @@ text. Stash lookups remain interleaved with callbacks, so recursive mutations
 and exceptions retain their original order. Custom search or element-processing methods, custom patterns or string
 classes, and surrogates use the reference processor.
 
-The flag defaults to disabled and is independent of prettification,
-serialization, and the other bridges. Unset it and restart Django processes to
-roll back. Inline pattern matching, tree construction, highlighting, and the
+This stage is independent of prettification, serialization, and the other
+bridges. Set `ZULIP_RUST_MARKDOWN_INLINE_STASH=0` and restart Django processes to
+use the Python reference. Inline pattern matching, tree construction, highlighting, and the
 other rendering callbacks still require Python. Run these collections in both
 flag modes and with independent combinations of prettification and restoration:
 

@@ -11,11 +11,12 @@ from markdown.treeprocessors import InlineProcessor as PythonInlineProcessor
 from typing_extensions import override
 
 from zerver.lib.markdown import native_inline
+from zerver.lib.native_backend import load_native_contract
 
 _rust_inline_stash = (
-    import_module("_zulip_backend")
-    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_STASH") == "1"
-    else None
+    None
+    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_STASH") == "0"
+    else load_native_contract("ZULIP_RUST_MARKDOWN_INLINE_STASH", "MARKDOWN_INLINE_STASH_API")
 )
 
 _python_find_placeholder = PythonInlineProcessor._InlineProcessor__findPlaceholder  # type: ignore[attr-defined] # Incomplete upstream stubs.
