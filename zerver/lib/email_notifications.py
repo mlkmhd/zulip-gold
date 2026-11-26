@@ -120,6 +120,12 @@ _rust_email_plain_body = load_native_contract(
 _format_prepared_email_plain_body = getattr(
     _rust_email_plain_body, "format_prepared_email_plain_body", None
 )
+_rust_email_html_body = load_native_contract(
+    "ZULIP_RUST_PREPARED_EMAIL_HTML_BODY", "PREPARED_EMAIL_HTML_BODY_API"
+)
+_format_prepared_email_html_body = getattr(
+    _rust_email_html_body, "format_prepared_email_html_body", None
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -456,6 +462,39 @@ def render_email_plain_body(message: Message, user: UserProfile) -> str:
     return add_quote_prefix_in_text(plain)
 
 
+def render_email_html_body(message: Message, user: UserProfile) -> Markup:
+    def make_fragment() -> lxml.html.HtmlElement:
+        assert message.rendered_content is not None
+        return lxml.html.fragment_fromstring(message.rendered_content, create_parent=True)
+
+    def render(fragment: lxml.html.HtmlElement) -> Markup:
+        return Markup(lxml.html.tostring(fragment, encoding="unicode"))
+
+    if _format_prepared_email_html_body is not None:
+        return cast(
+            Markup,
+            _format_prepared_email_html_body(
+                make_fragment,
+                (
+                    lambda fragment: relative_to_full_url(fragment, user.realm.url),
+                    lambda fragment: fix_emojis(fragment, user.emojiset),
+                    lambda fragment: fix_spoilers_in_html(fragment, user.default_language),
+                    change_katex_to_raw_latex,
+                    lambda fragment: convert_time_to_local_timezone(fragment, user),
+                ),
+                render,
+            ),
+        )
+
+    fragment = make_fragment()
+    relative_to_full_url(fragment, user.realm.url)
+    fix_emojis(fragment, user.emojiset)
+    fix_spoilers_in_html(fragment, user.default_language)
+    change_katex_to_raw_latex(fragment)
+    convert_time_to_local_timezone(fragment, user)
+    return render(fragment)
+
+
 def build_message_list(
     user: UserProfile,
     messages: list[Message],
@@ -493,15 +532,7 @@ def build_message_list(
     def build_message_payload(message: Message, sender: str | None = None) -> FormattedText:
         plain = render_email_plain_body(message, user)
 
-        assert message.rendered_content is not None
-        fragment = lxml.html.fragment_fromstring(message.rendered_content, create_parent=True)
-        relative_to_full_url(fragment, user.realm.url)
-        fix_emojis(fragment, user.emojiset)
-        fix_spoilers_in_html(fragment, user.default_language)
-        change_katex_to_raw_latex(fragment)
-        convert_time_to_local_timezone(fragment, user)
-
-        html = Markup(lxml.html.tostring(fragment, encoding="unicode"))
+        html = render_email_html_body(message, user)
         if sender:
             plain, html = prepend_sender_to_message(plain, html, sender)
         return FormattedText(plain=plain, html=html)

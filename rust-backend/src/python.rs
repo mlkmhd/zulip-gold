@@ -397,6 +397,7 @@ mod _zulip_backend {
         module.add("PREPARED_EMAIL_SENDER_HTML_API", 1)?;
         module.add("PREPARED_EMAIL_DIGEST_HEADER_API", 1)?;
         module.add("PREPARED_EMAIL_PLAIN_BODY_API", 1)?;
+        module.add("PREPARED_EMAIL_HTML_BODY_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -823,6 +824,19 @@ mod _zulip_backend {
             }
         }
         Ok(())
+    }
+
+    #[pyfunction]
+    fn format_prepared_email_html_body<'py>(
+        parse: &Bound<'py, PyAny>,
+        stages: &Bound<'py, PyTuple>,
+        render: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fragment = parse.call0()?;
+        for stage in stages.iter() {
+            stage.call1((&fragment,))?;
+        }
+        render.call1((fragment,))
     }
 
     #[pyfunction]
