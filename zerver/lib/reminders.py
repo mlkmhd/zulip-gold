@@ -65,6 +65,12 @@ _render_prepared_reminder_lead = getattr(
 _render_prepared_reminder_caption = getattr(
     _rust_prepared_reminder_body, "format_prepared_reminder_caption", None
 )
+_render_prepared_reminder_widget_or_quote = getattr(
+    _rust_prepared_reminder_body, "render_prepared_reminder_widget_or_quote", None
+)
+_reference_prepared_reminder_body = getattr(
+    _rust_prepared_reminder_body, "format_prepared_reminder_body", None
+)
 _reference_quote_body = MESSAGE_QUOTE_BODY
 _reference_unused_fence = get_unused_fence
 _reference_truncate_content = truncate_content
@@ -210,6 +216,27 @@ def _format_reminder_caption(
     return prepared_formats[recipient_type][variant].format_map(context)
 
 
+def _try_render_reminder_body(
+    content: str,
+    caption: str,
+    widget: str | None,
+    has_exact_quote_contract: bool,
+    quote_fields: Callable[[], tuple[str, int]],
+) -> str | None:
+    render = getattr(_rust_prepared_reminder_body, "format_prepared_reminder_body", None)
+    if (
+        _render_prepared_reminder_widget_or_quote is not None
+        and render is _reference_prepared_reminder_body
+    ):
+        return _render_prepared_reminder_widget_or_quote(
+            content, caption, widget, has_exact_quote_contract, quote_fields
+        )
+    if callable(render) and (widget is not None or has_exact_quote_contract):
+        quote = None if widget is not None else quote_fields()
+        return cast("str | None", render(content, caption, quote))
+    return None
+
+
 def get_reminder_formatted_content(
     message: Message, current_user: UserProfile, note: str | None = None
 ) -> str:
@@ -304,12 +331,15 @@ def get_reminder_formatted_content(
         and get_unused_fence is _reference_unused_fence
         and truncate_content is _reference_truncate_content
     )
-    render = getattr(_rust_prepared_reminder_body, "format_prepared_reminder_body", None)
-    if callable(render) and (widget is not None or has_exact_quote_contract):
-        quote = None if widget is not None else (message.content, settings.MAX_MESSAGE_LENGTH)
-        rendered = render(content, caption, quote)
-        if rendered is not None:
-            return cast(str, rendered)
+    rendered = _try_render_reminder_body(
+        content,
+        caption,
+        widget,
+        has_exact_quote_contract,
+        lambda: (message.content, settings.MAX_MESSAGE_LENGTH),
+    )
+    if rendered is not None:
+        return rendered
 
     content += caption
     if widget is None:

@@ -2843,6 +2843,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_reminder_widget_or_quote<'py>(
+        heading: &Bound<'py, PyAny>,
+        caption: &Bound<'py, PyAny>,
+        widget: &Bound<'py, PyAny>,
+        exact_quote: bool,
+        quote_fields: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyString>>> {
+        let quote = if widget.is_none() {
+            if !exact_quote {
+                return Ok(None);
+            }
+            quote_fields.call0()?
+        } else {
+            heading.py().None().into_bound(heading.py())
+        };
+        Ok(format_prepared_reminder_body(heading, caption, &quote))
+    }
+
+    #[pyfunction]
     fn format_prepared_reminder_body<'py>(
         heading: &Bound<'py, PyAny>,
         caption: &Bound<'py, PyAny>,
