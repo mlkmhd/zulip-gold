@@ -122,6 +122,12 @@ _rust_fenced_block_completion = (
     else load_native_contract("ZULIP_RUST_FENCED_BLOCK_COMPLETION", "FENCED_BLOCK_COMPLETION_API")
 )
 
+_rust_fenced_input_completion = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_INPUT_COMPLETION") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_INPUT_COMPLETION", "FENCED_INPUT_COMPLETION_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -688,6 +694,8 @@ class FencedBlockPreprocessor(Preprocessor):
 
     def _finish_fenced_input(self, output: list[str]) -> None:
         finish = getattr(_rust_markdown_fences, "finish_fenced_input", None)
+        if finish is None:
+            finish = getattr(_rust_fenced_input_completion, "finish_fenced_input", None)
         if finish is not None:
             finish(self, output)
             return

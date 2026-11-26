@@ -47,6 +47,7 @@ def load_formatter(
     namespace = {
         "_rust_markdown_fences": backend,
         "_rust_fenced_quote_text": None,
+        "_rust_fenced_input_completion": None,
         "_rust_fenced_block_completion": None,
         "_rust_spoiler": None,
         "cast": cast,
@@ -416,6 +417,7 @@ def load_fence_stack(
         "CODE_WRAP",
         "LANG_TAG",
         "_original_parse_fence_line",
+        "_original_fence_pattern",
         "_original_curl_re_search",
         "CODE_VALIDATORS",
         "parse_fence_line",
@@ -459,9 +461,11 @@ def load_fence_stack(
     namespace = {
         "_rust_markdown_fences": backend,
         "_rust_fenced_curl": None,
+        "_rust_prepared_fence_parser": None,
         "_rust_markdown_blocks": None,
         "_rust_code_escape": None,
         "_rust_fenced_quote_text": None,
+        "_rust_fenced_input_completion": None,
         "_rust_fenced_block_completion": None,
         "_rust_spoiler": None,
         "cast": cast,

@@ -4421,8 +4421,8 @@ four choices, Unicode lowercasing, and a subclass with an overridden
 
 ## Finish fenced input through Rust
 
-Under the same opt-in, the Rust EOF handler drains the current parser
-stack with Python's live `done` methods, then applies the existing
+A compatible wheel on Ubuntu 24.04 x86-64 uses Rust to drain the
+current parser stack with Python's live `done` methods, then applies the existing
 trailing-empty-line compatibility rule. It rereads the stack after
 each callback and preserves dynamic length, indexing, comparison,
 and append behavior. Any exception stops the sequence without retry.

@@ -125,6 +125,36 @@ class FencedBlockPreprocessorTest(ZulipTestCase):
         lines = processor.run(markdown_input)
         self.assertEqual(lines, expected)
 
+    def test_prepared_fenced_completion_matches_nested_output(self) -> None:
+        from zerver.lib.markdown import fenced_code
+
+        samples = [
+            ["ordinary", "paragraph", "tail"],
+            ["~~~quote", "hello", "~~~"],
+            ["~~~~quote", "hello", "~~~python", "value", "~~~"],
+            ["~~~", "", "~~~", "tail"],
+        ]
+        with mock.patch.multiple(
+            fenced_code, _rust_fenced_block_completion=None, _rust_fenced_input_completion=None
+        ):
+            expected = [FencedBlockPreprocessor(Markdown()).run(lines) for lines in samples]
+        section = fenced_code._rust_fenced_block_completion
+        ending = fenced_code._rust_fenced_input_completion
+        if section is None or ending is None:
+            return
+        with (
+            mock.patch.object(
+                section, "finish_fenced_block", wraps=section.finish_fenced_block
+            ) as finish,
+            mock.patch.object(
+                ending, "finish_fenced_input", wraps=ending.finish_fenced_input
+            ) as drain,
+        ):
+            actual = [FencedBlockPreprocessor(Markdown()).run(lines) for lines in samples]
+        self.assertEqual(actual, expected)
+        self.assertGreater(finish.call_count, 0)
+        self.assertEqual(drain.call_count, len(samples))
+
     def test_serial_quoting(self) -> None:
         processor = FencedBlockPreprocessor(Markdown())
         markdown_input = [
