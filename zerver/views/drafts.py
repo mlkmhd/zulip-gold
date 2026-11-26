@@ -22,6 +22,9 @@ _rust_draft_get_display = load_native_contract(
 _serialize_prepared_draft_list_rows = getattr(
     _rust_draft_get_display, "serialize_prepared_draft_list_rows", None
 )
+_build_prepared_draft_list_envelope = getattr(
+    _rust_draft_get_display, "build_prepared_draft_list_envelope", None
+)
 
 
 def _serialize_draft_list_rows(user_drafts: QuerySet[Draft]) -> list[dict[str, Any]]:
@@ -30,11 +33,19 @@ def _serialize_draft_list_rows(user_drafts: QuerySet[Draft]) -> list[dict[str, A
     return [draft.to_dict(rust_display_for_get=True) for draft in user_drafts]
 
 
+def _draft_list_envelope(
+    user_drafts: QuerySet[Draft], draft_dicts: list[dict[str, Any]]
+) -> dict[str, Any]:
+    if _build_prepared_draft_list_envelope is not None:
+        return _build_prepared_draft_list_envelope(draft_dicts, user_drafts.count)
+    return {"count": user_drafts.count(), "drafts": draft_dicts}
+
+
 @draft_endpoint
 def fetch_drafts(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
     user_drafts = Draft.objects.filter(user_profile=user_profile).order_by("last_edit_time")
     draft_dicts = _serialize_draft_list_rows(user_drafts)
-    return json_success(request, data={"count": user_drafts.count(), "drafts": draft_dicts})
+    return json_success(request, data=_draft_list_envelope(user_drafts, draft_dicts))
 
 
 @draft_endpoint

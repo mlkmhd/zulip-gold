@@ -3084,6 +3084,17 @@ mod _zulip_backend {
         Ok(output)
     }
 
+    #[pyfunction]
+    fn build_prepared_draft_list_envelope<'py>(
+        rows: &Bound<'py, PyAny>,
+        count: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let envelope = PyDict::new(rows.py());
+        envelope.set_item("count", count.call0()?)?;
+        envelope.set_item("drafts", rows)?;
+        Ok(envelope)
+    }
+
     #[pyfunction(signature = (id, owner_id, channel_id, dm_members, topic, content, timestamp))]
     fn serialize_draft(
         id: i64,
