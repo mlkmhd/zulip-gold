@@ -28,11 +28,10 @@ from zerver.lib.email_notifications import (
     prepare_synthetic_root_message_id,
     relative_to_full_url,
 )
-from zerver.lib.emoji import get_emoji_file_name
 from zerver.lib.send_email import FromAddress
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import Message, UserMessage, UserProfile, UserTopic
-from zerver.models.realm_emoji import get_name_keyed_dict_for_active_realm_emoji
+from zerver.models.realm_emoji import RealmEmoji
 from zerver.models.realms import get_realm
 from zerver.models.recipients import Recipient, get_or_create_direct_message_group
 from zerver.models.scheduled_jobs import NotificationTriggers
@@ -1194,10 +1193,12 @@ class TestMessageNotificationEmails(ZulipTestCase):
             self.example_user("hamlet"),
             "Extremely personal message with a realm emoji :green_tick:!",
         )
-        realm_emoji_dict = get_name_keyed_dict_for_active_realm_emoji(realm.id)
-        realm_emoji_file_name = get_emoji_file_name(
-            "image/png", int(realm_emoji_dict["green_tick"]["id"])
-        )
+        # Exercise the stored image path even when imported data was
+        # produced with an earlier avatar salt.
+        realm_emoji_file_name = RealmEmoji.objects.get(
+            realm=realm, name="green_tick", deactivated=False
+        ).file_name
+        assert realm_emoji_file_name is not None
         realm_emoji_url = (
             f"http://zulip.testserver/user_avatars/{realm.id}/emoji/images/{realm_emoji_file_name}"
         )
@@ -1801,6 +1802,42 @@ class TestMessageNotificationEmails(ZulipTestCase):
             ' title="cloud with lightning and rain" height="20" width="20">.</p>'
         )
         self.assertEqual(actual_output, expected_output)
+
+    def test_prepared_email_emoji_uses_existing_image_builder_and_sizes_custom(self) -> None:
+        from zerver.lib import email_notifications
+
+        content = (
+            '<p>before <span class="emoji emoji-26c8" title="ابر">باران</span> tail'
+            ' <img class="emoji" src="/user_uploads/local-emoji.png" alt="شکلک سفارشی" width="9">'
+            ' after <img src="/static/plain.png" width="9"></p>'
+        )
+
+        def render() -> str:
+            fragment = lxml.html.fromstring(content)
+            fix_emojis(fragment, "google")
+            return lxml.html.tostring(fragment, encoding="unicode")
+
+        with mock.patch.multiple(
+            email_notifications, _rust_email_emoji_spans=None, _rust_email_custom_emoji=None
+        ):
+            expected = render()
+        self.assertEqual(render(), expected)
+        self.assertIn('alt="شکلک سفارشی" width="20" height="20"', expected)
+        self.assertIn('<img src="/static/plain.png" width="9">', expected)
+        backend = email_notifications._rust_email_emoji_spans
+        if backend is None or email_notifications._rust_email_custom_emoji is None:
+            return
+        with (
+            mock.patch.object(
+                backend, "replace_email_emoji_spans", wraps=backend.replace_email_emoji_spans
+            ) as spans,
+            mock.patch.object(
+                backend, "size_email_custom_emoji", wraps=backend.size_email_custom_emoji
+            ) as custom,
+        ):
+            self.assertEqual(render(), expected)
+        spans.assert_called_once()
+        custom.assert_called_once()
 
     def test_latex_math_formulas_in_email(self) -> None:
         msg_id = self.send_stream_message(

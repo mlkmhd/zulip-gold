@@ -86,6 +86,9 @@ _rust_email_sender_blocks = load_native_contract(
 _rust_email_emoji_spans = load_native_contract(
     "ZULIP_RUST_EMAIL_EMOJI_SPANS", "EMAIL_EMOJI_SPANS_API"
 )
+_rust_email_custom_emoji = load_native_contract(
+    "ZULIP_RUST_EMAIL_CUSTOM_EMOJI", "EMAIL_CUSTOM_EMOJI_API"
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -195,11 +198,15 @@ def fix_emojis(fragment: lxml.html.HtmlElement, emojiset: str) -> None:
             img_elem = make_emoji_img_elem(elem)
             parent.replace(elem, img_elem)
 
-    for realm_emoji in fragment.cssselect("img.emoji"):
-        del realm_emoji.attrib["class"]
-        # See above note about Outlook.
-        realm_emoji.set("height", "20")
-        realm_emoji.set("width", "20")
+    size_emoji = getattr(_rust_email_custom_emoji, "size_email_custom_emoji", None)
+    if size_emoji is not None:
+        size_emoji(fragment)
+    else:
+        for realm_emoji in fragment.cssselect("img.emoji"):
+            del realm_emoji.attrib["class"]
+            # See above note about Outlook.
+            realm_emoji.set("height", "20")
+            realm_emoji.set("width", "20")
 
 
 def fix_spoilers_in_html(fragment: lxml.html.HtmlElement, language: str) -> None:

@@ -391,6 +391,7 @@ mod _zulip_backend {
         module.add("EMAIL_PLAIN_PREFIX_API", 1)?;
         module.add("EMAIL_PLAIN_SPOILER_API", 1)?;
         module.add("EMAIL_SENDER_BLOCKS_API", 1)?;
+        module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -771,6 +772,20 @@ mod _zulip_backend {
             }
             let image = make_image.call1((&span,))?;
             parent.call_method1("replace", (span, image))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn size_email_custom_emoji(fragment: &Bound<'_, PyAny>) -> PyResult<()> {
+        for image in fragment
+            .call_method1("cssselect", ("img.emoji",))?
+            .try_iter()?
+        {
+            let image = image?;
+            image.getattr("attrib")?.del_item("class")?;
+            image.call_method1("set", ("height", "20"))?;
+            image.call_method1("set", ("width", "20"))?;
         }
         Ok(())
     }
