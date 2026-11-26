@@ -114,6 +114,8 @@ _rust_fenced_quote_text = load_native_contract(
     "ZULIP_RUST_FENCED_QUOTE_TEXT", "FENCED_QUOTE_TEXT_API"
 )
 
+_rust_spoiler = load_native_contract("ZULIP_RUST_FENCED_SPOILER", "FENCED_SPOILER_API")
+
 _rust_code_highlight = (
     import_module("_zulip_backend") if os.environ.get("ZULIP_RUST_CODE_HIGHLIGHT") == "1" else None
 )
@@ -790,7 +792,9 @@ class FencedBlockPreprocessor(Preprocessor):
         return "\n".join(quoted_paragraphs)
 
     def format_spoiler(self, header: str | None, text: str) -> str:
-        format_native = getattr(_rust_markdown_fences, "format_fenced_spoiler", None)
+        format_native = getattr(_rust_spoiler, "format_fenced_spoiler", None)
+        if format_native is None:
+            format_native = getattr(_rust_markdown_fences, "format_fenced_spoiler", None)
         if format_native is not None:
             return cast(str, format_native(self, header, text))
         output = []

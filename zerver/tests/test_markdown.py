@@ -4504,6 +4504,34 @@ class MarkdownErrorTests(ZulipTestCase):
         result = processor.run(markdown_input)
         self.assertEqual(result, expected)
 
+    def test_prepared_fenced_spoiler_matches_message_rendering(self) -> None:
+        from zerver.lib.markdown import fenced_code
+
+        inputs = [
+            "~~~spoiler\nA **surprise**\n~~~",
+            "Before\n\n~~~spoiler An *optional* title\nLine 1\n\nLine 2\n~~~\n\nAfter",
+            "~~~~spoiler عنوان\n~~~quote\n> Nested\n~~~\n~~~~",
+        ]
+        user = self.example_user("hamlet")
+        with mock.patch.object(fenced_code, "_rust_spoiler", None):
+            expected = [markdown_convert(content, user).rendered_content for content in inputs]
+        self.assertIn('class="spoiler-header"', expected[0])
+        self.assertIn("<strong>surprise</strong>", expected[0])
+        self.assertIn('aria-hidden="true"', expected[1])
+        self.assertIn("<em>optional</em>", expected[1])
+        self.assertIn("عنوان", expected[2])
+        backend = fenced_code._rust_spoiler
+        if backend is None:
+            return
+        with mock.patch.object(
+            backend, "format_fenced_spoiler", wraps=backend.format_fenced_spoiler
+        ) as native:
+            self.assertEqual(
+                [markdown_convert(content, user).rendered_content for content in inputs],
+                expected,
+            )
+        self.assertEqual(native.call_count, len(inputs))
+
     def test_fenced_code_with_pygments_exception(self) -> None:
         """Fallback to plain code when Pygments raises an exception."""
         with (
