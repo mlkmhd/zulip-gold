@@ -1439,6 +1439,26 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Build an offline bundle for the staged read pilots
+
+The Python wheel and ordinary Zulip release archive do not provide the
+standalone HTTP executable. To prepare it separately from an exact clean
+checkout on Ubuntu 24.04 x86-64, using an already provisioned Rust toolchain
+and crate cache, run from the repository root:
+
+```sh
+python3 rust-backend/tools/build_standalone_bundle.py \
+    --output /tmp/zulip-http-staged-reads.tar.gz
+```
+
+The archive contains the executable, the existing read-only staging nginx
+examples for saved snippets (API and web), scheduled messages and realm
+domains, and an exact commit and SHA-256 manifest. It contains no settings,
+credentials, service installation or activation. The executable still expects
+the matching Zulip environment and, where needed, its compiled locale data.
+This is a separate local artifact, not a change to the standard release,
+the default Django routing, or any production readiness gate.
+
 ## Stage saved-snippet reads in nginx
 
 Start `zulip-http` on `127.0.0.1:9997` with the saved-snippet read settings,
