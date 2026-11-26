@@ -545,6 +545,7 @@ mod _zulip_backend {
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
         module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
+        module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_SCHEDULED_INPUT_API", 1)?;
         module.add("PREPARED_TOPIC_LINK_SELECTION_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_FLAGS_API", 1)?;
@@ -3429,6 +3430,31 @@ mod _zulip_backend {
             return Ok(Some("This custom emoji has been deactivated."));
         }
         Ok(None)
+    }
+
+    #[pyfunction]
+    fn render_prepared_custom_profile_field<'py>(
+        field: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let result = PyDict::new(field.py());
+        for (key, attr) in [
+            ("id", "id"),
+            ("name", "name"),
+            ("type", "field_type"),
+            ("hint", "hint"),
+            ("field_data", "field_data"),
+            ("order", "order"),
+            ("required", "required"),
+            ("editable_by_user", "editable_by_user"),
+        ] {
+            result.set_item(key, field.getattr(attr)?)?;
+        }
+        for key in ["display_in_profile_summary", "use_for_user_matching"] {
+            if field.getattr(key)?.is_truthy()? {
+                result.set_item(key, true)?;
+            }
+        }
+        Ok(result)
     }
 
     #[pyfunction]

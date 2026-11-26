@@ -10,6 +10,7 @@ from django.utils.translation import gettext_lazy
 from django_stubs_ext import StrPromise
 from typing_extensions import override
 
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import (
     ExtendedFieldElement,
     ExtendedValidator,
@@ -57,6 +58,14 @@ def check_valid_user_ids(realm_id: int, val: object, allow_deactivated: bool = F
             raise ValidationError(_("User with ID {user_id} is a bot").format(user_id=user.id))
 
     return user_ids
+
+
+_prepared_custom_profile_fields = load_native_contract(
+    "ZULIP_RUST_PREPARED_CUSTOM_PROFILE_FIELDS", "PREPARED_CUSTOM_PROFILE_FIELDS_API"
+)
+_render_prepared_custom_profile_field = getattr(
+    _prepared_custom_profile_fields, "render_prepared_custom_profile_field", None
+)
 
 
 class CustomProfileField(models.Model):
@@ -169,6 +178,8 @@ class CustomProfileField(models.Model):
         return f"{self.realm!r} {self.name} {self.field_type} {self.order}"
 
     def as_dict(self) -> ProfileDataElementBase:
+        if _render_prepared_custom_profile_field is not None and type(self) is CustomProfileField:
+            return _render_prepared_custom_profile_field(self)
         data_as_dict: ProfileDataElementBase = {
             "id": self.id,
             "name": self.name,
