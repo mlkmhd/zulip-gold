@@ -23,9 +23,9 @@ _python_find_placeholder = PythonInlineProcessor._InlineProcessor__findPlacehold
 _python_process_element_text = PythonInlineProcessor._InlineProcessor__processElementText  # type: ignore[attr-defined] # Incomplete upstream stubs.
 _python_placeholder_pattern = util.INLINE_PLACEHOLDER_RE
 _rust_inline_patterns = (
-    import_module("_zulip_backend")
-    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_PATTERNS") == "1"
-    else None
+    None
+    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_PATTERNS") == "0"
+    else load_native_contract("ZULIP_RUST_MARKDOWN_INLINE_PATTERNS", "MARKDOWN_INLINE_PATTERNS_API")
 )
 _rust_inline_apply = (
     import_module("_zulip_backend")

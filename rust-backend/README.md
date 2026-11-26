@@ -2293,10 +2293,10 @@ flag modes and with independent combinations of prettification and restoration:
 
 ## Dispatch inline Markdown patterns through Rust
 
-Set `ZULIP_RUST_MARKDOWN_INLINE_PATTERNS=1` to run the inline pattern
-dispatch loop in Rust. The flag is independent of
-`ZULIP_RUST_MARKDOWN_INLINE_STASH` and defaults to disabled. Restart Django
-processes after changing either flag.
+A compatible extension on Ubuntu 24.04 x86-64 runs the inline pattern
+dispatch loop in Rust. Use `ZULIP_RUST_MARKDOWN_INLINE_PATTERNS=0` and restart
+Django processes to use the Python reference for this stage independently of
+`ZULIP_RUST_MARKDOWN_INLINE_STASH`.
 
 The loop retains the initial registry length, looks up each pattern in the
 live registry, and retries a matched pattern at the returned search position.
