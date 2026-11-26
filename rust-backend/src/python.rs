@@ -395,6 +395,7 @@ mod _zulip_backend {
         module.add("PREPARED_EMAIL_LOCAL_TIME_API", 1)?;
         module.add("PREPARED_EMAIL_SPOILER_LABEL_API", 1)?;
         module.add("PREPARED_EMAIL_SENDER_HTML_API", 1)?;
+        module.add("PREPARED_EMAIL_DIGEST_HEADER_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -821,6 +822,38 @@ mod _zulip_backend {
             }
         }
         Ok(())
+    }
+
+    #[pyfunction]
+    fn format_prepared_email_digest_header<'py>(
+        topic_name: &Bound<'py, PyAny>,
+        topic_display: &Bound<'py, PyAny>,
+        channel_icon: &Bound<'py, PyAny>,
+        channel_name: &Bound<'py, PyAny>,
+        narrow_link: &Bound<'py, PyAny>,
+        get_stream_link: &Bound<'py, PyAny>,
+        markup: &Bound<'py, PyAny>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let py = topic_name.py();
+        let plain = PyString::new(py, "{}{} > {}")
+            .call_method1("format", (channel_icon, channel_name, topic_display))?;
+        let mut topic_html = markup.call_method1("escape", (topic_display,))?;
+        if topic_name.eq("")? {
+            topic_html = markup
+                .call1(("<span class='empty-topic-display'>{}</span>",))?
+                .call_method1("format", (topic_html,))?;
+        }
+        let stream_link = get_stream_link.call0()?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("stream_link", stream_link)?;
+        kwargs.set_item("channel_icon", channel_icon)?;
+        kwargs.set_item("channel_name", channel_name)?;
+        kwargs.set_item("narrow_link", narrow_link)?;
+        kwargs.set_item("topic_html", topic_html)?;
+        let html = markup
+            .call1(("<a href='{stream_link}'>{channel_icon}{channel_name}</a> &gt; <a href='{narrow_link}'>{topic_html}</a>",))?
+            .call_method("format", (), Some(&kwargs))?;
+        Ok((plain, html))
     }
 
     #[pyfunction]

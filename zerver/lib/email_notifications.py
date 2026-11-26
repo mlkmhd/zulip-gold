@@ -7,6 +7,7 @@ import re
 import urllib.parse
 import zoneinfo
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.headerregistry import Address
@@ -106,6 +107,12 @@ _rust_email_sender_html = load_native_contract(
 )
 _prepend_prepared_email_sender_html = getattr(
     _rust_email_sender_html, "prepend_prepared_email_sender_html", None
+)
+_rust_email_digest_header = load_native_contract(
+    "ZULIP_RUST_PREPARED_EMAIL_DIGEST_HEADER", "PREPARED_EMAIL_DIGEST_HEADER_API"
+)
+_format_prepared_email_digest_header = getattr(
+    _rust_email_digest_header, "format_prepared_email_digest_header", None
 )
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
@@ -388,6 +395,45 @@ def render_message_html_with_sender(message_html: str, sender: str) -> Markup:
     return Markup(BeautifulSoup.decode(message_soup))
 
 
+def render_email_digest_header(
+    topic_name: str,
+    topic_display_name: str,
+    channel_privacy_icon: str,
+    channel_name: str,
+    narrow_link: str,
+    get_stream_link: Callable[[], str],
+) -> FormattedText:
+    if _format_prepared_email_digest_header is not None:
+        header, header_html = _format_prepared_email_digest_header(
+            topic_name,
+            topic_display_name,
+            channel_privacy_icon,
+            channel_name,
+            narrow_link,
+            get_stream_link,
+            Markup,
+        )
+        return FormattedText(plain=header, html=header_html)
+
+    header = f"{channel_privacy_icon}{channel_name} > {topic_display_name}"
+    topic_html: Markup = Markup.escape(topic_display_name)
+    if topic_name == "":
+        topic_html = Markup("<span class='empty-topic-display'>{topic_html}</span>").format(
+            topic_html=topic_html,
+        )
+    stream_link = get_stream_link()
+    header_html = Markup(
+        "<a href='{stream_link}'>{channel_privacy_icon}{channel_name}</a> &gt; <a href='{narrow_link}'>{topic_html}</a>"
+    ).format(
+        stream_link=stream_link,
+        channel_privacy_icon=channel_privacy_icon,
+        channel_name=channel_name,
+        narrow_link=narrow_link,
+        topic_html=topic_html,
+    )
+    return FormattedText(plain=header, html=header_html)
+
+
 def build_message_list(
     user: UserProfile,
     messages: list[Message],
@@ -458,23 +504,14 @@ def build_message_list(
             topic_name=topic_name,
         )
         channel_privacy_icon = get_channel_privacy_icon(stream)
-        header = f"{channel_privacy_icon}{stream.name} > {topic_display_name}"
-        topic_html: Markup = Markup.escape(topic_display_name)
-        if topic_name == "":
-            topic_html = Markup("<span class='empty-topic-display'>{topic_html}</span>").format(
-                topic_html=topic_html,
-            )
-        stream_link = stream_narrow_url(user.realm, stream)
-        header_html = Markup(
-            "<a href='{stream_link}'>{channel_privacy_icon}{stream_name}</a> &gt; <a href='{narrow_link}'>{topic_html}</a>"
-        ).format(
-            stream_link=stream_link,
-            channel_privacy_icon=channel_privacy_icon,
-            stream_name=stream.name,
-            narrow_link=narrow_link,
-            topic_html=topic_html,
+        return render_email_digest_header(
+            topic_name,
+            topic_display_name,
+            channel_privacy_icon,
+            stream.name,
+            narrow_link,
+            lambda: stream_narrow_url(user.realm, stream),
         )
-        return FormattedText(plain=header, html=header_html)
 
     assert len(messages) > 0
     recipients = {(message.recipient_id, message.topic_name().lower()) for message in messages}

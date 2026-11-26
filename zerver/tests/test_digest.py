@@ -5,6 +5,7 @@ from unittest import mock
 import time_machine
 from django.test import override_settings
 from django.utils.timezone import now as timezone_now
+from markupsafe import Markup
 
 from confirmation.models import one_click_unsubscribe_link
 from zerver.actions.create_user import do_create_user
@@ -26,7 +27,7 @@ from zerver.lib.digest import (
     get_recently_created_streams,
     get_user_stream_map,
 )
-from zerver.lib.email_notifications import get_channel_privacy_icon
+from zerver.lib.email_notifications import get_channel_privacy_icon, render_email_digest_header
 from zerver.lib.message import get_last_message_id
 from zerver.lib.streams import create_stream_if_needed
 from zerver.lib.test_classes import ZulipTestCase
@@ -740,6 +741,25 @@ class TestDigestEmailMessages(ZulipTestCase):
         self.assertEqual(mock_send_future_email.call_count, 1)
         kwargs = mock_send_future_email.call_args[1]
         self.assert_length(kwargs["context"]["hot_conversations"], 2)
+
+    def test_prepared_digest_header_keeps_escaping_and_markup(self) -> None:
+        for topic, expected_display in (
+            ("نام", "موضوع &lt;&amp;&gt;"),
+            ("", "<span class='empty-topic-display'>موضوع &lt;&amp;&gt;</span>"),
+        ):
+            with self.subTest(topic=topic):
+                stream_link = mock.Mock(return_value="/stream?a=1&b=2")
+                result = render_email_digest_header(
+                    topic, "موضوع <&>", "#", "کانال <", "/topic?a='b'", stream_link
+                )
+                stream_link.assert_called_once_with()
+                self.assertEqual(result.plain, "#کانال < > موضوع <&>")
+                self.assertIsInstance(result.html, Markup)
+                self.assertEqual(
+                    result.html,
+                    "<a href='/stream?a=1&amp;b=2'>#کانال &lt;</a> &gt; "
+                    f"<a href='/topic?a=&#39;b&#39;'>{expected_display}</a>",
+                )
 
     def test_general_chat_in_digest(self) -> None:
         othello = self.example_user("othello")
