@@ -2731,6 +2731,37 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_topic_markdown_fallback<'py>(
+        values: &Bound<'py, PyTuple>,
+        encode_channel: &Bound<'py, PyAny>,
+        encode_hash: &Bound<'py, PyAny>,
+        display_label: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = values.py();
+        let (id, stream, topic, message, with) = (
+            values.get_item(0)?,
+            values.get_item(1)?,
+            values.get_item(2)?,
+            values.get_item(3)?,
+            values.get_item(4)?,
+        );
+        let mut link = PyString::new(py, "#narrow/channel/{0}")
+            .call_method1("format", (encode_channel.call1((id, &stream))?,))?;
+        if !topic.is_none() {
+            link = PyString::new(py, "{0}/topic/{1}")
+                .call_method1("format", (link, encode_hash.call1((&topic,))?))?;
+        }
+        if !with.is_none() {
+            link = PyString::new(py, "{0}/with/{1}").call_method1("format", (link, with))?;
+        }
+        if !message.is_none() {
+            link = PyString::new(py, "{0}/near/{1}").call_method1("format", (link, &message))?;
+        }
+        let label = display_label.call1((stream, topic, message))?;
+        PyString::new(py, "[{0}]({1})").call_method1("format", (label, link))
+    }
+
+    #[pyfunction]
     fn escape_exact_topic_link_label<'py>(
         py: Python<'py>,
         label: &Bound<'py, PyAny>,

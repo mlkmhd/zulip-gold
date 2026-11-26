@@ -48,6 +48,9 @@ _native_topic_link_has_breaking_syntax = getattr(
 _render_prepared_topic_link_label = getattr(
     _caption_escape_backend, "render_prepared_topic_link_label", None
 )
+_render_prepared_topic_markdown_fallback = getattr(
+    _caption_escape_backend, "render_prepared_topic_markdown_fallback", None
+)
 
 
 def escape_invalid_stream_topic_characters(text: str) -> str:
@@ -115,6 +118,13 @@ def get_fallback_markdown_link(
     topic is later moved or renamed, as the `#**channel>topic**` syntax
     does when rendered.
     """
+    if _render_prepared_topic_markdown_fallback is not None:
+        return _render_prepared_topic_markdown_fallback(
+            (stream_id, stream_name, topic_name, message_id, with_message_id),
+            encode_channel,
+            encode_hash_component,
+            get_message_link_label,
+        )
     link = f"#narrow/channel/{encode_channel(stream_id, stream_name)}"
     if topic_name is not None:
         link += f"/topic/{encode_hash_component(topic_name)}"
