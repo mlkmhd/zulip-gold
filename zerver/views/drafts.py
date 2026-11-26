@@ -1,3 +1,6 @@
+from typing import Any
+
+from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 
 from zerver.lib.drafts import (
@@ -8,15 +11,29 @@ from zerver.lib.drafts import (
     do_edit_draft,
     draft_endpoint,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models import Draft, UserProfile
+
+_rust_draft_get_display = load_native_contract(
+    "ZULIP_RUST_DRAFT_GET_DISPLAY", "DRAFT_GET_DISPLAY_API"
+)
+_serialize_prepared_draft_list_rows = getattr(
+    _rust_draft_get_display, "serialize_prepared_draft_list_rows", None
+)
+
+
+def _serialize_draft_list_rows(user_drafts: QuerySet[Draft]) -> list[dict[str, Any]]:
+    if _serialize_prepared_draft_list_rows is not None:
+        return _serialize_prepared_draft_list_rows(user_drafts)
+    return [draft.to_dict(rust_display_for_get=True) for draft in user_drafts]
 
 
 @draft_endpoint
 def fetch_drafts(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
     user_drafts = Draft.objects.filter(user_profile=user_profile).order_by("last_edit_time")
-    draft_dicts = [draft.to_dict(rust_display_for_get=True) for draft in user_drafts]
+    draft_dicts = _serialize_draft_list_rows(user_drafts)
     return json_success(request, data={"count": user_drafts.count(), "drafts": draft_dicts})
 
 

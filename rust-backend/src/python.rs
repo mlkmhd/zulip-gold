@@ -3070,6 +3070,20 @@ mod _zulip_backend {
         }
     }
 
+    #[pyfunction]
+    fn serialize_prepared_draft_list_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("rust_display_for_get", true)?;
+        for row in rows.try_iter()? {
+            output.append(row?.call_method("to_dict", (), Some(&kwargs))?)?;
+        }
+        Ok(output)
+    }
+
     #[pyfunction(signature = (id, owner_id, channel_id, dm_members, topic, content, timestamp))]
     fn serialize_draft(
         id: i64,
