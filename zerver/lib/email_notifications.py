@@ -95,6 +95,12 @@ _rust_email_local_time = load_native_contract(
 _localize_prepared_email_times = getattr(
     _rust_email_local_time, "localize_prepared_email_times", None
 )
+_rust_email_spoiler_label = load_native_contract(
+    "ZULIP_RUST_PREPARED_EMAIL_SPOILER_LABEL", "PREPARED_EMAIL_SPOILER_LABEL_API"
+)
+_append_prepared_email_spoiler_label = getattr(
+    _rust_email_spoiler_label, "append_prepared_email_spoiler_label", None
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -222,17 +228,28 @@ def fix_spoilers_in_html(fragment: lxml.html.HtmlElement, language: str) -> None
     for spoiler in spoilers:
         header = spoiler.find_class("spoiler-header")[0]
         spoiler_content = spoiler.find_class("spoiler-content")[0]
-        header_content = header.find("p")
-        if header_content is None:
-            # Create a new element to append the spoiler to)
-            header_content = e.P()
-            header.append(header_content)
+        if _append_prepared_email_spoiler_label is not None:
+            _append_prepared_email_spoiler_label(
+                header,
+                lambda: e.P(),  # noqa: PLW0108  # Resolve the constructor only if needed.
+                lambda: e.SPAN(
+                    f"({spoiler_title})", **e.CLASS("spoiler-title"), title=spoiler_title
+                ),
+            )
         else:
-            # Add a space.
-            rear = header_content[-1] if len(header_content) else header_content
-            rear.tail = (rear.tail or "") + " "
-        span_elem = e.SPAN(f"({spoiler_title})", **e.CLASS("spoiler-title"), title=spoiler_title)
-        header_content.append(span_elem)
+            header_content = header.find("p")
+            if header_content is None:
+                header_content = e.P()
+                header.append(header_content)
+            else:
+                rear = header_content[-1] if len(header_content) else header_content
+                rear.tail = (rear.tail or "") + " "
+            span_elem = e.SPAN(
+                f"({spoiler_title})", **e.CLASS("spoiler-title"), title=spoiler_title
+            )
+            header_content.append(span_elem)
+        # The Rust formatter receives only the heading. The existing
+        # Python steps still select and remove the hidden body.
         header.drop_tag()
         spoiler_content.drop_tree()
 

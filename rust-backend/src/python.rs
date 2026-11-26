@@ -393,6 +393,7 @@ mod _zulip_backend {
         module.add("EMAIL_SENDER_BLOCKS_API", 1)?;
         module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
         module.add("PREPARED_EMAIL_LOCAL_TIME_API", 1)?;
+        module.add("PREPARED_EMAIL_SPOILER_LABEL_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -818,6 +819,35 @@ mod _zulip_backend {
                 warn.call1((value, error.value(fragment.py())))?;
             }
         }
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn append_prepared_email_spoiler_label(
+        header: &Bound<'_, PyAny>,
+        make_paragraph: &Bound<'_, PyAny>,
+        make_label: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let mut paragraph = header.call_method1("find", ("p",))?;
+        if paragraph.is_none() {
+            paragraph = make_paragraph.call0()?;
+            header.call_method1("append", (&paragraph,))?;
+        } else {
+            let rear = if paragraph.len()? == 0 {
+                paragraph.clone()
+            } else {
+                paragraph.get_item(-1)?
+            };
+            let tail = rear.getattr("tail")?;
+            let tail = if tail.is_truthy()? {
+                tail
+            } else {
+                PyString::new(header.py(), "").into_any()
+            };
+            rear.setattr("tail", tail.add(" ")?)?;
+        }
+        let label = make_label.call0()?;
+        paragraph.call_method1("append", (label,))?;
         Ok(())
     }
 

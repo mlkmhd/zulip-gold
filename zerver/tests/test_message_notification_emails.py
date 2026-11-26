@@ -1,7 +1,7 @@
 import base64
 import random
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from email.headerregistry import Address
 from unittest import mock
 from unittest.mock import patch
@@ -1771,6 +1771,65 @@ class TestMessageNotificationEmails(ZulipTestCase):
             assert "spoiler-content" not in output_data
             assert "spoiler-block" in output_data
             assert "spoiler-title" in output_data
+
+    def test_prepared_spoiler_marker_does_not_receive_or_expose_the_hidden_body(self) -> None:
+        from zerver.lib import email_notifications
+
+        hidden = "private body must never appear in this email"
+        content = (
+            '<div><p>public before</p><div class="spoiler-block">'
+            '<div class="spoiler-header"><p><em>public title</em></p></div>'
+            f'<div class="spoiler-content"><p>{hidden}</p></div>'
+            '</div><div class="spoiler-block"><div class="spoiler-header"></div>'
+            f'<div class="spoiler-content"><p>{hidden}</p></div></div><p>public after</p></div>'
+        )
+
+        def render() -> str:
+            fragment = lxml.html.fromstring(content)
+            fix_spoilers_in_html(fragment, "en")
+            return lxml.html.tostring(fragment, encoding="unicode")
+
+        with mock.patch.object(email_notifications, "_append_prepared_email_spoiler_label", None):
+            expected = render()
+        self.assertNotIn(hidden, expected)
+        self.assertNotIn("spoiler-content", expected)
+        self.assertEqual(expected.count('class="spoiler-title"'), 2)
+        self.assertIn("public title", expected)
+        self.assertIn("public after", expected)
+        formatter = email_notifications._append_prepared_email_spoiler_label
+        if formatter is None:
+            self.assertEqual(render(), expected)
+            return
+
+        def check_header(
+            header: lxml.html.HtmlElement,
+            make_paragraph: Callable[[], lxml.html.HtmlElement],
+            make_label: Callable[[], lxml.html.HtmlElement],
+        ) -> None:
+            self.assertEqual(header.get("class"), "spoiler-header")
+            self.assertNotIn(hidden, lxml.html.tostring(header, encoding="unicode"))
+            formatter(header, make_paragraph, make_label)
+
+        with mock.patch.object(
+            email_notifications, "_append_prepared_email_spoiler_label", side_effect=check_header
+        ) as native:
+            self.assertEqual(render(), expected)
+        self.assertEqual(native.call_count, 2)
+
+    def test_prepared_spoiler_marker_in_html_notification_does_not_include_body(self) -> None:
+        body = "private synthetic marker hidden from mail"
+        content = (
+            "@**King Hamlet**\n\n~~~spoiler visible heading\n" + body + "\n~~~\n\nvisible remainder"
+        )
+        message_id = self.send_stream_message(self.example_user("othello"), "Denmark", content)
+        self._test_cases(
+            message_id,
+            ["visible heading", "visible remainder", "Open Zulip to see the spoiler content"],
+            "#Denmark > test",
+            verify_html_body=True,
+            trigger=NotificationTriggers.MENTION,
+            verify_body_does_not_include=[body, 'class="spoiler-content"'],
+        )
 
     def test_spoilers_in_text_emails(self) -> None:
         content = "@**King Hamlet**\n\n```spoiler header text\nsecret-text\n```"
