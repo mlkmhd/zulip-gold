@@ -4396,8 +4396,9 @@ Django test database.
 
 ## Dispatch new fenced blocks through Rust
 
-With `ZULIP_RUST_MARKDOWN_FENCES=1`, Rust handles the result from the
-original fence parser: it appends an unmatched line unchanged, or
+On Ubuntu 24.04 x86-64 a compatible wheel handles the result from the
+original fence parser in Rust. Set `ZULIP_RUST_FENCED_NEW_DISPATCH=0` to use
+Python unless the broader fenced Markdown opt-in is enabled. On the Rust path, it appends an unmatched line unchanged, or
 selects the default language, calls the live handler factory, and pushes
 the handler. Python overrides of the parser stay on the Python path
 before parsing begins, preserving custom return values and exceptions.

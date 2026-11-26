@@ -146,6 +146,12 @@ _rust_fenced_nested_line = (
     else load_native_contract("ZULIP_RUST_FENCED_NESTED_LINE", "FENCED_NESTED_LINE_API")
 )
 
+_rust_fenced_new_dispatch = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_NEW_DISPATCH") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_NEW_DISPATCH", "FENCED_NEW_DISPATCH_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -423,6 +429,8 @@ def check_for_new_fence(
     default_language: str | None = None,
 ) -> None:
     dispatch = getattr(_rust_markdown_fences, "dispatch_new_fenced_block", None)
+    if dispatch is None:
+        dispatch = getattr(_rust_fenced_new_dispatch, "dispatch_new_fenced_block", None)
     parser = parse_fence_line
     if dispatch is not None and parser is _original_parse_fence_line:
         dispatch(
