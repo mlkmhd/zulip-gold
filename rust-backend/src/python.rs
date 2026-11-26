@@ -3632,6 +3632,27 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn apply_prepared_markdown_empty_plan(
+        blocks: &Bound<'_, PyAny>,
+        code: &Bound<'_, PyAny>,
+        text: &Bound<'_, PyAny>,
+        remainder: &Bound<'_, PyAny>,
+        make_atomic: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        blocks.call_method1("pop", (0,))?;
+        if remainder.is_truthy()? {
+            blocks.call_method1("insert", (0, remainder))?;
+        }
+        if !text.is_none() {
+            if code.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            code.setattr("text", make_atomic.call1((text,))?)?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,
