@@ -2693,6 +2693,18 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn exact_topic_link_has_breaking_syntax(word: &Bound<'_, PyAny>) -> Option<bool> {
+        let word = word.cast_exact::<PyString>().ok()?;
+        let bytes = python_string_bytes(word)?;
+        Some(
+            bytes
+                .iter()
+                .any(|b| matches!(b, b'`' | b'>' | b'*' | b'&' | b'[' | b']'))
+                || bytes.windows(2).any(|w| w == b"$$"),
+        )
+    }
+
+    #[pyfunction]
     fn escape_exact_topic_link_label<'py>(
         py: Python<'py>,
         label: &Bound<'py, PyAny>,

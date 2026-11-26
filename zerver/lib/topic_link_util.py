@@ -13,6 +13,13 @@ invalid_stream_topic_regex = re.compile(r"[`>*&\[\]]|(\$\$)")
 
 
 def will_produce_broken_stream_topic_link(word: str) -> bool:
+    if (
+        _native_topic_link_has_breaking_syntax is not None
+        and invalid_stream_topic_regex is _reference_invalid_stream_topic_regex
+    ):
+        broken = _native_topic_link_has_breaking_syntax(word)
+        if broken is not None:
+            return cast(bool, broken)
     return bool(invalid_stream_topic_regex.search(word))
 
 
@@ -34,6 +41,9 @@ _reference_invalid_stream_topic_regex = invalid_stream_topic_regex
 _reference_re_sub = re.sub
 _caption_escape_backend = load_native_contract(
     "ZULIP_RUST_TOPIC_LINK_LABEL_ESCAPE", "TOPIC_LINK_LABEL_ESCAPE_API"
+)
+_native_topic_link_has_breaking_syntax = getattr(
+    _caption_escape_backend, "exact_topic_link_has_breaking_syntax", None
 )
 
 
