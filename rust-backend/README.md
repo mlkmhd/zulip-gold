@@ -4411,8 +4411,10 @@ languages, unfinished fences and validator errors.
 
 ## Select fenced block handlers through Rust
 
-Under the same opt-in, a capable extension selects the quote, math,
-spoiler, or code handler for an exact Python string or `None`. It keeps
+A compatible wheel on Ubuntu 24.04 x86-64 selects the quote, math,
+spoiler, or code handler for an exact Python string or `None` in Rust.
+Set `ZULIP_RUST_FENCED_HANDLER_FACTORY=0` to use Python unless the broader
+fenced Markdown opt-in is enabled. It keeps
 Python Unicode lowercasing for the code language passed to the factory,
 including lone surrogates. Factories are resolved at the original call
 site, retain their original arguments and exceptions, and run only once.

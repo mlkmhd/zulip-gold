@@ -152,6 +152,12 @@ _rust_fenced_new_dispatch = (
     else load_native_contract("ZULIP_RUST_FENCED_NEW_DISPATCH", "FENCED_NEW_DISPATCH_API")
 )
 
+_rust_fenced_handler_factory = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_HANDLER_FACTORY") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_HANDLER_FACTORY", "FENCED_HANDLER_FACTORY_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -366,6 +372,8 @@ def generic_handler(
     default_language: str | None = None,
 ) -> ZulipBaseHandler:
     create = getattr(_rust_markdown_fences, "create_fenced_block_handler", None)
+    if create is None:
+        create = getattr(_rust_fenced_handler_factory, "create_fenced_block_handler", None)
     if create is not None and (lang is None or type(lang) is str):
         return cast(
             ZulipBaseHandler,

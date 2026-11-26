@@ -189,6 +189,55 @@ class FencedBlockPreprocessorTest(ZulipTestCase):
         self.assertEqual(handle.call_count, 2)
         dispatch.assert_called_once()
 
+    def test_prepared_fenced_nested_dispatch_keeps_parser_and_factory(self) -> None:
+        from zerver.lib.markdown import fenced_code
+
+        samples = [
+            "lead",
+            "~~~~quote",
+            "quoted",
+            "~~~spoiler Title",
+            "secret",
+            "~~~",
+            "~~~~",
+            "tail",
+        ]
+
+        def render() -> list[str]:
+            return FencedBlockPreprocessor(Markdown()).run(iter(samples))
+
+        backend = fenced_code._rust_fenced_nested_line
+        if (
+            backend is None
+            or fenced_code._rust_fenced_new_dispatch is None
+            or fenced_code._rust_fenced_handler_factory is None
+        ):
+            return
+        with mock.patch.multiple(
+            fenced_code,
+            _rust_fenced_nested_line=None,
+            _rust_fenced_new_dispatch=None,
+            _rust_fenced_handler_factory=None,
+        ):
+            expected = render()
+        with (
+            mock.patch.object(
+                backend,
+                "handle_nested_fenced_block_line",
+                wraps=backend.handle_nested_fenced_block_line,
+            ) as nested,
+            mock.patch.object(
+                backend, "dispatch_new_fenced_block", wraps=backend.dispatch_new_fenced_block
+            ) as dispatch,
+            mock.patch.object(
+                backend, "create_fenced_block_handler", wraps=backend.create_fenced_block_handler
+            ) as factory,
+        ):
+            self.assertEqual(render(), expected)
+        self.assertGreater(nested.call_count, 0)
+        self.assertGreater(dispatch.call_count, 0)
+        self.assertEqual(factory.call_count, 2)
+
     def test_serial_quoting(self) -> None:
         processor = FencedBlockPreprocessor(Markdown())
         markdown_input = [
