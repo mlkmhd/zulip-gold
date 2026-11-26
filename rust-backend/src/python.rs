@@ -3495,6 +3495,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn flatten_prepared_html_layout_tables(soup: &Bound<'_, PyAny>) -> PyResult<()> {
+        for table in soup.call_method1("find_all", ("table",))?.try_iter()? {
+            let table = table?;
+            if table.call_method1("find", ("table",))?.is_none() {
+                continue;
+            }
+            let parts = PyList::new(soup.py(), ["thead", "tbody", "tfoot", "tr", "th", "td"])?;
+            for part in table.call_method1("find_all", (parts,))?.try_iter()? {
+                let part = part?;
+                if part.call_method1("find_parent", ("table",))?.is(&table) {
+                    part.setattr("name", "div")?;
+                }
+            }
+            table.setattr("name", "div")?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

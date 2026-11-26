@@ -17,6 +17,9 @@ _native_html_markdown = load_native_contract(
 _render_prepared_html_image_caption = getattr(
     _native_html_markdown, "render_prepared_html_image_caption", None
 )
+_flatten_prepared_html_layout_tables = getattr(
+    _native_html_markdown, "flatten_prepared_html_layout_tables", None
+)
 
 
 class ZulipMarkdownConverter(markdownify.MarkdownConverter):
@@ -66,6 +69,9 @@ class ZulipMarkdownConverter(markdownify.MarkdownConverter):
 
     @override
     def convert_soup(self, soup: BeautifulSoup) -> str:
+        if _flatten_prepared_html_layout_tables is not None:
+            _flatten_prepared_html_layout_tables(soup)
+            return super().convert_soup(soup)
         # Markdown tables can't nest, and their cells can't hold block
         # content. A table containing another table is page layout, so
         # convert its own rows and cells as if they were <div>s.
