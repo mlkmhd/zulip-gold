@@ -8,6 +8,14 @@ from typing_extensions import override
 
 from zerver.lib.markdown import ResultWithFamily, walk_tree_with_family
 from zerver.lib.markdown.priorities import PREPROCESSOR_PRIORITIES
+from zerver.lib.native_backend import load_native_contract
+
+_native_doc_nested_code = load_native_contract(
+    "ZULIP_RUST_PREPARED_DOC_NESTED_CODE", "PREPARED_DOC_NESTED_CODE_API"
+)
+_select_prepared_doc_nested_code = getattr(
+    _native_doc_nested_code, "select_prepared_doc_nested_code", None
+)
 
 
 class NestedCodeBlocksRenderer(Extension):
@@ -42,6 +50,8 @@ class NestedCodeBlocksRendererTreeProcessor(markdown.treeprocessors.Treeprocesso
         self,
         code_tags: list[ResultWithFamily[tuple[str, str | None]]],
     ) -> list[ResultWithFamily[tuple[str, str | None]]]:
+        if _select_prepared_doc_nested_code is not None:
+            return _select_prepared_doc_nested_code(code_tags)
         nested_code_blocks = []
         for code_tag in code_tags:
             parent: Any = code_tag.family.parent

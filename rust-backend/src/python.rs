@@ -547,6 +547,7 @@ mod _zulip_backend {
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
+        module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
         module.add("PREPARED_SCHEDULED_INPUT_API", 1)?;
         module.add("PREPARED_TOPIC_LINK_SELECTION_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_FLAGS_API", 1)?;
@@ -3511,6 +3512,34 @@ mod _zulip_backend {
             table.setattr("name", "div")?;
         }
         Ok(())
+    }
+
+    #[pyfunction]
+    fn select_prepared_doc_nested_code<'py>(
+        tags: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let selected = PyList::empty(tags.py());
+        for block in tags.try_iter()? {
+            let block = block?;
+            let parent = block.getattr("family")?.getattr("parent")?;
+            let grandparent = block.getattr("family")?.getattr("grandparent")?;
+            if !parent.getattr("tag")?.eq("p")?
+                || !grandparent.getattr("tag")?.eq("li")?
+                || !parent.getattr("text")?.is_none()
+                || parent.len()? != 1
+            {
+                continue;
+            }
+            let mut count = 0usize;
+            for text in parent.call_method0("itertext")?.try_iter()? {
+                text?;
+                count += 1;
+            }
+            if count == 1 {
+                selected.append(block)?;
+            }
+        }
+        Ok(selected)
     }
 
     #[pyfunction]
