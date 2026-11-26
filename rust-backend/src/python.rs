@@ -2817,6 +2817,36 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn format_prepared_compose_quote<'py>(
+        inputs: &Bound<'py, PyTuple>,
+        limits: &Bound<'py, PyAny>,
+        quote_template: &Bound<'py, PyAny>,
+        compose_template: &Bound<'py, PyAny>,
+        truncate_quote: &Bound<'py, PyAny>,
+        truncate_reply: &Bound<'py, PyAny>,
+        truncation: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = inputs.py();
+        let compose = compose_template.getattr("format")?;
+        let compose_args = PyDict::new(py);
+        compose_args.set_item("quote_context", inputs.get_item(2)?)?;
+        let fill_quote = quote_template.getattr("format")?;
+        let quote_args = PyDict::new(py);
+        quote_args.set_item("fence", inputs.get_item(3)?)?;
+        let quote =
+            truncate_quote.call1((inputs.get_item(1)?, limits.getattr("quoted_content")?))?;
+        quote_args.set_item("content", quote)?;
+        compose_args.set_item("quote_body", fill_quote.call((), Some(&quote_args))?)?;
+        let reply = truncate_reply.call1((
+            inputs.get_item(0)?,
+            limits.getattr("reply_content")?,
+            truncation,
+        ))?;
+        compose_args.set_item("reply_content", reply)?;
+        compose.call((), Some(&compose_args))
+    }
+
+    #[pyfunction]
     fn append_exact_reminder_quote<'py>(
         prefix: &Bound<'py, PyAny>,
         message: &Bound<'py, PyAny>,

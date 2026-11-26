@@ -30,6 +30,9 @@ _rust_exact_compose_quote = load_native_contract(
 _measure_prepared_compose_quote = getattr(
     _rust_exact_compose_quote, "measure_prepared_compose_quote", None
 )
+_format_prepared_compose_quote = getattr(
+    _rust_exact_compose_quote, "format_prepared_compose_quote", None
+)
 try:
     _rust_compose_quote = (
         import_module("_zulip_backend") if environ.get("ZULIP_RUST_COMPOSE_QUOTE") == "1" else None
@@ -158,6 +161,35 @@ def _measure_compose_quote(
     )
 
 
+def _format_compose_quote(
+    reply_content: str,
+    quote_content: str,
+    quote_context: str,
+    fence: str,
+    max_length_for: MaxContentLengths,
+) -> str:
+    if _format_prepared_compose_quote is not None:
+        return _format_prepared_compose_quote(
+            (reply_content, quote_content, quote_context, fence),
+            max_length_for,
+            MESSAGE_QUOTE_BODY,
+            QUOTE_AND_REPLY_TEMPLATE,
+            truncate_quote_content,
+            truncate_content,
+            TRUNCATION_MESSAGE,
+        )
+    return QUOTE_AND_REPLY_TEMPLATE.format(
+        quote_context=quote_context,
+        quote_body=MESSAGE_QUOTE_BODY.format(
+            fence=fence,
+            content=truncate_quote_content(quote_content, max_length_for.quoted_content),
+        ),
+        reply_content=truncate_content(
+            reply_content, max_length_for.reply_content, TRUNCATION_MESSAGE
+        ),
+    )
+
+
 def compose_quote_and_reply_for_channel_message(
     reply_content: str,
     quote_content: str,
@@ -178,13 +210,4 @@ def compose_quote_and_reply_for_channel_message(
         topic_pretty_link=quote_message_topic_pretty_link,
     )
     max_length_for = _measure_compose_quote(reply_content, quote_content, quote_context, fence)
-    return QUOTE_AND_REPLY_TEMPLATE.format(
-        quote_context=quote_context,
-        quote_body=MESSAGE_QUOTE_BODY.format(
-            fence=fence,
-            content=truncate_quote_content(quote_content, max_length_for.quoted_content),
-        ),
-        reply_content=truncate_content(
-            reply_content, max_length_for.reply_content, TRUNCATION_MESSAGE
-        ),
-    )
+    return _format_compose_quote(reply_content, quote_content, quote_context, fence, max_length_for)
