@@ -433,6 +433,7 @@ mod _zulip_backend {
         module.add("API_ENUM_DISPLAY_API", 1)?;
         module.add("API_RETURN_INDENT_API", 1)?;
         module.add("URL_FRAGMENTS_API", 1)?;
+        module.add("PREPARED_PERSONAL_NARROW_URL_API", 1)?;
         module.add("PREPARED_NAMED_STREAM_MESSAGE_URL_API", 1)?;
         module.add("CHANNEL_NARROW_SLUG_API", 1)?;
         module.add("ASCII_USER_NARROW_SLUG_API", 1)?;
@@ -4130,6 +4131,19 @@ mod _zulip_backend {
             return Ok(url);
         }
         PyString::new(message.py(), "{}/{}").call_method1("format", (realm.getattr("url")?, url))
+    }
+
+    #[pyfunction]
+    fn build_prepared_personal_narrow_url<'py>(
+        realm: &Bound<'py, PyAny>,
+        sender_id: &Bound<'py, PyAny>,
+        sender_name: &Bound<'py, PyAny>,
+        encode_user: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let base = PyString::new(realm.py(), "{}/#narrow/dm/")
+            .call_method1("format", (realm.getattr("url")?,))?;
+        let slug = encode_user.call1((sender_name, sender_id))?;
+        base.add(slug)
     }
 
     #[pyfunction]

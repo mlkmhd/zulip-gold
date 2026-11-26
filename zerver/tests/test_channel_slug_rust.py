@@ -1,5 +1,5 @@
 from types import ModuleType
-from typing import SupportsIndex
+from typing import SupportsIndex, cast
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
@@ -7,6 +7,7 @@ from typing_extensions import override
 
 from zerver.lib import url_encoding
 from zerver.lib.url_encoding import encode_channel, stream_message_url
+from zerver.models import Realm
 
 
 class ChannelSlugDjangoRustTest(SimpleTestCase):
@@ -98,3 +99,26 @@ class ChannelSlugDjangoRustTest(SimpleTestCase):
                 + "/near/123",
             )
             self.assertEqual(build.call_count, 1)
+
+    def test_personal_narrow_url_preserves_live_encoder_and_origin_order(self) -> None:
+        seen = []
+
+        class FakeRealm:
+            @property
+            def url(self) -> str:
+                seen.append("origin")
+                return "https://zulip.example"
+
+        def encode(name: str, user_id: int) -> str:
+            seen.append("slug")
+            self.assertEqual((name, user_id), ("نام آزمایشی", 9))
+            return "9-synthetic"
+
+        with patch.object(url_encoding, "encode_user_full_name_and_id", encode):
+            self.assertEqual(
+                url_encoding.personal_narrow_url(
+                    realm=cast(Realm, FakeRealm()), sender_id=9, sender_full_name="نام آزمایشی"
+                ),
+                "https://zulip.example/#narrow/dm/9-synthetic",
+            )
+        self.assertEqual(seen, ["origin", "slug"])

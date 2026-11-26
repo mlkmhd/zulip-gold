@@ -32,6 +32,13 @@ _build_prepared_named_stream_message_url = getattr(
     _rust_named_stream_message_url, "build_prepared_named_stream_message_url", None
 )
 
+_rust_personal_narrow_url = load_native_contract(
+    "ZULIP_RUST_PREPARED_PERSONAL_NARROW_URL", "PREPARED_PERSONAL_NARROW_URL_API"
+)
+_build_prepared_personal_narrow_url = getattr(
+    _rust_personal_narrow_url, "build_prepared_personal_narrow_url", None
+)
+
 hash_replacements = {
     "%": ".",
     "(": ".28",
@@ -139,6 +146,14 @@ def encode_user_full_name_and_id(full_name: str, user_id: int, with_operator: bo
 
 
 def personal_narrow_url(*, realm: Realm, sender_id: int, sender_full_name: str) -> str:
+    if _build_prepared_personal_narrow_url is not None:
+        return _build_prepared_personal_narrow_url(
+            realm,
+            sender_id,
+            sender_full_name,
+            # Resolve the encoder after reading realm.url.
+            lambda name, user_id: encode_user_full_name_and_id(name, user_id),  # noqa: PLW0108
+        )
     base_url = f"{realm.url}/#narrow/dm/"
     direct_message_slug = encode_user_full_name_and_id(sender_full_name, sender_id)
     return base_url + direct_message_slug
