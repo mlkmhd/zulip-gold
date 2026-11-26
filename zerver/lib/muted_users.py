@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from zerver.lib.cache import cache_with_key, get_muting_users_cache_key
 from zerver.lib.event_types import MutedUser as MutedUserData
@@ -12,6 +13,9 @@ _native_muted_user_presentation = load_native_contract(
 )
 _render_prepared_muted_users = getattr(
     _native_muted_user_presentation, "render_prepared_muted_users", None
+)
+_render_prepared_muted_user_bootstrap = getattr(
+    _native_muted_user_presentation, "render_prepared_muted_user_bootstrap", None
 )
 
 
@@ -31,6 +35,12 @@ def get_user_mutes(user_profile: UserProfile) -> list[MutedUserData]:
         )
         for row in rows
     ]
+
+
+def render_muted_user_bootstrap(rows: list[MutedUserData]) -> list[dict[str, Any]]:
+    if _render_prepared_muted_user_bootstrap is not None:
+        return _render_prepared_muted_user_bootstrap(rows)
+    return [muted_user.model_dump() for muted_user in rows]
 
 
 def add_user_mute(user_profile: UserProfile, muted_user: UserProfile, date_muted: datetime) -> None:

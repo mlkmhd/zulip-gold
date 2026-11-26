@@ -3203,6 +3203,17 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_muted_user_bootstrap<'py>(
+        models: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let output = PyList::empty(models.py());
+        for model in models.try_iter()? {
+            output.append(model?.call_method0("model_dump")?)?;
+        }
+        Ok(output)
+    }
+
+    #[pyfunction]
     fn render_prepared_user_topic_rows<'py>(
         rows: &Bound<'py, PyAny>,
         include_name: &Bound<'py, PyAny>,
