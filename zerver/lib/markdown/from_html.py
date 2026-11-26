@@ -9,6 +9,14 @@ from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning, Tag
 from typing_extensions import override
 
 from zerver.lib.markdown import get_markdown_link_for_url, sanitize_url
+from zerver.lib.native_backend import load_native_contract
+
+_native_html_markdown = load_native_contract(
+    "ZULIP_RUST_PREPARED_HTML_MARKDOWN", "PREPARED_HTML_MARKDOWN_API"
+)
+_render_prepared_html_image_caption = getattr(
+    _native_html_markdown, "render_prepared_html_image_caption", None
+)
 
 
 class ZulipMarkdownConverter(markdownify.MarkdownConverter):
@@ -32,6 +40,16 @@ class ZulipMarkdownConverter(markdownify.MarkdownConverter):
             # Unlinkable src (e.g. data: URIs, unsafe schemes): emit just the
             # alt text rather than a bogus link.
             return alt
+        if _render_prepared_html_image_caption is not None:
+            return _render_prepared_html_image_caption(
+                url,
+                alt,
+                parent_tags,
+                urlsplit,
+                posixpath.basename,
+                re.sub,
+                get_markdown_link_for_url,
+            )
         label = alt or posixpath.basename(urlsplit(url).path)
         if not label:
             # No alt text, and no filename in the path to fall back on, as in

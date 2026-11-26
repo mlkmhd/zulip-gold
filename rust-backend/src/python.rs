@@ -546,6 +546,7 @@ mod _zulip_backend {
         module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
+        module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_SCHEDULED_INPUT_API", 1)?;
         module.add("PREPARED_TOPIC_LINK_SELECTION_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_FLAGS_API", 1)?;
@@ -3467,6 +3468,30 @@ mod _zulip_backend {
             output.append(row?.call_method0("as_dict")?)?;
         }
         prepared_get_envelope(output.as_any(), "custom_fields")
+    }
+
+    #[pyfunction]
+    fn render_prepared_html_image_caption<'py>(
+        url: &Bound<'py, PyAny>,
+        alt: &Bound<'py, PyAny>,
+        ancestors: &Bound<'py, PyAny>,
+        split: &Bound<'py, PyAny>,
+        basename: &Bound<'py, PyAny>,
+        substitute: &Bound<'py, PyAny>,
+        write_link: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let label = if alt.is_truthy()? {
+            alt.clone()
+        } else {
+            basename.call1((split.call1((url,))?.getattr("path")?,))?
+        };
+        if !label.is_truthy()? {
+            return Ok(url.clone());
+        }
+        if ancestors.contains("a")? {
+            return substitute.call1((r"\[|\]", "", label));
+        }
+        write_link.call1((label, url))
     }
 
     #[pyfunction]
