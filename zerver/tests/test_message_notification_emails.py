@@ -28,6 +28,7 @@ from zerver.lib.email_notifications import (
     include_realm_name_in_missedmessage_emails_subject,
     prepare_synthetic_root_message_id,
     relative_to_full_url,
+    render_email_plain_body,
     render_message_html_with_sender,
 )
 from zerver.lib.send_email import FromAddress
@@ -41,6 +42,17 @@ from zerver.models.streams import get_stream
 
 
 class TestMessageNotificationEmails(ZulipTestCase):
+    def test_plain_email_body_normalizes_links_and_redacts_before_quoting(self) -> None:
+        user = self.example_user("hamlet")
+        message = Message(
+            content="[visible](/user_uploads/1/example)\n```spoiler\nnot for email\n```\nfinal"
+        )
+        output = render_email_plain_body(message, user)
+        self.assertIn(f"> {user.realm.url}/user_uploads/1/example", output)
+        self.assertIn("> (Open Zulip to see the spoiler content)", output)
+        self.assertNotIn("not for email", output)
+        self.assertTrue(output.endswith("> final"))
+
     def test_sender_html_placement_and_escaping(self) -> None:
         by_message = {
             "<p>first</p>": "<p>{prefix}first</p>",

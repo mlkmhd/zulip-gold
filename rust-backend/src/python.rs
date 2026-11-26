@@ -396,6 +396,7 @@ mod _zulip_backend {
         module.add("PREPARED_EMAIL_SPOILER_LABEL_API", 1)?;
         module.add("PREPARED_EMAIL_SENDER_HTML_API", 1)?;
         module.add("PREPARED_EMAIL_DIGEST_HEADER_API", 1)?;
+        module.add("PREPARED_EMAIL_PLAIN_BODY_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -822,6 +823,17 @@ mod _zulip_backend {
             }
         }
         Ok(())
+    }
+
+    #[pyfunction]
+    fn format_prepared_email_plain_body<'py>(
+        format_urls: &Bound<'py, PyAny>,
+        redact_spoilers: &Bound<'py, PyAny>,
+        quote: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let normalized = format_urls.call0()?;
+        let redacted = redact_spoilers.call1((normalized,))?;
+        quote.call1((redacted,))
     }
 
     #[pyfunction]

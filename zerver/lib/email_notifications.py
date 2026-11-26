@@ -114,6 +114,12 @@ _rust_email_digest_header = load_native_contract(
 _format_prepared_email_digest_header = getattr(
     _rust_email_digest_header, "format_prepared_email_digest_header", None
 )
+_rust_email_plain_body = load_native_contract(
+    "ZULIP_RUST_PREPARED_EMAIL_PLAIN_BODY", "PREPARED_EMAIL_PLAIN_BODY_API"
+)
+_format_prepared_email_plain_body = getattr(
+    _rust_email_plain_body, "format_prepared_email_plain_body", None
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -434,6 +440,22 @@ def render_email_digest_header(
     return FormattedText(plain=header, html=header_html)
 
 
+def render_email_plain_body(message: Message, user: UserProfile) -> str:
+    if _format_prepared_email_plain_body is not None:
+        return cast(
+            str,
+            _format_prepared_email_plain_body(
+                lambda: _format_plaintext_message_urls(message.content, user.realm.url),
+                lambda plain: fix_spoilers_in_text(plain, user.default_language),
+                add_quote_prefix_in_text,
+            ),
+        )
+
+    plain = _format_plaintext_message_urls(message.content, user.realm.url)
+    plain = fix_spoilers_in_text(plain, user.default_language)
+    return add_quote_prefix_in_text(plain)
+
+
 def build_message_list(
     user: UserProfile,
     messages: list[Message],
@@ -469,9 +491,7 @@ def build_message_list(
         return message_plain, render_message_html_with_sender(message_html, sender)
 
     def build_message_payload(message: Message, sender: str | None = None) -> FormattedText:
-        plain = _format_plaintext_message_urls(message.content, user.realm.url)
-        plain = fix_spoilers_in_text(plain, user.default_language)
-        plain = add_quote_prefix_in_text(plain)
+        plain = render_email_plain_body(message, user)
 
         assert message.rendered_content is not None
         fragment = lxml.html.fragment_fromstring(message.rendered_content, create_parent=True)
