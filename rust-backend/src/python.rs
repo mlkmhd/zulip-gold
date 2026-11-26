@@ -3168,6 +3168,16 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn build_prepared_scheduled_list_envelope<'py>(
+        field: &Bound<'py, PyAny>,
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let result = PyDict::new(field.py());
+        result.set_item(field, rows)?;
+        Ok(result)
+    }
+
+    #[pyfunction]
     fn format_prepared_scheduled_response<'py>(
         py: Python<'py>,
         fields: &Bound<'py, PyAny>,

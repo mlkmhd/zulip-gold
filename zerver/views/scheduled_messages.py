@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from django.http import HttpRequest, HttpResponse
 from django.utils.translation import gettext as _
@@ -10,6 +10,7 @@ from zerver.actions.scheduled_messages import (
     edit_scheduled_message,
 )
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
 from zerver.lib.scheduled_messages import (
@@ -30,18 +31,49 @@ from zerver.lib.typed_endpoint import (
 )
 from zerver.lib.typed_endpoint_validators import check_string_in_validator
 from zerver.models import Message, UserProfile
+from zerver.models.scheduled_jobs import (
+    APIReminderDirectMessageDict,
+    APIScheduledDirectMessageDict,
+    APIScheduledStreamMessageDict,
+)
+
+_rust_prepared_scheduled_response = load_native_contract(
+    "ZULIP_RUST_PREPARED_SCHEDULED_RESPONSE", "PREPARED_SCHEDULED_RESPONSE_API"
+)
+_build_prepared_scheduled_list_envelope = getattr(
+    _rust_prepared_scheduled_response, "build_prepared_scheduled_list_envelope", None
+)
+
+
+def _scheduled_list_envelope(
+    field: Literal["scheduled_messages", "reminders"],
+    rows: list[APIScheduledDirectMessageDict | APIScheduledStreamMessageDict]
+    | list[APIReminderDirectMessageDict],
+) -> dict[
+    str,
+    list[APIScheduledDirectMessageDict | APIScheduledStreamMessageDict]
+    | list[APIReminderDirectMessageDict],
+]:
+    if _build_prepared_scheduled_list_envelope is not None:
+        return _build_prepared_scheduled_list_envelope(field, rows)
+    return {field: rows}
 
 
 @typed_endpoint_without_parameters
 def fetch_scheduled_messages(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
     return json_success(
-        request, data={"scheduled_messages": get_undelivered_scheduled_messages(user_profile)}
+        request,
+        data=_scheduled_list_envelope(
+            "scheduled_messages", get_undelivered_scheduled_messages(user_profile)
+        ),
     )
 
 
 @typed_endpoint_without_parameters
 def fetch_reminders(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
-    return json_success(request, data={"reminders": get_undelivered_reminders(user_profile)})
+    return json_success(
+        request, data=_scheduled_list_envelope("reminders", get_undelivered_reminders(user_profile))
+    )
 
 
 @typed_endpoint
