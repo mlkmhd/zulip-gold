@@ -3236,6 +3236,15 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_saved_snippet_get_envelope<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let data = PyDict::new(rows.py());
+        data.set_item("saved_snippets", rows)?;
+        Ok(data)
+    }
+
+    #[pyfunction]
     fn render_prepared_navigation_get_rows<'py>(
         queryset: &Bound<'py, PyAny>,
         model: &Bound<'py, PyAny>,

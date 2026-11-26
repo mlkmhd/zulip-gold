@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
@@ -10,9 +10,25 @@ from zerver.actions.saved_snippets import (
     do_edit_saved_snippet,
     do_get_saved_snippets,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models import SavedSnippet, UserProfile
+
+_native_saved_snippet_get = load_native_contract(
+    "ZULIP_RUST_SAVED_SNIPPET_DISPLAY", "SAVED_SNIPPET_DISPLAY_API"
+)
+_render_prepared_saved_snippet_get_envelope = getattr(
+    _native_saved_snippet_get, "render_prepared_saved_snippet_get_envelope", None
+)
+
+
+def _saved_snippet_get_envelope(
+    rows: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    if _render_prepared_saved_snippet_get_envelope is not None:
+        return _render_prepared_saved_snippet_get_envelope(rows)
+    return {"saved_snippets": rows}
 
 
 def get_saved_snippets(
@@ -21,7 +37,9 @@ def get_saved_snippets(
 ) -> HttpResponse:
     return json_success(
         request,
-        data={"saved_snippets": do_get_saved_snippets(user_profile, rust_display_for_get=True)},
+        data=_saved_snippet_get_envelope(
+            do_get_saved_snippets(user_profile, rust_display_for_get=True)
+        ),
     )
 
 
