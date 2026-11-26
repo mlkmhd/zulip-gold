@@ -1386,24 +1386,40 @@ def apply_unread_message_event(
     if recipient_type == "stream":
         stream_id = message["stream_id"]
         topic_name = message[TOPIC_NAME]
-        state["stream_dict"][message_id] = RawUnreadStreamDict(
-            stream_id=stream_id,
-            topic=topic_name,
-        )
+        prepared_row = RawUnreadStreamDict(stream_id=stream_id, topic=topic_name)
+        apply = native_unread_replay.apply_prepared_unread_stream_arrival
+        if apply is not None and type(state) is dict:
+            apply(
+                state,
+                message_id,
+                stream_id,
+                prepared_row,
+                lambda: get_topic_visibility_policy(
+                    user_profile,
+                    stream_id,
+                    topic_name=maybe_rename_general_chat_to_empty_topic(topic_name),
+                ),
+                UserTopic.VisibilityPolicy.MUTED,
+                (UserTopic.VisibilityPolicy.UNMUTED, UserTopic.VisibilityPolicy.FOLLOWED),
+            )
+        else:
+            state["stream_dict"][message_id] = prepared_row
 
-        stream_muted = stream_id in state["muted_stream_ids"]
-        visibility_policy = get_topic_visibility_policy(
-            user_profile, stream_id, topic_name=maybe_rename_general_chat_to_empty_topic(topic_name)
-        )
-        # A stream message is unmuted if it belongs to:
-        # * a not muted topic in a normal stream
-        # * an unmuted or followed topic in a muted stream
-        if (not stream_muted and visibility_policy != UserTopic.VisibilityPolicy.MUTED) or (
-            stream_muted
-            and visibility_policy
-            in [UserTopic.VisibilityPolicy.UNMUTED, UserTopic.VisibilityPolicy.FOLLOWED]
-        ):
-            state["unmuted_stream_msgs"].add(message_id)
+            stream_muted = stream_id in state["muted_stream_ids"]
+            visibility_policy = get_topic_visibility_policy(
+                user_profile,
+                stream_id,
+                topic_name=maybe_rename_general_chat_to_empty_topic(topic_name),
+            )
+            # A stream message is unmuted if it belongs to:
+            # * a not muted topic in a normal stream
+            # * an unmuted or followed topic in a muted stream
+            if (not stream_muted and visibility_policy != UserTopic.VisibilityPolicy.MUTED) or (
+                stream_muted
+                and visibility_policy
+                in [UserTopic.VisibilityPolicy.UNMUTED, UserTopic.VisibilityPolicy.FOLLOWED]
+            ):
+                state["unmuted_stream_msgs"].add(message_id)
 
     elif recipient_type == "private":
         if private_plan is not None:

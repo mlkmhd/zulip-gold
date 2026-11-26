@@ -3302,6 +3302,29 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn apply_prepared_unread_stream_arrival<'py>(
+        state: &Bound<'py, PyAny>,
+        id: &Bound<'py, PyAny>,
+        stream_id: &Bound<'py, PyAny>,
+        prepared_row: &Bound<'py, PyAny>,
+        lookup_policy: &Bound<'py, PyAny>,
+        muted: &Bound<'py, PyAny>,
+        unmuted_values: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        state.get_item("stream_dict")?.set_item(id, prepared_row)?;
+        let stream_muted = state.get_item("muted_stream_ids")?.contains(stream_id)?;
+        let policy = lookup_policy.call0()?;
+        if (!stream_muted && policy.ne(muted)?)
+            || (stream_muted && unmuted_values.contains(&policy)?)
+        {
+            state
+                .get_item("unmuted_stream_msgs")?
+                .call_method1("add", (id,))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,
