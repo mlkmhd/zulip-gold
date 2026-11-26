@@ -8,11 +8,19 @@ from django.db.models import Q, QuerySet
 from django.utils.timezone import now as timezone_now
 from psycopg2.sql import SQL, Literal
 
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.topic import matching_user_topic_exists_q
 from zerver.lib.types import UserTopicDict
 from zerver.models import Recipient, Subscription, UserProfile, UserTopic
 from zerver.models.streams import get_stream
+
+_native_topic_preference_display = load_native_contract(
+    "ZULIP_RUST_PREPARED_USER_TOPIC_PRESENTATION", "PREPARED_USER_TOPIC_PRESENTATION_API"
+)
+_render_prepared_user_topic_rows = getattr(
+    _native_topic_preference_display, "render_prepared_user_topic_rows", None
+)
 
 
 def get_user_topics(
@@ -43,6 +51,9 @@ def get_user_topics(
     rows = query.values(
         "stream_id", "stream__name", "topic_name", "last_updated", "visibility_policy"
     )
+
+    if _render_prepared_user_topic_rows is not None:
+        return _render_prepared_user_topic_rows(rows, include_stream_name, datetime_to_timestamp)
 
     result = []
     for row in rows:

@@ -491,6 +491,7 @@ mod _zulip_backend {
         module.add("CLIENT_READ_DEFAULTS_API", 1)?;
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
+        module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
         module.add("PREPARED_SCHEDULED_INPUT_API", 1)?;
         module.add("PREPARED_TOPIC_LINK_SELECTION_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_FLAGS_API", 1)?;
@@ -3178,6 +3179,30 @@ mod _zulip_backend {
             Err(RecipientError::EmptyDirectList) => (None, Some("empty_direct_list")),
             Err(RecipientError::InvalidType) => (None, Some("invalid_type")),
         }
+    }
+
+    #[pyfunction]
+    fn render_prepared_user_topic_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        include_name: &Bound<'py, PyAny>,
+        timestamp: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let item = PyDict::new(py);
+            for key in ["stream_id", "topic_name", "visibility_policy"] {
+                item.set_item(key, row.get_item(key)?)?;
+            }
+            let updated = timestamp.call1((row.get_item("last_updated")?,))?;
+            item.set_item("last_updated", updated)?;
+            if include_name.is_truthy()? {
+                item.set_item("stream__name", row.get_item("stream__name")?)?;
+            }
+            output.append(item)?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]
