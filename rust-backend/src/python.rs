@@ -2822,6 +2822,27 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn format_prepared_reminder_caption<'py>(
+        prepared_formats: &Bound<'py, PyAny>,
+        recipient_type: &Bound<'py, PyAny>,
+        context: &Bound<'py, PyAny>,
+        widget: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let variant = if widget.is_none() {
+            "text"
+        } else {
+            let values = PyDict::new(widget.py());
+            values.set_item("widget", widget)?;
+            context.call_method("update", (), Some(&values))?;
+            "widget"
+        };
+        prepared_formats
+            .get_item(recipient_type)?
+            .get_item(variant)?
+            .call_method1("format_map", (context,))
+    }
+
+    #[pyfunction]
     fn format_prepared_reminder_body<'py>(
         heading: &Bound<'py, PyAny>,
         caption: &Bound<'py, PyAny>,

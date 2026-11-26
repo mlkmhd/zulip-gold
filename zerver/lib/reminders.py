@@ -62,6 +62,9 @@ _rust_prepared_reminder_body = load_native_contract(
 _render_prepared_reminder_lead = getattr(
     _rust_prepared_reminder_body, "format_prepared_reminder_lead", None
 )
+_render_prepared_reminder_caption = getattr(
+    _rust_prepared_reminder_body, "format_prepared_reminder_caption", None
+)
 _reference_quote_body = MESSAGE_QUOTE_BODY
 _reference_unused_fence = get_unused_fence
 _reference_truncate_content = truncate_content
@@ -193,6 +196,20 @@ def _format_reminder_lead(
     return plain_translation()
 
 
+def _format_reminder_caption(
+    prepared_formats: dict[ReminderRecipientType, dict[str, str | StrPromise]],
+    recipient_type: ReminderRecipientType,
+    context: dict[str, str],
+    widget: str | None,
+) -> str:
+    if _render_prepared_reminder_caption is not None:
+        return _render_prepared_reminder_caption(prepared_formats, recipient_type, context, widget)
+    if widget is not None:
+        context.update(widget=widget)
+    variant = "widget" if widget is not None else "text"
+    return prepared_formats[recipient_type][variant].format_map(context)
+
+
 def get_reminder_formatted_content(
     message: Message, current_user: UserProfile, note: str | None = None
 ) -> str:
@@ -281,10 +298,7 @@ def get_reminder_formatted_content(
 
     widget = _reminder_widget_label(message.content)
 
-    if widget is not None:
-        context.update(widget=widget)
-    variant = "widget" if widget is not None else "text"
-    caption = REMINDER_FORMAT[format_recipient_type_key][variant].format_map(context)
+    caption = _format_reminder_caption(REMINDER_FORMAT, format_recipient_type_key, context, widget)
     has_exact_quote_contract = (
         MESSAGE_QUOTE_BODY is _reference_quote_body
         and get_unused_fence is _reference_unused_fence
