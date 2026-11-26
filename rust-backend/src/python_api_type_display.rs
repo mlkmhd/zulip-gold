@@ -355,6 +355,104 @@ pub(crate) fn render_prepared_api_return_table<'py>(
     Ok(lines)
 }
 
+/// Assemble one prepared event section in its original rendering order.
+#[pyfunction]
+pub(crate) fn render_prepared_api_event_strings<'py>(
+    data: &Bound<'py, PyAny>,
+    renderer: &Bound<'py, PyAny>,
+    header_template: &Bound<'py, PyAny>,
+    op_template: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = data.py();
+    let lines = PyList::empty(py);
+    let keys = PyDict::new(py);
+    let header = if data.getattr("op_type")?.is_none() {
+        let callback = header_template.getattr("format")?;
+        keys.set_item("id", data.getattr("type")?)?;
+        keys.set_item("event", data.getattr("type")?)?;
+        callback
+    } else {
+        let op_keys = PyDict::new(py);
+        let op_callback = op_template.getattr("format")?;
+        op_keys.set_item("op_type", data.getattr("op_type")?)?;
+        let op_detail = op_callback.call((), Some(&op_keys))?;
+        let callback = header_template.getattr("format")?;
+        keys.set_item(
+            "id",
+            PyString::new(py, "{0}-{1}")
+                .call_method1("format", (data.getattr("type")?, data.getattr("op_type")?))?,
+        )?;
+        keys.set_item(
+            "event",
+            PyString::new(py, "{0} {1}")
+                .call_method1("format", (data.getattr("type")?, op_detail))?,
+        )?;
+        callback
+    };
+    lines.append(header.call((), Some(&keys))?)?;
+    lines.append(
+        PyString::new(py, "\n{0}\n\n\n").call_method1("format", (data.getattr("description")?,))?,
+    )?;
+    let rows = renderer
+        .getattr("render_table")?
+        .call1((data.getattr("properties")?, 0))?;
+    lines.call_method1("extend", (rows,))?;
+    lines.append("**Example**")?;
+    lines.append("\n```json\n")?;
+    lines.append(data.getattr("example")?)?;
+    lines.append("```\n\n")?;
+    lines.append("<hr>")?;
+    Ok(lines)
+}
+
+/// Assemble the event index and preserve the original in-place operation sorting.
+#[pyfunction]
+pub(crate) fn render_prepared_api_events_index<'py>(
+    by_type: &Bound<'py, PyAny>,
+    link_template: &Bound<'py, PyAny>,
+    ops_template: &Bound<'py, PyAny>,
+    table_template: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = by_type.py();
+    let links = PyList::empty(py);
+    let newline = PyString::new(py, "\n");
+    for row in by_type.call_method0("items")?.try_iter()? {
+        let row = row?;
+        let name = row.get_item(0)?;
+        let ops = row.get_item(1)?;
+        if !ops.is_truthy()? {
+            let keys = PyDict::new(py);
+            keys.set_item("link_name", &name)?;
+            keys.set_item("url", &name)?;
+            links.append(link_template.call_method("format", (), Some(&keys))?)?;
+        } else {
+            ops.call_method0("sort")?;
+            let op_links = PyList::empty(py);
+            for op in ops.try_iter()? {
+                let op = op?;
+                let callback = link_template.getattr("format")?;
+                let keys = PyDict::new(py);
+                keys.set_item(
+                    "link_name",
+                    PyString::new(py, "op: {0}").call_method1("format", (&op,))?,
+                )?;
+                keys.set_item(
+                    "url",
+                    PyString::new(py, "{0}-{1}").call_method1("format", (&name, &op))?,
+                )?;
+                op_links.append(callback.call((), Some(&keys))?)?;
+            }
+            let keys = PyDict::new(py);
+            keys.set_item("event_name", name)?;
+            keys.set_item("ops", newline.call_method1("join", (op_links,))?)?;
+            links.append(ops_template.call_method("format", (), Some(&keys))?)?;
+        }
+    }
+    let keys = PyDict::new(py);
+    keys.set_item("events_list", newline.call_method1("join", (links,))?)?;
+    PyList::new(py, [table_template.call_method("format", (), Some(&keys))?])
+}
+
 #[pyfunction]
 pub(crate) fn decorate_prepared_api_description<'py>(
     mut text: Bound<'py, PyAny>,

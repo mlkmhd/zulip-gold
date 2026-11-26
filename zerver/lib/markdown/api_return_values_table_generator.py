@@ -50,6 +50,12 @@ _rust_render_prepared_api_return_oneof = getattr(
 _rust_render_prepared_api_return_table = getattr(
     _rust_api_doc_type_tree, "render_prepared_api_return_table", None
 )
+_rust_render_prepared_api_event_strings = getattr(
+    _rust_api_doc_type_tree, "render_prepared_api_event_strings", None
+)
+_rust_render_prepared_api_events_index = getattr(
+    _rust_api_doc_type_tree, "render_prepared_api_events_index", None
+)
 
 REGEXP = re.compile(r"\{generate_return_values_table\|\s*(.+?)\s*\|\s*(.+)\s*\}")
 
@@ -319,6 +325,16 @@ class APIReturnValuesTablePreprocessor(Preprocessor):
         return ans
 
     def generate_event_strings(self, event_data: EventData) -> list[str]:
+        if (
+            _rust_render_prepared_api_event_strings is not None
+            and type(event_data) is EventData
+            and type(event_data.type) is str
+            and type(event_data.description) is str
+            and (event_data.op_type is None or type(event_data.op_type) is str)
+        ):
+            return _rust_render_prepared_api_event_strings(
+                event_data, self, EVENT_HEADER_TEMPLATE, OP_TEMPLATE
+            )
         event_strings: list[str] = []
         if event_data.op_type is None:
             event_strings.append(
@@ -342,6 +358,13 @@ class APIReturnValuesTablePreprocessor(Preprocessor):
         return event_strings
 
     def generate_events_table(self, events_by_type: OrderedDict[str, list[str]]) -> list[str]:
+        if (
+            _rust_render_prepared_api_events_index is not None
+            and type(events_by_type) is OrderedDict
+        ):
+            return _rust_render_prepared_api_events_index(
+                events_by_type, TABLE_LINK_TEMPLATE, TABLE_OPS_TEMPLATE, EVENTS_TABLE_TEMPLATE
+            )
         event_links: list[str] = []
         for event_type, event_ops in events_by_type.items():
             if not event_ops:
