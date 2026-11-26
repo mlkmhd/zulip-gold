@@ -1,7 +1,7 @@
 import os
 import re
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from html import escape
 from textwrap import dedent
@@ -154,6 +154,40 @@ class FencedBlockPreprocessorTest(ZulipTestCase):
         self.assertEqual(actual, expected)
         self.assertGreater(finish.call_count, 0)
         self.assertEqual(drain.call_count, len(samples))
+
+    def test_prepared_fenced_input_dispatch_uses_live_lines(self) -> None:
+        from zerver.lib.markdown import fenced_code
+
+        def render() -> tuple[list[str], list[str]]:
+            advances = []
+
+            def lines() -> Iterator[str]:
+                for line in ["first", "~~~", " line  ", "~~~  ", "after"]:
+                    advances.append(line)
+                    yield line
+
+            return FencedBlockPreprocessor(Markdown()).run(lines()), advances
+
+        with mock.patch.multiple(
+            fenced_code, _rust_fenced_base_line=None, _rust_fenced_input_dispatch=None
+        ):
+            expected = render()
+        self.assertEqual(len(expected[1]), 5)
+        base = fenced_code._rust_fenced_base_line
+        iterator = fenced_code._rust_fenced_input_dispatch
+        if base is None or iterator is None:
+            return
+        with (
+            mock.patch.object(
+                base, "handle_fenced_block_line", wraps=base.handle_fenced_block_line
+            ) as handle,
+            mock.patch.object(
+                iterator, "dispatch_fenced_input_lines", wraps=iterator.dispatch_fenced_input_lines
+            ) as dispatch,
+        ):
+            self.assertEqual(render(), expected)
+        self.assertEqual(handle.call_count, 2)
+        dispatch.assert_called_once()
 
     def test_serial_quoting(self) -> None:
         processor = FencedBlockPreprocessor(Markdown())

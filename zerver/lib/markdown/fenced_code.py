@@ -134,6 +134,12 @@ _rust_fenced_base_line = (
     else load_native_contract("ZULIP_RUST_FENCED_BASE_LINE", "FENCED_BASE_LINE_API")
 )
 
+_rust_fenced_input_dispatch = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_INPUT_DISPATCH") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_INPUT_DISPATCH", "FENCED_INPUT_DISPATCH_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -679,6 +685,8 @@ class FencedBlockPreprocessor(Preprocessor):
                             target.append(text)
                 return
         dispatch = getattr(_rust_markdown_fences, "dispatch_fenced_input_lines", None)
+        if dispatch is None:
+            dispatch = getattr(_rust_fenced_input_dispatch, "dispatch_fenced_input_lines", None)
         if dispatch is not None:
             dispatch(self, lines)
             return

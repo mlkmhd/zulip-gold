@@ -4434,8 +4434,9 @@ nested handler fixture and checks stack replacement, padding, and errors.
 
 ## Dispatch fenced input lines through Rust
 
-`ZULIP_RUST_MARKDOWN_FENCES=1` can also dispatch the unplanned stream of
-input lines through the Rust adapter. It advances the Python iterator once
+A compatible wheel on Ubuntu 24.04 x86-64 dispatches the unplanned
+stream of input lines through Rust. Set `ZULIP_RUST_FENCED_INPUT_DISPATCH=0`
+to use the reference unless the broader fenced Markdown opt-in is enabled. It advances the Python iterator once
 per line and resolves the current handler at index `-1` after each advance.
 Line objects are passed unchanged; a handler can replace the stack and an
 exception stops dispatch without retry. The existing block planner keeps
