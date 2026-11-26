@@ -3231,6 +3231,15 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_navigation_get_envelope<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let data = PyDict::new(rows.py());
+        data.set_item("navigation_views", rows)?;
+        Ok(data)
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

@@ -10,10 +10,29 @@ from zerver.actions.navigation_views import (
     do_update_navigation_view,
 )
 from zerver.lib.exceptions import JsonableError
-from zerver.lib.navigation_views import get_navigation_view, get_navigation_views_for_user
+from zerver.lib.native_backend import load_native_contract
+from zerver.lib.navigation_views import (
+    NavigationViewDict,
+    get_navigation_view,
+    get_navigation_views_for_user,
+)
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import typed_endpoint
 from zerver.models import NavigationView, UserProfile
+
+_native_navigation_get = load_native_contract(
+    "ZULIP_RUST_NAVIGATION_VIEW_DISPLAY", "NAVIGATION_VIEW_DISPLAY_API"
+)
+_render_prepared_navigation_get_envelope = getattr(
+    _native_navigation_get, "render_prepared_navigation_get_envelope", None
+)
+
+
+def _navigation_get_envelope(rows: list[NavigationViewDict]) -> dict[str, list[NavigationViewDict]]:
+    if _render_prepared_navigation_get_envelope is not None:
+        return _render_prepared_navigation_get_envelope(rows)
+    return {"navigation_views": rows}
+
 
 BUILT_IN_VIEW_FRAGMENTS = [
     "inbox",
@@ -39,7 +58,7 @@ def get_navigation_views(
     Fetch navigation views for the specified user.
     """
     navigation_views = get_navigation_views_for_user(user_profile, rust_display_for_get=True)
-    return json_success(request, data={"navigation_views": navigation_views})
+    return json_success(request, data=_navigation_get_envelope(navigation_views))
 
 
 @typed_endpoint
