@@ -668,6 +668,37 @@ fn expand_prepared_doc_macros<'py>(
     }
 }
 
+#[pyfunction]
+pub(crate) fn render_prepared_settings_help_link<'py>(
+    category: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyAny>,
+    link: &Bound<'py, PyAny>,
+    relative: &Bound<'py, PyAny>,
+    template: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = name.py();
+    if relative.is_truthy()? {
+        let reference = PyString::new(py, "[{0}]({1})").call_method1("format", (name, link))?;
+        let allowed = PyList::new(py, ["Bots", "Users"])?;
+        if allowed.contains(name)? {
+            return PyString::new(
+                py,
+                "1. Navigate to the {0}                     tab of the **{1}** menu.",
+            )
+            .call_method1("format", (reference, category));
+        }
+        return PyString::new(py, "1. Go to {0}.").call_method1("format", (reference,));
+    }
+    let formatter = template.getattr("format")?;
+    let keys = PyDict::new(py);
+    keys.set_item("setting_type_name", category)?;
+    keys.set_item(
+        "setting_reference",
+        PyString::new(py, "**{0}**").call_method1("format", (name,))?,
+    )?;
+    formatter.call((), Some(&keys))
+}
+
 /// Render a prepared documentation row with the existing Python formatters.
 #[pyfunction]
 pub(crate) fn render_prepared_api_parameter_row<'py>(

@@ -13,6 +13,9 @@ from zerver.lib.native_backend import load_native_contract
 _native_settings_help = load_native_contract(
     "ZULIP_RUST_API_DOC_TYPE_TREE", "API_DOC_TYPE_TREE_API"
 )
+_render_prepared_settings_help_link = getattr(
+    _native_settings_help, "render_prepared_settings_help_link", None
+)
 _expand_prepared_settings_help_macros = getattr(
     _native_settings_help, "expand_prepared_settings_help_macros", None
 )
@@ -131,6 +134,14 @@ settings_markdown = """
 
 
 def getMarkdown(setting_type_name: str, setting_name: str, setting_link: str) -> str:
+    if _render_prepared_settings_help_link is not None:
+        return _render_prepared_settings_help_link(
+            setting_type_name,
+            setting_name,
+            setting_link,
+            relative_settings_links,
+            settings_markdown,
+        )
     if relative_settings_links:
         relative_link = f"[{setting_name}]({setting_link})"
         # The "Bots" label appears in both Personal and Organization settings
