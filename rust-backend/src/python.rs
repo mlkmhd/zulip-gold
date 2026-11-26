@@ -3543,6 +3543,52 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_doc_nested_code(
+        blocks: &Bound<'_, PyAny>,
+        processor: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for row in blocks.try_iter()? {
+            let row = row?;
+            let mut fields = row.getattr("result")?.try_iter()?;
+            let _tag = fields.next().transpose()?.ok_or_else(|| {
+                PyValueError::new_err("not enough values to unpack (expected 2, got 0)")
+            })?;
+            let text = fields.next().transpose()?.ok_or_else(|| {
+                PyValueError::new_err("not enough values to unpack (expected 2, got 1)")
+            })?;
+            if fields.next().transpose()?.is_some() {
+                return Err(PyValueError::new_err(
+                    "too many values to unpack (expected 2)",
+                ));
+            }
+            let replacement = processor.call_method1("get_codehilite_block", (text,))?;
+            let replace = processor.getattr("replace_element")?;
+            let grandparent = row.getattr("family")?.getattr("grandparent")?;
+            let parent = row.getattr("family")?.getattr("parent")?;
+            replace.call1((grandparent, replacement, parent))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn replace_prepared_doc_code_node(
+        parent: &Bound<'_, PyAny>,
+        replacement: &Bound<'_, PyAny>,
+        target: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        if parent.is_none() {
+            return Ok(());
+        }
+        for (index, child) in parent.try_iter()?.enumerate() {
+            if child?.is(target) {
+                parent.call_method1("insert", (index, replacement))?;
+                parent.call_method1("remove", (target,))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

@@ -16,6 +16,12 @@ _native_doc_nested_code = load_native_contract(
 _select_prepared_doc_nested_code = getattr(
     _native_doc_nested_code, "select_prepared_doc_nested_code", None
 )
+_render_prepared_doc_nested_code = getattr(
+    _native_doc_nested_code, "render_prepared_doc_nested_code", None
+)
+_replace_prepared_doc_code_node = getattr(
+    _native_doc_nested_code, "replace_prepared_doc_code_node", None
+)
 
 
 class NestedCodeBlocksRenderer(Extension):
@@ -36,6 +42,9 @@ class NestedCodeBlocksRendererTreeProcessor(markdown.treeprocessors.Treeprocesso
     def run(self, root: Element) -> None:
         code_tags = walk_tree_with_family(root, self.get_code_tags)
         nested_code_blocks = self.get_nested_code_blocks(code_tags)
+        if _render_prepared_doc_nested_code is not None:
+            _render_prepared_doc_nested_code(nested_code_blocks, self)
+            return
         for block in nested_code_blocks:
             _tag, text = block.result
             codehilite_block = self.get_codehilite_block(text)
@@ -84,6 +93,9 @@ class NestedCodeBlocksRendererTreeProcessor(markdown.treeprocessors.Treeprocesso
         replacement: Element,
         element_to_replace: Element,
     ) -> None:
+        if _replace_prepared_doc_code_node is not None:
+            _replace_prepared_doc_code_node(parent, replacement, element_to_replace)
+            return
         if parent is None:
             return
 
