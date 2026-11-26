@@ -1,4 +1,4 @@
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import SupportsIndex, cast
 from unittest.mock import Mock, patch
 
@@ -6,8 +6,9 @@ from django.test import SimpleTestCase
 from typing_extensions import override
 
 from zerver.lib import url_encoding
+from zerver.lib.types import UserDisplayRecipient
 from zerver.lib.url_encoding import encode_channel, stream_message_url
-from zerver.models import Realm
+from zerver.models import Realm, UserProfile
 
 
 class ChannelSlugDjangoRustTest(SimpleTestCase):
@@ -122,3 +123,20 @@ class ChannelSlugDjangoRustTest(SimpleTestCase):
                 "https://zulip.example/#narrow/dm/9-synthetic",
             )
         self.assertEqual(seen, ["origin", "slug"])
+
+    def test_group_url_keeps_decoration_and_uses_only_the_other_ids(self) -> None:
+        user = cast(
+            UserProfile,
+            SimpleNamespace(id=10, realm=SimpleNamespace(url="https://example.invalid")),
+        )
+        entries = cast(list[UserDisplayRecipient], [{"id": 30}, {"id": 10}, {"id": 20}])
+        original = url_encoding.encode_user_ids
+        with patch.object(url_encoding, "encode_user_ids", wraps=original) as encode:
+            url = url_encoding.direct_message_group_narrow_url(user=user, display_recipient=entries)
+        self.assertEqual(url, "https://example.invalid/#narrow/dm/20,30-group")
+        encode.assert_called_once_with([30, 20])
+        with patch.object(url_encoding, "_build_prepared_group_narrow_url", None):
+            expected = url_encoding.direct_message_group_narrow_url(
+                user=user, display_recipient=entries
+            )
+        self.assertEqual(url, expected)

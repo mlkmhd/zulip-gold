@@ -434,6 +434,7 @@ mod _zulip_backend {
         module.add("API_RETURN_INDENT_API", 1)?;
         module.add("URL_FRAGMENTS_API", 1)?;
         module.add("PREPARED_PERSONAL_NARROW_URL_API", 1)?;
+        module.add("PREPARED_GROUP_NARROW_URL_API", 1)?;
         module.add("PREPARED_NAMED_STREAM_MESSAGE_URL_API", 1)?;
         module.add("CHANNEL_NARROW_SLUG_API", 1)?;
         module.add("ASCII_USER_NARROW_SLUG_API", 1)?;
@@ -4144,6 +4145,31 @@ mod _zulip_backend {
             .call_method1("format", (realm.getattr("url")?,))?;
         let slug = encode_user.call1((sender_name, sender_id))?;
         base.add(slug)
+    }
+
+    #[pyfunction]
+    fn build_prepared_group_narrow_url<'py>(
+        realm: &Bound<'py, PyAny>,
+        current_user: &Bound<'py, PyAny>,
+        recipients: &Bound<'py, PyList>,
+        encode_ids: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let ids = PyList::empty(realm.py());
+        for recipient in recipients.as_any().try_iter()? {
+            let recipient = recipient?;
+            if recipient.get_item("id")?.ne(current_user.getattr("id")?)? {
+                // Match the comprehension: read the included row's ID
+                // after comparison, rather than caching the first lookup.
+                ids.append(recipient.get_item("id")?)?;
+            }
+        }
+        let mut slug = encode_ids.call1((&ids,))?;
+        if ids.len() == 2 {
+            slug = slug.add("-group")?;
+        }
+        let prefix = PyString::new(realm.py(), "{}/#narrow/dm/")
+            .call_method1("format", (realm.getattr("url")?,))?;
+        prefix.add(slug)
     }
 
     #[pyfunction]

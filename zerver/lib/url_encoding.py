@@ -39,6 +39,13 @@ _build_prepared_personal_narrow_url = getattr(
     _rust_personal_narrow_url, "build_prepared_personal_narrow_url", None
 )
 
+_rust_group_narrow_url = load_native_contract(
+    "ZULIP_RUST_PREPARED_GROUP_NARROW_URL", "PREPARED_GROUP_NARROW_URL_API"
+)
+_build_prepared_group_narrow_url = getattr(
+    _rust_group_narrow_url, "build_prepared_group_narrow_url", None
+)
+
 hash_replacements = {
     "%": ".",
     "(": ".28",
@@ -174,6 +181,18 @@ def direct_message_group_narrow_url(
         )
 
     # For group DMs with more than 2 users, we use other user IDs to create a slug.
+    if (
+        _build_prepared_group_narrow_url is not None
+        and type(display_recipient) is list
+        and len(display_recipient) >= 3
+    ):
+        # Resolve the encoder only after reading the existing recipient rows.
+        return _build_prepared_group_narrow_url(
+            realm,
+            user,
+            display_recipient,
+            lambda ids: encode_user_ids(ids),  # noqa: PLW0108
+        )
     other_user_ids = [r["id"] for r in display_recipient if r["id"] != user.id]
     direct_message_slug = encode_user_ids(other_user_ids)
 
