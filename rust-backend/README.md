@@ -3533,11 +3533,11 @@ pre-fallback immutability and native acceptance of graphs without TeX.
 
 ## Orchestrate TeX handlers through Rust
 
-`ZULIP_RUST_MARKDOWN_TEX_HANDLERS=1` independently opts into Rust for inline
-TeX result handling and fenced math paragraph rendering. It is off by default
-and works with either the service or CLI renderer, regardless of the syntax,
-CLI process or native inline planner flags. Older wheels retain both Python
-handlers through capability checks.
+A compatible extension on Ubuntu 24.04 x86-64 uses Rust for inline TeX
+result handling and fenced math paragraph rendering. The handlers work with
+either the service or CLI renderer without changing renderer choice, the
+syntax rules, or native inline planner. Older wheels retain the Python
+handlers. Set `ZULIP_RUST_MARKDOWN_TEX_HANDLERS=0` to use the reference.
 
 The inline bridge calls the live `render_tex` at the handler's existing
 registry position. Successful output, including an empty string, goes through

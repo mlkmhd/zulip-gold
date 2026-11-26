@@ -72,6 +72,44 @@ class MarkdownTexHandlersTest(TestCase):
                 self.assertEqual(md.htmlStash.html_counter, 1)
                 self.assertNotIn("<script>", tostring(actual, encoding="unicode"))
 
+    def test_default_handlers_preserve_prepared_close_and_render_once(self) -> None:
+        if markdown._rust_tex_handlers is None or fenced_code._rust_tex_handlers is None:
+            self.skipTest("Default TeX handlers are unavailable")
+        backend = markdown._rust_tex_handlers
+        md = test_markdown_native_inline.MarkdownNativeInlineTest().markdown()
+        matched = re.match(r"(?P<body>.*)", "x")
+        assert matched is not None
+        with (
+            patch.object(
+                backend, "render_markdown_inline_tex", wraps=backend.render_markdown_inline_tex
+            ) as inline_call,
+            patch.object(
+                backend, "render_markdown_display_tex", wraps=backend.render_markdown_display_tex
+            ) as display_call,
+            patch.object(markdown, "render_tex", return_value="inline") as inline,
+            patch.object(fenced_code, "render_tex", return_value="display") as display,
+        ):
+            self.assertEqual(md.inlinePatterns["tex"].handleMatch(matched), "\x02wzxhzdk:0\x03")
+            self.assertEqual(FencedBlockPreprocessor(md).format_tex("y"), "display")
+            if (
+                not fenced_code._explicit_tex_handlers
+                and fenced_code._rust_prepared_close_fences is not None
+            ):
+                closer = fenced_code._rust_prepared_close_fences
+                with patch.object(
+                    closer,
+                    "close_unclosed_markdown_fences",
+                    wraps=closer.close_unclosed_markdown_fences,
+                ) as close:
+                    self.assertEqual(
+                        fenced_code.close_unclosed_fences("~~~math\nz"), "~~~math\nz\n~~~"
+                    )
+                close.assert_called_once_with("~~~math\nz", None)
+            inline_call.assert_called_once()
+            display_call.assert_called_once()
+            inline.assert_called_once_with("x", is_inline=True)
+            display.assert_called_once_with("y", is_inline=False)
+
     def test_disabled_and_old_wheel_fallback_render_once(self) -> None:
         for extension in [None, SimpleNamespace()]:
             with self.subTest(extension=extension):

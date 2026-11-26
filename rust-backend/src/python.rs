@@ -588,6 +588,7 @@ mod _zulip_backend {
         module.add("MARKDOWN_SERIALIZATION_API", 1)?;
         module.add("MARKDOWN_POSTPROCESSING_API", 1)?;
         module.add("MARKDOWN_TEX_SYNTAX_API", 1)?;
+        module.add("MARKDOWN_DISPLAY_TEX_HANDLER_API", 1)?;
         module.add("MARKDOWN_INLINE_TEX_HANDLER_API", 1)?;
         module.add("KATEX_SUCCESS_BYTES_API", 1)?;
         module.add("KATEX_SERVICE_RESPONSE_API", 1)?;

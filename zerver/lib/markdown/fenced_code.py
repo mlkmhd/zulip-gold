@@ -120,10 +120,13 @@ _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
 
+_explicit_tex_handlers = os.environ.get("ZULIP_RUST_MARKDOWN_TEX_HANDLERS") == "1"
 _rust_tex_handlers = (
-    import_module("_zulip_backend")
-    if os.environ.get("ZULIP_RUST_MARKDOWN_TEX_HANDLERS") == "1"
-    else None
+    None
+    if os.environ.get("ZULIP_RUST_MARKDOWN_TEX_HANDLERS") == "0"
+    else load_native_contract(
+        "ZULIP_RUST_MARKDOWN_TEX_HANDLERS", "MARKDOWN_DISPLAY_TEX_HANDLER_API"
+    )
 )
 
 _rust_markdown_fences = (
@@ -883,7 +886,7 @@ def close_unclosed_fences(content: str, default_language: str | None = None) -> 
     if (
         backend is None
         and _rust_markdown_fences is None
-        and _rust_tex_handlers is None
+        and not _explicit_tex_handlers
         and UnclosedFenceFinder is _original_fence_finder
         and UnclosedFenceFinder.get_unclosed_fences is _original_detect_unclosed_fences
         and FencedBlockPreprocessor.handle_lines is _original_fence_input_handler
