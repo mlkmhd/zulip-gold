@@ -44,6 +44,9 @@ _rust_expand_prepared_api_return_macros = getattr(
 _rust_render_prepared_api_event_sections = getattr(
     _rust_api_doc_type_tree, "render_prepared_api_event_sections", None
 )
+_rust_render_prepared_api_return_oneof = getattr(
+    _rust_api_doc_type_tree, "render_prepared_api_return_oneof", None
+)
 
 REGEXP = re.compile(r"\{generate_return_values_table\|\s*(.+?)\s*\|\s*(.+)\s*\}")
 
@@ -197,6 +200,10 @@ class APIReturnValuesTablePreprocessor(Preprocessor):
         )
 
     def render_oneof_block(self, object_schema: dict[str, Any], spacing: int) -> list[str]:
+        if _rust_render_prepared_api_return_oneof is not None and type(spacing) is int:
+            return _rust_render_prepared_api_return_oneof(
+                object_schema, spacing, self, generate_data_type
+            )
         ans = []
         block_spacing = spacing
         for element in object_schema["oneOf"]:

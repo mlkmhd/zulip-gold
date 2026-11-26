@@ -171,6 +171,75 @@ pub(crate) fn render_prepared_api_oneof<'py>(
     outer_template.call_method("format", (), Some(&kwargs))
 }
 
+/// Render response-schema alternatives in their original callback order.
+#[pyfunction]
+pub(crate) fn render_prepared_api_return_oneof<'py>(
+    schema: &Bound<'py, PyAny>,
+    spacing: &Bound<'py, PyAny>,
+    renderer: &Bound<'py, PyAny>,
+    generate_type: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let lines = PyList::empty(schema.py());
+    for variant in schema.get_item("oneOf")?.try_iter()? {
+        let variant = variant?;
+        let spacing = if variant.contains("description")? {
+            let label = generate_type.call1((&variant,))?;
+            lines.append(renderer.getattr("render_desc")?.call1((
+                variant.get_item("description")?,
+                spacing,
+                label,
+            ))?)?;
+            spacing.clone()
+        } else {
+            spacing.sub(4)?
+        };
+
+        if variant.contains("properties")? {
+            let rows = renderer
+                .getattr("render_table")?
+                .call1((variant.get_item("properties")?, spacing.add(4)?))?;
+            lines.call_method1("extend", (rows,))?;
+        }
+
+        if variant.contains("items")? {
+            if variant.get_item("items")?.contains("properties")? {
+                let rows = renderer.getattr("render_table")?.call1((
+                    variant.get_item("items")?.get_item("properties")?,
+                    spacing.add(4)?,
+                ))?;
+                lines.call_method1("extend", (rows,))?;
+            } else if variant.get_item("items")?.contains("oneOf")? {
+                let rows = renderer
+                    .getattr("render_oneof_block")?
+                    .call1((variant.get_item("items")?, spacing.add(4)?))?;
+                lines.call_method1("extend", (rows,))?;
+            }
+        }
+
+        if variant
+            .call_method1("get", ("additionalProperties", false))?
+            .is_truthy()?
+        {
+            let additional = variant.get_item("additionalProperties")?;
+            if additional.contains("description")? {
+                let label = generate_type.call1((&additional,))?;
+                lines.append(renderer.getattr("render_desc")?.call1((
+                    additional.get_item("description")?,
+                    spacing.add(4)?,
+                    label,
+                ))?)?;
+            }
+            if additional.contains("properties")? {
+                let rows = renderer
+                    .getattr("render_table")?
+                    .call1((additional.get_item("properties")?, spacing.add(8)?))?;
+                lines.call_method1("extend", (rows,))?;
+            }
+        }
+    }
+    Ok(lines)
+}
+
 #[pyfunction]
 pub(crate) fn decorate_prepared_api_description<'py>(
     mut text: Bound<'py, PyAny>,

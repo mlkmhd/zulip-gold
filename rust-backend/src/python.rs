@@ -751,7 +751,7 @@ mod _zulip_backend {
         render_prepared_api_event_sections, render_prepared_api_object_properties,
         render_prepared_api_oneof, render_prepared_api_parameter_list,
         render_prepared_api_parameter_row, render_prepared_api_property_row,
-        wrap_prepared_doc_array_label,
+        render_prepared_api_return_oneof, wrap_prepared_doc_array_label,
     };
 
     #[pymodule_export]
