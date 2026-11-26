@@ -21,6 +21,9 @@ _native_topic_preference_display = load_native_contract(
 _render_prepared_user_topic_rows = getattr(
     _native_topic_preference_display, "render_prepared_user_topic_rows", None
 )
+_render_prepared_muted_topic_rows = getattr(
+    _native_topic_preference_display, "render_prepared_muted_topic_rows", None
+)
 
 
 def get_user_topics(
@@ -82,6 +85,8 @@ def get_topic_mutes(
         visibility_policy=UserTopic.VisibilityPolicy.MUTED,
     )
 
+    if _render_prepared_muted_topic_rows is not None:
+        return _render_prepared_muted_topic_rows(user_topics)
     return [
         [user_topic["stream__name"], user_topic["topic_name"], user_topic["last_updated"]]
         for user_topic in user_topics

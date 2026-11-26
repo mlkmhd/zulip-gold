@@ -3206,6 +3206,26 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_muted_topic_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            output.append(PyList::new(
+                py,
+                [
+                    row.get_item("stream__name")?,
+                    row.get_item("topic_name")?,
+                    row.get_item("last_updated")?,
+                ],
+            )?)?;
+        }
+        Ok(output)
+    }
+
+    #[pyfunction]
     fn serialize_prepared_scheduled_rows<'py>(
         rows: &Bound<'py, PyAny>,
         serializer: &str,
