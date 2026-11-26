@@ -33,3 +33,45 @@ class ReminderCaptionRustTest(TestCase):
         with self.assertRaises(KeyError):
             reminders._format_reminder_caption({}, kind, context, "todo")
         self.assertEqual(context, {"widget": "todo"})
+
+    def test_prepared_reminder_context_keeps_order_and_localized_mention_calls(self) -> None:
+        channel = reminders._prepare_reminder_channel_context("نویسنده", "#here", "عنوان")
+        self.assertEqual(
+            list(channel.items()),
+            [
+                ("user_silent_mention", "نویسنده"),
+                ("conversation_url", "#here"),
+                ("topic_pretty_link", "عنوان"),
+            ],
+        )
+        for data, kind in [
+            ([], reminders.ReminderRecipientType.NOTE_TO_SELF),
+            (["آ", "ب"], reminders.ReminderRecipientType.PRIVATE),
+        ]:
+            with self.subTest(kind=kind):
+                with patch.object(
+                    reminders, "format_sorted_user_mentions", return_value="آ و ب"
+                ) as render:
+                    actual = reminders._prepare_reminder_direct_context("نویسنده", "#here", data)
+                with (
+                    patch.object(reminders, "format_sorted_user_mentions", return_value="آ و ب"),
+                    patch.object(reminders, "_rust_prepared_reminder_context", None),
+                ):
+                    expected = reminders._prepare_reminder_direct_context("نویسنده", "#here", data)
+                self.assertIs(actual[0], kind)
+                self.assertEqual(list(actual[1].items()), list(expected[1].items()))
+                if data:
+                    render.assert_called_once_with(data)
+                    self.assertIs(render.call_args.args[0], data)
+                else:
+                    render.assert_not_called()
+
+    def test_prepared_reminder_context_propagates_formatter_failure_once(self) -> None:
+        failure = ValueError("localized formatter failed")
+        with (
+            patch.object(reminders, "format_sorted_user_mentions", side_effect=failure) as render,
+            self.assertRaises(ValueError) as error,
+        ):
+            reminders._prepare_reminder_direct_context("sender", "#here", ["recipient"])
+        self.assertIs(error.exception, failure)
+        render.assert_called_once_with(["recipient"])

@@ -71,6 +71,9 @@ _render_prepared_reminder_widget_or_quote = getattr(
 _reference_prepared_reminder_body = getattr(
     _rust_prepared_reminder_body, "format_prepared_reminder_body", None
 )
+_rust_prepared_reminder_context = load_native_contract(
+    "ZULIP_RUST_PREPARED_REMINDER_CONTEXT", "PREPARED_REMINDER_CONTEXT_API"
+)
 _reference_quote_body = MESSAGE_QUOTE_BODY
 _reference_unused_fence = get_unused_fence
 _reference_truncate_content = truncate_content
@@ -237,6 +240,31 @@ def _try_render_reminder_body(
     return None
 
 
+def _prepare_reminder_channel_context(sender: str, url: str, topic: str) -> dict[str, str]:
+    prepare = getattr(_rust_prepared_reminder_context, "prepare_reminder_channel_context", None)
+    if prepare is not None:
+        return cast(dict[str, str], prepare(sender, url, topic))
+    return dict(user_silent_mention=sender, conversation_url=url, topic_pretty_link=topic)
+
+
+def _prepare_reminder_direct_context(
+    sender: str, url: str, mentions: list[str]
+) -> tuple[ReminderRecipientType, dict[str, str]]:
+    prepare = getattr(_rust_prepared_reminder_context, "prepare_reminder_direct_context", None)
+    if prepare is not None:
+        kind, context = cast(
+            tuple[str, dict[str, str]], prepare(sender, url, mentions, format_sorted_user_mentions)
+        )
+        return ReminderRecipientType(kind), context
+    if not mentions:
+        return ReminderRecipientType.NOTE_TO_SELF, dict(conversation_url=url)
+    return ReminderRecipientType.PRIVATE, dict(
+        user_silent_mention=sender,
+        conversation_url=url,
+        list_of_recipient_mentions=format_sorted_user_mentions(mentions),
+    )
+
+
 def get_reminder_formatted_content(
     message: Message, current_user: UserProfile, note: str | None = None
 ) -> str:
@@ -272,10 +300,8 @@ def get_reminder_formatted_content(
         )
 
         format_recipient_type_key = ReminderRecipientType.CHANNEL
-        context = dict(
-            user_silent_mention=user_silent_mention,
-            conversation_url=conversation_url,
-            topic_pretty_link=topic_pretty_link,
+        context = _prepare_reminder_channel_context(
+            user_silent_mention, conversation_url, topic_pretty_link
         )
     else:
         content = _format_reminder_lead(
@@ -288,18 +314,9 @@ def get_reminder_formatted_content(
         recipients: list[UserDisplayRecipient] = get_display_recipient(message.recipient)
         mentions = _reminder_recipient_mentions(message.sender_id, recipients)
 
-        if not mentions:
-            format_recipient_type_key = ReminderRecipientType.NOTE_TO_SELF
-            context = dict(
-                conversation_url=conversation_url,
-            )
-        else:
-            format_recipient_type_key = ReminderRecipientType.PRIVATE
-            context = dict(
-                user_silent_mention=user_silent_mention,
-                conversation_url=conversation_url,
-                list_of_recipient_mentions=format_sorted_user_mentions(mentions),
-            )
+        format_recipient_type_key, context = _prepare_reminder_direct_context(
+            user_silent_mention, conversation_url, mentions
+        )
 
     # Format the message content as a quote.
     content += "\n\n"

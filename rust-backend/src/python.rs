@@ -499,6 +499,7 @@ mod _zulip_backend {
         module.add("PREPARED_TRANSCODE_SELECTION_API", 1)?;
         module.add("REMINDER_QUOTE_TEXT_API", 1)?;
         module.add("PREPARED_REMINDER_BODY_API", 1)?;
+        module.add("PREPARED_REMINDER_CONTEXT_API", 1)?;
         module.add("PRESENCE_MODERN_TIMESTAMPS_API", 1)?;
         module.add("PRESENCE_LEGACY_DISPLAY_API", 1)?;
         module.add("PRESENCE_SINGLE_USER_RESPONSE_API", 1)?;
@@ -3019,6 +3020,40 @@ mod _zulip_backend {
         } else {
             plain_translation.call0()
         }
+    }
+
+    #[pyfunction]
+    fn prepare_reminder_channel_context<'py>(
+        sender: &Bound<'py, PyAny>,
+        url: &Bound<'py, PyAny>,
+        topic: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let context = PyDict::new(sender.py());
+        context.set_item("user_silent_mention", sender)?;
+        context.set_item("conversation_url", url)?;
+        context.set_item("topic_pretty_link", topic)?;
+        Ok(context)
+    }
+
+    #[pyfunction]
+    fn prepare_reminder_direct_context<'py>(
+        sender: &Bound<'py, PyAny>,
+        url: &Bound<'py, PyAny>,
+        mentions: &Bound<'py, PyAny>,
+        render_mentions: &Bound<'py, PyAny>,
+    ) -> PyResult<(&'static str, Bound<'py, PyDict>)> {
+        let context = PyDict::new(sender.py());
+        if !mentions.is_truthy()? {
+            context.set_item("conversation_url", url)?;
+            return Ok(("note to self", context));
+        }
+        context.set_item("user_silent_mention", sender)?;
+        context.set_item("conversation_url", url)?;
+        context.set_item(
+            "list_of_recipient_mentions",
+            render_mentions.call1((mentions,))?,
+        )?;
+        Ok(("private", context))
     }
 
     #[pyfunction]
