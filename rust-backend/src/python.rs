@@ -3415,6 +3415,23 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn validate_prepared_realm_emoji(
+        row: &Bound<'_, PyAny>,
+        name: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<&'static str>> {
+        if row.is_none() {
+            return Ok(Some("Invalid custom emoji."));
+        }
+        if row.get_item("name")?.ne(name)? {
+            return Ok(Some("Invalid custom emoji name."));
+        }
+        if row.get_item("deactivated")?.is_truthy()? {
+            return Ok(Some("This custom emoji has been deactivated."));
+        }
+        Ok(None)
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

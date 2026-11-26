@@ -92,6 +92,9 @@ _rust_emoji_metadata = load_native_contract(
 _validate_prepared_builtin_emoji = getattr(
     _rust_emoji_metadata, "validate_prepared_builtin_emoji", None
 )
+_validate_prepared_realm_emoji = getattr(
+    _rust_emoji_metadata, "validate_prepared_realm_emoji", None
+)
 
 
 def get_emoji_data(realm_id: int, emoji_name: str) -> EmojiData:
@@ -137,6 +140,15 @@ def check_emoji_request(realm: Realm, emoji_name: str, emoji_code: str, emoji_ty
         # than we need.
         realm_emojis = get_all_custom_emoji_for_realm(realm.id)
         realm_emoji = realm_emojis.get(emoji_code)
+        if (
+            _validate_prepared_realm_emoji is not None
+            and type(emoji_name) is str
+            and (realm_emoji is None or type(realm_emoji) is dict)
+        ):
+            error = _validate_prepared_realm_emoji(realm_emoji, emoji_name)
+            if error is not None:
+                raise JsonableError(_(error))
+            return
         if realm_emoji is None:
             raise JsonableError(_("Invalid custom emoji."))
         if realm_emoji["name"] != emoji_name:
