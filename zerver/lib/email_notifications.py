@@ -83,6 +83,9 @@ _original_email_fence = FENCE_RE
 _rust_email_sender_blocks = load_native_contract(
     "ZULIP_RUST_EMAIL_SENDER_BLOCKS", "EMAIL_SENDER_BLOCKS_API"
 )
+_rust_email_emoji_spans = load_native_contract(
+    "ZULIP_RUST_EMAIL_EMOJI_SPANS", "EMAIL_EMOJI_SPANS_API"
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -182,11 +185,15 @@ def fix_emojis(fragment: lxml.html.HtmlElement, emojiset: str) -> None:
         img_elem.tail = emoji_span_elem.tail
         return img_elem
 
-    for elem in fragment.cssselect("span.emoji"):
-        parent = elem.getparent()
-        assert parent is not None
-        img_elem = make_emoji_img_elem(elem)
-        parent.replace(elem, img_elem)
+    replace_spans = getattr(_rust_email_emoji_spans, "replace_email_emoji_spans", None)
+    if replace_spans is not None:
+        replace_spans(fragment, make_emoji_img_elem)
+    else:
+        for elem in fragment.cssselect("span.emoji"):
+            parent = elem.getparent()
+            assert parent is not None
+            img_elem = make_emoji_img_elem(elem)
+            parent.replace(elem, img_elem)
 
     for realm_emoji in fragment.cssselect("img.emoji"):
         del realm_emoji.attrib["class"]

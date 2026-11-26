@@ -391,6 +391,7 @@ mod _zulip_backend {
         module.add("EMAIL_PLAIN_PREFIX_API", 1)?;
         module.add("EMAIL_PLAIN_SPOILER_API", 1)?;
         module.add("EMAIL_SENDER_BLOCKS_API", 1)?;
+        module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
         module.add("ONBOARDING_EMAIL_DELAY_API", 1)?;
@@ -753,6 +754,26 @@ mod _zulip_backend {
         prepend_prepared_email_plaintext_sender, quote_prepared_email_plaintext,
         redact_prepared_email_plaintext_spoilers,
     };
+
+    #[pyfunction]
+    fn replace_email_emoji_spans(
+        fragment: &Bound<'_, PyAny>,
+        make_image: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for span in fragment
+            .call_method1("cssselect", ("span.emoji",))?
+            .try_iter()?
+        {
+            let span = span?;
+            let parent = span.call_method0("getparent")?;
+            if parent.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            let image = make_image.call1((&span,))?;
+            parent.call_method1("replace", (span, image))?;
+        }
+        Ok(())
+    }
 
     #[pymodule_export]
     use crate::python_onboarding_text::{
