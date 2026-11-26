@@ -2350,10 +2350,10 @@ ZULIP_RUST_MARKDOWN_INLINE_APPLY=1 ZULIP_RUST_MARKDOWN_INLINE_PATTERNS=1 \
 
 ## Traverse inline Markdown trees through Rust
 
-Set `ZULIP_RUST_MARKDOWN_INLINE_TREE=1` to run `InlineProcessor.run` in
-Rust. The flag defaults to disabled and is independent of inline pattern
-dispatch, match application, and stash scanning. Restart Django processes
-after changing it.
+With a compatible extension on Ubuntu 24.04 x86-64, `InlineProcessor.run`
+runs in Rust. Set `ZULIP_RUST_MARKDOWN_INLINE_TREE=0` and restart to use the
+Python reference independently of pattern dispatch, match application, and
+stash scanning.
 
 The runner resets the stash, copies supplied ancestors, builds the initial
 parent map, and processes the live child iterator and pending insertion queue.

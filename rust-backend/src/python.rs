@@ -582,6 +582,7 @@ mod _zulip_backend {
         module.add("MARKDOWN_TABLE_LAYOUT_API", 1)?;
         module.add("MARKDOWN_PRETTIFY_API", 1)?;
         module.add("MARKDOWN_INLINE_PATTERNS_API", 1)?;
+        module.add("MARKDOWN_INLINE_TREE_API", 1)?;
         module.add("MARKDOWN_INLINE_APPLY_API", 1)?;
         module.add("MARKDOWN_INLINE_STASH_API", 1)?;
         module.add("MARKDOWN_SERIALIZATION_API", 1)?;

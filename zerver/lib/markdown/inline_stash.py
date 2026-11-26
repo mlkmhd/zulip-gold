@@ -33,9 +33,9 @@ _rust_inline_apply = (
     else load_native_contract("ZULIP_RUST_MARKDOWN_INLINE_APPLY", "MARKDOWN_INLINE_APPLY_API")
 )
 _rust_inline_tree = (
-    import_module("_zulip_backend")
-    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_TREE") == "1"
-    else None
+    None
+    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_TREE") == "0"
+    else load_native_contract("ZULIP_RUST_MARKDOWN_INLINE_TREE", "MARKDOWN_INLINE_TREE_API")
 )
 
 _rust_inline_engine = (
