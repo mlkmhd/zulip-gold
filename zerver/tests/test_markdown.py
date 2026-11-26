@@ -3338,7 +3338,7 @@ class MarkdownMentionTest(ZulipTestCase):
 
     def test_prepared_group_mention_fields_match_reference_in_active_locale(self) -> None:
         sender = self.example_user("othello")
-        group = self.create_user_group_for_test("Groupe <&> 📝")
+        group = self.create_user_group_for_test("Groupe <&> 📝")  # codespell:ignore groupe
         admins = NamedUserGroup.objects.get(
             name=SystemGroups.ADMINISTRATORS, realm_for_sharding=sender.realm, is_system_group=True
         )
@@ -3381,7 +3381,10 @@ class MarkdownMentionTest(ZulipTestCase):
                 self.assertEqual(actual.rendered_content, reference.rendered_content)
                 self.assertEqual(actual.mentions_user_group_ids, reference.mentions_user_group_ids)
                 self.assertEqual(actual.mentions_user_group_ids, {group.id})
-                self.assertIn("Groupe &lt;&amp;&gt; 📝", actual.rendered_content)
+                self.assertIn(
+                    "Groupe &lt;&amp;&gt; 📝",  # codespell:ignore groupe
+                    actual.rendered_content,
+                )
                 self.assertIn(f">{expected_label}</span>", actual.rendered_content)
 
     def test_user_group_mention_single(self) -> None:
