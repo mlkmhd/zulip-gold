@@ -3,6 +3,7 @@ from typing import Annotated
 import orjson
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.utils.translation import gettext as _
 from pydantic import Json, StringConstraints
@@ -19,20 +20,36 @@ from zerver.actions.custom_profile_fields import (
 from zerver.decorator import human_users_only, require_realm_admin
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.external_accounts import validate_external_account_field_data
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
-from zerver.lib.types import ProfileDataElementUpdateDict, ProfileFieldData
+from zerver.lib.types import ProfileDataElementBase, ProfileDataElementUpdateDict, ProfileFieldData
 from zerver.lib.users import validate_user_custom_profile_data
 from zerver.lib.validator import check_capped_string, validate_custom_profile_field_choices
 from zerver.models import CustomProfileField, Realm, UserProfile
 from zerver.models.custom_profile_fields import custom_profile_fields_for_realm
+
+_prepared_custom_profile_fields = load_native_contract(
+    "ZULIP_RUST_PREPARED_CUSTOM_PROFILE_FIELDS", "PREPARED_CUSTOM_PROFILE_FIELDS_API"
+)
+_render_prepared_custom_profile_field_list = getattr(
+    _prepared_custom_profile_fields, "render_prepared_custom_profile_field_list", None
+)
+
+
+def _custom_field_list_response(
+    rows: QuerySet[CustomProfileField],
+) -> dict[str, list[ProfileDataElementBase]]:
+    if _render_prepared_custom_profile_field_list is not None:
+        return _render_prepared_custom_profile_field_list(rows)
+    return {"custom_fields": [row.as_dict() for row in rows]}
 
 
 def list_realm_custom_profile_fields(
     request: HttpRequest, user_profile: UserProfile
 ) -> HttpResponse:
     fields = custom_profile_fields_for_realm(user_profile.realm_id)
-    return json_success(request, data={"custom_fields": [f.as_dict() for f in fields]})
+    return json_success(request, data=_custom_field_list_response(fields))
 
 
 hint_validator = check_capped_string(CustomProfileField.HINT_MAX_LENGTH)

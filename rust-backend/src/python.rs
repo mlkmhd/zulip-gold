@@ -3458,6 +3458,17 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_custom_profile_field_list<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let output = PyList::empty(rows.py());
+        for row in rows.try_iter()? {
+            output.append(row?.call_method0("as_dict")?)?;
+        }
+        prepared_get_envelope(output.as_any(), "custom_fields")
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,
