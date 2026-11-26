@@ -3183,6 +3183,54 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_navigation_get_rows<'py>(
+        queryset: &Bound<'py, PyAny>,
+        model: &Bound<'py, PyAny>,
+        render: &Bound<'py, PyAny>,
+        fallback_model: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = queryset.py();
+        let views = py
+            .get_type::<PyList>()
+            .call1((queryset.try_iter()?,))?
+            .cast_into::<PyList>()?;
+        let output = PyList::empty(py);
+        if views.iter().any(|view| !view.get_type().is(model)) {
+            for view in views.iter() {
+                output.append(fallback_model.call1((view,))?)?;
+            }
+            return Ok(output);
+        }
+
+        let rows = PyList::empty(py);
+        for view in views.iter() {
+            rows.append(PyTuple::new(
+                py,
+                [
+                    view.getattr("fragment")?,
+                    view.getattr("is_pinned")?,
+                    view.getattr("name")?,
+                ],
+            )?)?;
+        }
+        let rendered = render.call1((&rows,))?;
+        if let Ok(result) = rendered.cast_exact::<PyList>()
+            && result.len() == rows.len()
+            && result.iter().all(|row| row.cast_exact::<PyDict>().is_ok())
+        {
+            return Ok(result.clone());
+        }
+        for row in rows.iter() {
+            let result = PyDict::new(py);
+            for (index, key) in ["fragment", "is_pinned", "name"].into_iter().enumerate() {
+                result.set_item(key, row.get_item(index)?)?;
+            }
+            output.append(result)?;
+        }
+        Ok(output)
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

@@ -39,6 +39,9 @@ except ImportError:
 _render_navigation_view_display_rows = getattr(
     _rust_navigation_view_display, "render_navigation_view_display_rows", None
 )
+_render_prepared_navigation_get_rows = getattr(
+    _rust_navigation_view_display, "render_prepared_navigation_get_rows", None
+)
 
 
 def get_navigation_views_for_user(
@@ -46,6 +49,13 @@ def get_navigation_views_for_user(
 ) -> list[NavigationViewDict]:
     navigation_views = NavigationView.objects.filter(user=user)
     if rust_display_for_get and callable(_render_navigation_view_display_rows):
+        if _render_prepared_navigation_get_rows is not None:
+            return _render_prepared_navigation_get_rows(
+                navigation_views,
+                NavigationView,
+                _render_navigation_view_display_rows,
+                get_navigation_view_dict,
+            )
         # The queryset already fetches its rows before exposing its iterator.
         views = list(iter(navigation_views))
         if all(type(view) is NavigationView for view in views):
