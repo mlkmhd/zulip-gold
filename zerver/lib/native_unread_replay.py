@@ -12,6 +12,11 @@ apply_prepared_unread_stream_arrival = getattr(
 apply_prepared_unread_mention_flags = getattr(_backend, "apply_prepared_unread_mention_flags", None)
 
 
+record_prepared_private_unread_arrival = getattr(
+    _backend, "record_prepared_private_unread_arrival", None
+)
+
+
 _private_arrival_backend = load_native_contract(
     "ZULIP_RUST_PRIVATE_UNREAD_ARRIVAL", "PRIVATE_UNREAD_ARRIVAL_API"
 )

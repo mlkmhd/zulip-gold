@@ -3343,6 +3343,24 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn record_prepared_private_unread_arrival<'py>(
+        state: &Bound<'py, PyAny>,
+        id: &Bound<'py, PyAny>,
+        prepared_recipient: &Bound<'py, PyAny>,
+        is_group: bool,
+    ) -> PyResult<()> {
+        let (bucket, field) = if is_group {
+            ("huddle_dict", "user_ids_string")
+        } else {
+            ("pm_dict", "other_user_id")
+        };
+        let row = PyDict::new(state.py());
+        row.set_item(field, prepared_recipient)?;
+        state.get_item(bucket)?.set_item(id, row)?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

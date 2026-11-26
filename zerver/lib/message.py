@@ -1430,9 +1430,11 @@ def apply_unread_message_event(
         else:
             other_user_id = user_profile.id
 
-        state["pm_dict"][message_id] = RawUnreadDirectMessageDict(
-            other_user_id=other_user_id,
-        )
+        record = native_unread_replay.record_prepared_private_unread_arrival
+        if record is not None and type(state) is dict:
+            record(state, message_id, other_user_id, False)
+        else:
+            state["pm_dict"][message_id] = RawUnreadDirectMessageDict(other_user_id=other_user_id)
 
     else:
         if private_plan is not None:
@@ -1444,9 +1446,13 @@ def apply_unread_message_event(
             user_ids = sorted(user_ids)
             user_ids_string = ",".join(str(uid) for uid in user_ids)
 
-        state["huddle_dict"][message_id] = RawUnreadDirectMessageGroupDict(
-            user_ids_string=user_ids_string,
-        )
+        record = native_unread_replay.record_prepared_private_unread_arrival
+        if record is not None and type(state) is dict:
+            record(state, message_id, user_ids_string, True)
+        else:
+            state["huddle_dict"][message_id] = RawUnreadDirectMessageGroupDict(
+                user_ids_string=user_ids_string
+            )
 
     apply_mentions = native_unread_replay.apply_prepared_unread_mention_flags
     if apply_mentions is not None and type(state) is dict:
