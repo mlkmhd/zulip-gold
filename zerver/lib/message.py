@@ -1448,12 +1448,16 @@ def apply_unread_message_event(
             user_ids_string=user_ids_string,
         )
 
-    if "mentioned" in flags:
-        state["mentions"].add(message_id)
-    if (
-        "stream_wildcard_mentioned" in flags or "topic_wildcard_mentioned" in flags
-    ) and message_id in state["unmuted_stream_msgs"]:
-        state["mentions"].add(message_id)
+    apply_mentions = native_unread_replay.apply_prepared_unread_mention_flags
+    if apply_mentions is not None and type(state) is dict:
+        apply_mentions(state, message_id, flags)
+    else:
+        if "mentioned" in flags:
+            state["mentions"].add(message_id)
+        if (
+            "stream_wildcard_mentioned" in flags or "topic_wildcard_mentioned" in flags
+        ) and message_id in state["unmuted_stream_msgs"]:
+            state["mentions"].add(message_id)
 
 
 def remove_message_id_from_unread_mgs(state: RawUnreadMessagesResult, message_id: int) -> None:

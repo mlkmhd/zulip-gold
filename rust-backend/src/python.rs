@@ -3325,6 +3325,24 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn apply_prepared_unread_mention_flags<'py>(
+        state: &Bound<'py, PyAny>,
+        id: &Bound<'py, PyAny>,
+        flags: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        if flags.contains("mentioned")? {
+            state.get_item("mentions")?.call_method1("add", (id,))?;
+        }
+        if (flags.contains("stream_wildcard_mentioned")?
+            || flags.contains("topic_wildcard_mentioned")?)
+            && state.get_item("unmuted_stream_msgs")?.contains(id)?
+        {
+            state.get_item("mentions")?.call_method1("add", (id,))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,
