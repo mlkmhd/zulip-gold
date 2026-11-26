@@ -2789,6 +2789,34 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn measure_prepared_compose_quote<'py>(
+        reply: &Bound<'py, PyAny>,
+        quote: &Bound<'py, PyAny>,
+        context: &Bound<'py, PyAny>,
+        fence: &Bound<'py, PyAny>,
+        quote_template: &Bound<'py, PyAny>,
+        compose_template: &Bound<'py, PyAny>,
+        measurements: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = reply.py();
+        let measures = PyDict::new(py);
+        measures.set_item("reply_content_length", reply.len()?)?;
+        measures.set_item("quote_content_length", quote.len()?)?;
+        let compose = compose_template.getattr("format")?;
+        let quote_args = PyDict::new(py);
+        quote_args.set_item("fence", fence)?;
+        quote_args.set_item("content", "")?;
+        let body = quote_template.call_method("format", (), Some(&quote_args))?;
+        let compose_args = PyDict::new(py);
+        compose_args.set_item("quote_context", context)?;
+        compose_args.set_item("quote_body", body)?;
+        compose_args.set_item("reply_content", "")?;
+        let measured = compose.call((), Some(&compose_args))?.len()?;
+        measures.set_item("template_syntax_length", measured)?;
+        measurements.call((), Some(&measures))
+    }
+
+    #[pyfunction]
     fn append_exact_reminder_quote<'py>(
         prefix: &Bound<'py, PyAny>,
         message: &Bound<'py, PyAny>,

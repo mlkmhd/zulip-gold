@@ -27,6 +27,9 @@ _python_close_unclosed_fences = close_unclosed_fences
 _rust_exact_compose_quote = load_native_contract(
     "ZULIP_RUST_COMPOSE_QUOTE_BUDGET", "COMPOSE_QUOTE_BUDGET_API"
 )
+_measure_prepared_compose_quote = getattr(
+    _rust_exact_compose_quote, "measure_prepared_compose_quote", None
+)
 try:
     _rust_compose_quote = (
         import_module("_zulip_backend") if environ.get("ZULIP_RUST_COMPOSE_QUOTE") == "1" else None
@@ -127,6 +130,34 @@ def truncate_quote_content(content: str, max_length: int) -> str:
     return TRUNCATION_MESSAGE
 
 
+def _measure_compose_quote(
+    reply_content: str, quote_content: str, quote_context: str, fence: str
+) -> MaxContentLengths:
+    if _measure_prepared_compose_quote is not None:
+        return _measure_prepared_compose_quote(
+            reply_content,
+            quote_content,
+            quote_context,
+            fence,
+            MESSAGE_QUOTE_BODY,
+            QUOTE_AND_REPLY_TEMPLATE,
+            get_measurements_for_quote_and_reply_content,
+        )
+    return get_measurements_for_quote_and_reply_content(
+        reply_content_length=len(reply_content),
+        quote_content_length=len(quote_content),
+        # Measured with the same template the result is built from, so that
+        # every character of syntax between the two parts is accounted for.
+        template_syntax_length=len(
+            QUOTE_AND_REPLY_TEMPLATE.format(
+                quote_context=quote_context,
+                quote_body=MESSAGE_QUOTE_BODY.format(fence=fence, content=""),
+                reply_content="",
+            )
+        ),
+    )
+
+
 def compose_quote_and_reply_for_channel_message(
     reply_content: str,
     quote_content: str,
@@ -146,19 +177,7 @@ def compose_quote_and_reply_for_channel_message(
         conversation_url=quote_message_url,
         topic_pretty_link=quote_message_topic_pretty_link,
     )
-    max_length_for = get_measurements_for_quote_and_reply_content(
-        reply_content_length=len(reply_content),
-        quote_content_length=len(quote_content),
-        # Measured with the same template the result is built from, so that
-        # every character of syntax between the two parts is accounted for.
-        template_syntax_length=len(
-            QUOTE_AND_REPLY_TEMPLATE.format(
-                quote_context=quote_context,
-                quote_body=MESSAGE_QUOTE_BODY.format(fence=fence, content=""),
-                reply_content="",
-            )
-        ),
-    )
+    max_length_for = _measure_compose_quote(reply_content, quote_content, quote_context, fence)
     return QUOTE_AND_REPLY_TEMPLATE.format(
         quote_context=quote_context,
         quote_body=MESSAGE_QUOTE_BODY.format(
