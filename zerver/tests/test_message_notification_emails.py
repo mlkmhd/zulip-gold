@@ -1839,6 +1839,45 @@ class TestMessageNotificationEmails(ZulipTestCase):
         spans.assert_called_once()
         custom.assert_called_once()
 
+    def test_prepared_email_local_time_keeps_dst_and_warning_behavior(self) -> None:
+        from zerver.lib import email_notifications
+
+        user = self.example_user("hamlet")
+        user.timezone = "America/New_York"
+        user.twenty_four_hour_time = True
+        content = (
+            '<p><time datetime="2026-11-01T05:30:00+00:00">before</time>'
+            '<time datetime="invalid">untouched</time>'
+            '<time datetime="2026-11-01T06:30:00+00:00">after</time>'
+            "<time>no datetime</time></p>"
+        )
+
+        def render() -> tuple[str, str, str]:
+            fragment = lxml.html.fromstring(content)
+            with mock.patch.object(email_notifications.logger, "warning") as warning:
+                email_notifications.convert_time_to_local_timezone(fragment, user)
+            warning.assert_called_once()
+            self.assertEqual(warning.call_args.args[1], "invalid")
+            return (
+                lxml.html.tostring(fragment, encoding="unicode"),
+                str(warning.call_args.args[0]),
+                str(warning.call_args.args[2]),
+            )
+
+        with mock.patch.object(email_notifications, "_localize_prepared_email_times", None):
+            expected = render()
+        self.assertEqual(render(), expected)
+        self.assertIn(">untouched</time>", expected[0])
+        self.assertIn(">no datetime</time>", expected[0])
+        backend = email_notifications._localize_prepared_email_times
+        if backend is None:
+            return
+        with mock.patch.object(
+            email_notifications, "_localize_prepared_email_times", wraps=backend
+        ) as native:
+            self.assertEqual(render(), expected)
+        native.assert_called_once()
+
     def test_latex_math_formulas_in_email(self) -> None:
         msg_id = self.send_stream_message(
             self.example_user("iago"), "Denmark", "Equation: $$d^* = +\\infty$$ is correct."

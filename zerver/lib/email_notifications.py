@@ -89,6 +89,12 @@ _rust_email_emoji_spans = load_native_contract(
 _rust_email_custom_emoji = load_native_contract(
     "ZULIP_RUST_EMAIL_CUSTOM_EMOJI", "EMAIL_CUSTOM_EMOJI_API"
 )
+_rust_email_local_time = load_native_contract(
+    "ZULIP_RUST_PREPARED_EMAIL_LOCAL_TIME", "PREPARED_EMAIL_LOCAL_TIME_API"
+)
+_localize_prepared_email_times = getattr(
+    _rust_email_local_time, "localize_prepared_email_times", None
+)
 _rust_onboarding_email_delay = load_native_contract(
     "ZULIP_RUST_ONBOARDING_EMAIL_DELAY", "ONBOARDING_EMAIL_DELAY_API"
 )
@@ -262,6 +268,19 @@ def fix_spoilers_in_text(content: str, language: str) -> str:
 
 def convert_time_to_local_timezone(fragment: lxml.html.HtmlElement, user: UserProfile) -> None:
     user_tz = user.timezone or timezone_get_current_timezone_name()
+    if _localize_prepared_email_times is not None:
+        # Keep the Python datetime, locale and warning behavior, including
+        # their original order and evaluation only for a present timestamp.
+        _localize_prepared_email_times(
+            fragment,
+            lambda value: datetime.fromisoformat(value),  # noqa: PLW0108
+            lambda: zoneinfo.ZoneInfo(canonicalize_timezone(user_tz)),
+            lambda local_time: format_datetime_to_string(local_time, user.twenty_four_hour_time),
+            lambda value, error: logger.warning(
+                "Failed to convert time element '%s': %s", value, error
+            ),
+        )
+        return
     time_elements = fragment.findall(".//time")
 
     for time_elem in time_elements:

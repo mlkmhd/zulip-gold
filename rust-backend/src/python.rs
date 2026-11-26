@@ -392,6 +392,7 @@ mod _zulip_backend {
         module.add("EMAIL_PLAIN_SPOILER_API", 1)?;
         module.add("EMAIL_SENDER_BLOCKS_API", 1)?;
         module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
+        module.add("PREPARED_EMAIL_LOCAL_TIME_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -786,6 +787,36 @@ mod _zulip_backend {
             image.getattr("attrib")?.del_item("class")?;
             image.call_method1("set", ("height", "20"))?;
             image.call_method1("set", ("width", "20"))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn localize_prepared_email_times(
+        fragment: &Bound<'_, PyAny>,
+        parse: &Bound<'_, PyAny>,
+        timezone: &Bound<'_, PyAny>,
+        render: &Bound<'_, PyAny>,
+        warn: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for element in fragment.call_method1("findall", (".//time",))?.try_iter()? {
+            let element = element?;
+            let value = element.call_method1("get", ("datetime",))?;
+            if !value.is_truthy()? {
+                continue;
+            }
+            let update = (|| -> PyResult<()> {
+                let parsed = parse.call1((&value,))?;
+                let to_timezone = parsed.getattr("astimezone")?;
+                let local_time = to_timezone.call1((timezone.call0()?,))?;
+                element.setattr("text", render.call1((local_time,))?)
+            })();
+            if let Err(error) = update {
+                if !error.is_instance_of::<pyo3::exceptions::PyException>(fragment.py()) {
+                    return Err(error);
+                }
+                warn.call1((value, error.value(fragment.py())))?;
+            }
         }
         Ok(())
     }
