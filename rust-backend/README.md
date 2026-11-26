@@ -2322,10 +2322,10 @@ ZULIP_RUST_MARKDOWN_INLINE_PATTERNS=1 ZULIP_RUST_MARKDOWN_INLINE_STASH=1 \
 
 ## Apply inline Markdown matches through Rust
 
-Set `ZULIP_RUST_MARKDOWN_INLINE_APPLY=1` to run new-style inline match
-application in Rust. Restart Django processes after changing the flag. It
-defaults to disabled and is independent of inline dispatch and stash scanning.
-Legacy `Pattern` instances retain the Python implementation.
+With a compatible extension on Ubuntu 24.04 x86-64, new-style inline match
+application runs in Rust. Set `ZULIP_RUST_MARKDOWN_INLINE_APPLY=0` and restart
+to use the Python reference independently of inline dispatch and stash
+scanning. Legacy `Pattern` instances retain the Python implementation.
 
 Rust checks ancestor exclusions, iterates the existing compiled Python regex,
 handles rejected matches, and recursively updates node text and tails before

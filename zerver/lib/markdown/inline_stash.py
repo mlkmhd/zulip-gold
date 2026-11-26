@@ -28,9 +28,9 @@ _rust_inline_patterns = (
     else load_native_contract("ZULIP_RUST_MARKDOWN_INLINE_PATTERNS", "MARKDOWN_INLINE_PATTERNS_API")
 )
 _rust_inline_apply = (
-    import_module("_zulip_backend")
-    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_APPLY") == "1"
-    else None
+    None
+    if os.environ.get("ZULIP_RUST_MARKDOWN_INLINE_APPLY") == "0"
+    else load_native_contract("ZULIP_RUST_MARKDOWN_INLINE_APPLY", "MARKDOWN_INLINE_APPLY_API")
 )
 _rust_inline_tree = (
     import_module("_zulip_backend")
