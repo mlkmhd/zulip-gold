@@ -116,8 +116,8 @@ _rust_fenced_quote_text = load_native_contract(
 
 _rust_spoiler = load_native_contract("ZULIP_RUST_FENCED_SPOILER", "FENCED_SPOILER_API")
 
-_rust_code_highlight = (
-    import_module("_zulip_backend") if os.environ.get("ZULIP_RUST_CODE_HIGHLIGHT") == "1" else None
+_rust_code_highlight = load_native_contract(
+    "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
 
 _rust_tex_handlers = (

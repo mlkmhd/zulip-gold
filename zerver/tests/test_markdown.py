@@ -4532,6 +4532,41 @@ class MarkdownErrorTests(ZulipTestCase):
             )
         self.assertEqual(native.call_count, len(inputs))
 
+    def test_prepared_fenced_highlight_matches_message_rendering(self) -> None:
+        from zerver.lib.markdown import fenced_code
+
+        inputs = [
+            "~~~js\nlet answer = 42;\n~~~",
+            "~~~not-a-real-lexer\n<&>\n~~~",
+            "~~~php\necho 'سلام';\n~~~",
+            "~~~\nno declared language\n~~~",
+        ]
+        user = self.example_user("hamlet")
+        with mock.patch.object(fenced_code, "_rust_code_highlight", None):
+            expected = [markdown_convert(content, user).rendered_content for content in inputs]
+        self.assertIn('data-code-language="JavaScript"', expected[0])
+        self.assertIn('data-code-language="not-a-real-lexer"', expected[1])
+        self.assertIn("&lt;&amp;&gt;", expected[1])
+        self.assertIn('data-code-language="PHP"', expected[2])
+        self.assertNotIn("data-code-language=", expected[3])
+        backend = fenced_code._rust_code_highlight
+        if backend is None:
+            return
+        with (
+            mock.patch.object(
+                backend, "prepare_fenced_highlight", wraps=backend.prepare_fenced_highlight
+            ) as prepare,
+            mock.patch.object(
+                backend, "finish_fenced_highlight", wraps=backend.finish_fenced_highlight
+            ) as finish,
+        ):
+            self.assertEqual(
+                [markdown_convert(content, user).rendered_content for content in inputs],
+                expected,
+            )
+        self.assertEqual(prepare.call_count, len(inputs))
+        self.assertEqual(finish.call_count, len(inputs))
+
     def test_fenced_code_with_pygments_exception(self) -> None:
         """Fallback to plain code when Pygments raises an exception."""
         with (
