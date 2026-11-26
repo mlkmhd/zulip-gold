@@ -4350,9 +4350,9 @@ the checkpoint path.
 
 ## Finalize fenced blocks through Rust
 
-With `ZULIP_RUST_MARKDOWN_FENCES=1`, a wheel exporting
-`finish_fenced_block` can run the shared handler completion lifecycle in
-Rust. It still looks up the formatter, placeholder, output and pop
+A compatible wheel on Ubuntu 24.04 x86-64 runs shared fenced block
+completion in Rust. Set `ZULIP_RUST_FENCED_BLOCK_COMPLETION=0` to use
+the reference when the broader fenced Markdown flag is not active. It still looks up the formatter, placeholder, output and pop
 callbacks at their original call positions. Python performs the string
 join and split so custom objects, lone surrogates, and errors retain
 their original behavior. A failure stops at the first unsuccessful

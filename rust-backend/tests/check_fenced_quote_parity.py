@@ -47,6 +47,8 @@ def load_formatter(
     namespace = {
         "_rust_markdown_fences": backend,
         "_rust_fenced_quote_text": None,
+        "_rust_fenced_block_completion": None,
+        "_rust_spoiler": None,
         "cast": cast,
         "override": override,
     } | (extra or {})
@@ -460,6 +462,8 @@ def load_fence_stack(
         "_rust_markdown_blocks": None,
         "_rust_code_escape": None,
         "_rust_fenced_quote_text": None,
+        "_rust_fenced_block_completion": None,
+        "_rust_spoiler": None,
         "cast": cast,
         "override": override,
         "re": re,

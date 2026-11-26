@@ -116,6 +116,12 @@ _rust_fenced_quote_text = load_native_contract(
 
 _rust_spoiler = load_native_contract("ZULIP_RUST_FENCED_SPOILER", "FENCED_SPOILER_API")
 
+_rust_fenced_block_completion = (
+    None
+    if os.environ.get("ZULIP_RUST_FENCED_BLOCK_COMPLETION") == "0"
+    else load_native_contract("ZULIP_RUST_FENCED_BLOCK_COMPLETION", "FENCED_BLOCK_COMPLETION_API")
+)
+
 _rust_code_highlight = load_native_contract(
     "ZULIP_RUST_CODE_HIGHLIGHT", "FENCED_CODE_HIGHLIGHT_API"
 )
@@ -288,6 +294,8 @@ class ZulipBaseHandler:
 
     def done(self) -> None:
         finish_native = getattr(_rust_markdown_fences, "finish_fenced_block", None)
+        if finish_native is None:
+            finish_native = getattr(_rust_fenced_block_completion, "finish_fenced_block", None)
         if finish_native is not None:
             finish_native(self)
             return
