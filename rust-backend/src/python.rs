@@ -3386,6 +3386,35 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn validate_prepared_builtin_emoji(
+        name: &Bound<'_, PyAny>,
+        code: &Bound<'_, PyAny>,
+        kind: &Bound<'_, PyAny>,
+        codes: &Bound<'_, PyAny>,
+        names: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<&'static str>> {
+        if kind.eq("zulip_extra_emoji")? {
+            if code.ne("zulip")? {
+                return Ok(Some("Invalid emoji code."));
+            }
+            if name.ne(code)? {
+                return Ok(Some("Invalid emoji name."));
+            }
+            return Ok(None);
+        }
+        if kind.eq("unicode_emoji")? {
+            if !codes.contains(code)? {
+                return Ok(Some("Invalid emoji code."));
+            }
+            if names.call_method1("get", (name,))?.ne(code)? {
+                return Ok(Some("Invalid emoji name."));
+            }
+            return Ok(None);
+        }
+        Ok(Some("Invalid emoji type."))
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

@@ -89,6 +89,9 @@ class EmojiData:
 _rust_emoji_metadata = load_native_contract(
     "ZULIP_RUST_PREPARED_EMOJI_METADATA", "PREPARED_EMOJI_METADATA_API"
 )
+_validate_prepared_builtin_emoji = getattr(
+    _rust_emoji_metadata, "validate_prepared_builtin_emoji", None
+)
 
 
 def get_emoji_data(realm_id: int, emoji_name: str) -> EmojiData:
@@ -140,6 +143,17 @@ def check_emoji_request(realm: Realm, emoji_name: str, emoji_code: str, emoji_ty
             raise JsonableError(_("Invalid custom emoji name."))
         if realm_emoji["deactivated"]:
             raise JsonableError(_("This custom emoji has been deactivated."))
+    elif (
+        _validate_prepared_builtin_emoji is not None
+        and type(emoji_name) is str
+        and type(emoji_code) is str
+        and type(emoji_type) is str
+    ):
+        error = _validate_prepared_builtin_emoji(
+            emoji_name, emoji_code, emoji_type, codepoint_to_name, name_to_codepoint
+        )
+        if error is not None:
+            raise JsonableError(_(error))
     elif emoji_type == "zulip_extra_emoji":
         if emoji_code != "zulip":
             raise JsonableError(_("Invalid emoji code."))
