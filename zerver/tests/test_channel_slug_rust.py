@@ -73,3 +73,28 @@ class ChannelSlugDjangoRustTest(SimpleTestCase):
                 stream_message_url(None, message), "#narrow/channel/9-A-B/topic/five.2Eten/near/123"
             )
         call.assert_called_once_with(9, "A B", False)
+
+    def test_named_stream_url_dispatch_excludes_the_id_only_route(self) -> None:
+        native = url_encoding._build_prepared_named_stream_message_url
+        if native is None:
+            self.skipTest("requires the named stream message wheel contract")
+        message = {
+            "id": 123,
+            "stream_id": 9,
+            "display_recipient": "نام کانال",
+            "topic": "نشانی آزمایشی",
+        }
+        with patch.object(url_encoding, "_build_prepared_named_stream_message_url", None):
+            expected = stream_message_url(None, message, conversation_link=True)
+        with patch.object(
+            url_encoding, "_build_prepared_named_stream_message_url", wraps=native
+        ) as build:
+            self.assertEqual(stream_message_url(None, message, conversation_link=True), expected)
+            build.assert_called_once()
+            self.assertEqual(
+                stream_message_url(None, message, include_channel_name=False),
+                "#narrow/channel/9/topic/"
+                + url_encoding.encode_hash_component("نشانی آزمایشی")
+                + "/near/123",
+            )
+            self.assertEqual(build.call_count, 1)

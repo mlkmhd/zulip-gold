@@ -433,6 +433,7 @@ mod _zulip_backend {
         module.add("API_ENUM_DISPLAY_API", 1)?;
         module.add("API_RETURN_INDENT_API", 1)?;
         module.add("URL_FRAGMENTS_API", 1)?;
+        module.add("PREPARED_NAMED_STREAM_MESSAGE_URL_API", 1)?;
         module.add("CHANNEL_NARROW_SLUG_API", 1)?;
         module.add("ASCII_USER_NARROW_SLUG_API", 1)?;
         module.add("NARROW_RECIPIENT_SLUG_API", 1)?;
@@ -4102,6 +4103,33 @@ mod _zulip_backend {
         let topic = encode_topic.call1((topic,))?;
         pyo3::types::PyString::new(py, "{}{}/topic/{}")
             .call_method1("format", (base, channel, topic))
+    }
+
+    #[pyfunction]
+    fn build_prepared_named_stream_message_url<'py>(
+        realm: &Bound<'py, PyAny>,
+        message: &Bound<'py, PyAny>,
+        conversation_link: &Bound<'py, PyAny>,
+        get_topic: &Bound<'py, PyAny>,
+        encode_topic: &Bound<'py, PyAny>,
+        encode_channel: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let relation = if conversation_link.is_truthy()? {
+            "with"
+        } else {
+            "near"
+        };
+        let id = message.get_item("id")?.str()?;
+        let stream_id = message.get_item("stream_id")?;
+        let stream_name = message.get_item("display_recipient")?;
+        let topic = encode_topic.call1((get_topic.call1((message,))?,))?;
+        let channel = encode_channel.call1((stream_id, stream_name))?;
+        let url = PyString::new(message.py(), "#narrow/channel/{}/topic/{}/{}/{}")
+            .call_method1("format", (channel, topic, relation, id))?;
+        if realm.is_none() {
+            return Ok(url);
+        }
+        PyString::new(message.py(), "{}/{}").call_method1("format", (realm.getattr("url")?, url))
     }
 
     #[pyfunction]

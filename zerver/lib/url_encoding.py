@@ -25,6 +25,13 @@ _rust_ascii_user_narrow_slug = load_native_contract(
     "ZULIP_RUST_ASCII_USER_NARROW_SLUG", "ASCII_USER_NARROW_SLUG_API"
 )
 
+_rust_named_stream_message_url = load_native_contract(
+    "ZULIP_RUST_PREPARED_NAMED_STREAM_MESSAGE_URL", "PREPARED_NAMED_STREAM_MESSAGE_URL_API"
+)
+_build_prepared_named_stream_message_url = getattr(
+    _rust_named_stream_message_url, "build_prepared_named_stream_message_url", None
+)
+
 hash_replacements = {
     "%": ".",
     "(": ".28",
@@ -212,6 +219,18 @@ def stream_message_url(
     conversation_link: bool = False,
     include_channel_name: bool = True,
 ) -> str:
+    # This adapter is only for the already selected named-channel path.
+    # Keep the ID-only path separate: it must not call the name encoder.
+    # The lambdas resolve each encoder after the preceding callback.
+    if _build_prepared_named_stream_message_url is not None and include_channel_name is True:
+        return _build_prepared_named_stream_message_url(
+            realm,
+            message,
+            conversation_link,
+            lambda info: get_topic_from_message_info(info),  # noqa: PLW0108
+            lambda topic: encode_hash_component(topic),  # noqa: PLW0108
+            lambda channel_id, channel_name: encode_channel(channel_id, channel_name),  # noqa: PLW0108
+        )
     if conversation_link:
         with_or_near = "with"
     else:
