@@ -3361,6 +3361,24 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn build_prepared_channel_folder_data<'py>(
+        folder: &Bound<'py, PyAny>,
+        make_data: &Bound<'py, PyAny>,
+        timestamp: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = folder.py();
+        let date = timestamp.call1((folder.getattr("date_created")?,))?;
+        let keys = PyDict::new(py);
+        for name in ["id", "name", "description", "rendered_description", "order"] {
+            keys.set_item(name, folder.getattr(name)?)?;
+        }
+        keys.set_item("date_created", date)?;
+        keys.set_item("creator_id", folder.getattr("creator_id")?)?;
+        keys.set_item("is_archived", folder.getattr("is_archived")?)?;
+        make_data.call((), Some(&keys))
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_users<'py>(
         rows: &Bound<'py, PyAny>,
         make_model: &Bound<'py, PyAny>,

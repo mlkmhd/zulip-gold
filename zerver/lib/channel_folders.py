@@ -38,6 +38,9 @@ class ChannelFolderData:
 _channel_folder_response_backend = load_native_contract(
     "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_RESPONSE_API"
 )
+_build_prepared_channel_folder_data = getattr(
+    _channel_folder_response_backend, "build_prepared_channel_folder_data", None
+)
 
 
 def format_channel_folder_payloads(folders: list[ChannelFolderData]) -> list[dict[str, Any]]:
@@ -72,6 +75,10 @@ def render_channel_folder_description(text: str, realm: Realm, *, acting_user: U
 
 
 def get_channel_folder_data(channel_folder: ChannelFolder) -> ChannelFolderData:
+    if _build_prepared_channel_folder_data is not None and type(channel_folder) is ChannelFolder:
+        return _build_prepared_channel_folder_data(
+            channel_folder, ChannelFolderData, datetime_to_timestamp
+        )
     date_created = datetime_to_timestamp(channel_folder.date_created)
     return ChannelFolderData(
         id=channel_folder.id,
