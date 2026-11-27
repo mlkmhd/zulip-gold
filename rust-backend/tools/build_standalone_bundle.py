@@ -28,6 +28,8 @@ READ_CONFIGS = (
     "linkifiers-routes.conf",
     "profile-fields-map.conf",
     "profile-fields-routes.conf",
+    "read-receipts-map.conf",
+    "read-receipts-routes.conf",
     "realm-domains-map.conf",
     "realm-domains-routes.conf",
     "realm-emoji-map.conf",
