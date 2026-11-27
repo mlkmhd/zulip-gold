@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
@@ -28,6 +28,7 @@ from zerver.lib.narrow import (
     is_web_public_narrow,
     parse_anchor_value,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.native_search_highlights import SearchHighlightRow
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
@@ -36,6 +37,57 @@ from zerver.lib.typed_endpoint import ApiParamConfig, typed_endpoint
 from zerver.models import UserMessage, UserProfile
 
 MAX_MESSAGES_PER_FETCH = 5000
+_fetch_response_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_FETCH_RESPONSE", "PREPARED_MESSAGE_FETCH_RESPONSE_API"
+)
+_assemble_fetch_response = getattr(
+    _fetch_response_backend, "assemble_prepared_message_fetch_response", None
+)
+
+
+def assemble_fetch_response(
+    messages: list[dict[str, Any]],
+    *,
+    history_limited: bool,
+    found_anchor: bool,
+    found_oldest: bool,
+    found_newest: bool,
+    anchor: int | None,
+    explicit_ids: bool,
+) -> dict[str, Any]:
+    native = _assemble_fetch_response
+    if native is not None:
+        result = cast(
+            "dict[str, Any] | None",
+            native(
+                messages,
+                (history_limited, found_anchor, found_oldest, found_newest),
+                anchor,
+                explicit_ids,
+            ),
+        )
+        if result is not None:
+            return result
+    if explicit_ids:
+        return dict(
+            messages=messages,
+            result="success",
+            msg="",
+            history_limited=history_limited,
+            found_anchor=False,
+            found_oldest=False,
+            found_newest=False,
+        )
+    return dict(
+        messages=messages,
+        result="success",
+        msg="",
+        found_anchor=found_anchor,
+        found_oldest=found_oldest,
+        found_newest=found_newest,
+        history_limited=history_limited,
+        anchor=anchor,
+    )
 
 
 def highlight_string(text: str, locs: Iterable[tuple[int, int]]) -> str:
@@ -343,28 +395,15 @@ def get_messages_backend(
             plain_reply_links=needs_plain_reply_links(RequestNotes.get_notes(request).client_name),
         )
 
-    if client_requested_message_ids is not None:
-        ret = dict(
-            messages=message_list,
-            result="success",
-            msg="",
-            history_limited=query_info.history_limited,
-            found_anchor=False,
-            found_oldest=False,
-            found_newest=False,
-        )
-    else:
-        ret = dict(
-            messages=message_list,
-            result="success",
-            msg="",
-            found_anchor=query_info.found_anchor,
-            found_oldest=query_info.found_oldest,
-            found_newest=query_info.found_newest,
-            history_limited=query_info.history_limited,
-            anchor=anchor,
-        )
-
+    ret = assemble_fetch_response(
+        message_list,
+        history_limited=query_info.history_limited,
+        found_anchor=query_info.found_anchor,
+        found_oldest=query_info.found_oldest,
+        found_newest=query_info.found_newest,
+        anchor=anchor,
+        explicit_ids=client_requested_message_ids is not None,
+    )
     return json_success(request, data=ret)
 
 

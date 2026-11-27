@@ -479,6 +479,40 @@ pub(crate) fn adapt_mobile_message_events<'py>(
 
 /// Label receipt masks already chosen by Django; it also supplies the
 /// ordered public labels and leaves internal flag positions empty.
+/// Wrap selected and rendered messages; no selection or HTTP work is done here.
+#[pyfunction]
+pub(crate) fn assemble_prepared_message_fetch_response<'py>(
+    py: Python<'py>,
+    messages: &Bound<'py, PyAny>,
+    status: (bool, bool, bool, bool),
+    anchor: &Bound<'py, PyAny>,
+    explicit_ids: bool,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if !messages.is_exact_instance_of::<PyList>()
+        || (!anchor.is_none() && !anchor.is_exact_instance_of::<PyInt>())
+    {
+        return Ok(None);
+    }
+    let (history_limited, found_anchor, found_oldest, found_newest) = status;
+    let data = PyDict::new(py);
+    data.set_item("messages", messages)?;
+    data.set_item("result", "success")?;
+    data.set_item("msg", "")?;
+    if explicit_ids {
+        data.set_item("history_limited", history_limited)?;
+        data.set_item("found_anchor", false)?;
+        data.set_item("found_oldest", false)?;
+        data.set_item("found_newest", false)?;
+    } else {
+        data.set_item("found_anchor", found_anchor)?;
+        data.set_item("found_oldest", found_oldest)?;
+        data.set_item("found_newest", found_newest)?;
+        data.set_item("history_limited", history_limited)?;
+        data.set_item("anchor", anchor)?;
+    }
+    Ok(Some(data))
+}
+
 /// Label only the identifiers Django has already selected.
 #[pyfunction]
 pub(crate) fn fill_prepared_fetch_default_labels(

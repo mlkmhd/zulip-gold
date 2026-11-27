@@ -588,6 +588,7 @@ mod _zulip_backend {
         module.add("PREPARED_SEND_RECEIPT_MASKS_API", 1)?;
         module.add("PREPARED_MESSAGE_FETCH_LABELS_API", 1)?;
         module.add("PREPARED_FETCH_DEFAULT_LABELS_API", 1)?;
+        module.add("PREPARED_MESSAGE_FETCH_RESPONSE_API", 1)?;
         module.add("PREPARED_ALERT_WORD_ADDITIONS_API", 1)?;
         module.add("PREPARED_CHANNEL_LINK_FIELDS_API", 1)?;
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
@@ -724,9 +725,9 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_message_payload::{
         adapt_mobile_message_events, assemble_cached_message_frame, assemble_message_reactions,
-        assemble_message_submessages, finalize_message_payload_content, label_user_message_flags,
-        fill_prepared_fetch_default_labels, plan_new_user_message_masks,
-        plan_user_message_flag_deltas,
+        assemble_message_submessages, assemble_prepared_message_fetch_response,
+        fill_prepared_fetch_default_labels, finalize_message_payload_content,
+        label_user_message_flags, plan_new_user_message_masks, plan_user_message_flag_deltas,
     };
 
     #[pymodule_export]

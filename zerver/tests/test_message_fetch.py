@@ -3361,7 +3361,12 @@ class GetOldMessagesTest(ZulipTestCase):
             SimpleNamespace(),
             SimpleNamespace(assemble_search_highlights=decline),
         ):
-            with mock.patch.object(native_search_highlights, "_backend", backend):
+            with (
+                mock.patch.object(native_search_highlights, "_backend", backend),
+                mock.patch.object(
+                    native_search_highlights, "_assemble_selected", return_value=None
+                ),
+            ):
                 response = self.api_get(reader, "/api/v1/messages", params)
             self.assert_json_success(response)
             self.assertEqual(response.content, expected.content)
