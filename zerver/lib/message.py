@@ -971,6 +971,20 @@ def get_messages_with_usermessage_rows_for_user(
     ).values_list("message_id", flat=True)
 
 
+_rust_group_dm_member_ids = load_native_contract(
+    "ZULIP_RUST_PREPARED_GROUP_DM_MEMBER_IDS", "PREPARED_GROUP_DM_MEMBER_IDS_API"
+)
+
+
+def _format_group_dm_members(user_ids: list[int]) -> str:
+    native = getattr(_rust_group_dm_member_ids, "format_prepared_group_dm_member_ids", None)
+    if callable(native):
+        result = cast("str | None", native(user_ids))
+        if result is not None:
+            return result
+    return ",".join(str(uid) for uid in sorted(user_ids))
+
+
 def direct_message_group_users(recipient_id: int) -> str:
     display_recipient: list[UserDisplayRecipient] = get_display_recipient_by_id(
         recipient_id,
@@ -978,9 +992,7 @@ def direct_message_group_users(recipient_id: int) -> str:
         None,
     )
 
-    user_ids: list[int] = [obj["id"] for obj in display_recipient]
-    user_ids = sorted(user_ids)
-    return ",".join(str(uid) for uid in user_ids)
+    return _format_group_dm_members([obj["id"] for obj in display_recipient])
 
 
 def get_inactive_recipient_ids(user_profile: UserProfile) -> list[int]:

@@ -22,13 +22,18 @@ pub(crate) fn encode_channel(channel_id: i64, channel_name: &str, with_operator:
 }
 
 #[cfg(any(feature = "python", test))]
-pub(crate) fn encode_user_ids(mut user_ids: Vec<i64>, with_operator: bool) -> String {
+pub(crate) fn format_sorted_user_ids(user_ids: &mut [i64]) -> String {
     user_ids.sort_unstable();
-    let mut slug = user_ids
+    user_ids
         .iter()
         .map(i64::to_string)
         .collect::<Vec<_>>()
-        .join(",");
+        .join(",")
+}
+
+#[cfg(any(feature = "python", test))]
+pub(crate) fn encode_user_ids(mut user_ids: Vec<i64>, with_operator: bool) -> String {
+    let mut slug = format_sorted_user_ids(&mut user_ids);
     if user_ids.len() >= 3 {
         slug.push_str("-group");
     }
@@ -116,6 +121,13 @@ pub(crate) fn encode_user_slug_ascii(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_group_members_without_slug_decorations() {
+        assert_eq!(format_sorted_user_ids(&mut [31, 12, 31, -3]), "-3,12,31,31");
+        assert_eq!(format_sorted_user_ids(&mut []), "");
+        assert_eq!(encode_user_ids(vec![31, 12, 31], true), "dm/12,31,31-group");
+    }
 
     #[test]
     fn encodes_dot_escapes_and_utf8_bytes() {

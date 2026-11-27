@@ -453,6 +453,7 @@ mod _zulip_backend {
         module.add("API_ENUM_DISPLAY_API", 1)?;
         module.add("API_RETURN_INDENT_API", 1)?;
         module.add("URL_FRAGMENTS_API", 1)?;
+        module.add("PREPARED_GROUP_DM_MEMBER_IDS_API", 1)?;
         module.add("PREPARED_PERSONAL_NARROW_URL_API", 1)?;
         module.add("PREPARED_GROUP_NARROW_URL_API", 1)?;
         module.add("PREPARED_NAMED_STREAM_MESSAGE_URL_API", 1)?;
@@ -4678,15 +4679,28 @@ mod _zulip_backend {
             .call_method1("format", (realm.getattr("url")?, narrow))
     }
 
-    #[pyfunction]
-    fn encode_narrow_user_ids(user_ids: &Bound<'_, PyAny>, with_operator: bool) -> Option<String> {
-        let user_ids: Vec<i64> = user_ids
+    fn prepared_user_ids(user_ids: &Bound<'_, PyAny>) -> Option<Vec<i64>> {
+        user_ids
             .cast_exact::<PyList>()
             .ok()?
             .iter()
             .map(|id| id.cast_exact::<PyInt>().ok()?.extract().ok())
-            .collect::<Option<_>>()?;
-        Some(url_fragments::encode_user_ids(user_ids, with_operator))
+            .collect()
+    }
+
+    #[pyfunction]
+    fn encode_narrow_user_ids(user_ids: &Bound<'_, PyAny>, with_operator: bool) -> Option<String> {
+        Some(url_fragments::encode_user_ids(
+            prepared_user_ids(user_ids)?,
+            with_operator,
+        ))
+    }
+
+    #[pyfunction]
+    fn format_prepared_group_dm_member_ids(user_ids: &Bound<'_, PyAny>) -> Option<String> {
+        Some(url_fragments::format_sorted_user_ids(
+            &mut prepared_user_ids(user_ids)?,
+        ))
     }
 
     #[pyfunction]
