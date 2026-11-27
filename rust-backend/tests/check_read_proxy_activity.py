@@ -35,6 +35,7 @@ from zerver.lib.test_rust_http import rust_http_service
 
 ROOT = Path(__file__).resolve().parents[2]
 MAPS = (
+    "attachments-map.conf",
     "saved-snippets-map.conf",
     "saved-snippets-web-map.conf",
     "scheduled-messages-map.conf",
@@ -53,6 +54,7 @@ ROUTE_GROUPS = (
             "linkifiers-routes.conf",
             "profile-fields-routes.conf",
             "channel-folders-routes.conf",
+            "attachments-routes.conf",
         ),
     ),
 )
@@ -63,6 +65,7 @@ PATHS = (
     ("/realm/linkifiers", "list_linkifiers"),
     ("/realm/profile_fields", "list_realm_custom_profile_fields"),
     ("/channel_folders", "get_channel_folders"),
+    ("/attachments", "list_by_user"),
     (
         "/channel_folders?include_archived=false&z=1&include_archived=true&a=1",
         "get_channel_folders",
@@ -81,6 +84,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
     from django.contrib.sessions.backends.db import SessionStore
 
     from zerver.models import (
+        Attachment,
         ChannelFolder,
         CustomProfileField,
         NamedUserGroup,
@@ -293,6 +297,18 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
     browser_user = next(user for user in other_members if user.id % 2 != member.id % 2)
     readiness_user = other_members.exclude(id=browser_user.id).first()
     assert readiness_user is not None and member.realm.host == "zulip.testserver"
+    expected_attachments: dict[int, tuple[int, str]] = {}
+    if ("/attachments", "list_by_user") in paths:
+        for owner, name in ((member, "نمونهٔ پیوست.txt"), (browser_user, "browser-pilot.txt")):
+            attachment = Attachment.objects.create(
+                owner=owner,
+                realm=owner.realm,
+                file_name=name,
+                path_id=f"{owner.realm_id}/local-proxy-fixture/{name}",
+                size=91,
+            )
+            cleanup.callback(attachment.delete)
+            expected_attachments[owner.id] = (attachment.id, name)
     expected_reminders: dict[int, list[dict[str, object]]] = {}
     if args.reminders:
         from check_scheduled_messages_read_proxy import seed_reminder_cards
@@ -452,6 +468,18 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                         == "<p><strong>Pilot folder</strong></p>"
                     )
                     assert seed_rows[0]["creator_id"] == member.id
+                if case.query == "list_by_user":
+                    own_id, own_name = expected_attachments[case.user_id]
+                    rows = document["attachments"]
+                    local_seed_ids = {
+                        attachment_id for attachment_id, _ in expected_attachments.values()
+                    }
+                    assert [
+                        (row["id"], row["name"]) for row in rows if row["id"] in local_seed_ids
+                    ] == [(own_id, own_name)], case.label
+                    rows.sort(key=lambda row: row["id"])
+                    for row in rows:
+                        row["message_ids"].sort()
                 if case.query == "fetch_reminders":
                     assert document["reminders"] == expected_reminders[case.user_id], case.label
                 assert document == baseline.setdefault(case.path, document), (case.label, "body")
