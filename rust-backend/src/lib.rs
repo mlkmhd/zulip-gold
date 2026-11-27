@@ -227,6 +227,9 @@ mod python_compose_quote;
 mod python_report_preview;
 
 #[cfg(feature = "python")]
+mod python_notification_group;
+
+#[cfg(feature = "python")]
 mod python_email_plain_prefix;
 
 #[cfg(feature = "python")]

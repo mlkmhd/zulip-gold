@@ -1,12 +1,16 @@
-import math
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from zerver.lib.mention import MentionData
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.user_groups import get_user_group_member_ids
 from zerver.models import NamedUserGroup, UserProfile, UserTopic
 from zerver.models.scheduled_jobs import NotificationTriggers
+
+_rust_notification_group_rank = load_native_contract(
+    "ZULIP_RUST_NOTIFICATION_GROUP_RANK", "PREPARED_NOTIFICATION_GROUP_RANK_API"
+)
 
 
 @dataclass
@@ -395,19 +399,19 @@ def get_mentioned_user_group(
         )
     }
 
-    smallest_user_group_size = math.inf
-    for user_group_id in unique_user_group_ids:
-        current_user_group = user_groups_by_id[user_group_id]
-        current_mentioned_user_group = MentionedUserGroup(
-            id=current_user_group.id,
-            name=current_user_group.name,
-            members_count=len(get_user_group_member_ids(current_user_group)),
-        )
+    def candidates() -> Iterator[MentionedUserGroup]:
+        for user_group_id in unique_user_group_ids:
+            user_group = user_groups_by_id[user_group_id]
+            yield MentionedUserGroup(
+                id=user_group.id,
+                name=user_group.name,
+                members_count=len(get_user_group_member_ids(user_group)),
+            )
 
-        if current_mentioned_user_group.members_count < smallest_user_group_size:
-            # If multiple user groups are mentioned, we prefer the
-            # user group with the least members.
-            smallest_user_group_size = current_mentioned_user_group.members_count
-            smallest_mentioned_user_group = current_mentioned_user_group
-
-    return smallest_mentioned_user_group
+    # A stable minimum keeps the first mentioned group when sizes tie.
+    select_group = getattr(
+        _rust_notification_group_rank, "select_prepared_notification_group", None
+    )
+    if callable(select_group):
+        return cast("MentionedUserGroup | None", select_group(candidates()))
+    return min(candidates(), key=lambda group: group.members_count, default=None)
