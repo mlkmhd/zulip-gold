@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 from secrets import token_urlsafe
 
@@ -46,6 +46,7 @@ ACTIVITY_QUERIES = {
     "/json/scheduled_messages": "fetch_scheduled_messages",
     "/json/realm/domains": "list_realm_domains",
     "/json/realm/linkifiers": "list_linkifiers",
+    "/json/realm/profile_fields": "list_realm_custom_profile_fields",
 }
 READS = tuple(ACTIVITY_QUERIES)
 MAPS = (
@@ -53,10 +54,19 @@ MAPS = (
     "scheduled-messages-map.conf",
     "realm-domains-map.conf",
     "linkifiers-map.conf",
+    "profile-fields-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
-    (2, ("scheduled-messages-routes.conf", "realm-domains-routes.conf", "linkifiers-routes.conf")),
+    (
+        2,
+        (
+            "scheduled-messages-routes.conf",
+            "realm-domains-routes.conf",
+            "linkifiers-routes.conf",
+            "profile-fields-routes.conf",
+        ),
+    ),
 )
 
 
@@ -183,7 +193,7 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
-    from zerver.models import RealmFilter, UserProfile
+    from zerver.models import CustomProfileField, RealmFilter, UserProfile
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -197,15 +207,26 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
     member.set_password(password)
     member.save(update_fields=["password"])
     try:
-        linkifier = RealmFilter.objects.create(
-            realm=member.realm,
-            pattern=r"پیگیری-(?P<id>[0-9]+)",
-            url_template="https://links.example.test/issues/{id}",
-            example_input="پیگیری-21",
-            reverse_template="پیگیری-{id}",
-            alternative_url_templates=["https://another.example.test/{id}"],
-        )
-        try:
+        with ExitStack() as rows:
+            linkifier = RealmFilter.objects.create(
+                realm=member.realm,
+                pattern=r"پیگیری-(?P<id>[0-9]+)",
+                url_template="https://links.example.test/issues/{id}",
+                example_input="پیگیری-21",
+                reverse_template="پیگیری-{id}",
+                alternative_url_templates=["https://another.example.test/{id}"],
+            )
+            rows.callback(linkifier.delete)
+            field = CustomProfileField.objects.create(
+                realm=member.realm,
+                name="گروه آزمایشی",
+                hint="نمونهٔ محلی",
+                field_type=CustomProfileField.SHORT_TEXT,
+                required=True,
+                display_in_profile_summary=True,
+                editable_by_user=False,
+            )
+            rows.callback(field.delete)
             run_session(
                 args,
                 directory,
@@ -221,9 +242,8 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                     "reverse_template": linkifier.reverse_template,
                     "alternative_url_templates": linkifier.alternative_url_templates,
                 },
+                dict(field.as_dict()),
             )
-        finally:
-            linkifier.delete()
     finally:
         member.password = previous_password
         member.save(update_fields=["password"])
@@ -237,6 +257,7 @@ def run_session(
     user_id: int,
     client_id: int,
     expected_linkifier: dict[str, object],
+    expected_profile_field: dict[str, object],
 ) -> None:
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -391,6 +412,10 @@ def run_session(
                 data = result["body"]
                 assert isinstance(data, dict)
                 assert expected_linkifier in data["linkifiers"]
+            if path == "/json/realm/profile_fields":
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert expected_profile_field in data["custom_fields"]
             original[path] = result
         secret = directory / "synthetic-secret"
         secret.write_text(settings.SECRET_KEY)
