@@ -1452,11 +1452,11 @@ python3 rust-backend/tools/build_standalone_bundle.py \
 ```
 
 The archive contains the executable and existing read-only nginx examples
-for fourteen families: saved snippets, scheduled messages, reminders, realm
+for fifteen families: saved snippets, scheduled messages, reminders, realm
 domains, realm linkifiers, custom profile field definitions, channel folders,
 attachments, custom emoji, channel lookups by name, channel details, channel
-listing, subscribed channel IDs, and user status. It contains an exact commit and SHA-256
-manifest, but no settings, credentials, service installation,
+listing, subscribed channel IDs, user groups, and user status. It contains an
+exact commit and SHA-256 manifest, but no settings, credentials, service installation,
 or route activation. The executable still expects the matching Zulip
 environment and, where needed, its compiled locale data.
 Before using an artifact from elsewhere, verify it **without extracting it**.
@@ -1476,8 +1476,8 @@ change between revisions.
 This is a separate local artifact, not a change to the standard release
 or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
 covers ten of those families with a single synthetic login. Reminder, channel
-detail, channel listing, and subscribed-channel ID reads are covered separately
-with mobile API and web sessions. Returning to Django requires a manual
+detail, channel listing, subscribed-channel IDs, and user-group listing are
+covered separately with mobile API and web sessions. Returning to Django requires a manual
 reconfiguration; a stopped Rust listener returns the normal proxy error
 instead of switching back automatically. A local rehearsal is
 not a production readiness gate.
