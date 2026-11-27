@@ -487,6 +487,7 @@ mod _zulip_backend {
         module.add("MOBILE_PLAIN_PREVIEW_TREE_API", 1)?;
         module.add("MOBILE_ORDERED_LIST_API", 1)?;
         module.add("SEARCH_HIGHLIGHTS_API", 1)?;
+        module.add("SELECTED_SEARCH_HIGHLIGHTS_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
         module.add("FENCED_CODE_ESCAPE_API", 1)?;
@@ -698,7 +699,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_search_highlights::assemble_search_highlights;
+    use crate::python_search_highlights::{
+        assemble_search_highlights, assemble_selected_search_highlights,
+    };
 
     #[pymodule_export]
     use crate::python_user_directory::assemble_user_directory;

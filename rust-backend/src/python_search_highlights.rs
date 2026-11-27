@@ -94,19 +94,30 @@ fn projected<'py>(
     python_string_from_bytes(text.py(), &rendered)
 }
 
-#[pyfunction]
-pub(crate) fn assemble_search_highlights<'py>(
+fn assemble_highlights<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyAny>,
+    selected: bool,
 ) -> Option<Bound<'py, PyDict>> {
     let result = PyDict::new(py);
     let content_key = pyo3::intern!(py, "match_content");
     let subject_key = pyo3::intern!(py, "match_subject");
     for row in rows.cast_exact::<PyList>().ok()?.iter() {
         let row = row.cast_exact::<PyTuple>().ok()?;
-        if row.len() != 5 {
-            return None;
-        }
+        let (content, topic, content_spans, topic_spans) = if selected {
+            // The ORM's selected match fields are the final four columns.
+            // The optional receipt bitmask does not affect their offsets.
+            if !(5..=6).contains(&row.len()) {
+                return None;
+            }
+            let start = row.len() - 4;
+            (start + 1, start, start + 2, start + 3)
+        } else {
+            if row.len() != 5 {
+                return None;
+            }
+            (1, 2, 3, 4)
+        };
         let id = row.get_item(0).ok()?;
         if !id.is_exact_instance_of::<PyInt>() {
             return None;
@@ -115,18 +126,37 @@ pub(crate) fn assemble_search_highlights<'py>(
         fields
             .set_item(
                 content_key,
-                projected(row.get_item(1).ok()?, &row.get_item(3).ok()?)?,
+                projected(
+                    row.get_item(content).ok()?,
+                    &row.get_item(content_spans).ok()?,
+                )?,
             )
             .ok()?;
         fields
             .set_item(
                 subject_key,
-                projected(row.get_item(2).ok()?, &row.get_item(4).ok()?)?,
+                projected(row.get_item(topic).ok()?, &row.get_item(topic_spans).ok()?)?,
             )
             .ok()?;
         result.set_item(id, fields).ok()?;
     }
     Some(result)
+}
+
+#[pyfunction]
+pub(crate) fn assemble_search_highlights<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyDict>> {
+    assemble_highlights(py, rows, false)
+}
+
+#[pyfunction]
+pub(crate) fn assemble_selected_search_highlights<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyDict>> {
+    assemble_highlights(py, rows, true)
 }
 
 #[cfg(test)]

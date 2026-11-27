@@ -318,13 +318,17 @@ def get_messages_backend(
 
         search_fields: dict[int, dict[str, str]] = {}
         if is_search:
+            projected = native_search_highlights.assemble_selected(rows)
+            if projected is None:
 
-            def search_rows() -> Iterable[SearchHighlightRow]:
-                for row in rows:
-                    topic, content, content_matches, topic_matches = row[-4:]
-                    yield row[0], content, topic, content_matches, topic_matches
+                def search_rows() -> Iterable[SearchHighlightRow]:
+                    for row in rows:
+                        topic, content, content_matches, topic_matches = row[-4:]
+                        yield row[0], content, topic, content_matches, topic_matches
 
-            search_fields = get_search_fields_batch(search_rows())
+                search_fields = get_search_fields_batch(search_rows())
+            else:
+                search_fields = projected
 
         message_list = messages_for_ids(
             message_ids=result_message_ids,
