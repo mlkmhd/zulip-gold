@@ -401,6 +401,7 @@ mod _zulip_backend {
         module.add("PREPARED_MIRRORED_EMAIL_BODY_API", 1)?;
         module.add("PREPARED_MIRRORED_EMAIL_FOOTER_API", 1)?;
         module.add("PREPARED_MIRRORED_MIME_PART_API", 1)?;
+        module.add("PREPARED_MIRRORED_MIME_CHARSET_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -1698,6 +1699,28 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn decode_prepared_mirrored_mime_charset<'py>(
+        payload: &Bound<'py, PyAny>,
+        charset: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = payload.py();
+        let fallback = PyString::new(py, "us-ascii").into_any();
+        let charset = if charset.is_none() {
+            &fallback
+        } else {
+            charset
+        };
+        let options = PyDict::new(py);
+        options.set_item("errors", "ignore")?;
+        match payload.call_method("decode", (charset,), Some(&options)) {
+            Err(error) if error.is_instance_of::<pyo3::exceptions::PyLookupError>(py) => {
+                payload.call_method("decode", (&fallback,), Some(&options))
+            }
+            result => result,
+        }
     }
 
     #[pyfunction]

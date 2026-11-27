@@ -51,3 +51,15 @@ class EmailBodyPreparationTest(SimpleTestCase):
         self.assertEqual(gateway.get_message_part_by_type(mail, "text/plain"), "اول\n")
         self.assertEqual(gateway.get_message_part_by_type(mail, "text/html"), "<p>HTML</p>\n")
         self.assertIsNone(gateway.get_message_part_by_type(mail, "text/calendar"))
+
+    def test_mime_charset_unknown_and_unspecified_use_same_ascii(self) -> None:
+        for charset in (None, "invalid-fixture-charset", "iso-8859-1"):
+            with self.subTest(charset=charset):
+                mail = EmailMessage()
+                mail.set_type("text/plain")
+                mail["Content-Transfer-Encoding"] = "base64"
+                mail.set_payload("Yf9i")
+                if charset is not None:
+                    mail.set_param("charset", charset)
+                expected = "aÿb" if charset == "iso-8859-1" else "ab"
+                self.assertEqual(gateway.get_message_part_by_type(mail, "text/plain"), expected)

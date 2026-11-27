@@ -253,10 +253,20 @@ _select_prepared_mirrored_mime_part = getattr(
 )
 
 
+_rust_mirrored_mime_charset = load_native_contract(
+    "ZULIP_RUST_PREPARED_MIRRORED_MIME_CHARSET", "PREPARED_MIRRORED_MIME_CHARSET_API"
+)
+_decode_prepared_mirrored_mime_charset = getattr(
+    _rust_mirrored_mime_charset, "decode_prepared_mirrored_mime_charset", None
+)
+
+
 def _decode_mirrored_body_part(part: MIMEMessage) -> str:
     content = part.get_payload(decode=True)
     assert isinstance(content, bytes)
     charset = part.get_content_charset()
+    if _decode_prepared_mirrored_mime_charset is not None:
+        return _decode_prepared_mirrored_mime_charset(content, charset)
     if charset is None:
         # RFC 6657 defaults to US-ASCII when the part does not declare a charset.
         charset = "us-ascii"
