@@ -394,6 +394,7 @@ mod _zulip_backend {
         module.add("EMAIL_SENDER_BLOCKS_API", 1)?;
         module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
         module.add("PREPARED_EMAIL_LOCAL_TIME_API", 1)?;
+        module.add("PREPARED_EMAIL_UTC_STAMP_API", 1)?;
         module.add("PREPARED_EMAIL_SPOILER_LABEL_API", 1)?;
         module.add("PREPARED_EMAIL_SENDER_HTML_API", 1)?;
         module.add("PREPARED_EMAIL_DIGEST_HEADER_API", 1)?;
@@ -852,6 +853,9 @@ mod _zulip_backend {
         }
         Ok(())
     }
+
+    #[pymodule_export]
+    use crate::python_email_utc_stamp::parse_prepared_email_utc_stamp;
 
     #[pyfunction]
     fn localize_prepared_email_times(

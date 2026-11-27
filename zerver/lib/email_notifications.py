@@ -96,6 +96,10 @@ _rust_email_emoji_spans = load_native_contract(
 _rust_email_custom_emoji = load_native_contract(
     "ZULIP_RUST_EMAIL_CUSTOM_EMOJI", "EMAIL_CUSTOM_EMOJI_API"
 )
+_rust_email_utc_stamp = load_native_contract(
+    "ZULIP_RUST_EMAIL_UTC_STAMP", "PREPARED_EMAIL_UTC_STAMP_API"
+)
+_reference_email_datetime = datetime
 _rust_email_local_time = load_native_contract(
     "ZULIP_RUST_PREPARED_EMAIL_LOCAL_TIME", "PREPARED_EMAIL_LOCAL_TIME_API"
 )
@@ -328,6 +332,15 @@ def fix_spoilers_in_text(content: str, language: str) -> str:
     return "\n".join(output)
 
 
+def _parse_email_display_stamp(value: str) -> datetime:
+    parse_native = getattr(_rust_email_utc_stamp, "parse_prepared_email_utc_stamp", None)
+    if callable(parse_native) and datetime is _reference_email_datetime:
+        parsed = cast("datetime | None", parse_native(value, datetime))
+        if parsed is not None:
+            return parsed
+    return datetime.fromisoformat(value)
+
+
 def convert_time_to_local_timezone(fragment: lxml.html.HtmlElement, user: UserProfile) -> None:
     user_tz = user.timezone or timezone_get_current_timezone_name()
     if _localize_prepared_email_times is not None:
@@ -335,7 +348,7 @@ def convert_time_to_local_timezone(fragment: lxml.html.HtmlElement, user: UserPr
         # their original order and evaluation only for a present timestamp.
         _localize_prepared_email_times(
             fragment,
-            lambda value: datetime.fromisoformat(value),  # noqa: PLW0108
+            _parse_email_display_stamp,
             lambda: zoneinfo.ZoneInfo(canonicalize_timezone(user_tz)),
             lambda local_time: format_datetime_to_string(local_time, user.twenty_four_hour_time),
             lambda value, error: logger.warning(
@@ -351,7 +364,7 @@ def convert_time_to_local_timezone(fragment: lxml.html.HtmlElement, user: UserPr
             # We expect there to always be a datetime attribute.
             continue  # nocoverage
         try:
-            dt_utc = datetime.fromisoformat(datetime_str)
+            dt_utc = _parse_email_display_stamp(datetime_str)
             dt_local = dt_utc.astimezone(zoneinfo.ZoneInfo(canonicalize_timezone(user_tz)))
             formatted_time = format_datetime_to_string(dt_local, user.twenty_four_hour_time)
             time_elem.text = formatted_time
