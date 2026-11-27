@@ -242,6 +242,9 @@ mod python_notification_dates;
 mod python_attachment_display;
 
 #[cfg(feature = "python")]
+mod python_avatar_source_format;
+
+#[cfg(feature = "python")]
 mod python_email_utc_stamp;
 
 #[cfg(feature = "python")]

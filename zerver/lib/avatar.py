@@ -1,6 +1,7 @@
 import logging
 import os
 import subprocess
+from typing import cast
 from urllib.parse import urljoin
 
 from django.conf import settings
@@ -12,6 +13,7 @@ from zerver.lib.avatar_hash import (
     user_avatar_content_hash,
     user_avatar_path,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.thumbnail import DEFAULT_AVATAR_SIZE, MEDIUM_AVATAR_SIZE
 from zerver.lib.upload import get_avatar_url, write_jdenticon_avatars
 from zerver.lib.url_encoding import append_url_query_string
@@ -23,6 +25,9 @@ STATIC_AVATARS_DIR = "images/static_avatars/"
 DEFAULT_AVATAR_FILE = "images/default-avatar.png"
 
 logger = logging.getLogger(__name__)
+_rust_avatar_source_format = load_native_contract(
+    "ZULIP_RUST_AVATAR_SOURCE_FORMAT", "PREPARED_AVATAR_SOURCE_FORMAT_API"
+)
 
 
 def avatar_url(
@@ -48,9 +53,18 @@ def get_system_bots_avatar_file_name(email: str) -> str:
     return urljoin(STATIC_AVATARS_DIR, system_bot_avatar_name_map.get(email, "unknown"))
 
 
+def _static_avatar_file(path: str, medium: bool) -> str:
+    formatter = getattr(_rust_avatar_source_format, "format_prepared_static_avatar_file", None)
+    if callable(formatter):
+        prepared = cast("str | None", formatter(path, medium))
+        if prepared is not None:
+            return prepared
+    path += "-medium.png" if medium else ".png"
+    return path
+
+
 def get_static_avatar_url(email: str, medium: bool) -> str:
-    avatar_file_name = get_system_bots_avatar_file_name(email)
-    avatar_file_name += "-medium.png" if medium else ".png"
+    avatar_file_name = _static_avatar_file(get_system_bots_avatar_file_name(email), medium)
 
     if settings.DEBUG:
         # This find call may not be cheap, so we only do it in the
@@ -133,15 +147,27 @@ def get_gravatar_url(email: str, avatar_version: int, realm_id: int, medium: boo
     return append_url_query_string(url, f"version={avatar_version:d}")
 
 
+def _format_hash_gravatar(hash_key: str, medium: bool, medium_size: int) -> str:
+    format_url = getattr(_rust_avatar_source_format, "format_prepared_gravatar_url", None)
+    if callable(format_url):
+        formatted = cast("str | None", format_url(hash_key, medium, medium_size))
+        if formatted is not None:
+            return formatted
+    gravatar_query_suffix = f"&s={medium_size}" if medium else ""
+    return f"https://secure.gravatar.com/avatar/{hash_key}?d=identicon{gravatar_query_suffix}"
+
+
 def _get_unversioned_gravatar_url(email: str, medium: bool, realm_id: int) -> str:
     use_gravatar = settings.ENABLE_GRAVATAR
     if realm_id in settings.GRAVATAR_REALM_OVERRIDE:
         use_gravatar = settings.GRAVATAR_REALM_OVERRIDE[realm_id]
 
     if use_gravatar:
-        gravitar_query_suffix = f"&s={MEDIUM_AVATAR_SIZE}" if medium else ""
+        if (type(medium), type(MEDIUM_AVATAR_SIZE)) == (bool, int):
+            return _format_hash_gravatar(gravatar_hash(email), medium, MEDIUM_AVATAR_SIZE)
+        gravatar_query_suffix = f"&s={MEDIUM_AVATAR_SIZE}" if medium else ""
         hash_key = gravatar_hash(email)
-        return f"https://secure.gravatar.com/avatar/{hash_key}?d=identicon{gravitar_query_suffix}"
+        return f"https://secure.gravatar.com/avatar/{hash_key}?d=identicon{gravatar_query_suffix}"
     elif settings.DEFAULT_AVATAR_URI is not None:
         return settings.DEFAULT_AVATAR_URI
     else:
