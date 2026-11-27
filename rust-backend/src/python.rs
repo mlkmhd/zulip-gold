@@ -515,6 +515,7 @@ mod _zulip_backend {
         module.add("PRESENCE_LEGACY_DISPLAY_API", 1)?;
         module.add("PRESENCE_SINGLE_USER_RESPONSE_API", 1)?;
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
+        module.add("PREPARED_PRESENCE_CURSOR_API", 1)?;
         module.add("REMINDER_NOTE_TEXT_API", 1)?;
         module.add("REMINDER_WIDGET_LABEL_API", 1)?;
         module.add("REMINDER_TOPIC_CAPTION_API", 1)?;
@@ -1689,6 +1690,43 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn prepared_presence_cursor<'py>(
+        rows: &Bound<'py, PyList>,
+        client_cursor: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if rows.is_empty() {
+            if client_cursor.is_none() {
+                return Ok(Some((-1).into_bound_py_any(rows.py())?));
+            }
+            if !client_cursor.is_exact_instance_of::<PyInt>() {
+                return Ok(None);
+            }
+            return Ok(Some(client_cursor.clone()));
+        }
+
+        let key = PyString::intern(rows.py(), "last_update_id");
+        let mut largest: Option<Bound<'py, PyAny>> = None;
+        for row in rows.iter() {
+            if !row.is_exact_instance_of::<PyDict>() {
+                return Ok(None);
+            }
+            let Some(value) = row.cast::<PyDict>()?.get_item(&key)? else {
+                return Ok(None);
+            };
+            if !value.is_exact_instance_of::<PyInt>() {
+                return Ok(None);
+            }
+            if let Some(previous) = &largest
+                && !value.gt(previous)?
+            {
+                continue;
+            }
+            largest = Some(value);
+        }
+        Ok(largest)
     }
 
     #[pyfunction]

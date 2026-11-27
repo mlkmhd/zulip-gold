@@ -9,9 +9,34 @@ from django.utils.timezone import now as timezone_now
 
 from zerver.lib import native_presence
 from zerver.lib import timestamp as timestamp_module
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.users import check_user_can_access_all_users, get_accessible_user_ids
 from zerver.models import Realm, UserPresence, UserProfile
+
+_rust_presence_cursor = load_native_contract(
+    "ZULIP_RUST_PREPARED_PRESENCE_CURSOR", "PREPARED_PRESENCE_CURSOR_API"
+)
+_prepared_presence_cursor = getattr(_rust_presence_cursor, "prepared_presence_cursor", None)
+
+
+def presence_cursor_for_rows(
+    rows: Sequence[Mapping[str, Any]], last_update_id_fetched_by_client: int | None
+) -> int | None:
+    if _prepared_presence_cursor is not None and type(rows) is list:
+        native = _prepared_presence_cursor(rows, last_update_id_fetched_by_client)
+        if native is not None:
+            return native
+    if rows:
+        return max(row["last_update_id"] for row in rows)
+    if last_update_id_fetched_by_client is not None:
+        # With no new updates, keep the last cursor the client saw.
+        return last_update_id_fetched_by_client
+    return -1
+
+
+def _is_exact_presence_bool(value: object) -> bool:
+    return type(value) is bool
 
 
 def get_presence_dicts_for_rows(
@@ -27,7 +52,7 @@ def get_presence_dicts_for_rows(
     if (
         native_presence.prepared_rows_enabled()
         and type(all_rows) is list
-        and type(slim_presence) is bool
+        and _is_exact_presence_bool(slim_presence)
         and datetime_to_timestamp is _REFERENCE_TIMESTAMP
         and timestamp_module.verify_UTC is _REFERENCE_VERIFY_UTC
         and user_presence_datetime_with_date_joined_default is _REFERENCE_DATE_DEFAULT
@@ -291,21 +316,9 @@ def get_presence_dict_by_realm(
             "last_update_id",
         )
     )
-    # Get max last_update_id from the list.
-    if presence_rows:
-        last_update_id_fetched_by_server: int | None = max(
-            row["last_update_id"] for row in presence_rows
-        )
-    elif last_update_id_fetched_by_client is not None:
-        # If there are no results, that means that are no new updates to presence
-        # since what the client has last seen. Therefore, returning the same
-        # last_update_id that the client provided is correct.
-        last_update_id_fetched_by_server = last_update_id_fetched_by_client
-    else:
-        # If the client didn't specify a last_update_id, we return -1 to indicate
-        # the lack of any data fetched, while sticking to the convention of
-        # returning an integer.
-        last_update_id_fetched_by_server = -1
+    last_update_id_fetched_by_server = presence_cursor_for_rows(
+        presence_rows, last_update_id_fetched_by_client
+    )
 
     assert last_update_id_fetched_by_server is not None
     return get_presence_dicts_for_rows(

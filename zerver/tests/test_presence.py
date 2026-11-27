@@ -354,6 +354,23 @@ class UserPresenceTests(ZulipTestCase):
         self.assertEqual(set(json["presences"].keys()), {str(hamlet.id)})
         self.assertEqual(json["presence_last_update_id"], last_update_id + 1)
 
+    def test_prepared_cursor_keeps_empty_and_arbitrary_integer_semantics(self) -> None:
+        from zerver.lib.presence import presence_cursor_for_rows
+
+        first = 2**100 + 257
+        again = int(str(first))
+        self.assertIsNot(first, again)
+        self.assertEqual(presence_cursor_for_rows([], None), -1)
+        self.assertIs(presence_cursor_for_rows([], first), first)
+        self.assertIs(
+            presence_cursor_for_rows(
+                [{"last_update_id": -2}, {"last_update_id": first}, {"last_update_id": again}], 0
+            ),
+            first,
+        )
+        with self.assertRaises(KeyError):
+            presence_cursor_for_rows([{}], None)
+
     def test_last_update_id_api_no_data_edge_cases(self) -> None:
         hamlet = self.example_user("hamlet")
 
