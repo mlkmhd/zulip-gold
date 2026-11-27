@@ -42,6 +42,8 @@ READ_CONFIGS = (
     "scheduled-messages-routes.conf",
     "subscribed-channels-map.conf",
     "subscribed-channels-routes.conf",
+    "subscription-status-map.conf",
+    "subscription-status-routes.conf",
     "user-groups-map.conf",
     "user-groups-routes.conf",
     "user-status-map.conf",
