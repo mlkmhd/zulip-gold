@@ -571,6 +571,7 @@ mod _zulip_backend {
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
+        module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
         module.add("PREPARED_SCHEDULED_INPUT_API", 1)?;
         module.add("PREPARED_TOPIC_LINK_SELECTION_API", 1)?;
@@ -3850,6 +3851,24 @@ mod _zulip_backend {
             output.append(row?.call_method0("as_dict")?)?;
         }
         prepared_get_envelope(output.as_any(), "custom_fields")
+    }
+
+    #[pyfunction]
+    fn convert_prepared_html_markdown_document<'py>(
+        document: &Bound<'py, PyAny>,
+        converter: &Bound<'py, PyAny>,
+        wrap_width: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = PyDict::new(document.py());
+        options.set_item("heading_style", "ATX")?;
+        options.set_item("escape_asterisks", false)?;
+        options.set_item("escape_underscores", false)?;
+        options.set_item("wrap", true)?;
+        options.set_item("wrap_width", wrap_width)?;
+        converter
+            .call((), Some(&options))?
+            .call_method1("convert", (document,))?
+            .call_method0("strip")
     }
 
     #[pyfunction]

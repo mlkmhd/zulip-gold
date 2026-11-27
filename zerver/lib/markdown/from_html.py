@@ -2,6 +2,7 @@ import posixpath
 import re
 import sys
 import warnings
+from typing import cast
 from urllib.parse import urlsplit
 
 import markdownify
@@ -19,6 +20,14 @@ _render_prepared_html_image_caption = getattr(
 )
 _flatten_prepared_html_layout_tables = getattr(
     _native_html_markdown, "flatten_prepared_html_layout_tables", None
+)
+
+
+_native_html_markdown_document = load_native_contract(
+    "ZULIP_RUST_PREPARED_HTML_MARKDOWN_DOCUMENT", "PREPARED_HTML_MARKDOWN_DOCUMENT_API"
+)
+_convert_prepared_html_markdown_document = getattr(
+    _native_html_markdown_document, "convert_prepared_html_markdown_document", None
 )
 
 
@@ -93,6 +102,15 @@ def convert_html_to_markdown(
     # Suppress the warning so that expected input doesn't spam our logs.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MarkupResemblesLocatorWarning)
+        if (
+            _convert_prepared_html_markdown_document is not None
+            and converter_class is ZulipMarkdownConverter
+            and type(html) is str
+        ):
+            return cast(
+                str,
+                _convert_prepared_html_markdown_document(html, converter_class, sys.maxsize),
+            )
         converter = converter_class(
             # Zulip's Markdown supports only ATX headings, not Setext headings.
             heading_style="ATX",

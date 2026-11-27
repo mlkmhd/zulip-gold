@@ -1,5 +1,7 @@
-from unittest import TestCase
+from unittest import TestCase, mock
 from unittest.mock import patch
+
+from typing_extensions import override
 
 from zerver.lib.markdown import from_html as app
 
@@ -20,3 +22,22 @@ class HtmlImageCaptionRustTest(TestCase):
             expected = app.convert_html_to_markdown(html)
         self.assertEqual(app.convert_html_to_markdown(html), expected)
         self.assertIn("[ش]", expected)
+
+
+class HtmlDocumentBridgeTest(TestCase):
+    def test_stock_document_and_subclass_paths(self) -> None:
+        class CustomConverter(app.ZulipMarkdownConverter):
+            @override
+            def convert(self, html: str) -> str:
+                return f" {html} "
+
+        with mock.patch.object(
+            app, "_convert_prepared_html_markdown_document", return_value="native"
+        ) as bridge:
+            self.assertEqual(app.convert_html_to_markdown("<p>text</p>"), "native")
+            bridge.assert_called_once()
+            bridge.reset_mock()
+            self.assertEqual(
+                app.convert_html_to_markdown("text", converter_class=CustomConverter), "text"
+            )
+            bridge.assert_not_called()
