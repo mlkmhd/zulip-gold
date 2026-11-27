@@ -41,6 +41,7 @@ MAPS = (
     "realm-domains-map.conf",
     "linkifiers-map.conf",
     "profile-fields-map.conf",
+    "channel-folders-map.conf",
 )
 ROUTE_GROUPS = (
     (1, ("saved-snippets-routes.conf", "saved-snippets-web-routes.conf")),
@@ -51,6 +52,7 @@ ROUTE_GROUPS = (
             "realm-domains-routes.conf",
             "linkifiers-routes.conf",
             "profile-fields-routes.conf",
+            "channel-folders-routes.conf",
         ),
     ),
 )
@@ -60,6 +62,11 @@ PATHS = (
     ("/realm/domains", "list_realm_domains"),
     ("/realm/linkifiers", "list_linkifiers"),
     ("/realm/profile_fields", "list_realm_custom_profile_fields"),
+    ("/channel_folders", "get_channel_folders"),
+    (
+        "/channel_folders?include_archived=false&z=1&include_archived=true&a=1",
+        "get_channel_folders",
+    ),
 )
 
 
@@ -73,7 +80,14 @@ class ActivityCase(ReadCase):
 def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None:
     from django.contrib.sessions.backends.db import SessionStore
 
-    from zerver.models import CustomProfileField, NamedUserGroup, RealmFilter, UserProfile
+    from zerver.models import (
+        ChannelFolder,
+        CustomProfileField,
+        NamedUserGroup,
+        Realm,
+        RealmFilter,
+        UserProfile,
+    )
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -246,6 +260,29 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
             seeded_ids
         )
 
+    folder_ids: tuple[int, int, int] | None = None
+    if ("/channel_folders", "get_channel_folders") in paths:
+        other_realm = Realm.objects.exclude(id=member.realm_id).order_by("id").first()
+        assert other_realm is not None
+        archived_folder = ChannelFolder.objects.create(
+            realm=member.realm, name="Archived pilot folder", order=-901, is_archived=True
+        )
+        cleanup.callback(archived_folder.delete)
+        active_folder = ChannelFolder.objects.create(
+            realm=member.realm,
+            name="پوشهٔ آزمایشی",
+            description="**Pilot folder**",
+            rendered_description="<p><strong>Pilot folder</strong></p>",
+            creator=member,
+            order=-902,
+        )
+        cleanup.callback(active_folder.delete)
+        other_folder = ChannelFolder.objects.create(
+            realm=other_realm, name="Other realm pilot folder", order=-900
+        )
+        cleanup.callback(other_folder.delete)
+        folder_ids = (active_folder.id, archived_folder.id, other_folder.id)
+
     def with_client(path: str, client: str) -> str:
         separator = "&" if "?" in path else "?"
         return f"{path}{separator}client={client}"
@@ -391,6 +428,30 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                 if case.query == "list_realm_custom_profile_fields":
                     assert expected_profile_fields is not None
                     assert document["custom_fields"] == expected_profile_fields, case.label
+                if case.query == "get_channel_folders":
+                    assert folder_ids is not None
+                    active_id, archived_id, other_id = folder_ids
+                    folders = document["channel_folders"]
+                    assert [row["order"] for row in folders] == sorted(
+                        row["order"] for row in folders
+                    ), case.label
+                    seed_rows = [row for row in folders if row["id"] in folder_ids]
+                    if "include_archived=true" in case.path:
+                        assert [row["id"] for row in seed_rows] == [
+                            active_id,
+                            archived_id,
+                        ], case.label
+                        assert seed_rows[1]["creator_id"] is None and seed_rows[1]["is_archived"]
+                        assert document["ignored_parameters_unsupported"] == ["a", "z"]
+                    else:
+                        assert [row["id"] for row in seed_rows] == [active_id], case.label
+                    assert all(row["id"] != other_id for row in folders)
+                    assert seed_rows[0]["name"] == "پوشهٔ آزمایشی"
+                    assert (
+                        seed_rows[0]["rendered_description"]
+                        == "<p><strong>Pilot folder</strong></p>"
+                    )
+                    assert seed_rows[0]["creator_id"] == member.id
                 if case.query == "fetch_reminders":
                     assert document["reminders"] == expected_reminders[case.user_id], case.label
                 assert document == baseline.setdefault(case.path, document), (case.label, "body")

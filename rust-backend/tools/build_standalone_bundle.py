@@ -14,6 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 READ_CONFIGS = (
+    "channel-folders-map.conf",
+    "channel-folders-routes.conf",
     "linkifiers-map.conf",
     "linkifiers-routes.conf",
     "profile-fields-map.conf",

@@ -1453,8 +1453,8 @@ python3 rust-backend/tools/build_standalone_bundle.py \
 
 The archive contains the executable, the existing read-only staging nginx
 examples for saved snippets, scheduled messages, realm domains, realm
-linkifiers, and custom profile field definitions. It contains an exact commit
-and SHA-256 manifest, but no settings, credentials, service installation, or
+linkifiers, custom profile field definitions, and channel-folder listings.
+It contains an exact commit and SHA-256 manifest, but no settings, credentials, service installation, or
 activation. The executable still expects the matching Zulip environment and,
 where needed, its compiled locale data.
 Before using an artifact from elsewhere, verify it **without extracting it**.
