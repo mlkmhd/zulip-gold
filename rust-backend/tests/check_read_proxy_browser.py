@@ -41,6 +41,7 @@ from zerver.lib.test_rust_http import rust_http_service
 ROOT = Path(__file__).resolve().parents[2]
 HOST = "zulip.testserver:8880"
 ORIGIN = f"https://{HOST}"
+ATTACHMENTS = "/json/attachments"
 CHANNEL_FOLDERS = "/json/channel_folders"
 ARCHIVED_CHANNEL_FOLDERS = f"{CHANNEL_FOLDERS}?include_archived=true"
 ACTIVITY_QUERIES = {
@@ -49,6 +50,7 @@ ACTIVITY_QUERIES = {
     "/json/realm/domains": "list_realm_domains",
     "/json/realm/linkifiers": "list_linkifiers",
     "/json/realm/profile_fields": "list_realm_custom_profile_fields",
+    ATTACHMENTS: "list_by_user",
     CHANNEL_FOLDERS: "get_channel_folders",
     ARCHIVED_CHANNEL_FOLDERS: "get_channel_folders",
 }
@@ -60,6 +62,7 @@ MAPS = (
     "linkifiers-map.conf",
     "profile-fields-map.conf",
     "channel-folders-map.conf",
+    "attachments-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -71,6 +74,7 @@ ROUTES = (
             "linkifiers-routes.conf",
             "profile-fields-routes.conf",
             "channel-folders-routes.conf",
+            "attachments-routes.conf",
         ),
     ),
 )
@@ -199,7 +203,13 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
-    from zerver.models import ChannelFolder, CustomProfileField, RealmFilter, UserProfile
+    from zerver.models import (
+        Attachment,
+        ChannelFolder,
+        CustomProfileField,
+        RealmFilter,
+        UserProfile,
+    )
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -241,6 +251,26 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 realm=member.realm, name="پوشهٔ مرورگر", creator=member, order=-902
             )
             rows.callback(active_folder.delete)
+            another = (
+                UserProfile.objects.filter(realm=member.realm, is_bot=False)
+                .exclude(id=member.id)
+                .first()
+            )
+            assert another is not None
+            attachment_ids = []
+            for owner, name in (
+                (member, "پیوست مرورگر.txt"),
+                (another, "other-browser-fixture.txt"),
+            ):
+                attachment = Attachment.objects.create(
+                    owner=owner,
+                    realm=owner.realm,
+                    file_name=name,
+                    path_id=f"{member.realm_id}/private-browser-fixture/{name}",
+                    size=100,
+                )
+                rows.callback(attachment.delete)
+                attachment_ids.append(attachment.id)
             run_session(
                 args,
                 directory,
@@ -258,6 +288,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 },
                 dict(field.as_dict()),
                 (active_folder.id, archived_folder.id),
+                (attachment_ids[0], attachment_ids[1]),
             )
     finally:
         member.password = previous_password
@@ -274,6 +305,7 @@ def run_session(
     expected_linkifier: dict[str, object],
     expected_profile_field: dict[str, object],
     expected_folder_ids: tuple[int, int],
+    expected_attachment_ids: tuple[int, int],
 ) -> None:
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -396,6 +428,12 @@ def run_session(
                 data = result["body"]
                 assert isinstance(data, dict)
                 data["domains"].sort(key=lambda row: row["domain"])
+            if path == ATTACHMENTS and result["status"] == 200:
+                data = result["body"]
+                assert isinstance(data, dict)
+                data["attachments"].sort(key=lambda row: row["id"])
+                for row in data["attachments"]:
+                    row["message_ids"].sort()
             return result, routes[3]
 
         def current_workers() -> set[str]:
@@ -448,6 +486,16 @@ def run_session(
                 assert selected[0]["creator_id"] == user_id and not selected[0]["is_archived"]
                 if path == ARCHIVED_CHANNEL_FOLDERS:
                     assert selected[1]["creator_id"] is None and selected[1]["is_archived"]
+            if path == ATTACHMENTS:
+                data = result["body"]
+                assert isinstance(data, dict)
+                own_id, other_id = expected_attachment_ids
+                observed = [
+                    (row["id"], row["name"])
+                    for row in data["attachments"]
+                    if row["id"] in (own_id, other_id)
+                ]
+                assert observed == [(own_id, "پیوست مرورگر.txt")]
             original[path] = result
         secret = directory / "synthetic-secret"
         secret.write_text(settings.SECRET_KEY)
