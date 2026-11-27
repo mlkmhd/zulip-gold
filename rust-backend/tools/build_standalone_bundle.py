@@ -38,6 +38,8 @@ READ_CONFIGS = (
     "saved-snippets-web-routes.conf",
     "scheduled-messages-map.conf",
     "scheduled-messages-routes.conf",
+    "subscribed-channels-map.conf",
+    "subscribed-channels-routes.conf",
     "user-status-map.conf",
     "user-status-routes.conf",
 )
