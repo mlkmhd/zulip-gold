@@ -115,6 +115,15 @@ def unavailable_reason(repo: Path, maturin: str, env: dict[str, str]) -> str | N
     return None
 
 
+def unpack_source(archive: Path, destination: Path) -> None:
+    # Git archives carry commit-time mtimes. In a shared Cargo target, files
+    # extracted with those mtimes can look older than an unrelated build.
+    subprocess.run(
+        ["tar", "--touch", "-xf", str(archive), "-C", str(destination)],
+        check=True,
+    )
+
+
 def build(repo: Path, output: Path, maturin: str, env: dict[str, str]) -> None:
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise SystemExit("This build recipe supports only Linux x86-64.")
@@ -143,7 +152,7 @@ def build(repo: Path, output: Path, maturin: str, env: dict[str, str]) -> None:
             ["git", "-C", str(repo), "archive", "-o", str(archive), source, "rust-backend"],
             check=True,
         )
-        subprocess.run(["tar", "-xf", str(archive), "-C", tmp], check=True)
+        unpack_source(archive, work)
         wheels = work / "wheels"
         subprocess.run(
             [
