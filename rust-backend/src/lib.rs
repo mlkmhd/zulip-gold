@@ -239,6 +239,9 @@ mod python_mirrored_subject;
 mod python_notification_dates;
 
 #[cfg(feature = "python")]
+mod python_email_emoji_source;
+
+#[cfg(feature = "python")]
 mod python_mirrored_assembly;
 
 #[cfg(feature = "python")]

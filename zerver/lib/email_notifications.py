@@ -87,6 +87,9 @@ _rust_email_date_order = load_native_contract(
 _rust_email_sender_blocks = load_native_contract(
     "ZULIP_RUST_EMAIL_SENDER_BLOCKS", "EMAIL_SENDER_BLOCKS_API"
 )
+_rust_email_emoji_source = load_native_contract(
+    "ZULIP_RUST_EMAIL_EMOJI_SOURCE", "EMAIL_EMOJI_SOURCE_API"
+)
 _rust_email_emoji_spans = load_native_contract(
     "ZULIP_RUST_EMAIL_EMOJI_SPANS", "EMAIL_EMOJI_SPANS_API"
 )
@@ -195,16 +198,30 @@ def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None
     fragment.make_links_absolute(base_url)
 
 
+def _email_emoji_code(classes: str) -> str:
+    native = getattr(_rust_email_emoji_source, "extract_email_emoji_code", None)
+    if callable(native):
+        result = cast("str | None", native(classes))
+        if result is not None:
+            return result
+    match = re.search(r"emoji-(?P<emoji_code>\S+)", classes)
+    assert match is not None
+    return match.group("emoji_code")
+
+
+def _email_emoji_image_source(static_url: str | None, emojiset: str, emoji_code: str) -> str:
+    native = getattr(_rust_email_emoji_source, "format_email_emoji_source", None)
+    if callable(native):
+        result = cast("str | None", native(static_url, emojiset, emoji_code))
+        if result is not None:
+            return result
+    return f"{static_url}generated/emoji/images-{emojiset}-64/{emoji_code}.png"
+
+
 def fix_emojis(fragment: lxml.html.HtmlElement, emojiset: str) -> None:
     def make_emoji_img_elem(emoji_span_elem: lxml.html.HtmlElement) -> lxml.html.HtmlElement:
         # Convert the emoji spans to img tags.
-        classes = emoji_span_elem.attrib["class"]
-        match = re.search(r"emoji-(?P<emoji_code>\S+)", classes)
-        # re.search is capable of returning None,
-        # but since the parent function should only be called with a valid css element
-        # we assert that it does not.
-        assert match is not None
-        emoji_code = match.group("emoji_code")
+        emoji_code = _email_emoji_code(emoji_span_elem.attrib["class"])
         emoji_name = emoji_span_elem.attrib["title"]
         alt_code = emoji_span_elem.text
         assert alt_code is not None
@@ -215,7 +232,7 @@ def fix_emojis(fragment: lxml.html.HtmlElement, emojiset: str) -> None:
         # directory is cleaned out (or a new server is rotated in
         # which does not have historical content with old hashed
         # filenames).
-        image_url = f"{settings.STATIC_URL}generated/emoji/images-{emojiset}-64/{emoji_code}.png"
+        image_url = _email_emoji_image_source(settings.STATIC_URL, emojiset, emoji_code)
         img_elem = e.IMG(
             alt=alt_code,
             src=image_url,

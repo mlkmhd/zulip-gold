@@ -407,6 +407,7 @@ mod _zulip_backend {
         module.add("PREPARED_MIRRORED_ASSEMBLY_API", 1)?;
         module.add("PREPARED_NOTIFICATION_DATE_ORDER_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
+        module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
         module.add("ONBOARDING_EMAIL_DELAY_API", 1)?;
@@ -814,6 +815,9 @@ mod _zulip_backend {
         prepend_prepared_email_plaintext_sender, quote_prepared_email_plaintext,
         redact_prepared_email_plaintext_spoilers,
     };
+
+    #[pymodule_export]
+    use crate::python_email_emoji_source::{extract_email_emoji_code, format_email_emoji_source};
 
     #[pyfunction]
     fn replace_email_emoji_spans(
