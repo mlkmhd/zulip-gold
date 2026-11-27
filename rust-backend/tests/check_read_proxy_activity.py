@@ -100,6 +100,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
     route_groups: tuple[tuple[int, tuple[str, ...]], ...] = ROUTE_GROUPS
     paths: tuple[tuple[str, str], ...] = PATHS
     group_pilot: dict[str, str] = {}
+    expected_channel_id: int | None = None
     if args.realm_emoji:
         maps = ("realm-emoji-map.conf",)
         route_groups = ((2, ("realm-emoji-routes.conf",)),)
@@ -129,9 +130,16 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
         paths = ((f"/user_groups/{group_id}/members/{member.id}", "get_is_user_group_member"),)
         group_pilot = {"ZULIP_RUST_USER_GROUP_MEMBERSHIP_READ_PILOT": "1"}
     elif args.channel_id:
+        from zerver.lib.streams import create_stream_if_needed
+
+        channel_name = "Pilot lookup Café"
+        channel, created = create_stream_if_needed(member.realm, channel_name)
+        if created:
+            cleanup.callback(channel.delete)
+        expected_channel_id = channel.id
         maps = ("channel-id-map.conf",)
         route_groups = ((2, ("channel-id-routes.conf",)),)
-        query = urlencode({"stream": "Pilot lookup Café"})
+        query = urlencode({"stream": channel_name})
         paths = ((f"/get_stream_id?{query}", "json_get_stream_id"),)
         group_pilot = {"ZULIP_RUST_CHANNEL_ID_READ_PILOT": "1"}
     elif args.read_receipts:
@@ -522,6 +530,9 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                     rows.sort(key=lambda row: row["id"])
                     for row in rows:
                         row["message_ids"].sort()
+                if case.query == "json_get_stream_id":
+                    assert expected_channel_id is not None, case.label
+                    assert document["stream_id"] == expected_channel_id, case.label
                 if case.query == "list_emoji":
                     response_emoji = document["emoji"]
                     assert pending_emoji_id not in response_emoji, case.label
