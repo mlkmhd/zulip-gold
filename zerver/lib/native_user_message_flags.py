@@ -22,6 +22,13 @@ except ModuleNotFoundError as error:
     _backend = None
 
 
+_fetch_default_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_FETCH_DEFAULT_LABELS", "PREPARED_FETCH_DEFAULT_LABELS_API"
+)
+_fill_prepared_fetch_default_labels = getattr(
+    _fetch_default_backend, "fill_prepared_fetch_default_labels", None
+)
+
 _prepared_fetch_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_MESSAGE_FETCH_LABELS", "PREPARED_MESSAGE_FETCH_LABELS_API"
 )
@@ -67,6 +74,17 @@ def labels_by_id(
     if not callable(native):
         return None
     return cast("dict[int, list[str]] | None", native(list(rows), _ordered_public_labels()))
+
+
+def fill_fetch_default_labels(
+    ids: list[int], flags: dict[int, list[str]], *, historical: bool
+) -> None:
+    native = _fill_prepared_fetch_default_labels
+    if native is not None and native(ids, flags, historical):
+        return
+    for message_id in ids:
+        if message_id not in flags:
+            flags[message_id] = ["read", "historical"] if historical else ["read"]
 
 
 def _ordered_public_labels() -> tuple[str | None, ...]:

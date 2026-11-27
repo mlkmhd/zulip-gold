@@ -479,6 +479,36 @@ pub(crate) fn adapt_mobile_message_events<'py>(
 
 /// Label receipt masks already chosen by Django; it also supplies the
 /// ordered public labels and leaves internal flag positions empty.
+/// Label only the identifiers Django has already selected.
+#[pyfunction]
+pub(crate) fn fill_prepared_fetch_default_labels(
+    ids: &Bound<'_, PyAny>,
+    flags: &Bound<'_, PyAny>,
+    historical: bool,
+) -> PyResult<bool> {
+    let (Ok(ids), Ok(flags)) = (ids.cast_exact::<PyList>(), flags.cast_exact::<PyDict>()) else {
+        return Ok(false);
+    };
+    if ids.iter().any(|id| !id.is_exact_instance_of::<PyInt>())
+        || flags
+            .iter()
+            .any(|(id, _)| !id.is_exact_instance_of::<PyInt>())
+    {
+        return Ok(false);
+    }
+    let labels: &[&str] = if historical {
+        &["read", "historical"]
+    } else {
+        &["read"]
+    };
+    for id in ids.iter() {
+        if !flags.contains(&id)? {
+            flags.set_item(id, PyList::new(flags.py(), labels.iter().copied())?)?;
+        }
+    }
+    Ok(true)
+}
+
 #[pyfunction]
 pub(crate) fn label_user_message_flags<'py>(
     py: Python<'py>,

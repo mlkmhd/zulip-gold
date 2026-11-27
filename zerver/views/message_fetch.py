@@ -275,10 +275,10 @@ def get_messages_backend(
         user_message_flags: dict[int, list[str]] = {}
         if is_web_public_query:
             # For spectators, we treat all historical messages as read.
-            for row in rows:
-                message_id = row[0]
-                result_message_ids.append(message_id)
-                user_message_flags[message_id] = ["read"]
+            result_message_ids = [row[0] for row in rows]
+            native_user_message_flags.fill_fetch_default_labels(
+                result_message_ids, user_message_flags, historical=False
+            )
         elif include_history:
             assert user_profile is not None
             result_message_ids = [row[0] for row in rows]
@@ -297,9 +297,9 @@ def get_messages_backend(
             else:
                 user_message_flags = native_flags
 
-            for message_id in result_message_ids:
-                if message_id not in user_message_flags:
-                    user_message_flags[message_id] = ["read", "historical"]
+            native_user_message_flags.fill_fetch_default_labels(
+                result_message_ids, user_message_flags, historical=True
+            )
         else:
             native_flags = None
             if native_user_message_flags.available(prepared_fetch=True):
