@@ -41,12 +41,16 @@ from zerver.lib.test_rust_http import rust_http_service
 ROOT = Path(__file__).resolve().parents[2]
 HOST = "zulip.testserver:8880"
 ORIGIN = f"https://{HOST}"
+CHANNEL_FOLDERS = "/json/channel_folders"
+ARCHIVED_CHANNEL_FOLDERS = f"{CHANNEL_FOLDERS}?include_archived=true"
 ACTIVITY_QUERIES = {
     "/json/saved_snippets": "get_saved_snippets",
     "/json/scheduled_messages": "fetch_scheduled_messages",
     "/json/realm/domains": "list_realm_domains",
     "/json/realm/linkifiers": "list_linkifiers",
     "/json/realm/profile_fields": "list_realm_custom_profile_fields",
+    CHANNEL_FOLDERS: "get_channel_folders",
+    ARCHIVED_CHANNEL_FOLDERS: "get_channel_folders",
 }
 READS = tuple(ACTIVITY_QUERIES)
 MAPS = (
@@ -55,6 +59,7 @@ MAPS = (
     "realm-domains-map.conf",
     "linkifiers-map.conf",
     "profile-fields-map.conf",
+    "channel-folders-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -65,6 +70,7 @@ ROUTES = (
             "realm-domains-routes.conf",
             "linkifiers-routes.conf",
             "profile-fields-routes.conf",
+            "channel-folders-routes.conf",
         ),
     ),
 )
@@ -193,7 +199,7 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
-    from zerver.models import CustomProfileField, RealmFilter, UserProfile
+    from zerver.models import ChannelFolder, CustomProfileField, RealmFilter, UserProfile
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -227,6 +233,14 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 editable_by_user=False,
             )
             rows.callback(field.delete)
+            archived_folder = ChannelFolder.objects.create(
+                realm=member.realm, name="Archived browser fixture", order=-901, is_archived=True
+            )
+            rows.callback(archived_folder.delete)
+            active_folder = ChannelFolder.objects.create(
+                realm=member.realm, name="پوشهٔ مرورگر", creator=member, order=-902
+            )
+            rows.callback(active_folder.delete)
             run_session(
                 args,
                 directory,
@@ -243,6 +257,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                     "alternative_url_templates": linkifier.alternative_url_templates,
                 },
                 dict(field.as_dict()),
+                (active_folder.id, archived_folder.id),
             )
     finally:
         member.password = previous_password
@@ -258,6 +273,7 @@ def run_session(
     client_id: int,
     expected_linkifier: dict[str, object],
     expected_profile_field: dict[str, object],
+    expected_folder_ids: tuple[int, int],
 ) -> None:
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -374,7 +390,7 @@ def run_session(
             assert routes[:2] == [marker, "GET"]
             assert int(routes[4]) == result["status"]
             # nginx logs the internally rewritten URI for the standard error page.
-            expected_uri = "/api_5xx.json" if result["status"] == 502 else path
+            expected_uri = "/api_5xx.json" if result["status"] == 502 else path.partition("?")[0]
             assert routes[2] == expected_uri
             if path == "/json/realm/domains" and result["status"] == 200:
                 data = result["body"]
@@ -416,6 +432,22 @@ def run_session(
                 data = result["body"]
                 assert isinstance(data, dict)
                 assert expected_profile_field in data["custom_fields"]
+            if path in (CHANNEL_FOLDERS, ARCHIVED_CHANNEL_FOLDERS):
+                data = result["body"]
+                assert isinstance(data, dict)
+                selected = [
+                    row for row in data["channel_folders"] if row["id"] in expected_folder_ids
+                ]
+                expected = (
+                    expected_folder_ids
+                    if path == ARCHIVED_CHANNEL_FOLDERS
+                    else expected_folder_ids[:1]
+                )
+                assert tuple(row["id"] for row in selected) == expected
+                assert selected[0]["name"] == "پوشهٔ مرورگر"
+                assert selected[0]["creator_id"] == user_id and not selected[0]["is_archived"]
+                if path == ARCHIVED_CHANNEL_FOLDERS:
+                    assert selected[1]["creator_id"] is None and selected[1]["is_archived"]
             original[path] = result
         secret = directory / "synthetic-secret"
         secret.write_text(settings.SECRET_KEY)
