@@ -80,6 +80,13 @@ _rust_email_plain_spoilers = load_native_contract(
     "ZULIP_RUST_EMAIL_PLAIN_SPOILERS", "EMAIL_PLAIN_SPOILER_API"
 )
 _original_email_fence = FENCE_RE
+
+_rust_notification_sender_text = load_native_contract(
+    "ZULIP_RUST_NOTIFICATION_SENDER_TEXT", "REPORT_HEADING_API"
+)
+_format_prepared_notification_sender = getattr(
+    _rust_notification_sender_text, "format_prepared_report_heading", None
+)
 _rust_missed_group_email_title = load_native_contract(
     "ZULIP_RUST_MISSED_GROUP_EMAIL_TITLE", "PREPARED_MISSED_GROUP_EMAIL_TITLE_API"
 )
@@ -709,6 +716,16 @@ def prepare_synthetic_root_message_id(
     return f"<{id_left}@{settings.EXTERNAL_HOST_WITHOUT_PORT}>"
 
 
+def _notification_sender_text(service_name: str) -> str:
+    template = _("{service_name} notifications")
+    native = _format_prepared_notification_sender
+    if callable(native):
+        result = cast("str | None", native(template, {"service_name": service_name}))
+        if result is not None:
+            return result
+    return template.format(service_name=service_name)
+
+
 def _missed_group_email_title(names: list[str]) -> str:
     native = _format_missed_group_email_title
     if callable(native):
@@ -910,9 +927,7 @@ def do_send_missedmessage_events_reply_in_zulip(
     )
 
     with override_language(user_profile.default_language):
-        from_name: str = _("{service_name} notifications").format(
-            service_name=settings.INSTALLATION_NAME
-        )
+        from_name = _notification_sender_text(settings.INSTALLATION_NAME)
     from_address = FromAddress.NOREPLY
 
     user_tz = user_profile.timezone or settings.TIME_ZONE

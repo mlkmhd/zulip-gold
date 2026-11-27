@@ -12,6 +12,8 @@ from django.conf import settings
 from django.core import mail
 from django.core.mail.message import EmailMultiAlternatives
 from django.test import override_settings
+from django.utils.translation import gettext
+from django.utils.translation import override as override_language
 from django_stubs_ext import StrPromise
 from markupsafe import Markup
 
@@ -1171,6 +1173,28 @@ class TestMessageNotificationEmails(ZulipTestCase):
 
     def test_extra_context_in_missed_personal_messages_with_direct_message_group(self) -> None:
         self._extra_context_in_missed_personal_messages()
+
+    def test_notification_sender_respects_the_recipient_locale(self) -> None:
+        hamlet = self.example_user("hamlet")
+        hamlet.default_language = "de"
+        hamlet.save(update_fields=["default_language"])
+        msg_id = self.send_personal_message(self.example_user("othello"), hamlet, "Synthetic DM")
+        with override_language("de"):
+            expected = gettext("{service_name} notifications").format(
+                service_name=settings.INSTALLATION_NAME
+            )
+        self.handle_missedmessage_emails(
+            hamlet.id,
+            {msg_id: MissedMessageData(trigger=NotificationTriggers.DIRECT_MESSAGE)},
+        )
+        self.assert_length(mail.outbox, 1)
+        msg = mail.outbox[0]
+        assert isinstance(msg, EmailMultiAlternatives)
+        self.assertEqual(
+            self.email_display_from(msg),
+            str(Address(display_name=expected, addr_spec=FromAddress.NOREPLY)),
+        )
+        self.assertEqual(self.email_envelope_from(msg), settings.NOREPLY_EMAIL_ADDRESS)
 
     def test_extra_context_in_missed_group_direct_messages_two_others(self) -> None:
         self._extra_context_in_missed_group_direct_messages_two_others()
