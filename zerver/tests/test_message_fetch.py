@@ -5487,7 +5487,7 @@ WHERE (U0."active" AND U0."recipient_id" = ("zerver_message"."recipient_id") AND
         sql_template = """\
 SELECT "zerver_message"."id" AS "id" \
 FROM "zerver_message" \
-WHERE ("zerver_message"."realm_id" = 2 AND "zerver_message"."recipient_id" = {scotland_recipient}) ORDER BY 1 ASC\
+WHERE ("zerver_message"."realm_id" = {realm_id} AND "zerver_message"."recipient_id" = {scotland_recipient}) ORDER BY 1 ASC\
  LIMIT 10\
 """
         sql = sql_template.format(**query_ids)
@@ -5499,7 +5499,7 @@ WHERE ("zerver_message"."realm_id" = 2 AND "zerver_message"."recipient_id" = {sc
         sql_template = """\
 SELECT "zerver_message"."id" AS "id" \
 FROM "zerver_message" \
-WHERE ("zerver_message"."realm_id" = 2 AND "zerver_message"."recipient_id" IN ({public_channels_recipients})) ORDER BY 1 ASC\
+WHERE ("zerver_message"."realm_id" = {realm_id} AND "zerver_message"."recipient_id" IN ({public_channels_recipients})) ORDER BY 1 ASC\
  LIMIT 10\
 """
         sql = sql_template.format(**query_ids)
@@ -5547,7 +5547,7 @@ WHERE (U0."active" AND U0."recipient_id" = ("zerver_message"."recipient_id") AND
         sql_template = """\
 SELECT "zerver_message"."id" AS "id" \
 FROM "zerver_message" \
-WHERE ("zerver_message"."realm_id" = 2 AND "zerver_message"."recipient_id" = {scotland_recipient} AND "zerver_message"."is_channel_message" AND UPPER("zerver_message"."subject"::text) = UPPER('blah')) ORDER BY 1 ASC\
+WHERE ("zerver_message"."realm_id" = {realm_id} AND "zerver_message"."recipient_id" = {scotland_recipient} AND "zerver_message"."is_channel_message" AND UPPER("zerver_message"."subject"::text) = UPPER('blah')) ORDER BY 1 ASC\
  LIMIT 10\
 """
         sql = sql_template.format(**query_ids)
@@ -5634,7 +5634,7 @@ FROM unnest(string_to_array(ts_headline('zulip.english_us_search', "zerver_messa
 FROM unnest(string_to_array(ts_headline('zulip.english_us_search', escape_html("zerver_message"."subject"), plainto_tsquery('zulip.english_us_search', 'jumping'), 'HighlightAll = TRUE, StartSel = <ts-match>, StopSel = </ts-match>'), '<ts-match>')) AS p\
  OFFSET 1)) AS "topic_matches" \
 FROM "zerver_message" \
-WHERE ("zerver_message"."realm_id" = 2 AND "zerver_message"."recipient_id" = 112 AND ("zerver_message"."search_tsvector" @@ plainto_tsquery('zulip.english_us_search', 'jumping')) = true) ORDER BY 1 ASC\
+WHERE ("zerver_message"."realm_id" = {realm_id} AND "zerver_message"."recipient_id" = {scotland_recipient} AND ("zerver_message"."search_tsvector" @@ plainto_tsquery('zulip.english_us_search', 'jumping')) = true) ORDER BY 1 ASC\
  LIMIT 10\
 """
         sql = sql_template.format(**query_ids)
