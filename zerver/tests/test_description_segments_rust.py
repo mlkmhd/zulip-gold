@@ -7,6 +7,19 @@ from zerver.lib import html_to_text
 
 
 class DescriptionSegmentsRustTest(SimpleTestCase):
+    def test_prepared_description_selection_keeps_custom_mapping_contract(self) -> None:
+        source = (
+            '<div class="tabbed-section"><div class="admonition"><p>omit this</p></div></div>'
+            '<div class="admonition"><div class="tabbed-section"><p>omit that</p></div></div>'
+            "<p>one &amp; two</p><li>جدا</li>"
+        )
+        separators = {"p": " | ", "li": " * "}
+        with patch.object(html_to_text, "_select_prepared_description_elements", None):
+            expected = html_to_text.html_to_text(source, separators)
+        self.assertEqual(html_to_text.html_to_text(source, separators), expected)
+        self.assertEqual(html_to_text.html_to_text(source, UserDict(separators)), expected)
+        self.assertEqual(expected, "one &amp; two * جدا")
+
     def test_real_description_output_and_unread_content_bound(self) -> None:
         backend = html_to_text._description_segments_backend
         if backend is None or not hasattr(backend, "collect_prepared_description_segments"):

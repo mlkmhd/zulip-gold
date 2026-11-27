@@ -456,6 +456,7 @@ mod _zulip_backend {
         module.add("PREPARED_EPOCH_TO_DATETIME_API", 1)?;
         module.add("DESCRIPTION_TEXT_API", 1)?;
         module.add("DESCRIPTION_SEGMENTS_API", 1)?;
+        module.add("PREPARED_DESCRIPTION_ELEMENTS_API", 1)?;
         module.add("LOG_DISPLAY_API", 1)?;
         module.add("MIGRATION_DISPLAY_API", 1)?;
         module.add("TABBED_TEXT_API", 1)?;
@@ -1694,6 +1695,24 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn select_prepared_description_elements<'py>(
+        soup: &Bound<'py, PyAny>,
+        tags: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = PyDict::new(soup.py());
+        for class in ["admonition", "tabbed-section"] {
+            options.set_item("class_", class)?;
+            for element in soup
+                .call_method("find_all", ("div",), Some(&options))?
+                .try_iter()?
+            {
+                element?.call_method0("clear")?;
+            }
+        }
+        soup.call_method1("find_all", (tags.call_method0("keys")?,))
     }
 
     #[pyfunction]

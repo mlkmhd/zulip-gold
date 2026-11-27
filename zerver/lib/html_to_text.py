@@ -30,6 +30,12 @@ def _normalize_description_text(text: str) -> str:
 _description_segments_backend = load_native_contract(
     "ZULIP_RUST_DESCRIPTION_SEGMENTS", "DESCRIPTION_SEGMENTS_API"
 )
+_description_elements_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_DESCRIPTION_ELEMENTS", "PREPARED_DESCRIPTION_ELEMENTS_API"
+)
+_select_prepared_description_elements = getattr(
+    _description_elements_backend, "select_prepared_description_elements", None
+)
 _reference_soup = BeautifulSoup
 _reference_find_all = BeautifulSoup.find_all
 _reference_tag_text = Tag.text
@@ -43,18 +49,21 @@ def _prepared_description_segments(elements: list[Tag]) -> Iterator[tuple[str, s
 
 def html_to_text(content: str | bytes, tags: Mapping[str, str] = {"p": " | "}) -> str:
     bs = BeautifulSoup(content, features="lxml")
-    # Skip any admonition (warning) blocks, since they're
-    # usually something about users needing to be an
-    # organization administrator, and not useful for
-    # describing the page.
-    for tag in bs.find_all("div", class_="admonition"):
-        tag.clear()
-
-    # Skip tabbed-sections, which just contain navigation instructions.
-    for tag in bs.find_all("div", class_="tabbed-section"):
-        tag.clear()
-
-    elements = bs.find_all(tags.keys())
+    if (
+        _select_prepared_description_elements is not None
+        and type(content) in (str, bytes)
+        and type(tags) is dict
+        and BeautifulSoup is _reference_soup
+        and BeautifulSoup.find_all is _reference_find_all
+    ):
+        elements: list[Tag] = _select_prepared_description_elements(bs, tags)
+    else:
+        # Warnings and tab navigation don't usefully describe the page.
+        for tag in bs.find_all("div", class_="admonition"):
+            tag.clear()
+        for tag in bs.find_all("div", class_="tabbed-section"):
+            tag.clear()
+        elements = bs.find_all(tags.keys())
     native = getattr(_description_segments_backend, "collect_prepared_description_segments", None)
     if (
         callable(native)
