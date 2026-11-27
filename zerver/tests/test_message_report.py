@@ -9,6 +9,7 @@ from typing_extensions import Any, override
 
 from zerver.actions.realm_settings import do_set_realm_moderation_request_channel
 from zerver.actions.streams import do_set_stream_property
+from zerver.lib import message_report
 from zerver.lib.display_recipient import get_display_recipient
 from zerver.lib.markdown.fenced_code import get_unused_fence
 from zerver.lib.mention import silent_mention_syntax_for_user
@@ -595,6 +596,25 @@ class ReportMessageTest(ZulipTestCase):
         self.assertEqual(report_msg.sender_id, notification_bot.id)
         self.assertEqual(report_msg.topic_name(), "")
         self.assertIn("reported", report_msg.content)
+
+    def test_report_passes_prepared_topic_to_native_formatter_when_available(self) -> None:
+        native = message_report._format_prepared_report_heading
+        if native is None:
+            self.skipTest("Rust report heading is unavailable")
+
+        with mock.patch.object(
+            message_report, "_format_prepared_report_heading", wraps=native
+        ) as render:
+            result = self.report_message(
+                self.hamlet, self.reported_message_id, report_type="harassment"
+            )
+        self.assert_json_success(result)
+        report = self.get_submitted_moderation_requests().get()
+        self.assertEqual(report.topic_name(), f"{self.reported_user.full_name} moderation")
+        self.assertIn(
+            mock.call("{fullname} moderation", {"fullname": self.reported_user.full_name}),
+            render.call_args_list,
+        )
 
     def test_report_sends_confirmation_dm(self) -> None:
         reporting_user = self.example_user("hamlet")

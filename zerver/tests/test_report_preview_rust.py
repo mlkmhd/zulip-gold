@@ -2,7 +2,7 @@ from itertools import product
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
-from django.utils.translation import gettext_lazy, override
+from django.utils.translation import gettext, gettext_lazy, override
 from typing_extensions import override as type_override
 
 from zerver.lib import message_report
@@ -101,6 +101,19 @@ class ReportHeadingRustTest(SimpleTestCase):
             expected = template.format(**fields)
             self.assertEqual(native(template, fields), expected)
             self.assertEqual(format_report_heading(template, **fields), expected)
+
+    def test_moderation_topic_uses_the_same_translated_title(self) -> None:
+        native = message_report._format_prepared_report_heading
+        if native is None:
+            self.skipTest("Rust report heading is unavailable")
+        for language, fullname in product(
+            ("en", "de", "fa"), ("", "Éowyn", "آزمایشی 🧪", "{fullname}", "e\u0301")
+        ):
+            with self.subTest(language=language, fullname=fullname), override(language):
+                template = gettext("{fullname} moderation")
+                expected = template.format(fullname=fullname)
+                self.assertEqual(native(template, {"fullname": fullname}), expected)
+                self.assertEqual(format_report_heading(template, fullname=fullname), expected)
 
     def test_python_semantics_for_other_format_directives(self) -> None:
         self.assertEqual(format_report_heading("{user!r:>5}", user="x"), "  'x'")

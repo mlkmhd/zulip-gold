@@ -192,7 +192,7 @@ def send_message_report(
         report_reason, description, original_message_string, reported_message_content
     )
 
-    topic_name = _("{fullname} moderation").format(fullname=reported_user.full_name)
+    topic_name = format_report_heading(_("{fullname} moderation"), fullname=reported_user.full_name)
     if moderation_request_channel.topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value:
         topic_name = ""
 
