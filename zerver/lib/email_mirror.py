@@ -358,7 +358,23 @@ def extract_html_body(message: EmailMessage, include_quotes: bool = False) -> st
         return None
 
 
+_rust_mirrored_email_footer = load_native_contract(
+    "ZULIP_RUST_PREPARED_MIRRORED_EMAIL_FOOTER", "PREPARED_MIRRORED_EMAIL_FOOTER_API"
+)
+_filter_prepared_mirrored_email_footer = getattr(
+    _rust_mirrored_email_footer, "filter_prepared_mirrored_email_footer", None
+)
+
+
+def _strip_mirrored_email_footer(text: str) -> str:
+    return re.split(r"^\s*--\s*$", text, maxsplit=1, flags=re.MULTILINE)[0].strip()
+
+
 def filter_footer(text: str) -> str:
+    if _filter_prepared_mirrored_email_footer is not None and type(text) is str:
+        body = _filter_prepared_mirrored_email_footer(text, _strip_mirrored_email_footer)
+        if body is not None:
+            return body
     # Try to filter out obvious footers.
     possible_footers = [line for line in text.split("\n") if line.strip() == "--"]
     if len(possible_footers) != 1:
@@ -366,7 +382,7 @@ def filter_footer(text: str) -> str:
         # isn't a trivial footer structure.
         return text
 
-    return re.split(r"^\s*--\s*$", text, maxsplit=1, flags=re.MULTILINE)[0].strip()
+    return _strip_mirrored_email_footer(text)
 
 
 def extract_and_upload_attachments(message: EmailMessage, realm: Realm, sender: UserProfile) -> str:

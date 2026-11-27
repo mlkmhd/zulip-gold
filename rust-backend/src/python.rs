@@ -399,6 +399,7 @@ mod _zulip_backend {
         module.add("PREPARED_EMAIL_PLAIN_BODY_API", 1)?;
         module.add("PREPARED_EMAIL_HTML_BODY_API", 1)?;
         module.add("PREPARED_MIRRORED_EMAIL_BODY_API", 1)?;
+        module.add("PREPARED_MIRRORED_EMAIL_FOOTER_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -1696,6 +1697,23 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn filter_prepared_mirrored_email_footer<'py>(
+        text: &Bound<'py, PyString>,
+        strip_footer: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Ok(body) = text.to_str() else {
+            return Ok(None);
+        };
+        let mut footers = body
+            .split('\n')
+            .filter(|line| line.trim_matches(crate::draft_text::is_python_whitespace) == "--");
+        if footers.next().is_some() && footers.next().is_none() {
+            return Ok(Some(strip_footer.call1((text,))?));
+        }
+        Ok(Some(text.clone().into_any()))
     }
 
     #[pyfunction]

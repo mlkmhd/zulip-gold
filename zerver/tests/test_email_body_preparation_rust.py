@@ -31,3 +31,14 @@ class EmailBodyPreparationTest(SimpleTestCase):
             ):
                 gateway.extract_body(message)
             self.assertIn("text/plain", logs.output[0])
+
+    def test_footer_filter_keeps_ambiguous_and_unicode_body(self) -> None:
+        for text, expected in (
+            ("  first\n\u00a0-- \nfooter", "first"),
+            ("first\n--\nambiguous\n--\nstays", "first\n--\nambiguous\n--\nstays"),
+            ("first\n---\nnot a footer", "first\n---\nnot a footer"),
+        ):
+            with self.subTest(text=text):
+                with patch.object(gateway, "_filter_prepared_mirrored_email_footer", None):
+                    self.assertEqual(gateway.filter_footer(text), expected)
+                self.assertEqual(gateway.filter_footer(text), expected)
