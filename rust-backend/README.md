@@ -1466,7 +1466,9 @@ python3 rust-backend/tools/build_standalone_bundle.py --verify /path/to/bundle.t
 ```
 
 Verification checks the archive digest, commit and each expected file.
-It checks consistency, not authorship, and never activates a route.
+It checks consistency, not authorship, and never activates a route. Use the
+verifier from the same source revision as the bundle, since the file list can
+change between revisions.
 
 This is a separate local artifact, not a change to the standard release,
 the default Django routing, or any production readiness gate.

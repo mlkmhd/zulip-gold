@@ -45,12 +45,18 @@ ACTIVITY_QUERIES = {
     "/json/saved_snippets": "get_saved_snippets",
     "/json/scheduled_messages": "fetch_scheduled_messages",
     "/json/realm/domains": "list_realm_domains",
+    "/json/realm/linkifiers": "list_linkifiers",
 }
 READS = tuple(ACTIVITY_QUERIES)
-MAPS = ("saved-snippets-web-map.conf", "scheduled-messages-map.conf", "realm-domains-map.conf")
+MAPS = (
+    "saved-snippets-web-map.conf",
+    "scheduled-messages-map.conf",
+    "realm-domains-map.conf",
+    "linkifiers-map.conf",
+)
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
-    (2, ("scheduled-messages-routes.conf", "realm-domains-routes.conf")),
+    (2, ("scheduled-messages-routes.conf", "realm-domains-routes.conf", "linkifiers-routes.conf")),
 )
 
 
@@ -177,7 +183,7 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
-    from zerver.models import UserProfile
+    from zerver.models import RealmFilter, UserProfile
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -191,9 +197,33 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
     member.set_password(password)
     member.save(update_fields=["password"])
     try:
-        run_session(
-            args, directory, member.delivery_email, password, member.id, get_client("website").id
+        linkifier = RealmFilter.objects.create(
+            realm=member.realm,
+            pattern=r"پیگیری-(?P<id>[0-9]+)",
+            url_template="https://links.example.test/issues/{id}",
+            example_input="پیگیری-21",
+            reverse_template="پیگیری-{id}",
+            alternative_url_templates=["https://another.example.test/{id}"],
         )
+        try:
+            run_session(
+                args,
+                directory,
+                member.delivery_email,
+                password,
+                member.id,
+                get_client("website").id,
+                {
+                    "id": linkifier.id,
+                    "pattern": linkifier.pattern,
+                    "url_template": linkifier.url_template,
+                    "example_input": linkifier.example_input,
+                    "reverse_template": linkifier.reverse_template,
+                    "alternative_url_templates": linkifier.alternative_url_templates,
+                },
+            )
+        finally:
+            linkifier.delete()
     finally:
         member.password = previous_password
         member.save(update_fields=["password"])
@@ -206,6 +236,7 @@ def run_session(
     password: str,
     user_id: int,
     client_id: int,
+    expected_linkifier: dict[str, object],
 ) -> None:
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -356,6 +387,10 @@ def run_session(
         for path in READS:
             result, peer = observe(path)
             assert result["status"] == 200 and peer == proxy.django_address
+            if path == "/json/realm/linkifiers":
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert expected_linkifier in data["linkifiers"]
             original[path] = result
         secret = directory / "synthetic-secret"
         secret.write_text(settings.SECRET_KEY)
@@ -396,11 +431,13 @@ def run_session(
             assert activity.count == 1 + 3 * len(READS)
             activity.assert_empty()
             print(
-                "Ten successful browser reads each charged once and produced one activity; three outage reads did neither.",
+                f"{1 + 3 * len(READS)} successful browser reads each charged once and "
+                f"produced one activity; {len(READS)} outage reads did neither.",
                 flush=True,
             )
         print(
-            "One Chrome password-form login retained its secure session across nine routed reads and three outage checks.",
+            f"One Chrome password-form login retained its secure session across "
+            f"{3 * len(READS)} routed reads and {len(READS)} outage checks.",
             flush=True,
         )
 
