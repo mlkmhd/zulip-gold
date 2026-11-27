@@ -80,6 +80,12 @@ _rust_email_plain_spoilers = load_native_contract(
     "ZULIP_RUST_EMAIL_PLAIN_SPOILERS", "EMAIL_PLAIN_SPOILER_API"
 )
 _original_email_fence = FENCE_RE
+_rust_missed_group_email_title = load_native_contract(
+    "ZULIP_RUST_MISSED_GROUP_EMAIL_TITLE", "PREPARED_MISSED_GROUP_EMAIL_TITLE_API"
+)
+_format_missed_group_email_title = getattr(
+    _rust_missed_group_email_title, "format_prepared_missed_group_email_title", None
+)
 
 _rust_email_date_order = load_native_contract(
     "ZULIP_RUST_NOTIFICATION_DATE_ORDER", "PREPARED_NOTIFICATION_DATE_ORDER_API"
@@ -703,6 +709,19 @@ def prepare_synthetic_root_message_id(
     return f"<{id_left}@{settings.EXTERNAL_HOST_WITHOUT_PORT}>"
 
 
+def _missed_group_email_title(names: list[str]) -> str:
+    native = _format_missed_group_email_title
+    if callable(native):
+        result = cast("str | None", native(names))
+        if result is not None:
+            return result
+    if len(names) == 2:
+        return " and ".join(names)
+    if len(names) == 3:
+        return f"{names[0]}, {names[1]}, and {names[2]}"
+    return "{}, and {} others".format(", ".join(names[:2]), len(names) - 2)
+
+
 def do_send_missedmessage_events_reply_in_zulip(
     user_profile: UserProfile, missed_messages: list[dict[str, Any]], message_count: int
 ) -> None:
@@ -813,19 +832,11 @@ def do_send_missedmessage_events_reply_in_zulip(
         other_recipients = [r["full_name"] for r in display_recipient if r["id"] != user_profile.id]
         if len(other_recipients) <= 1:
             context.update(group_pm=False, private_message=True)
-        elif len(other_recipients) == 2:
-            group_display_name = " and ".join(other_recipients)
-            context.update(group_pm=True, direct_message_group_display_name=group_display_name)
-        elif len(other_recipients) == 3:
-            group_display_name = (
-                f"{other_recipients[0]}, {other_recipients[1]}, and {other_recipients[2]}"
-            )
-            context.update(group_pm=True, direct_message_group_display_name=group_display_name)
         else:
-            group_display_name = "{}, and {} others".format(
-                ", ".join(other_recipients[:2]), len(other_recipients) - 2
+            context.update(
+                group_pm=True,
+                direct_message_group_display_name=_missed_group_email_title(other_recipients),
             )
-            context.update(group_pm=True, direct_message_group_display_name=group_display_name)
         synthetic_root_message_id = prepare_synthetic_root_message_id(
             Recipient.DIRECT_MESSAGE_GROUP, message.recipient_id
         )

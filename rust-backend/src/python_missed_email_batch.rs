@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyList, PyTuple};
+use pyo3::types::{PyInt, PyList, PyString, PyTuple};
 
 #[pyfunction]
 pub(crate) fn group_prepared_missed_email_rows(keys: &Bound<'_, PyAny>) -> Option<Vec<Vec<usize>>> {
@@ -46,4 +46,30 @@ pub(crate) fn group_prepared_missed_email_rows(keys: &Bound<'_, PyAny>) -> Optio
         }
     }
     Some(groups)
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_missed_group_email_title(names: &Bound<'_, PyAny>) -> Option<String> {
+    let names = names.cast_exact::<PyList>().ok()?;
+    let count = names.len();
+    if count < 2 {
+        return None;
+    }
+    let as_text = |index| {
+        let name = names.get_item(index).ok()?;
+        Some(
+            name.cast_exact::<PyString>()
+                .ok()?
+                .to_str()
+                .ok()?
+                .to_owned(),
+        )
+    };
+    let first = as_text(0)?;
+    let second = as_text(1)?;
+    Some(match count {
+        2 => format!("{first} and {second}"),
+        3 => format!("{first}, {second}, and {}", as_text(2)?),
+        _ => format!("{first}, {second}, and {} others", count - 2),
+    })
 }
