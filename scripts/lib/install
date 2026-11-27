@@ -395,6 +395,16 @@ Unsupported OS architecture: $dpkg_architecture (expected amd64 or arm64).
 EOF
 fi
 
+# If this release already includes a native wheel and the system Python
+# is available, check it before contacting repositories or changing packages.
+# Otherwise create-production-venv still performs its usual check later.
+if [ "$os_id" = ubuntu ] && [ "$os_version_id" = 24.04 ] && [ "$machine" = x86_64 ] \
+    && [ -x /usr/bin/python3 ] && [ ! -e "$ZULIP_PATH/.git" ] \
+    && { [ -e "$ZULIP_PATH/rust-wheels" ] || [ -L "$ZULIP_PATH/rust-wheels" ]; }; then
+    /usr/bin/python3 -B "$ZULIP_PATH/scripts/lib/create-production-venv" \
+        --check-rust-wheel "$ZULIP_PATH"
+fi
+
 has_universe() {
     apt-cache policy \
         | grep -q "^     release v=$os_version_id,o=Ubuntu,a=$os_version_codename,n=$os_version_codename,l=Ubuntu,c=universe"
