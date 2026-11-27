@@ -646,6 +646,7 @@ mod _zulip_backend {
         module.add("DEVELOPMENT_KATEX_CLI_API", 1)?;
         module.add("RAW_LATEX_NOTIFICATION_API", 1)?;
         module.add("DISPLAY_RECIPIENT_PARTITION_API", 1)?;
+        module.add("DISPLAY_RECIPIENT_STREAM_INDEX_API", 1)?;
         module.add("DISPLAY_RECIPIENT_ORDER_API", 1)
     }
 
@@ -817,7 +818,9 @@ mod _zulip_backend {
     use crate::python_attachment_display::project_prepared_attachment_fields;
 
     #[pymodule_export]
-    use crate::python_avatar_source_format::{format_prepared_gravatar_url, format_prepared_static_avatar_file};
+    use crate::python_avatar_source_format::{
+        format_prepared_gravatar_url, format_prepared_static_avatar_file,
+    };
 
     #[pymodule_export]
     use crate::python_email_plain_prefix::{
@@ -1123,7 +1126,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_display_recipient_order::{
-        partition_prepared_display_recipients, plan_display_recipient_order,
+        index_prepared_stream_recipients, partition_prepared_display_recipients,
+        plan_display_recipient_order,
     };
 
     #[pymodule_export]

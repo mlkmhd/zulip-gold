@@ -1,7 +1,7 @@
 //! Sort indices of supplied display-only member IDs, separately per group.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyList, PySet, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyList, PySet, PyTuple};
 
 #[pyfunction]
 pub(crate) fn plan_display_recipient_order(groups: &Bound<'_, PyAny>) -> Option<Vec<Vec<usize>>> {
@@ -55,4 +55,29 @@ pub(crate) fn partition_prepared_display_recipients<'py>(
         .cast_into_exact::<PySet>()
         .ok()?;
     Some((channels, others))
+}
+
+type StreamRecipientIndex<'py> = (Bound<'py, PyDict>, Bound<'py, PyList>);
+
+#[pyfunction]
+pub(crate) fn index_prepared_stream_recipients<'py>(
+    recipients: &Bound<'py, PyAny>,
+) -> Option<StreamRecipientIndex<'py>> {
+    let recipients = recipients.cast_exact::<PySet>().ok()?;
+    let index = PyDict::new(recipients.py());
+    let recipient_ids = PyList::empty(recipients.py());
+    for row in recipients.iter() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 3 {
+            return None;
+        }
+        let recipient_id = row.get_item(0).ok()?;
+        let stream_id = row.get_item(2).ok()?;
+        // Keep original objects and exact Python integer hashing and equality.
+        recipient_id.cast_exact::<PyInt>().ok()?;
+        stream_id.cast_exact::<PyInt>().ok()?;
+        index.set_item(&recipient_id, stream_id).ok()?;
+        recipient_ids.append(recipient_id).ok()?;
+    }
+    Some((index, recipient_ids))
 }

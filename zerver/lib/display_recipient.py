@@ -32,6 +32,10 @@ _rust_display_recipient_partition = load_native_contract(
     "ZULIP_RUST_DISPLAY_RECIPIENT_PARTITION", "DISPLAY_RECIPIENT_PARTITION_API"
 )
 
+_rust_display_recipient_stream_index = load_native_contract(
+    "ZULIP_RUST_DISPLAY_RECIPIENT_STREAM_INDEX", "DISPLAY_RECIPIENT_STREAM_INDEX_API"
+)
+
 display_recipient_fields = [
     "id",
     "email",
@@ -104,6 +108,17 @@ def bulk_fetch_single_user_display_recipients(uids: list[int]) -> dict[int, User
     )
 
 
+def _index_stream_recipients(
+    recipients: set[tuple[int, int, int]],
+) -> tuple[dict[int, int], list[int]]:
+    index = getattr(_rust_display_recipient_stream_index, "index_prepared_stream_recipients", None)
+    if callable(index):
+        result = cast("tuple[dict[int, int], list[int]] | None", index(recipients))
+        if result is not None:
+            return result
+    return {row[0]: row[2] for row in recipients}, [row[0] for row in recipients]
+
+
 def bulk_fetch_stream_names(
     recipient_tuples: set[tuple[int, int, int]],
 ) -> dict[int, str]:
@@ -117,8 +132,7 @@ def bulk_fetch_stream_names(
     if len(recipient_tuples) == 0:
         return {}
 
-    recipient_id_to_stream_id = {tup[0]: tup[2] for tup in recipient_tuples}
-    recipient_ids = [tup[0] for tup in recipient_tuples]
+    recipient_id_to_stream_id, recipient_ids = _index_stream_recipients(recipient_tuples)
 
     def get_tiny_stream_rows(
         recipient_ids: list[int],
