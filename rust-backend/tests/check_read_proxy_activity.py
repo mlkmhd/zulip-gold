@@ -101,6 +101,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
     paths: tuple[tuple[str, str], ...] = PATHS
     group_pilot: dict[str, str] = {}
     expected_channel_id: int | None = None
+    expected_user_status: dict[str, str] = {}
     if args.realm_emoji:
         maps = ("realm-emoji-map.conf",)
         route_groups = ((2, ("realm-emoji-routes.conf",)),)
@@ -190,6 +191,22 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
         paths = ((f"/users/{member.id}/subscriptions/{stream_id}", "get_subscription_backend"),)
         group_pilot = {"ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT": "1"}
     elif args.user_status:
+        from django.utils.timezone import now
+
+        from zerver.models import UserStatus
+
+        expected_user_status = {
+            "status_text": "در حال آزمایش ☀",
+            "emoji_name": "car",
+            "emoji_code": "1f697",
+        }
+        status = UserStatus.objects.create(
+            user_profile=member,
+            client=get_client("website"),
+            timestamp=now(),
+            **expected_user_status,
+        )
+        cleanup.callback(status.delete)
         maps = ("user-status-map.conf",)
         route_groups = ((2, ("user-status-routes.conf",)),)
         paths = ((f"/users/{member.id}/status", "get_status_backend"),)
@@ -533,6 +550,11 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                 if case.query == "json_get_stream_id":
                     assert expected_channel_id is not None, case.label
                     assert document["stream_id"] == expected_channel_id, case.label
+                if case.query == "get_status_backend":
+                    assert expected_user_status, case.label
+                    assert {
+                        field: document["status"][field] for field in expected_user_status
+                    } == expected_user_status, case.label
                 if case.query == "list_emoji":
                     response_emoji = document["emoji"]
                     assert pending_emoji_id not in response_emoji, case.label
