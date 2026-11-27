@@ -5,6 +5,7 @@ import secrets
 import sys
 from email.headerregistry import Address, AddressHeader
 from email.message import EmailMessage
+from email.message import Message as MIMEMessage
 from email.utils import parseaddr
 from re import Match
 
@@ -244,25 +245,40 @@ def send_mm_reply_to_stream(
         )
 
 
+_rust_mirrored_mime_part = load_native_contract(
+    "ZULIP_RUST_PREPARED_MIRRORED_MIME_PART", "PREPARED_MIRRORED_MIME_PART_API"
+)
+_select_prepared_mirrored_mime_part = getattr(
+    _rust_mirrored_mime_part, "select_prepared_mirrored_mime_part", None
+)
+
+
+def _decode_mirrored_body_part(part: MIMEMessage) -> str:
+    content = part.get_payload(decode=True)
+    assert isinstance(content, bytes)
+    charset = part.get_content_charset()
+    if charset is None:
+        # RFC 6657 defaults to US-ASCII when the part does not declare a charset.
+        charset = "us-ascii"
+    try:
+        return content.decode(charset, errors="ignore")
+    except LookupError:
+        # Unknown charsets use the same fallback as missing charsets.
+        return content.decode("us-ascii", errors="ignore")
+
+
 def get_message_part_by_type(message: EmailMessage, content_type: str) -> str | None:
+    if (
+        _select_prepared_mirrored_mime_part is not None
+        and type(message) is EmailMessage
+        and type(content_type) is str
+    ):
+        return _select_prepared_mirrored_mime_part(
+            message, content_type, _decode_mirrored_body_part
+        )
     for part in message.walk():
         if part.get_content_type() == content_type:
-            content = part.get_payload(decode=True)
-            assert isinstance(content, bytes)
-
-            charset = part.get_content_charset()
-            if charset is None:
-                # If no charset has been specified in the header, assume us-ascii,
-                # by RFC6657: https://tools.ietf.org/html/rfc6657
-                charset = "us-ascii"
-
-            try:
-                return content.decode(charset, errors="ignore")
-            except LookupError:
-                # The RFCs do not define how to handle unknown charsets,
-                # but treating as US-ASCII seems reasonable.
-                return content.decode("us-ascii", errors="ignore")
-
+            return _decode_mirrored_body_part(part)
     return None
 
 

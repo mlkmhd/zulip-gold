@@ -400,6 +400,7 @@ mod _zulip_backend {
         module.add("PREPARED_EMAIL_HTML_BODY_API", 1)?;
         module.add("PREPARED_MIRRORED_EMAIL_BODY_API", 1)?;
         module.add("PREPARED_MIRRORED_EMAIL_FOOTER_API", 1)?;
+        module.add("PREPARED_MIRRORED_MIME_PART_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -1697,6 +1698,22 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn select_prepared_mirrored_mime_part<'py>(
+        message: &Bound<'py, PyAny>,
+        content_type: &Bound<'py, PyAny>,
+        decode: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        for part in message.call_method0("walk")?.try_iter()? {
+            let part = part?;
+            if part.call_method0("get_content_type")?.eq(content_type)? {
+                // Decode before dropping the iterator, just like the Python loop.
+                return Ok(Some(decode.call1((part,))?));
+            }
+        }
+        Ok(None)
     }
 
     #[pyfunction]

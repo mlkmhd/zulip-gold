@@ -42,3 +42,12 @@ class EmailBodyPreparationTest(SimpleTestCase):
                 with patch.object(gateway, "_filter_prepared_mirrored_email_footer", None):
                     self.assertEqual(gateway.filter_footer(text), expected)
                 self.assertEqual(gateway.filter_footer(text), expected)
+
+    def test_mime_body_uses_first_matching_part(self) -> None:
+        mail = EmailMessage()
+        mail.add_alternative("اول", subtype="plain")
+        mail.add_alternative("<p>HTML</p>", subtype="html")
+        mail.add_alternative("second", subtype="plain")
+        self.assertEqual(gateway.get_message_part_by_type(mail, "text/plain"), "اول\n")
+        self.assertEqual(gateway.get_message_part_by_type(mail, "text/html"), "<p>HTML</p>\n")
+        self.assertIsNone(gateway.get_message_part_by_type(mail, "text/calendar"))
