@@ -247,6 +247,12 @@ _rust_display_mentions = load_native_contract("ZULIP_RUST_DISPLAY_MENTIONS", "DI
 _rust_content_truncation = load_native_contract(
     "ZULIP_RUST_PREPARED_CONTENT_TRUNCATION", "PREPARED_CONTENT_TRUNCATION_API"
 )
+_rust_display_mention_text = load_native_contract(
+    "ZULIP_RUST_DISPLAY_MENTION_TEXT", "REPORT_HEADING_API"
+)
+_format_display_mention_text = getattr(
+    _rust_display_mention_text, "format_prepared_report_heading", None
+)
 
 
 def truncate_content(content: str, max_length: int, truncation_message: str) -> str:
@@ -2049,4 +2055,11 @@ def _format_sorted_user_mentions_python(recipient_list: list[str]) -> str:
 def _render_display_mention_parts(other_users: str | None, last_user: str) -> str:
     if other_users is None:
         return last_user
-    return _("{other_users} and {last_user}").format(other_users=other_users, last_user=last_user)
+    template = _("{other_users} and {last_user}")
+    fields = {"other_users": other_users, "last_user": last_user}
+    native = _format_display_mention_text
+    if callable(native):
+        rendered = cast("str | None", native(template, fields))
+        if rendered is not None:
+            return rendered
+    return template.format(**fields)

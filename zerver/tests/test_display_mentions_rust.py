@@ -1,4 +1,5 @@
 from importlib import import_module
+from itertools import product
 from os import environ
 from types import ModuleType, SimpleNamespace
 from typing import cast
@@ -6,6 +7,7 @@ from unittest import SkipTest, TestCase
 from unittest.mock import Mock, call, patch
 
 from django.test import SimpleTestCase
+from django.utils.translation import override
 
 from zerver.lib import message, reminders
 from zerver.lib.mention import silent_mention_syntax_for_user
@@ -106,6 +108,45 @@ class DisplayMentionsDjangoDispatchRustTest(SimpleTestCase):
             plan.assert_called_once_with(strings, True)
         else:
             plan.assert_not_called()
+
+    def test_final_display_text_in_three_locales(self) -> None:
+        native = message._format_display_mention_text
+        if native is None:
+            self.skipTest("Rust display mention formatting unavailable")
+        for language, names in product(
+            ("en", "de", "fa"),
+            (["😀"], ["", ""], ["Z{last_user}", "مهدی"], ["الف", "e\u0301", "🧪"]),
+        ):
+            with self.subTest(language=language, names=names), override(language):
+                with patch.object(message, "_format_display_mention_text", None):
+                    expected = message.format_sorted_user_mentions(names)
+                with patch.object(message, "_format_display_mention_text", wraps=native) as render:
+                    actual = message.format_sorted_user_mentions(names)
+                self.assertEqual(actual, expected)
+                if len(names) == 1:
+                    self.assertIs(actual, names[0])
+                    render.assert_not_called()
+                else:
+                    render.assert_called_once()
+                    self.assertIsNotNone(native(*render.call_args.args))
+
+    def test_final_display_text_preserves_python_special_formats_and_errors(self) -> None:
+        for template, names in (
+            ("{last_user!r}::{other_users}", ["a", "b"]),
+            ("{last_user}::{other_users}", ["a", "\ud800"]),
+            ("{{{last_user}}}::{other_users}", ["{last_user}", "{}"]),
+        ):
+            with self.subTest(template=template), patch.object(message, "_", return_value=template):
+                self.assertEqual(
+                    message.format_sorted_user_mentions(names),
+                    template.format(last_user=names[1], other_users=names[0]),
+                )
+
+        with (
+            patch.object(message, "_", return_value="{missing}"),
+            self.assertRaisesRegex(KeyError, "missing"),
+        ):
+            message.format_sorted_user_mentions(["a", "b"])
 
     def test_read_only_reminder_formatting_uses_presorted_strings(self) -> None:
         native = extension()
