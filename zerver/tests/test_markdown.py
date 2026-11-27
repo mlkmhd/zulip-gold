@@ -78,6 +78,7 @@ from zerver.lib.per_request_cache import flush_per_request_caches
 from zerver.lib.streams import user_has_content_access, user_has_metadata_access
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.tex import render_tex
+from zerver.lib.timeout import unsafe_timeout
 from zerver.lib.types import UserGroupMembersData
 from zerver.lib.upload import get_emoji_url, upload_message_attachment
 from zerver.lib.url_preview.types import UrlEmbedData
@@ -3458,7 +3459,6 @@ class MarkdownMentionTest(ZulipTestCase):
         message = Message(sender=sender, sending_client=get_client("test"), realm=sender.realm)
         content = f"@*{group.name}* @_*{admins.name}* @*Missing group*"
         backend = zulip_markdown._rust_prepared_group_mention_fields
-        timeout = zulip_markdown.unsafe_timeout
 
         def render_in_language(seconds: int, render: Callable[[], str]) -> str:
             # Django's active language is local to the actual Markdown thread.
@@ -3466,7 +3466,7 @@ class MarkdownMentionTest(ZulipTestCase):
                 with override_language(language):
                     return render()
 
-            return timeout(seconds, run)
+            return unsafe_timeout(seconds, run)
 
         for language, expected_label in [("en", "Administrators"), ("de", "Administratoren")]:
             with (
