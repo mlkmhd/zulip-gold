@@ -1,4 +1,5 @@
 import random
+import re
 from contextlib import nullcontext
 from unittest import TestCase, mock
 from xml.etree.ElementTree import Element
@@ -14,12 +15,12 @@ class MarkdownListBlockTest(TestCase):
         engine.parser.blockprocessors.register(ListIndentProcessor(engine.parser), "indent", 90)
         engine.parser.blockprocessors.register(OListProcessor(engine.parser), "olist", 40)
         engine.parser.blockprocessors.register(UListProcessor(engine.parser), "ulist", 30)
-        context = (
-            mock.patch("zerver.lib.markdown._rust_markdown_list_blocks", None)
-            if use_python
-            else nullcontext()
-        )
-        with context:
+        legacy = "zerver.lib.markdown._rust_markdown_list_blocks"
+        prepared = "zerver.lib.markdown._starts_prepared_markdown_list"
+        with (
+            mock.patch(legacy, None) if use_python else nullcontext(),
+            mock.patch(prepared, None) if use_python else nullcontext(),
+        ):
             return engine.convert(content)
 
     def test_numbering_nesting_and_list_type_changes(self) -> None:
@@ -83,6 +84,44 @@ class MarkdownListBlockTest(TestCase):
             for content in [f"{digit}. item", f"* first\n  {digit}. nested", f"* {digit}"]:
                 with self.subTest(content=content):
                     self.assertEqual(self.render(content), self.render(content, use_python=True))
+
+    def test_standard_list_start_uses_prepared_path_only_with_stock_pattern(self) -> None:
+        import zerver.lib.markdown as markdown_module
+
+        with (
+            mock.patch.object(markdown_module, "_rust_markdown_list_blocks", None),
+            mock.patch.object(
+                markdown_module, "_starts_prepared_markdown_list", return_value=True
+            ) as start,
+        ):
+            for processor_class, block, ordered in (
+                (OListProcessor, "۳. title", True),
+                (UListProcessor, "* title", False),
+            ):
+                processor = processor_class(Markdown().parser)
+                self.assertTrue(processor.test(Element("div"), block))
+                start.assert_called_once_with(block, ordered)
+                start.reset_mock()
+                processor.RE = re.compile("^custom")
+                self.assertFalse(processor.test(Element("div"), block))
+                self.assertTrue(processor.test(Element("div"), "custom"))
+                start.assert_not_called()
+
+    def test_prepared_list_start_uses_the_installed_extension(self) -> None:
+        import zerver.lib.markdown as markdown_module
+
+        native = markdown_module._starts_prepared_markdown_list
+        if native is None:
+            self.skipTest("Prepared Rust list start is not available")
+        with (
+            mock.patch.object(markdown_module, "_rust_markdown_list_blocks", None),
+            mock.patch.object(
+                markdown_module, "_starts_prepared_markdown_list", wraps=native
+            ) as start,
+        ):
+            processor = OListProcessor(Markdown().parser)
+            self.assertTrue(processor.test(Element("div"), "۳. title"))
+            start.assert_called_once_with("۳. title", True)
 
     def test_rust_parser_is_used(self) -> None:
         import zerver.lib.markdown as markdown_module

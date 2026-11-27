@@ -117,6 +117,12 @@ _rust_markdown_lists = load_native_contract("ZULIP_RUST_MARKDOWN_LISTS", "MARKDO
 _rust_markdown_blockquotes = load_native_contract(
     "ZULIP_RUST_MARKDOWN_BLOCKQUOTES", "MARKDOWN_BLOCKQUOTES_API"
 )
+_rust_prepared_markdown_list_start = load_native_contract(
+    "ZULIP_RUST_PREPARED_MARKDOWN_LIST_START", "PREPARED_MARKDOWN_LIST_START_API"
+)
+_starts_prepared_markdown_list = getattr(
+    _rust_prepared_markdown_list_start, "starts_markdown_list", None
+)
 _rust_markdown_list_blocks = (
     import_module("_zulip_backend")
     if os.environ.get("ZULIP_RUST_MARKDOWN_LIST_BLOCKS") == "1"
@@ -1590,6 +1596,14 @@ class AutoLink(CompiledPattern):
         return url_to_a(db_data, url)
 
 
+_STOCK_OLIST_START = re.compile(r"^[ ]{0,1}\d+\.[ ]+(.*)")
+_STOCK_ULIST_START = re.compile(r"^[ ]{0,1}[*+-][ ]+(.*)")
+
+
+def _is_standard_list_start_pattern(pattern: object, expected: re.Pattern[str]) -> bool:
+    return type(pattern) is re.Pattern and pattern == expected
+
+
 class OListProcessor(sane_lists.SaneOListProcessor):
     def __init__(self, parser: BlockParser) -> None:
         parser.md.tab_length = 2
@@ -1612,6 +1626,15 @@ class OListProcessor(sane_lists.SaneOListProcessor):
     def test(self, parent: Element, block: str) -> bool:
         if _rust_markdown_list_blocks is not None:
             result = _rust_markdown_list_blocks.starts_markdown_list(block, True)
+            if result is not None:
+                return result
+        elif (
+            _starts_prepared_markdown_list is not None
+            and type(self) is OListProcessor
+            and type(block) is str
+            and _is_standard_list_start_pattern(self.RE, _STOCK_OLIST_START)
+        ):
+            result = _starts_prepared_markdown_list(block, True)
             if result is not None:
                 return result
         return super().test(parent, block)
@@ -1652,6 +1675,15 @@ class UListProcessor(sane_lists.SaneUListProcessor):
     def test(self, parent: Element, block: str) -> bool:
         if _rust_markdown_list_blocks is not None:
             result = _rust_markdown_list_blocks.starts_markdown_list(block, False)
+            if result is not None:
+                return result
+        elif (
+            _starts_prepared_markdown_list is not None
+            and type(self) is UListProcessor
+            and type(block) is str
+            and _is_standard_list_start_pattern(self.RE, _STOCK_ULIST_START)
+        ):
+            result = _starts_prepared_markdown_list(block, False)
             if result is not None:
                 return result
         return super().test(parent, block)
