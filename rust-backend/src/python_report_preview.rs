@@ -1,4 +1,4 @@
-//! Assemble a prepared moderation report preview, without routing or sending it.
+//! Assemble prepared moderation report text, without routing or sending it.
 
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -26,4 +26,40 @@ pub(crate) fn format_prepared_report_preview(
         "\n```quote\n**{reason}**. {description}\n```\n\n\
          {fence} spoiler {original_message}\n{message}\n{fence}\n"
     ))
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_report_confirmation(
+    template: &Bound<'_, PyAny>,
+    message_url: &Bound<'_, PyAny>,
+    reason: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (mut rest, message_url, reason) = (
+        exact_text(template)?,
+        exact_text(message_url)?,
+        exact_text(reason)?,
+    );
+    let mut result = String::with_capacity(rest.len());
+    while let Some(index) = rest.find(['{', '}']) {
+        result.push_str(&rest[..index]);
+        rest = &rest[index..];
+        if let Some(after) = rest.strip_prefix("{{") {
+            result.push('{');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("}}") {
+            result.push('}');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{message_url}") {
+            result.push_str(message_url);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{reason}") {
+            result.push_str(reason);
+            rest = after;
+        } else {
+            // Let Python implement uncommon format directives and errors.
+            return None;
+        }
+    }
+    result.push_str(rest);
+    Some(result)
 }

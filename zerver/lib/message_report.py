@@ -184,6 +184,26 @@ def send_message_report(
     )
 
 
+_rust_report_confirmation = load_native_contract(
+    "ZULIP_RUST_REPORT_CONFIRMATION", "REPORT_CONFIRMATION_API"
+)
+_format_prepared_report_confirmation = cast(
+    "Callable[[str, str, str], str | None] | None",
+    getattr(_rust_report_confirmation, "format_prepared_report_confirmation", None),
+)
+
+
+def format_report_confirmation(message_url: str, report_reason: str | Promise) -> str:
+    reason = str(report_reason).lower()
+    template = _("You reported [a message]({message_url}) for {reason}.")
+    native = _format_prepared_report_confirmation
+    if native is not None:
+        result = native(template, message_url, reason)
+        if result is not None:
+            return result
+    return template.format(message_url=message_url, reason=reason)
+
+
 def send_report_confirmation_dm(
     reporting_user: UserProfile,
     realm: Realm,
@@ -210,10 +230,7 @@ def send_report_confirmation_dm(
         )
 
     with override_language(reporting_user.default_language):
-        reason = str(Realm.REPORT_MESSAGE_REASONS[report_type]).lower()
-        content = _("You reported [a message]({message_url}) for {reason}.").format(
-            message_url=message_url, reason=reason
-        )
+        content = format_report_confirmation(message_url, Realm.REPORT_MESSAGE_REASONS[report_type])
 
     internal_send_private_message(
         get_system_bot(settings.NOTIFICATION_BOT, realm.id),
