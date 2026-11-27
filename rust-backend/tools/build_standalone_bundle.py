@@ -18,6 +18,8 @@ READ_CONFIGS = (
     "attachments-routes.conf",
     "channel-folders-map.conf",
     "channel-folders-routes.conf",
+    "channel-details-map.conf",
+    "channel-details-routes.conf",
     "channel-id-map.conf",
     "channel-id-routes.conf",
     "linkifiers-map.conf",
