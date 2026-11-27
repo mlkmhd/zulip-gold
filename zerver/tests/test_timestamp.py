@@ -34,6 +34,12 @@ class TestTimestamp(ZulipTestCase):
             with self.assertRaises(TimeZoneNotUTCError):
                 datetime_to_timestamp(dt)
 
+    def test_integral_epoch_truncates_before_and_after_the_epoch(self) -> None:
+        for seconds, expected in ((-1.875, -1), (-0.125, 0), (0.125, 0), (1.875, 1)):
+            with self.subTest(seconds=seconds):
+                value = datetime.fromtimestamp(seconds, tz=timezone.utc)
+                self.assertEqual(datetime_to_timestamp(value), expected)
+
     def test_convert_to_UTC(self) -> None:
         utc_datetime = datetime.fromisoformat("2017-01-01 00:00:00.123+00:00")
         for dt in [

@@ -25,6 +25,14 @@ _make_prepared_utc_ceiling = getattr(_rust_utc_floor, "make_prepared_utc_ceiling
 _convert_prepared_utc = getattr(_rust_utc_floor, "convert_prepared_utc", None)
 
 
+_rust_datetime_to_epoch = load_native_contract(
+    "ZULIP_RUST_PREPARED_DATETIME_TO_EPOCH", "PREPARED_DATETIME_TO_EPOCH_API"
+)
+_prepared_datetime_to_epoch = getattr(_rust_datetime_to_epoch, "prepared_datetime_to_epoch", None)
+_REFERENCE_DATETIME_CLASS = datetime
+_REFERENCE_INT = int
+
+
 class TimeZoneNotUTCError(Exception):
     pass
 
@@ -84,6 +92,14 @@ def timestamp_to_datetime(timestamp: float) -> datetime:
 
 def datetime_to_timestamp(dt: datetime) -> int:
     verify_UTC(dt)
+    if (
+        _prepared_datetime_to_epoch is not None
+        and type(dt) is _REFERENCE_DATETIME_CLASS
+        and int is _REFERENCE_INT
+    ):
+        result = _prepared_datetime_to_epoch(dt)
+        if result is not None:
+            return result
     return int(dt.timestamp())
 
 

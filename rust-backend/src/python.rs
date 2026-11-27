@@ -452,6 +452,7 @@ mod _zulip_backend {
         module.add("TIMEZONE_ALIAS_SOURCE_API", 1)?;
         module.add("TIMEZONE_ALIAS_LOOKUP_API", 1)?;
         module.add("TIME_DISPLAY_API", 1)?;
+        module.add("PREPARED_DATETIME_TO_EPOCH_API", 1)?;
         module.add("DESCRIPTION_TEXT_API", 1)?;
         module.add("DESCRIPTION_SEGMENTS_API", 1)?;
         module.add("LOG_DISPLAY_API", 1)?;
@@ -1692,6 +1693,16 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn prepared_datetime_to_epoch(dt: &Bound<'_, PyAny>) -> PyResult<Option<i64>> {
+        // CPython resolves timezone offsets and its timestamp float rounding.
+        let value: f64 = dt.call_method0("timestamp")?.extract()?;
+        if value.is_finite() && value.abs() < 1e12 {
+            return Ok(Some(value.trunc() as i64));
+        }
+        Ok(None)
     }
 
     #[pyfunction]
