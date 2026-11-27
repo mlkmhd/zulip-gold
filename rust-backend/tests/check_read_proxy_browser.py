@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 from secrets import token_urlsafe
+from urllib.parse import urlencode
 
 import django
 from django.conf import settings
@@ -42,6 +43,9 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = "zulip.testserver:8880"
 ORIGIN = f"https://{HOST}"
 ATTACHMENTS = "/json/attachments"
+EMOJI = "/json/realm/emoji"
+BROWSER_CHANNEL_NAME = "Browser lookup Café"
+CHANNEL_LOOKUP = "/json/get_stream_id?" + urlencode({"stream": BROWSER_CHANNEL_NAME})
 CHANNEL_FOLDERS = "/json/channel_folders"
 ARCHIVED_CHANNEL_FOLDERS = f"{CHANNEL_FOLDERS}?include_archived=true"
 ACTIVITY_QUERIES = {
@@ -53,6 +57,8 @@ ACTIVITY_QUERIES = {
     ATTACHMENTS: "list_by_user",
     CHANNEL_FOLDERS: "get_channel_folders",
     ARCHIVED_CHANNEL_FOLDERS: "get_channel_folders",
+    EMOJI: "list_emoji",
+    CHANNEL_LOOKUP: "json_get_stream_id",
 }
 READS = tuple(ACTIVITY_QUERIES)
 MAPS = (
@@ -63,6 +69,9 @@ MAPS = (
     "profile-fields-map.conf",
     "channel-folders-map.conf",
     "attachments-map.conf",
+    "realm-emoji-map.conf",
+    "channel-id-map.conf",
+    "user-status-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -75,6 +84,9 @@ ROUTES = (
             "profile-fields-routes.conf",
             "channel-folders-routes.conf",
             "attachments-routes.conf",
+            "realm-emoji-routes.conf",
+            "channel-id-routes.conf",
+            "user-status-routes.conf",
         ),
     ),
 )
@@ -203,12 +215,17 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
+    from django.utils.timezone import now
+
+    from zerver.lib.streams import create_stream_if_needed
     from zerver.models import (
         Attachment,
         ChannelFolder,
         CustomProfileField,
+        RealmEmoji,
         RealmFilter,
         UserProfile,
+        UserStatus,
     )
     from zerver.models.clients import get_client
 
@@ -271,13 +288,31 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 )
                 rows.callback(attachment.delete)
                 attachment_ids.append(attachment.id)
+            emoji = RealmEmoji.objects.create(
+                realm=member.realm,
+                author=member,
+                name="browser-fixture-emoji",
+                file_name="browser-fixture-emoji.png",
+            )
+            rows.callback(emoji.delete)
+            channel, created = create_stream_if_needed(member.realm, BROWSER_CHANNEL_NAME)
+            if created:
+                rows.callback(channel.delete)
+            client = get_client("website")
+            status = UserStatus.objects.create(
+                user_profile=member,
+                client=client,
+                timestamp=now(),
+                status_text="در حال آزمایش ☀",
+            )
+            rows.callback(status.delete)
             run_session(
                 args,
                 directory,
                 member.delivery_email,
                 password,
                 member.id,
-                get_client("website").id,
+                client.id,
                 {
                     "id": linkifier.id,
                     "pattern": linkifier.pattern,
@@ -289,6 +324,11 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 dict(field.as_dict()),
                 (active_folder.id, archived_folder.id),
                 (attachment_ids[0], attachment_ids[1]),
+                {
+                    EMOJI: {"id": str(emoji.id), "name": emoji.name, "author_id": member.id},
+                    CHANNEL_LOOKUP: {"stream_id": channel.id},
+                    f"/json/users/{member.id}/status": {"status_text": status.status_text},
+                },
             )
     finally:
         member.password = previous_password
@@ -306,7 +346,11 @@ def run_session(
     expected_profile_field: dict[str, object],
     expected_folder_ids: tuple[int, int],
     expected_attachment_ids: tuple[int, int],
+    expected_new_reads: dict[str, dict[str, str | int]],
 ) -> None:
+    status_path = f"/json/users/{user_id}/status"
+    reads = (*READS, status_path)
+    queries = {**ACTIVITY_QUERIES, status_path: "get_status_backend"}
     redis_context = (
         private_redis(directory, args.redis_server)
         if args.redis_server is not None
@@ -370,7 +414,7 @@ def run_session(
                 activity.expect(
                     user_id=user_id,
                     client_id=client_id,
-                    query=ACTIVITY_QUERIES[path],
+                    query=queries[path],
                     since=started,
                     label=path,
                 )
@@ -459,7 +503,7 @@ def run_session(
                 ) from error
 
         original = {}
-        for path in READS:
+        for path in reads:
             result, peer = observe(path)
             assert result["status"] == 200 and peer == proxy.django_address
             if path == "/json/realm/linkifiers":
@@ -496,6 +540,15 @@ def run_session(
                     if row["id"] in (own_id, other_id)
                 ]
                 assert observed == [(own_id, "پیوست مرورگر.txt")]
+            if path in expected_new_reads:
+                data = result["body"]
+                assert isinstance(data, dict)
+                expected_fields = expected_new_reads[path]
+                if path == EMOJI:
+                    data = data["emoji"][expected_fields["id"]]
+                elif path == status_path:
+                    data = data["status"]
+                assert {key: data[key] for key in expected_fields} == expected_fields, path
             original[path] = result
         secret = directory / "synthetic-secret"
         secret.write_text(settings.SECRET_KEY)
@@ -507,6 +560,9 @@ def run_session(
                 "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
                 "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
                 "ZULIP_RUST_CLIENT_IP_SOURCE": "proxy",
+                "ZULIP_RUST_EMOJI_URL_BASE": "/user_avatars/",
+                "ZULIP_RUST_CHANNEL_ID_READ_PILOT": "1",
+                "ZULIP_RUST_USER_STATUS_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:
@@ -520,7 +576,7 @@ def run_session(
             for path, expected in original.items():
                 assert observe(path) == (expected, rust_address), path
 
-        for path in READS:
+        for path in reads:
             result, peer = observe(path)
             assert peer == rust_address and result == {
                 "status": 502,
@@ -532,17 +588,17 @@ def run_session(
         for path, expected in original.items():
             assert observe(path) == (expected, proxy.django_address), path
         if counter is not None and activity is not None:
-            counter.verify_total(1 + 3 * len(READS))
-            assert activity.count == 1 + 3 * len(READS)
+            counter.verify_total(1 + 3 * len(reads))
+            assert activity.count == 1 + 3 * len(reads)
             activity.assert_empty()
             print(
-                f"{1 + 3 * len(READS)} successful browser reads each charged once and "
-                f"produced one activity; {len(READS)} outage reads did neither.",
+                f"{1 + 3 * len(reads)} successful browser reads each charged once and "
+                f"produced one activity; {len(reads)} outage reads did neither.",
                 flush=True,
             )
         print(
             f"One Chrome password-form login retained its secure session across "
-            f"{3 * len(READS)} routed reads and {len(READS)} outage checks.",
+            f"{3 * len(reads)} routed reads and {len(reads)} outage checks.",
             flush=True,
         )
 
