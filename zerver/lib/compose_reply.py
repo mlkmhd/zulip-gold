@@ -23,6 +23,12 @@ QUOTE_AND_REPLY_TEMPLATE = "{quote_context}\n{quote_body}\n{reply_content}"
 QUOTE_CONTENT_MINIMUM_LENGTH = 1000
 TRUNCATION_MESSAGE = "\n[message truncated]"
 
+_reference_channel_quote_context = CHANNEL_MESSAGE_QUOTE_CONTEXT
+_rust_quote_context = load_native_contract("ZULIP_RUST_QUOTE_CONTEXT", "REPORT_HEADING_API")
+_format_prepared_quote_context = getattr(
+    _rust_quote_context, "format_prepared_report_heading", None
+)
+
 _python_close_unclosed_fences = close_unclosed_fences
 _rust_exact_compose_quote = load_native_contract(
     "ZULIP_RUST_COMPOSE_QUOTE_BUDGET", "COMPOSE_QUOTE_BUDGET_API"
@@ -190,6 +196,26 @@ def _format_compose_quote(
     )
 
 
+def _format_channel_quote_context(
+    user_silent_mention: str, conversation_url: str, topic_pretty_link: str
+) -> str:
+    fields = {
+        "user_silent_mention": user_silent_mention,
+        "conversation_url": conversation_url,
+        "topic_pretty_link": topic_pretty_link,
+    }
+    template = CHANNEL_MESSAGE_QUOTE_CONTEXT
+    native = _format_prepared_quote_context
+    if callable(native) and template is _reference_channel_quote_context:
+        # Resolve the lazy translation at the same point as the existing format call.
+        translated = str(template)
+        result = cast("str | None", native(translated, fields))
+        if result is not None:
+            return result
+        return translated.format(**fields)
+    return template.format(**fields)
+
+
 def compose_quote_and_reply_for_channel_message(
     reply_content: str,
     quote_content: str,
@@ -204,10 +230,8 @@ def compose_quote_and_reply_for_channel_message(
 
     fence = get_unused_fence(quote_content)
     quote_content = close_unclosed_fences(quote_content)
-    quote_context = CHANNEL_MESSAGE_QUOTE_CONTEXT.format(
-        user_silent_mention=quote_message_sender_silent_mention,
-        conversation_url=quote_message_url,
-        topic_pretty_link=quote_message_topic_pretty_link,
+    quote_context = _format_channel_quote_context(
+        quote_message_sender_silent_mention, quote_message_url, quote_message_topic_pretty_link
     )
     max_length_for = _measure_compose_quote(reply_content, quote_content, quote_context, fence)
     return _format_compose_quote(reply_content, quote_content, quote_context, fence, max_length_for)
