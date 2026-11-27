@@ -1,6 +1,6 @@
 import time
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 from bitfield import BitField
 from bitfield.types import Bit, BitHandler
@@ -15,11 +15,16 @@ from django.utils.translation import gettext_lazy
 from typing_extensions import override
 
 from zerver.lib.cache import flush_message, flush_submessage, flush_used_upload_space_cache
+from zerver.lib.native_backend import load_native_contract
 from zerver.models.clients import Client
 from zerver.models.constants import MAX_TOPIC_NAME_LENGTH
 from zerver.models.realms import Realm
 from zerver.models.recipients import Recipient
 from zerver.models.users import UserProfile
+
+_rust_attachment_display = load_native_contract(
+    "ZULIP_RUST_ATTACHMENT_DISPLAY", "PREPARED_ATTACHMENT_DISPLAY_API"
+)
 
 
 class AbstractMessage(models.Model):
@@ -811,13 +816,25 @@ class Attachment(AbstractAttachment):
         return self.messages.exists() or self.scheduled_messages.exists()
 
     def to_dict(self) -> dict[str, Any]:
+        attachment_id = self.id
+        name = self.file_name
+        path_id = self.path_id
+        size = self.size
+        create_time = int(time.mktime(self.create_time.timetuple()))
+        message_ids = [message.id for message in self.messages.all()]
+        project = getattr(_rust_attachment_display, "project_prepared_attachment_fields", None)
+        if callable(project):
+            return cast(
+                "dict[str, Any]",
+                project(attachment_id, name, path_id, size, create_time, message_ids),
+            )
         return {
-            "id": self.id,
-            "name": self.file_name,
-            "path_id": self.path_id,
-            "size": self.size,
-            "create_time": int(time.mktime(self.create_time.timetuple())),
-            "message_ids": [m.id for m in self.messages.all()],
+            "id": attachment_id,
+            "name": name,
+            "path_id": path_id,
+            "size": size,
+            "create_time": create_time,
+            "message_ids": message_ids,
         }
 
 

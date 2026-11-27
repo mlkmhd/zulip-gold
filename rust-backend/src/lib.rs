@@ -239,6 +239,9 @@ mod python_mirrored_subject;
 mod python_notification_dates;
 
 #[cfg(feature = "python")]
+mod python_attachment_display;
+
+#[cfg(feature = "python")]
 mod python_email_utc_stamp;
 
 #[cfg(feature = "python")]

@@ -395,6 +395,7 @@ mod _zulip_backend {
         module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
         module.add("PREPARED_EMAIL_LOCAL_TIME_API", 1)?;
         module.add("PREPARED_EMAIL_UTC_STAMP_API", 1)?;
+        module.add("PREPARED_ATTACHMENT_DISPLAY_API", 1)?;
         module.add("PREPARED_EMAIL_SPOILER_LABEL_API", 1)?;
         module.add("PREPARED_EMAIL_SENDER_HTML_API", 1)?;
         module.add("PREPARED_EMAIL_DIGEST_HEADER_API", 1)?;
@@ -809,6 +810,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_notification_dates::order_prepared_notification_dates;
+
+    #[pymodule_export]
+    use crate::python_attachment_display::project_prepared_attachment_fields;
 
     #[pymodule_export]
     use crate::python_email_plain_prefix::{
