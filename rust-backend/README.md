@@ -1452,7 +1452,7 @@ python3 rust-backend/tools/build_standalone_bundle.py \
 ```
 
 The archive contains the executable and existing read-only nginx examples
-for ten families: saved snippets, scheduled messages, realm domains, realm
+for eleven families: saved snippets, scheduled messages, reminders, realm domains, realm
 linkifiers, custom profile field definitions, channel folders, attachments,
 custom emoji, channel lookups by name, and user status. It contains an exact
 commit and SHA-256 manifest, but no settings, credentials, service installation,
@@ -1474,7 +1474,8 @@ change between revisions.
 
 This is a separate local artifact, not a change to the standard release
 or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
-covers all ten families with a single synthetic login. Returning to Django
+covers ten of those families with a single synthetic login. Reminder reads are
+covered separately with mobile API and web sessions. Returning to Django
 requires a manual reconfiguration; a stopped Rust listener returns the normal
 proxy error instead of switching back automatically. A local rehearsal is
 not a production readiness gate.

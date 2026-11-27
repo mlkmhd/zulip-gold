@@ -28,6 +28,8 @@ READ_CONFIGS = (
     "realm-domains-routes.conf",
     "realm-emoji-map.conf",
     "realm-emoji-routes.conf",
+    "reminders-map.conf",
+    "reminders-routes.conf",
     "saved-snippets-map.conf",
     "saved-snippets-routes.conf",
     "saved-snippets-web-map.conf",
