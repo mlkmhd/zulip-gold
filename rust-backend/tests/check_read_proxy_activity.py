@@ -89,6 +89,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
         CustomProfileField,
         NamedUserGroup,
         Realm,
+        RealmEmoji,
         RealmFilter,
         UserProfile,
     )
@@ -99,7 +100,11 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
     route_groups: tuple[tuple[int, tuple[str, ...]], ...] = ROUTE_GROUPS
     paths: tuple[tuple[str, str], ...] = PATHS
     group_pilot: dict[str, str] = {}
-    if args.reminders:
+    if args.realm_emoji:
+        maps = ("realm-emoji-map.conf",)
+        route_groups = ((2, ("realm-emoji-routes.conf",)),)
+        paths = (("/realm/emoji", "list_emoji"),)
+    elif args.reminders:
         maps = ("reminders-map.conf",)
         route_groups = ((2, ("reminders-routes.conf",)),)
         paths = (("/reminders", "fetch_reminders"),)
@@ -309,6 +314,43 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
             )
             cleanup.callback(attachment.delete)
             expected_attachments[owner.id] = (attachment.id, name)
+    expected_emoji: dict[str, dict[str, object]] = {}
+    pending_emoji_id: str | None = None
+    if ("/realm/emoji", "list_emoji") in paths:
+        # Only synthetic metadata is stored; this read never fetches the images.
+        filename_prefix = f"/user_avatars/{member.realm_id}/emoji/images/"
+        group_pilot["ZULIP_RUST_EMOJI_URL_BASE"] = "/user_avatars/"
+        for name, filename, animated, deactivated in (
+            ("pilot-static", "pilot-static.png", False, False),
+            ("pilot-animated", "نمونه.متحرک.gif", True, False),
+            ("pilot-deactivated", "pilot-deactivated.png", False, True),
+            ("pilot-pending", None, False, False),
+        ):
+            emoji = RealmEmoji.objects.create(
+                realm=member.realm,
+                author=member,
+                name=name,
+                file_name=filename,
+                is_animated=animated,
+                deactivated=deactivated,
+            )
+            cleanup.callback(emoji.delete)
+            emoji_id = str(emoji.id)
+            if filename is None:
+                pending_emoji_id = emoji_id
+                continue
+            expected_emoji[emoji_id] = {
+                "id": emoji_id,
+                "name": name,
+                "author_id": member.id,
+                "deactivated": deactivated,
+                "source_url": filename_prefix + filename,
+                "still_url": (
+                    filename_prefix + "still/" + filename.rsplit(".", 1)[0] + ".png"
+                    if animated
+                    else None
+                ),
+            }
     expected_reminders: dict[int, list[dict[str, object]]] = {}
     if args.reminders:
         from check_scheduled_messages_read_proxy import seed_reminder_cards
@@ -480,6 +522,12 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                     rows.sort(key=lambda row: row["id"])
                     for row in rows:
                         row["message_ids"].sort()
+                if case.query == "list_emoji":
+                    response_emoji = document["emoji"]
+                    assert pending_emoji_id not in response_emoji, case.label
+                    assert {
+                        emoji_id: response_emoji[emoji_id] for emoji_id in expected_emoji
+                    } == expected_emoji, case.label
                 if case.query == "fetch_reminders":
                     assert document["reminders"] == expected_reminders[case.user_id], case.label
                 assert document == baseline.setdefault(case.path, document), (case.label, "body")
@@ -588,6 +636,9 @@ def main() -> None:
     parser.add_argument("--redis-server", type=Path, help="also verify shared Redis accounting")
     group_modes = parser.add_mutually_exclusive_group()
     group_modes.add_argument(
+        "--realm-emoji", action="store_true", help="rehearse packaged custom emoji reads"
+    )
+    group_modes.add_argument(
         "--reminders", action="store_true", help="rehearse authenticated reminder reads"
     )
     group_modes.add_argument(
@@ -653,6 +704,7 @@ def main() -> None:
         or args.channel_list
         or args.read_receipts
         or args.export_consents
+        or args.realm_emoji
     ) and (args.redis_server is None or args.openssl is None):
         parser.error("selected pilot requires --redis-server and --openssl")
     if args.redis_server is not None and args.openssl is None:
@@ -674,6 +726,7 @@ def main() -> None:
         or args.channel_list
         or args.read_receipts
         or args.export_consents
+        or args.realm_emoji
     ) and socket.if_nameindex() != [(1, "lo")]:
         raise RuntimeError("the selected pilot requires a private loopback-only network namespace")
     if any(name.startswith("ZULIP_RUST_") and name != "ZULIP_RUST_HTTP_BIN" for name in os.environ):
