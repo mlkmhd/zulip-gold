@@ -164,6 +164,26 @@ def create_missed_message_address(user_profile: UserProfile, message: Message) -
     return str(mm_address)
 
 
+_rust_mirrored_assembly = load_native_contract(
+    "ZULIP_RUST_PREPARED_MIRRORED_ASSEMBLY", "PREPARED_MIRRORED_ASSEMBLY_API"
+)
+_reference_mirrored_truncation = truncate_content
+
+
+def _assemble_mirrored_email(preamble: str, body: str, postamble: str, max_length: int) -> str:
+    truncation_message = "\n[message truncated]"
+    assemble = getattr(_rust_mirrored_assembly, "assemble_prepared_mirrored_email", None)
+    if callable(assemble) and truncate_content is _reference_mirrored_truncation:
+        result = cast(
+            "str | None", assemble(preamble, body, postamble, max_length, truncation_message)
+        )
+        if result is not None:
+            return result
+    # Reserve space for the attachments and preamble before cutting the body.
+    body = truncate_content(body, max_length - len(preamble) - len(postamble), truncation_message)
+    return preamble + body + postamble
+
+
 def construct_zulip_body(
     message: EmailMessage,
     subject: str,
@@ -200,14 +220,7 @@ def construct_zulip_body(
     if postamble != "":
         postamble = "\n" + postamble
 
-    # Truncate the content ourselves, to ensure that the attachments
-    # all make it into the body-as-posted
-    body = truncate_content(
-        body,
-        settings.MAX_MESSAGE_LENGTH - len(preamble) - len(postamble),
-        "\n[message truncated]",
-    )
-    return preamble + body + postamble
+    return _assemble_mirrored_email(preamble, body, postamble, settings.MAX_MESSAGE_LENGTH)
 
 
 ## Sending the Zulip ##

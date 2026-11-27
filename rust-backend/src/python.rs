@@ -404,6 +404,7 @@ mod _zulip_backend {
         module.add("PREPARED_MIRRORED_MIME_PART_API", 1)?;
         module.add("PREPARED_MIRRORED_MIME_CHARSET_API", 1)?;
         module.add("PREPARED_MIRRORED_SUBJECT_API", 1)?;
+        module.add("PREPARED_MIRRORED_ASSEMBLY_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -793,6 +794,9 @@ mod _zulip_backend {
         format_prepared_report_confirmation, format_prepared_report_heading,
         format_prepared_report_preview,
     };
+
+    #[pymodule_export]
+    use crate::python_mirrored_assembly::assemble_prepared_mirrored_email;
 
     #[pymodule_export]
     use crate::python_mirrored_subject::prepare_mirrored_subject;

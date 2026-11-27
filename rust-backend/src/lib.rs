@@ -236,6 +236,9 @@ mod python_email_plain_prefix;
 mod python_mirrored_subject;
 
 #[cfg(feature = "python")]
+mod python_mirrored_assembly;
+
+#[cfg(feature = "python")]
 mod python_onboarding_text;
 
 #[cfg(feature = "python")]
