@@ -69,9 +69,27 @@ class MarkdownListIndentTest(TestCase):
             for level in [-2, -1, 0, 1, 2, 3]:
                 with self.subTest(block=block, level=level):
                     actual = processor.looseDetab(block, level)
-                    with mock.patch("zerver.lib.markdown._rust_markdown_list_indent", None):
+                    with (
+                        mock.patch("zerver.lib.markdown._rust_markdown_list_indent", None),
+                        mock.patch("zerver.lib.markdown._detab_prepared_markdown_list", None),
+                    ):
                         expected = processor.looseDetab(block, level)
                     self.assertEqual(actual, expected)
+
+    def test_prepared_detab_default_and_custom_tab_width(self) -> None:
+        import zerver.lib.markdown as md
+
+        processor = ListIndentProcessor(Markdown().parser)
+        with (
+            mock.patch.object(md, "_rust_markdown_list_indent", None),
+            mock.patch.object(md, "_detab_prepared_markdown_list", return_value="native") as detab,
+        ):
+            self.assertEqual(processor.looseDetab("    title", 2), "native")
+            detab.assert_called_once_with("    title", 2)
+            detab.reset_mock()
+            processor.tab_length = 4
+            self.assertEqual(processor.looseDetab("    title"), "title")
+            detab.assert_not_called()
 
     def test_rust_parser_is_used(self) -> None:
         import zerver.lib.markdown as markdown_module

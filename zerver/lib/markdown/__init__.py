@@ -128,6 +128,12 @@ _rust_markdown_list_blocks = (
     if os.environ.get("ZULIP_RUST_MARKDOWN_LIST_BLOCKS") == "1"
     else None
 )
+_rust_prepared_markdown_list_detab = load_native_contract(
+    "ZULIP_RUST_PREPARED_MARKDOWN_LIST_DETAB", "PREPARED_MARKDOWN_LIST_DETAB_API"
+)
+_detab_prepared_markdown_list = getattr(
+    _rust_prepared_markdown_list_detab, "detab_markdown_list", None
+)
 _rust_markdown_list_indent = (
     import_module("_zulip_backend")
     if os.environ.get("ZULIP_RUST_MARKDOWN_LIST_INDENT") == "1"
@@ -1747,6 +1753,17 @@ class ListIndentProcessor(markdown.blockprocessors.ListIndentProcessor):
     def looseDetab(self, text: str, level: int = 1) -> str:
         if _rust_markdown_list_indent is not None:
             result = _rust_markdown_list_indent.detab_markdown_list(text, level)
+            if result is not None:
+                return result
+        elif (
+            _detab_prepared_markdown_list is not None
+            and type(self) is ListIndentProcessor
+            and type(text) is str
+            and type(level) is int
+            and type(self.tab_length) is int
+            and self.tab_length == 2
+        ):
+            result = _detab_prepared_markdown_list(text, level)
             if result is not None:
                 return result
         return super().looseDetab(text, level)
