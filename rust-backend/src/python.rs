@@ -516,6 +516,7 @@ mod _zulip_backend {
         module.add("THUMBNAIL_MISSING_PLAN_API", 1)?;
         module.add("PREPARED_TRANSCODE_SELECTION_API", 1)?;
         module.add("REMINDER_QUOTE_TEXT_API", 1)?;
+        module.add("REPORT_PREVIEW_API", 1)?;
         module.add("PREPARED_REMINDER_BODY_API", 1)?;
         module.add("PREPARED_REMINDER_CONTEXT_API", 1)?;
         module.add("PRESENCE_MODERN_TIMESTAMPS_API", 1)?;
@@ -768,6 +769,9 @@ mod _zulip_backend {
         allocate_compose_quote_lengths, truncate_compose_quote_text,
         truncate_exact_compose_quote_text,
     };
+
+    #[pymodule_export]
+    use crate::python_report_preview::format_prepared_report_preview;
 
     #[pymodule_export]
     use crate::python_email_plain_prefix::{

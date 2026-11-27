@@ -1,4 +1,8 @@
+from collections.abc import Callable
+from typing import cast
+
 from django.conf import settings
+from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 from django.utils.translation import override as override_language
 
@@ -12,6 +16,7 @@ from zerver.lib.message import (
     is_message_to_self,
     truncate_content,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.topic_link_util import get_message_link_syntax
 from zerver.lib.url_encoding import pm_message_url, stream_message_url
@@ -27,6 +32,38 @@ from zerver.models.users import get_system_bot
 MAX_REPORT_MESSAGE_SNIPPET_LENGTH = (
     settings.MAX_MESSAGE_LENGTH - Realm.MAX_REPORT_MESSAGE_EXPLANATION_LENGTH - 500
 )
+
+
+_rust_report_preview = load_native_contract("ZULIP_RUST_REPORT_PREVIEW", "REPORT_PREVIEW_API")
+_format_prepared_report_preview = cast(
+    "Callable[[str, str, str, str, str], str | None] | None",
+    getattr(_rust_report_preview, "format_prepared_report_preview", None),
+)
+
+
+def format_report_preview(
+    reason: str | Promise, description: str, original_message: str, message: str
+) -> str:
+    fence = get_unused_fence(message)
+    # Resolve the translation lazily, just before formatting the first field.
+    # The fallback still handles strings with lone surrogates and custom input.
+    native = _format_prepared_report_preview
+    if native is not None and all(
+        type(value) is str for value in (description, original_message, message, fence)
+    ):
+        reason = format(reason)
+        preview = native(reason, description, original_message, message, fence)
+        if preview is not None:
+            return preview
+    return f"""
+```quote
+**{reason}**. {description}
+```
+
+{fence} spoiler {original_message}
+{message}
+{fence}
+"""
 
 
 def send_message_report(
@@ -130,22 +167,9 @@ def send_message_report(
     reported_message_content = truncate_content(
         reported_message.content, MAX_REPORT_MESSAGE_SNIPPET_LENGTH, "\n[message truncated]"
     )
-    reported_message_preview_block = """
-```quote
-**{report_reason}**. {description}
-```
-
-{fence} spoiler {original_message_string}
-{reported_message}
-{fence}
-""".format(
-        report_reason=report_reason,
-        description=description,
-        original_message_string=original_message_string,
-        reported_message=reported_message_content,
-        fence=get_unused_fence(reported_message_content),
+    content += format_report_preview(
+        report_reason, description, original_message_string, reported_message_content
     )
-    content += reported_message_preview_block
 
     topic_name = _("{fullname} moderation").format(fullname=reported_user.full_name)
     if moderation_request_channel.topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value:
