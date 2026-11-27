@@ -30,6 +30,7 @@ from zerver.lib.exceptions import JsonableError, RateLimitedError
 from zerver.lib.markdown import get_markdown_link_for_url
 from zerver.lib.markdown.from_html import convert_html_to_markdown
 from zerver.lib.message import normalize_body, truncate_content, truncate_topic
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.rate_limiter import RateLimitedObject
 from zerver.lib.send_email import FromAddress
 from zerver.lib.streams import access_stream_for_send_message
@@ -265,17 +266,44 @@ def get_message_part_by_type(message: EmailMessage, content_type: str) -> str | 
     return None
 
 
+_rust_mirrored_email_body = load_native_contract(
+    "ZULIP_RUST_PREPARED_MIRRORED_EMAIL_BODY", "PREPARED_MIRRORED_EMAIL_BODY_API"
+)
+_select_prepared_mirrored_email_body = getattr(
+    _rust_mirrored_email_body, "select_prepared_mirrored_email_body", None
+)
+
+
+def _stock_mirrored_body_preference(value: object) -> bool:
+    return type(value) is bool
+
+
 def extract_body(
     message: EmailMessage, include_quotes: bool = False, prefer_text: bool = True
 ) -> str:
     plaintext_content = extract_plaintext_body(message, include_quotes)
     html_content = extract_html_body(message, include_quotes)
 
-    if plaintext_content is None and html_content is None:
+    if (
+        _select_prepared_mirrored_email_body is not None
+        and (plaintext_content is None or type(plaintext_content) is str)
+        and (html_content is None or type(html_content) is str)
+        and _stock_mirrored_body_preference(prefer_text)
+    ):
+        body = _select_prepared_mirrored_email_body(plaintext_content, html_content, prefer_text)
+        missing = body is None
+        empty = not body
+    else:
+        body = None
+        missing = plaintext_content is None and html_content is None
+        empty = not missing and not plaintext_content and not html_content
+    if missing:
         logger.warning("Content types: %s", [part.get_content_type() for part in message.walk()])
         raise ZulipEmailForwardUserError("Unable to find plaintext or HTML message body")
-    if not plaintext_content and not html_content:
+    if empty:
         raise ZulipEmailForwardUserError("Email has no nonempty body sections; ignoring.")
+    if body is not None:
+        return body
 
     if prefer_text:
         if plaintext_content:

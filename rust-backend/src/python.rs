@@ -398,6 +398,7 @@ mod _zulip_backend {
         module.add("PREPARED_EMAIL_DIGEST_HEADER_API", 1)?;
         module.add("PREPARED_EMAIL_PLAIN_BODY_API", 1)?;
         module.add("PREPARED_EMAIL_HTML_BODY_API", 1)?;
+        module.add("PREPARED_MIRRORED_EMAIL_BODY_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -1695,6 +1696,29 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn select_prepared_mirrored_email_body<'py>(
+        plain: &Bound<'py, PyAny>,
+        html: &Bound<'py, PyAny>,
+        prefer_text: bool,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if plain.is_none() && html.is_none() {
+            return Ok(None);
+        }
+        let (preferred, other) = if prefer_text {
+            (plain, html)
+        } else {
+            (html, plain)
+        };
+        if preferred.is_truthy()? {
+            return Ok(Some(preferred.clone()));
+        }
+        if other.is_truthy()? {
+            return Ok(Some(other.clone()));
+        }
+        Ok(Some(PyString::new(plain.py(), "").into_any()))
     }
 
     #[pyfunction]
