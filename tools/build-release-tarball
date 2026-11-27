@@ -44,6 +44,12 @@ prefix="zulip-server-$version"
 
 require_clean_work_tree 'build a release tarball'
 
+# Reject an explicitly supplied wheel before creating the large build tree.
+# The subsequent staging step verifies it again when copying the artifact.
+if [ -n "$rust_wheel_dir" ]; then
+    python3 scripts/lib/select_native_wheel.py --check-release-input . "$rust_wheel_dir"
+fi
+
 set -x
 GITID=$(git rev-parse HEAD)
 

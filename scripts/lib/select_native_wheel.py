@@ -169,7 +169,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Stage a verified native wheel in a release tree")
     parser.add_argument("release_root", type=Path)
     parser.add_argument("wheel_dir", type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--check-release-input",
+        action="store_true",
+        help="Verify an explicit release wheel against the invoking Git checkout without staging",
+    )
+    mode.add_argument(
         "--git-build-id",
         metavar="SHA",
         help="Stage an exact Git wheel into the existing trusted store at release_root",
@@ -178,7 +184,15 @@ def main() -> None:
     machine = platform.machine()
     if not supported_wheel_platform(platform.freedesktop_os_release(), machine):
         parser.error("staging Rust wheels requires Ubuntu 24.04 x86-64")
-    if args.git_build_id is not None:
+    if args.check_release_input:
+        root = args.release_root.resolve()
+        if not (root / ".git").exists():
+            parser.error("release input verification requires a Git checkout")
+        try:
+            select_wheel(root, args.wheel_dir.absolute(), machine)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    elif args.git_build_id is not None:
         try:
             result = stage_git_wheel(
                 args.wheel_dir.absolute(), args.release_root.absolute(), args.git_build_id, machine

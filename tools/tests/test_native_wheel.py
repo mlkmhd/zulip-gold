@@ -1,11 +1,13 @@
 import hashlib
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, mock
+from unittest import TestCase, mock, skipUnless
 
 from scripts.lib.select_native_wheel import (
     RELEASE_WHEEL_DIR,
@@ -13,6 +15,7 @@ from scripts.lib.select_native_wheel import (
     select_wheel,
     stage_git_wheel,
     stage_release_wheel,
+    supported_wheel_platform,
 )
 
 BUILD_ID = "a" * 40
@@ -103,6 +106,78 @@ class ReleaseWheelTest(TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Usage:", result.stderr)
+
+    @skipUnless(
+        sys.platform == "linux"
+        and Path("/etc/os-release").is_file()
+        and supported_wheel_platform(platform.freedesktop_os_release(), platform.machine()),
+        "native release input preflight requires Ubuntu 24.04 x86-64",
+    )
+    def test_tarball_rejects_invalid_release_input_before_archive(self) -> None:
+        repo = Path(__file__).resolve().parents[2]
+        checkout = self.root.parent / "checkout"
+        checkout.mkdir()
+        selector = checkout / "scripts/lib/select_native_wheel.py"
+        selector.parent.mkdir(parents=True)
+        shutil.copyfile(repo / "scripts/lib/select_native_wheel.py", selector)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True)
+        subprocess.run(["git", "add", str(selector)], cwd=checkout, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "--quiet",
+                "-m",
+                "Synthetic release input fixture",
+            ],
+            cwd=checkout,
+            check=True,
+        )
+        build_id = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=checkout, text=True
+        ).strip()
+        preflight = [sys.executable, str(selector), "--check-release-input", ".", str(self.source)]
+        archive = [
+            str(repo / "tools/build-release-tarball"),
+            "--rust-wheel-dir",
+            str(self.source),
+            "test-wheel",
+        ]
+        output = self.root.parent / "output"
+        output.mkdir()
+        env = {**os.environ, "OUTPUT_DIR": str(output)}
+
+        for claimed, blob, error in (
+            (BUILD_ID, WHEEL_BYTES, "different release commit"),
+            (build_id, b"corrupt test wheel", "checksum mismatch"),
+        ):
+            with self.subTest(error=error):
+                (self.source / "manifest.json").write_text(
+                    json.dumps(
+                        {"build_id": claimed, "wheels": [{"file": WHEEL_NAME, "sha256": DIGEST}]}
+                    )
+                )
+                (self.source / WHEEL_NAME).write_bytes(blob)
+                result = subprocess.run(
+                    archive, cwd=checkout, env=env, capture_output=True, text=True, check=False
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertNotIn("git archive", result.stderr)
+                self.assertEqual(list(output.iterdir()), [])
+
+        (self.source / WHEEL_NAME).write_bytes(WHEEL_BYTES)
+        subprocess.run(preflight, cwd=checkout, env=env, check=True)
+        self.assertFalse((checkout / RELEASE_WHEEL_DIR).exists())
+        self.assertEqual(list(output.iterdir()), [])
 
     def test_automatic_build_skips_without_touching_the_output(self) -> None:
         root = Path(__file__).resolve().parents[2]
