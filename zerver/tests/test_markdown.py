@@ -4375,6 +4375,26 @@ class MarkdownStreamTopicMentionTests(ZulipTestCase):
             },
         )
 
+    def test_prepared_channel_reference_scan_retains_custom_reference(self) -> None:
+        import zerver.lib.markdown as md
+
+        with (
+            mock.patch.object(md, "_rust_markdown_channel_links", None),
+            mock.patch.object(
+                md,
+                "_possible_prepared_markdown_channel_references",
+                return_value=({"native"}, set()),
+            ) as scan,
+        ):
+            self.assertEqual(possible_channel_link_references("#**Stock**"), ({"native"}, set()))
+            scan.assert_called_once_with("#**Stock**")
+            scan.reset_mock()
+            with mock.patch.object(md, "possible_linked_stream_names", return_value={"custom"}):
+                self.assertEqual(
+                    possible_channel_link_references("#**Stock**"), ({"custom"}, set())
+                )
+            scan.assert_not_called()
+
     def test_stream_unicode(self) -> None:
         realm = get_realm("zulip")
         uni = self.make_stream(stream_name="привет", realm=realm)

@@ -601,6 +601,7 @@ mod _zulip_backend {
         module.add("PREPARED_MARKDOWN_LIST_START_API", 1)?;
         module.add("PREPARED_MARKDOWN_LIST_DETAB_API", 1)?;
         module.add("PREPARED_MARKDOWN_LIST_PARENT_API", 1)?;
+        module.add("PREPARED_MARKDOWN_CHANNEL_REFERENCES_API", 1)?;
         module.add("MARKDOWN_TABLES_API", 1)?;
         module.add("MARKDOWN_TABLE_LAYOUT_API", 1)?;
         module.add("MARKDOWN_PRETTIFY_API", 1)?;

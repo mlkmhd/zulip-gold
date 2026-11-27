@@ -105,6 +105,12 @@ _rust_markdown_upload_paths = (
     if os.environ.get("ZULIP_RUST_MARKDOWN_UPLOAD_PATHS") == "1"
     else None
 )
+_rust_prepared_markdown_channel_references = load_native_contract(
+    "ZULIP_RUST_PREPARED_MARKDOWN_CHANNEL_REFERENCES", "PREPARED_MARKDOWN_CHANNEL_REFERENCES_API"
+)
+_possible_prepared_markdown_channel_references = getattr(
+    _rust_prepared_markdown_channel_references, "possible_markdown_channel_references", None
+)
 _rust_markdown_channel_links = (
     import_module("_zulip_backend")
     if os.environ.get("ZULIP_RUST_MARKDOWN_CHANNEL_LINKS") == "1"
@@ -2614,11 +2620,35 @@ def possible_linked_topics(content: str) -> set[ChannelTopicInfo]:
     }
 
 
+_reference_channel_link_scan = (
+    possible_linked_stream_names,
+    possible_linked_topics,
+    STREAM_LINK_REGEX,
+    STREAM_TOPIC_LINK_REGEX,
+    re.findall,
+    re.finditer,
+    re.VERBOSE,
+)
+
+
 def possible_channel_link_references(content: str) -> tuple[set[str], set[ChannelTopicInfo]]:
+    native = None
     if _rust_markdown_channel_links is not None:
-        references: tuple[set[str], set[tuple[str, str]]] | None = (
-            _rust_markdown_channel_links.possible_markdown_channel_references(content)
-        )
+        native = _rust_markdown_channel_links.possible_markdown_channel_references
+    elif (
+        _possible_prepared_markdown_channel_references is not None
+        and type(content) is str
+        and possible_linked_stream_names is _reference_channel_link_scan[0]
+        and possible_linked_topics is _reference_channel_link_scan[1]
+        and STREAM_LINK_REGEX is _reference_channel_link_scan[2]
+        and STREAM_TOPIC_LINK_REGEX is _reference_channel_link_scan[3]
+        and re.findall is _reference_channel_link_scan[4]
+        and re.finditer is _reference_channel_link_scan[5]
+        and re.VERBOSE is _reference_channel_link_scan[6]
+    ):
+        native = _possible_prepared_markdown_channel_references
+    if native is not None:
+        references: tuple[set[str], set[tuple[str, str]]] | None = native(content)
         if references is not None:
             channels, topics = references
             return channels, {ChannelTopicInfo(channel, topic) for channel, topic in topics}
