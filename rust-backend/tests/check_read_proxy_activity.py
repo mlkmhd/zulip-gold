@@ -39,15 +39,17 @@ MAPS = (
     "saved-snippets-web-map.conf",
     "scheduled-messages-map.conf",
     "realm-domains-map.conf",
+    "linkifiers-map.conf",
 )
 ROUTE_GROUPS = (
     (1, ("saved-snippets-routes.conf", "saved-snippets-web-routes.conf")),
-    (2, ("scheduled-messages-routes.conf", "realm-domains-routes.conf")),
+    (2, ("scheduled-messages-routes.conf", "realm-domains-routes.conf", "linkifiers-routes.conf")),
 )
 PATHS = (
     ("/saved_snippets", "get_saved_snippets"),
     ("/scheduled_messages", "fetch_scheduled_messages"),
     ("/realm/domains", "list_realm_domains"),
+    ("/realm/linkifiers", "list_linkifiers"),
 )
 
 
@@ -61,7 +63,7 @@ class ActivityCase(ReadCase):
 def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None:
     from django.contrib.sessions.backends.db import SessionStore
 
-    from zerver.models import NamedUserGroup, UserProfile
+    from zerver.models import NamedUserGroup, RealmFilter, UserProfile
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -167,6 +169,42 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
         lowercase = directory / "python-lowercase.json"
         publish_json(lowercase, lowercase_tables())
         group_pilot = {LOWERCASE: str(lowercase)}
+
+    expected_linkifiers: list[dict[str, object]] | None = None
+    if ("/realm/linkifiers", "list_linkifiers") in paths:
+        # Insert in the opposite order to the intended display. The web and API
+        # responses must both preserve order, Unicode, and alternative templates.
+        later = RealmFilter.objects.create(
+            realm=member.realm,
+            pattern="PILOT-LAST",
+            url_template="https://links.example.test/last",
+            order=912,
+        )
+        cleanup.callback(later.delete)
+        earlier = RealmFilter.objects.create(
+            realm=member.realm,
+            pattern=r"پیگیری-(?P<id>[0-9]+)",
+            url_template="https://links.example.test/issues/{id}",
+            order=906,
+            example_input="پیگیری-21",
+            reverse_template="پیگیری-{id}",
+            alternative_url_templates=["https://another.example.test/{id}"],
+        )
+        cleanup.callback(earlier.delete)
+        fields = (
+            "pattern",
+            "url_template",
+            "id",
+            "example_input",
+            "reverse_template",
+            "alternative_url_templates",
+        )
+        expected_linkifiers = list(
+            RealmFilter.objects.filter(realm=member.realm).order_by("order").values(*fields)
+        )
+        assert [
+            row["id"] for row in expected_linkifiers if row["id"] in (earlier.id, later.id)
+        ] == [earlier.id, later.id]
 
     def with_client(path: str, client: str) -> str:
         separator = "&" if "?" in path else "?"
@@ -307,6 +345,9 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                     document["members"].sort()
                 elif case.query == "get_subgroups_of_user_group":
                     document["subgroups"].sort()
+                if case.query == "list_linkifiers":
+                    assert expected_linkifiers is not None
+                    assert document["linkifiers"] == expected_linkifiers, case.label
                 if case.query == "fetch_reminders":
                     assert document["reminders"] == expected_reminders[case.user_id], case.label
                 assert document == baseline.setdefault(case.path, document), (case.label, "body")

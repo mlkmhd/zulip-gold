@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an offline release bundle for the three staged Zulip read pilots."""
+"""Build an offline release bundle for the staged Zulip read pilots."""
 
 import argparse
 import hashlib
@@ -14,6 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 READ_CONFIGS = (
+    "linkifiers-map.conf",
+    "linkifiers-routes.conf",
     "realm-domains-map.conf",
     "realm-domains-routes.conf",
     "saved-snippets-map.conf",
