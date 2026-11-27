@@ -453,6 +453,7 @@ mod _zulip_backend {
         module.add("TIMEZONE_ALIAS_LOOKUP_API", 1)?;
         module.add("TIME_DISPLAY_API", 1)?;
         module.add("PREPARED_DATETIME_TO_EPOCH_API", 1)?;
+        module.add("PREPARED_EPOCH_TO_DATETIME_API", 1)?;
         module.add("DESCRIPTION_TEXT_API", 1)?;
         module.add("DESCRIPTION_SEGMENTS_API", 1)?;
         module.add("LOG_DISPLAY_API", 1)?;
@@ -1693,6 +1694,17 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn prepared_epoch_to_datetime<'py>(
+        timestamp: &Bound<'py, PyAny>,
+        datetime: &Bound<'py, PyAny>,
+        timezone: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let kwargs = PyDict::new(timestamp.py());
+        kwargs.set_item("tz", timezone)?;
+        datetime.call_method("fromtimestamp", (timestamp,), Some(&kwargs))
     }
 
     #[pyfunction]

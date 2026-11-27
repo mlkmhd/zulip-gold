@@ -29,6 +29,11 @@ _rust_datetime_to_epoch = load_native_contract(
     "ZULIP_RUST_PREPARED_DATETIME_TO_EPOCH", "PREPARED_DATETIME_TO_EPOCH_API"
 )
 _prepared_datetime_to_epoch = getattr(_rust_datetime_to_epoch, "prepared_datetime_to_epoch", None)
+_rust_epoch_to_datetime = load_native_contract(
+    "ZULIP_RUST_PREPARED_EPOCH_TO_DATETIME", "PREPARED_EPOCH_TO_DATETIME_API"
+)
+_prepared_epoch_to_datetime = getattr(_rust_epoch_to_datetime, "prepared_epoch_to_datetime", None)
+_REFERENCE_FLOAT = float
 _REFERENCE_DATETIME_CLASS = datetime
 _REFERENCE_INT = int
 
@@ -87,6 +92,13 @@ def ceiling_to_day(dt: datetime) -> datetime:
 
 
 def timestamp_to_datetime(timestamp: float) -> datetime:
+    if (
+        _prepared_epoch_to_datetime is not None
+        and datetime is _REFERENCE_DATETIME_CLASS
+        and type(timestamp) is float
+        and float is _REFERENCE_FLOAT
+    ):
+        return _prepared_epoch_to_datetime(timestamp, datetime, timezone.utc)
     return datetime.fromtimestamp(float(timestamp), tz=timezone.utc)
 
 
