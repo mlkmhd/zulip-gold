@@ -1451,18 +1451,19 @@ python3 rust-backend/tools/build_standalone_bundle.py \
     --output /tmp/zulip-http-staged-reads.tar.gz
 ```
 
-The archive contains the executable, the existing read-only staging nginx
-examples for saved snippets, scheduled messages, realm domains, realm
-linkifiers, custom profile field definitions, and channel-folder listings.
-It contains an exact commit and SHA-256 manifest, but no settings, credentials, service installation, or
-activation. The executable still expects the matching Zulip environment and,
-where needed, its compiled locale data.
+The archive contains the executable and existing read-only nginx examples
+for ten families: saved snippets, scheduled messages, realm domains, realm
+linkifiers, custom profile field definitions, channel folders, attachments,
+custom emoji, channel lookups by name, and user status. It contains an exact
+commit and SHA-256 manifest, but no settings, credentials, service installation,
+or route activation. The executable still expects the matching Zulip
+environment and, where needed, its compiled locale data.
 Before using an artifact from elsewhere, verify it **without extracting it**.
 Use the full commit and archive SHA-256 obtained through a trusted channel,
 not a digest copied from the same unauthenticated download:
 
 ```sh
-python3 rust-backend/tools/build_standalone_bundle.py --verify /path/to/bundle.tar.gz \\
+python3 rust-backend/tools/build_standalone_bundle.py --verify /path/to/bundle.tar.gz \
     --expected-commit "$EXPECTED_COMMIT" --expected-sha256 "$EXPECTED_BUNDLE_SHA256"
 ```
 
@@ -1471,8 +1472,12 @@ It checks consistency, not authorship, and never activates a route. Use the
 verifier from the same source revision as the bundle, since the file list can
 change between revisions.
 
-This is a separate local artifact, not a change to the standard release,
-the default Django routing, or any production readiness gate.
+This is a separate local artifact, not a change to the standard release
+or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
+covers all ten families with a single synthetic login. Returning to Django
+requires a manual reconfiguration; a stopped Rust listener returns the normal
+proxy error instead of switching back automatically. A local rehearsal is
+not a production readiness gate.
 
 ## Stage saved-snippet reads in nginx
 
@@ -5739,8 +5744,13 @@ validation, dataclass serialization where needed, persistence, and delivery.
 The native parser preserves Unicode surrogates and Python string subclass
 callbacks.
 
-Install the wheel bundled with the release or staged for the same Git
-commit. An absent or older wheel does not enable the default. The
+Use a wheel bundled into the matching release archive or explicitly staged
+for the same Git commit. Standard builds or Git upgrades without a verified
+wheel do not acquire it automatically. An absent or older wheel does not
+enable the default. On Ubuntu 24.04 x86-64, upgrades check a bundled wheel
+before system package updates; fresh installs check it before repository
+updates when system Python is already available. Normal verification still
+runs when the production environment is prepared. The
 `ZULIP_RUST_WIDGET_TEXT` and `ZULIP_RUST_WIDGET_SHORTHAND` switches still
 support the earlier explicit opt-ins on installations without the default.
 
