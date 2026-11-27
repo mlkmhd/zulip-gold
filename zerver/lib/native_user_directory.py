@@ -49,6 +49,23 @@ except ModuleNotFoundError as error:
     _backend = None
 
 
+_prepared_response_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_USER_DIRECTORY_RESPONSE", "PREPARED_USER_DIRECTORY_RESPONSE_API"
+)
+_assemble_prepared_response = getattr(
+    _prepared_response_backend, "assemble_prepared_user_directory_response", None
+)
+
+
+def assemble_response(
+    members: dict[int, APIUserDict], target_id: int | None
+) -> dict[str, Any] | None:
+    native = _assemble_prepared_response
+    if native is None:
+        return None
+    return cast("dict[str, Any] | None", native(members, target_id))
+
+
 def _assembler() -> object:
     return getattr(
         _backend if _backend is not None else _prepared_backend, "assemble_user_directory", None

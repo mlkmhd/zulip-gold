@@ -41,6 +41,7 @@ from zerver.actions.users import (
 from zerver.context_processors import get_valid_realm_from_request
 from zerver.decorator import require_human_non_guest_user, require_realm_admin
 from zerver.forms import PASSWORD_TOO_WEAK_ERROR, CreateUserForm
+from zerver.lib import native_user_directory
 from zerver.lib.avatar import avatar_url, get_avatar_for_inaccessible_user, get_gravatar_url
 from zerver.lib.bot_config import set_bot_config
 from zerver.lib.demo_organizations import check_demo_organization_has_set_email
@@ -835,11 +836,17 @@ def get_user_data(
 
     if target_user is not None:
         assert user_ids is None
-        data: dict[str, Any] = {"user": members[target_user.id]}
-    else:
-        data = {"members": [members[k] for k in members]}
+        target_id = target_user.id
+        if type(target_id) is int:
+            target_response = native_user_directory.assemble_response(members, target_id)
+            if target_response is not None:
+                return target_response
+        return {"user": members[target_id]}
 
-    return data
+    directory_response = native_user_directory.assemble_response(members, None)
+    if directory_response is not None:
+        return directory_response
+    return {"members": [members[k] for k in members]}
 
 
 @typed_endpoint

@@ -370,6 +370,7 @@ mod _zulip_backend {
         module.add("PREPARED_EVENT_MERGE_API", 1)?;
         module.add("PREPARED_QUEUE_RETRY_API", 1)?;
         module.add("PREPARED_USER_DIRECTORY_API", 1)?;
+        module.add("PREPARED_USER_DIRECTORY_RESPONSE_API", 1)?;
         module.add("PREPARED_CLOSE_FENCES_API", 1)?;
         module.add("PREPARED_FENCE_PARSER_API", 1)?;
         module.add("PREPARED_MARKDOWN_ATTACHMENT_LINK_API", 1)?;
@@ -705,7 +706,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_user_directory::assemble_user_directory;
+    use crate::python_user_directory::{
+        assemble_prepared_user_directory_response, assemble_user_directory,
+    };
 
     #[pymodule_export]
     use crate::python_schedule_replay::apply_scheduled_list_event;

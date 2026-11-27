@@ -114,3 +114,33 @@ pub(crate) fn assemble_user_directory<'py>(
     }
     Some(result)
 }
+
+/// Wrap only the visible rows Django already prepared, in its existing order.
+#[pyfunction]
+pub(crate) fn assemble_prepared_user_directory_response<'py>(
+    py: Python<'py>,
+    members: &Bound<'py, PyAny>,
+    target: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Ok(members) = members.cast_exact::<PyDict>() else {
+        return Ok(None);
+    };
+    let response = PyDict::new(py);
+    if target.is_none() {
+        response.set_item("members", members.values())?;
+    } else {
+        if !target.is_exact_instance_of::<PyInt>()
+            || members
+                .iter()
+                .any(|(id, _)| !id.is_exact_instance_of::<PyInt>())
+        {
+            return Ok(None);
+        }
+        let Some(row) = members.get_item(target)? else {
+            // Leave a missing target to the Python path's ordinary KeyError.
+            return Ok(None);
+        };
+        response.set_item("user", row)?;
+    }
+    Ok(Some(response))
+}
