@@ -2187,6 +2187,11 @@ def build_mention_span(zmd: "ZulipMarkdown", fields: MentionSpanFields) -> Eleme
 _reference_mention_span_builder = build_mention_span
 
 
+def _is_exact_mention_bool(value: object) -> bool:
+    # Keep non-bool compatibility values out of PyO3's typed arguments.
+    return type(value) is bool
+
+
 class UserMentionPattern(CompiledInlineProcessor):
     @override
     def handleMatch(  # type: ignore[override] # https://github.com/python/mypy/issues/10197
@@ -2228,8 +2233,8 @@ class UserMentionPattern(CompiledInlineProcessor):
                 and build_mention_span is _reference_mention_span_builder
                 and type(name) is str
                 and type(silent) is bool
-                and type(stream_wildcard) is bool
-                and type(topic_wildcard) is bool
+                and _is_exact_mention_bool(stream_wildcard)
+                and _is_exact_mention_bool(topic_wildcard)
                 and (
                     user is None
                     or (
@@ -2326,8 +2331,8 @@ class UserGroupMentionPattern(CompiledInlineProcessor):
                     and type(user_group) is NamedUserGroup
                     and type(user_group.id) is int
                     and -(2**31) <= user_group.id < 2**31
-                    and type(user_group.is_system_group) is bool
-                    and type(user_group.deactivated) is bool
+                    and _is_exact_mention_bool(user_group.is_system_group)
+                    and _is_exact_mention_bool(user_group.deactivated)
                     and type(user_group.name) is str
                     and (
                         not user_group.is_system_group
