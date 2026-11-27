@@ -40,16 +40,26 @@ MAPS = (
     "scheduled-messages-map.conf",
     "realm-domains-map.conf",
     "linkifiers-map.conf",
+    "profile-fields-map.conf",
 )
 ROUTE_GROUPS = (
     (1, ("saved-snippets-routes.conf", "saved-snippets-web-routes.conf")),
-    (2, ("scheduled-messages-routes.conf", "realm-domains-routes.conf", "linkifiers-routes.conf")),
+    (
+        2,
+        (
+            "scheduled-messages-routes.conf",
+            "realm-domains-routes.conf",
+            "linkifiers-routes.conf",
+            "profile-fields-routes.conf",
+        ),
+    ),
 )
 PATHS = (
     ("/saved_snippets", "get_saved_snippets"),
     ("/scheduled_messages", "fetch_scheduled_messages"),
     ("/realm/domains", "list_realm_domains"),
     ("/realm/linkifiers", "list_linkifiers"),
+    ("/realm/profile_fields", "list_realm_custom_profile_fields"),
 )
 
 
@@ -63,7 +73,7 @@ class ActivityCase(ReadCase):
 def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None:
     from django.contrib.sessions.backends.db import SessionStore
 
-    from zerver.models import NamedUserGroup, RealmFilter, UserProfile
+    from zerver.models import CustomProfileField, NamedUserGroup, RealmFilter, UserProfile
     from zerver.models.clients import get_client
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -205,6 +215,36 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
         assert [
             row["id"] for row in expected_linkifiers if row["id"] in (earlier.id, later.id)
         ] == [earlier.id, later.id]
+
+    expected_profile_fields: list[dict[str, object]] | None = None
+    if ("/realm/profile_fields", "list_realm_custom_profile_fields") in paths:
+        later_field = CustomProfileField.objects.create(
+            realm=member.realm,
+            name="Pilot time zone",
+            field_type=CustomProfileField.SHORT_TEXT,
+            order=912,
+            editable_by_user=False,
+        )
+        cleanup.callback(later_field.delete)
+        earlier_field = CustomProfileField.objects.create(
+            realm=member.realm,
+            name="تیم آزمایشی",
+            hint="نمونهٔ محلی",
+            field_type=CustomProfileField.SHORT_TEXT,
+            order=906,
+            required=True,
+            display_in_profile_summary=True,
+            use_for_user_matching=True,
+        )
+        cleanup.callback(earlier_field.delete)
+        expected_profile_fields = [
+            dict(row.as_dict())
+            for row in CustomProfileField.objects.filter(realm=member.realm).order_by("order")
+        ]
+        seeded_ids = (earlier_field.id, later_field.id)
+        assert [row["id"] for row in expected_profile_fields if row["id"] in seeded_ids] == list(
+            seeded_ids
+        )
 
     def with_client(path: str, client: str) -> str:
         separator = "&" if "?" in path else "?"
@@ -348,6 +388,9 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
                 if case.query == "list_linkifiers":
                     assert expected_linkifiers is not None
                     assert document["linkifiers"] == expected_linkifiers, case.label
+                if case.query == "list_realm_custom_profile_fields":
+                    assert expected_profile_fields is not None
+                    assert document["custom_fields"] == expected_profile_fields, case.label
                 if case.query == "fetch_reminders":
                     assert document["reminders"] == expected_reminders[case.user_id], case.label
                 assert document == baseline.setdefault(case.path, document), (case.label, "body")

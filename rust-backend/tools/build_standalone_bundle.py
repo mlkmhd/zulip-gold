@@ -16,6 +16,8 @@ from tempfile import TemporaryDirectory
 READ_CONFIGS = (
     "linkifiers-map.conf",
     "linkifiers-routes.conf",
+    "profile-fields-map.conf",
+    "profile-fields-routes.conf",
     "realm-domains-map.conf",
     "realm-domains-routes.conf",
     "saved-snippets-map.conf",
