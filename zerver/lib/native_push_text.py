@@ -218,6 +218,18 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
     return cast("str | None", native(rows))
 
 
+_quote_attribution_backend = load_native_contract(
+    "ZULIP_RUST_MOBILE_QUOTE_ATTRIBUTION", "MOBILE_QUOTE_ATTRIBUTION_API"
+)
+
+MobileQuoteAttribution = Callable[[lxml.html.HtmlElement, Callable[[str], bool]], bool]
+
+
+def get_quote_attribution_classifier() -> MobileQuoteAttribution | None:
+    native = getattr(_quote_attribution_backend, "classify_mobile_quote_attribution", None)
+    return cast("MobileQuoteAttribution", native) if callable(native) else None
+
+
 _quote_collapse_backend = load_native_contract(
     "ZULIP_RUST_MOBILE_QUOTE_COLLAPSE", "MOBILE_QUOTE_COLLAPSE_API"
 )

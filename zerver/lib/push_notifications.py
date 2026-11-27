@@ -984,7 +984,11 @@ def get_mobile_push_content(rendered_content: str) -> str:
             plain_text += elem.tail or ""
         return plain_text
 
+    classify_quote_attribution = native_push_text.get_quote_attribution_classifier()
+
     def is_user_said_paragraph(element: lxml.html.HtmlElement) -> bool:
+        if classify_quote_attribution is not None and type(element) is lxml.html.HtmlElement:
+            return classify_quote_attribution(element, is_same_server_message_link)
         # The user said paragraph has these exact elements:
         # 1. A user mention
         # 2. A same server message link ("said")

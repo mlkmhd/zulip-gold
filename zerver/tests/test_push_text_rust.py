@@ -366,3 +366,53 @@ class MobilePushElementTextRustTest(SimpleTestCase):
                 actual = get_mobile_push_content(html)
                 with patch.object(native_push_text, "_element_backend", None):
                     self.assertEqual(actual, get_mobile_push_content(html))
+
+
+class MobileQuoteAttributionRustTest(SimpleTestCase):
+    def test_classification_preserves_anchor_order_and_unicode_colon(self) -> None:
+        classify = native_push_text.get_quote_attribution_classifier()
+        if classify is None:
+            raise SkipTest("Rust extension does not support quote attribution")
+        matcher = Mock(side_effect=lambda href: href.startswith("#narrow/"))
+        mention = '<span class="user-mention">کاربر</span>'
+        said = '<a href="#narrow/channel/12/near/34">گفت</a>'
+        other = '<a href="/docs">گفت</a>'
+        cases: tuple[tuple[str, bool, list[str]], ...] = (
+            (mention + said + "\xa0:\u3000", True, ["#narrow/channel/12/near/34"]),
+            (mention + said + "::", False, ["#narrow/channel/12/near/34"]),
+            (mention + other + ":", False, ["/docs"]),
+            (mention + mention + said + ":", False, []),
+            (said + ":", False, []),
+            (
+                mention + said + said + other + ":",
+                False,
+                ["#narrow/channel/12/near/34", "#narrow/channel/12/near/34", "/docs"],
+            ),
+            (
+                mention + '<a href="#narrow/channel/12/near/34"></a>:',
+                True,
+                ["#narrow/channel/12/near/34"],
+            ),
+        )
+        for html, expected, visited in cases:
+            with self.subTest(html=html):
+                matcher.reset_mock()
+                element = lxml.html.fromstring(f"<p>{html}</p>")
+                self.assertEqual(classify(element, matcher), expected)
+                self.assertEqual([call.args[0] for call in matcher.call_args_list], visited)
+
+        error = ValueError("link callback failed")
+        element = lxml.html.fromstring(f"<p>{mention}{said}:</p>")
+        with self.assertRaises(ValueError) as context:
+            classify(element, Mock(side_effect=error))
+        self.assertIs(context.exception, error)
+
+    def test_actual_preview_parity_for_mixed_quote_and_text(self) -> None:
+        html = (
+            '<p><span class="user-mention">کاربر</span> '
+            '<a href="#narrow/channel/12/near/34">said</a>:</p>'
+            "<blockquote><p>تصویر 🙂</p></blockquote><p>متن تازه</p>"
+        )
+        actual = get_mobile_push_content(html)
+        with patch.object(native_push_text, "_quote_attribution_backend", None):
+            self.assertEqual(actual, get_mobile_push_content(html))

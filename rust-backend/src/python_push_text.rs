@@ -193,6 +193,54 @@ pub(crate) fn format_mobile_spoiler_header<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn classify_mobile_quote_attribution(
+    element: &Bound<'_, PyAny>,
+    is_same_server_link: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let mentions = element.call_method1("find_class", ("user-mention",))?;
+    if mentions.len()? != 1 {
+        return Ok(false);
+    }
+
+    let mut message_link = None;
+    let mut multiple = false;
+    for anchor in element
+        .call_method1("cssselect", ("a[href]",))?
+        .try_iter()?
+    {
+        let anchor = anchor?;
+        let href = anchor.getattr("attrib")?.get_item("href")?;
+        if is_same_server_link.call1((href,))?.is_truthy()? {
+            if message_link.is_some() {
+                multiple = true;
+            } else {
+                message_link = Some(anchor);
+            }
+        }
+    }
+    let Some(message_link) = message_link.filter(|_| !multiple) else {
+        return Ok(false);
+    };
+
+    let body = element
+        .call_method0("text_content")?
+        .cast_into::<PyString>()?;
+    let mention = mentions
+        .get_item(0)?
+        .call_method0("text_content")?
+        .cast_into::<PyString>()?;
+    let link = message_link
+        .call_method0("text_content")?
+        .cast_into::<PyString>()?;
+    // lxml exposes Unicode scalar text. Removing an empty token is a no-op.
+    let rest = body
+        .to_str()?
+        .replace(mention.to_str()?, "")
+        .replace(link.to_str()?, "");
+    Ok(rest.trim_matches(is_python_space) == ":")
+}
+
+#[pyfunction]
 pub(crate) fn plan_mobile_quote_collapse(statuses: &Bound<'_, PyAny>) -> Option<Vec<Option<bool>>> {
     let statuses = statuses.cast_exact::<PyList>().ok()?;
     let mut has_quote = false;
