@@ -887,7 +887,13 @@ def initialize_push_notifications() -> None:
 
 
 def get_mobile_push_content(rendered_content: str) -> str:
+    render_element_text = native_push_text.get_element_text_renderer()
+
     def get_text(elem: lxml.html.HtmlElement) -> str:
+        if render_element_text is not None and type(elem) is lxml.html.HtmlElement:
+            native = render_element_text(elem, hex_codepoint_to_emoji)
+            if native is not None:
+                return native
         # Convert default emojis to their Unicode equivalent.
         classes = elem.get("class", "")
         if "emoji" in classes:

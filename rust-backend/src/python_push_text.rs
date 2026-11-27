@@ -6,7 +6,73 @@ use std::io::Write;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 
-use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes, trim_python_text};
+use crate::python_text_bytes::{
+    is_python_space, python_string_bytes, python_string_from_bytes, trim_python_text,
+};
+
+fn first_emoji_code(classes: &[u8]) -> Option<&[u8]> {
+    // The legacy ASCII prefix and Python re's Unicode non-whitespace suffix.
+    // Search at each prefix, including one inside a longer class name.
+    for (index, _) in classes
+        .windows(6)
+        .enumerate()
+        .filter(|(_, word)| *word == b"emoji-")
+    {
+        let suffix = &classes[index + 6..];
+        let mut offset = 0;
+        let mut end = suffix.len();
+        for chunk in suffix.utf8_chunks() {
+            if let Some((index, _)) = chunk
+                .valid()
+                .char_indices()
+                .find(|(_, ch)| is_python_space(*ch))
+            {
+                end = offset + index;
+                break;
+            }
+            offset += chunk.valid().len() + chunk.invalid().len();
+        }
+        if end != 0 {
+            return Some(&suffix[..end]);
+        }
+    }
+    None
+}
+
+#[pyfunction]
+pub(crate) fn render_mobile_push_element_text<'py>(
+    element: &Bound<'py, PyAny>,
+    decode_emoji: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let classes = element.call_method1("get", ("class", ""))?;
+    let Ok(classes) = classes.cast_exact::<PyString>() else {
+        return Ok(None);
+    };
+    let Some(classes) = python_string_bytes(classes) else {
+        return Ok(None);
+    };
+    if let Some(code) = first_emoji_code(&classes) {
+        let Some(code) = python_string_from_bytes(element.py(), code) else {
+            return Ok(None);
+        };
+        return decode_emoji.call1((code,)).map(Some);
+    }
+
+    let tag = element.getattr("tag")?;
+    let text = if tag.eq("img")? {
+        element.call_method1("get", ("alt", ""))?
+    } else if tag.eq("blockquote")? {
+        PyString::new(element.py(), "").into_any()
+    } else {
+        let text = element.getattr("text")?;
+        if text.is_truthy()? {
+            text
+        } else {
+            PyString::new(element.py(), "").into_any()
+        }
+    };
+    Ok(Some(text))
+}
 
 fn is_line_boundary(character: char) -> bool {
     matches!(

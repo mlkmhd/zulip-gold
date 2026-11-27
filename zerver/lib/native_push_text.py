@@ -9,6 +9,18 @@ from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import UserDisplayRecipient
 
 _backend = load_native_contract("ZULIP_RUST_PUSH_TEXT", "MOBILE_PUSH_TEXT_API")
+_element_backend = load_native_contract(
+    "ZULIP_RUST_MOBILE_PUSH_ELEMENT_TEXT", "MOBILE_PUSH_ELEMENT_TEXT_API"
+)
+
+MobileElementText = Callable[[lxml.html.HtmlElement, Callable[[str], str]], str | None]
+
+
+def get_element_text_renderer() -> MobileElementText | None:
+    native = getattr(_element_backend, "render_mobile_push_element_text", None)
+    return cast("MobileElementText", native) if callable(native) else None
+
+
 _ordered_list_backend = load_native_contract(
     "ZULIP_RUST_MOBILE_ORDERED_LIST", "MOBILE_ORDERED_LIST_API"
 )

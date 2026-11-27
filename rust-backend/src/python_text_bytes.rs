@@ -53,7 +53,7 @@ pub(crate) fn join_exact_python_strings<'py>(
     python_string_from_bytes(parts.py(), &output)
 }
 
-fn is_python_space(c: char) -> bool {
+pub(crate) fn is_python_space(c: char) -> bool {
     // CPython str.strip(): Unicode spacing plus the ASCII information separators.
     matches!(
         c,

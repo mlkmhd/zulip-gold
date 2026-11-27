@@ -474,6 +474,7 @@ mod _zulip_backend {
         module.add("MOBILE_REPLY_LINKS_API", 1)?;
         module.add("PREPARED_MOBILE_REPLY_EVENTS_API", 1)?;
         module.add("MOBILE_PUSH_TEXT_API", 1)?;
+        module.add("MOBILE_PUSH_ELEMENT_TEXT_API", 1)?;
         module.add("MOBILE_SPOILER_HEADER_API", 1)?;
         module.add("MOBILE_REMOVE_PAYLOAD_API", 1)?;
         module.add("MOBILE_BASE_PAYLOAD_API", 1)?;
@@ -1161,7 +1162,8 @@ mod _zulip_backend {
         format_mobile_direct_recipient_ids, format_mobile_message_identity,
         format_mobile_ordered_list, format_mobile_remove_fields, format_mobile_spoiler_header,
         format_prepared_android_message, plan_mobile_quote_collapse, quote_mobile_push_text,
-        render_plain_mobile_preview_tree, render_prepared_apns_subtitle, truncate_mobile_push_text,
+        render_mobile_push_element_text, render_plain_mobile_preview_tree,
+        render_prepared_apns_subtitle, truncate_mobile_push_text,
     };
 
     #[pymodule_export]

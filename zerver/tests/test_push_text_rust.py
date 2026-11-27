@@ -1,3 +1,4 @@
+import re
 from importlib import import_module
 from random import Random
 from types import ModuleType, SimpleNamespace
@@ -5,6 +6,7 @@ from typing import Any
 from unittest import SkipTest
 from unittest.mock import Mock, patch
 
+import lxml.html
 import orjson
 from django.test import SimpleTestCase
 
@@ -63,8 +65,8 @@ class PushTextRustTest(SimpleTestCase):
         if getattr(native, "MOBILE_PUSH_TEXT_API", None) == 1:
             specials = "".join(map(chr, range(0xD800, 0xE000)))
             sample = "\u2028" + "\u0085".join(specials) + "\r\n"
-            expected = "".join(f"> {line}\n" for line in sample.splitlines() if line)
-            self.assertEqual(native.quote_mobile_push_text(sample), expected)
+            expected_quote = "".join(f"> {line}\n" for line in sample.splitlines() if line)
+            self.assertEqual(native.quote_mobile_push_text(sample), expected_quote)
             self.assertEqual(
                 native.truncate_mobile_push_text(specials), (specials[:200] + "…", True)
             )
@@ -319,3 +321,48 @@ class MobileOrderedListRustTest(SimpleTestCase):
         accepted_outer.assert_called_once_with(
             [f"outer\n  {start}. inner\n\n  {start + 1}. end"], 4, 0
         )
+
+
+class MobilePushElementTextRustTest(SimpleTestCase):
+    def test_native_element_text_matches_unicode_and_callback(self) -> None:
+        native = native_push_text.get_element_text_renderer()
+        if native is None:
+            raise SkipTest("Rust extension does not support mobile push element text")
+        decoder = Mock(side_effect=lambda code: f"decoded:{code}")
+        separators = "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2028\u2029\u202f\u205f\u3000"
+        classes = ["", "emoji", "emoji-", "emoji-\u200b", "notemoji-1f642", "emoji-سلام"]
+        classes.extend(f"emoji-{space} emoji-1f642{space}emoji-aa" for space in separators)
+        for value in classes:
+            for tag in ("span", "img", "blockquote"):
+                # lxml disallows some CPython whitespace in attributes.
+                element = Mock(spec=lxml.html.HtmlElement, tag=tag, text="نوشته")
+                attributes = {"class": value, "alt": "تصویر"}
+                element.get.side_effect = attributes.get
+                decoder.reset_mock()
+                match = re.search(r"emoji-(\S+)", value)
+                with self.subTest(value=value, tag=tag):
+                    if match:
+                        self.assertEqual(native(element, decoder), f"decoded:{match[1]}")
+                        decoder.assert_called_once_with(match[1])
+                    else:
+                        expected = {"span": "نوشته", "img": "تصویر", "blockquote": ""}[tag]
+                        self.assertEqual(native(element, decoder), expected)
+                        decoder.assert_not_called()
+        error = ValueError("malformed emoji")
+        error_element = lxml.html.Element("span", {"class": "emoji-invalid"})
+        with self.assertRaises(ValueError) as context:
+            native(error_element, Mock(side_effect=error))
+        self.assertIs(context.exception, error)
+
+    def test_complete_html_preview_matches_without_native(self) -> None:
+        inputs = (
+            '<p>سلام <span class="emoji emoji-1f642">fallback</span> <img alt="تصویر">.</p>',
+            '<blockquote><p>نوشته <img alt="🙂"></p></blockquote>',
+            '<p>before <span class="emoji-&#160; emoji-1f642">x</span> after</p>',
+            '<p>before <span class="emoji-">text</span> after</p>',
+        )
+        for html in inputs:
+            with self.subTest(html=html):
+                actual = get_mobile_push_content(html)
+                with patch.object(native_push_text, "_element_backend", None):
+                    self.assertEqual(actual, get_mobile_push_content(html))
