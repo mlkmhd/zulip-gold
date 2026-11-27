@@ -528,6 +528,7 @@ mod _zulip_backend {
         module.add("PREPARED_TRANSCODE_SELECTION_API", 1)?;
         module.add("REMINDER_QUOTE_TEXT_API", 1)?;
         module.add("REPORT_PREVIEW_API", 1)?;
+        module.add("PREPARED_CONTENT_TRUNCATION_API", 1)?;
         module.add("REPORT_CONFIRMATION_API", 1)?;
         module.add("REPORT_HEADING_API", 1)?;
         module.add("PREPARED_NOTIFICATION_GROUP_RANK_API", 1)?;
@@ -795,6 +796,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_notification_group::select_prepared_notification_group;
+
+    #[pymodule_export]
+    use crate::python_content_truncation::truncate_prepared_content;
 
     #[pymodule_export]
     use crate::python_report_preview::{

@@ -244,7 +244,17 @@ _rust_exact_import_body = load_native_contract(
 _rust_display_mentions = load_native_contract("ZULIP_RUST_DISPLAY_MENTIONS", "DISPLAY_MENTION_API")
 
 
+_rust_content_truncation = load_native_contract(
+    "ZULIP_RUST_PREPARED_CONTENT_TRUNCATION", "PREPARED_CONTENT_TRUNCATION_API"
+)
+
+
 def truncate_content(content: str, max_length: int, truncation_message: str) -> str:
+    native = getattr(_rust_content_truncation, "truncate_prepared_content", None)
+    if callable(native):
+        result = cast("str | None", native(content, max_length, truncation_message))
+        if result is not None:
+            return result
     if len(content) > max_length:
         content = content[: max_length - len(truncation_message)] + truncation_message
     return content
