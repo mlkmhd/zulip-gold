@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import tarfile
 from io import BytesIO
@@ -106,11 +107,75 @@ def write_bundle(repo: Path, commit: str, binary: Path, output: Path) -> None:
         os.link(temporary, output)
 
 
+def verify_bundle(archive: Path, expected_commit: str, expected_sha256: str) -> None:
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        raise ValueError("Expected a full lowercase Git commit ID")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("Expected a full lowercase SHA-256 digest")
+    files = {"bin/zulip-http", *(f"staging/nginx/{name}" for name in READ_CONFIGS)}
+    allowed = files | {"manifest.json"}
+    with archive.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != expected_sha256:
+            raise ValueError("Bundle SHA-256 mismatch")
+        source.seek(0)
+        with tarfile.open(fileobj=source, mode="r:gz") as bundle:
+            members = bundle.getmembers()
+            names = {member.name for member in members}
+            if len(members) != len(allowed) or names != allowed:
+                raise ValueError("Bundle has missing, unexpected, or duplicate paths")
+            for member in members:
+                mode = 0o755 if member.name == "bin/zulip-http" else 0o644
+                if member.type != tarfile.REGTYPE or member.mode != mode:
+                    raise ValueError(f"Bundle has an unexpected member type or mode: {member.name}")
+            manifest = bundle.getmember("manifest.json")
+            if manifest.size > 8192:
+                raise ValueError("Bundle manifest is too large")
+            manifest_record = bundle.extractfile(manifest)
+            assert manifest_record is not None
+            with manifest_record:
+                metadata = json.load(manifest_record)
+            if not isinstance(metadata, dict) or metadata.get("build_id") != expected_commit:
+                raise ValueError("Bundle commit mismatch")
+            if metadata.get("platform") != "ubuntu-24.04-x86_64":
+                raise ValueError("Bundle platform mismatch")
+            if metadata.get("cargo_features") != ["http"]:
+                raise ValueError("Bundle cargo features mismatch")
+            digests = metadata.get("files")
+            if not isinstance(digests, dict) or digests.keys() != files:
+                raise ValueError("Bundle manifest does not describe the expected files")
+            for name in sorted(files):
+                member_data = bundle.extractfile(name)
+                assert member_data is not None
+                with member_data:
+                    digest = hashlib.sha256()
+                    while chunk := member_data.read(1024 * 1024):
+                        digest.update(chunk)
+                    if digest.hexdigest() != digests[name]:
+                        raise ValueError(f"Bundle member SHA-256 mismatch: {name}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
-    parser.add_argument("--output", type=Path, required=True, help="New bundle tar.gz path")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--output", type=Path, help="New bundle tar.gz path")
+    action.add_argument(
+        "--verify", type=Path, help="Verify an existing bundle without extracting it"
+    )
+    parser.add_argument("--expected-commit", help="Full Git commit to verify")
+    parser.add_argument("--expected-sha256", help="Expected bundle SHA-256 from a trusted source")
     args = parser.parse_args()
+    if args.verify is not None:
+        if args.expected_commit is None or args.expected_sha256 is None:
+            parser.error("--verify requires --expected-commit and --expected-sha256")
+        try:
+            verify_bundle(args.verify, args.expected_commit, args.expected_sha256)
+        except (OSError, ValueError, tarfile.TarError) as error:
+            parser.exit(1, f"{error}\n")
+        print(f"Verified {args.verify} from {args.expected_commit}: {args.expected_sha256}")
+        return
+    if args.expected_commit is not None or args.expected_sha256 is not None:
+        parser.error("--expected-commit and --expected-sha256 are only used with --verify")
     repo = args.repo.resolve()
     output = args.output.absolute()
     try:

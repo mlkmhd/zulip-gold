@@ -1456,6 +1456,18 @@ examples for saved snippets (API and web), scheduled messages and realm
 domains, and an exact commit and SHA-256 manifest. It contains no settings,
 credentials, service installation or activation. The executable still expects
 the matching Zulip environment and, where needed, its compiled locale data.
+Before using an artifact from elsewhere, verify it **without extracting it**.
+Use the full commit and archive SHA-256 obtained through a trusted channel,
+not a digest copied from the same unauthenticated download:
+
+```sh
+python3 rust-backend/tools/build_standalone_bundle.py --verify /path/to/bundle.tar.gz \\
+    --expected-commit "$EXPECTED_COMMIT" --expected-sha256 "$EXPECTED_BUNDLE_SHA256"
+```
+
+Verification checks the archive digest, commit and each expected file.
+It checks consistency, not authorship, and never activates a route.
+
 This is a separate local artifact, not a change to the standard release,
 the default Django routing, or any production readiness gate.
 

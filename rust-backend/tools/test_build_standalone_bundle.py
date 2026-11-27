@@ -2,11 +2,18 @@
 # ruff: noqa: INP001
 import json
 import tarfile
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from build_standalone_bundle import READ_CONFIGS, exact_checkout, sha256_file, write_bundle
+from build_standalone_bundle import (
+    READ_CONFIGS,
+    exact_checkout,
+    sha256_file,
+    verify_bundle,
+    write_bundle,
+)
 
 BUILD_ID = "a" * 40
 
@@ -55,6 +62,41 @@ class StandaloneBundleTest(TestCase):
         with self.assertRaises(FileExistsError):
             write_bundle(self.repo, BUILD_ID, self.binary, self.out)
         self.assertEqual(self.out.read_text(), "existing artifact")
+
+    def test_verifies_without_extracting(self) -> None:
+        write_bundle(self.repo, BUILD_ID, self.binary, self.out)
+        before = set(self.root.iterdir())
+        verify_bundle(self.out, BUILD_ID, sha256_file(self.out))
+        self.assertEqual(before, set(self.root.iterdir()))
+
+    def test_wrong_archive_digest_and_commit_are_distinct(self) -> None:
+        write_bundle(self.repo, BUILD_ID, self.binary, self.out)
+        with self.assertRaisesRegex(ValueError, "Bundle SHA-256 mismatch"):
+            verify_bundle(self.out, BUILD_ID, "b" * 64)
+        with self.assertRaisesRegex(ValueError, "Bundle commit mismatch"):
+            verify_bundle(self.out, "b" * 40, sha256_file(self.out))
+
+    def test_tampered_members_and_extra_paths_are_rejected(self) -> None:
+        write_bundle(self.repo, BUILD_ID, self.binary, self.out)
+        tampered = self.root / "tampered.tar.gz"
+        with tarfile.open(self.out) as reference, tarfile.open(tampered, "w:gz") as output:
+            for info in reference.getmembers():
+                if info.name == "bin/zulip-http":
+                    changed = b"wrong binary"
+                    info.size = len(changed)
+                    output.addfile(info, BytesIO(changed))
+                else:
+                    output.addfile(info, reference.extractfile(info))
+        with self.assertRaisesRegex(ValueError, "Bundle member SHA-256 mismatch"):
+            verify_bundle(tampered, BUILD_ID, sha256_file(tampered))
+        duplicate = self.root / "duplicate.tar.gz"
+        with tarfile.open(self.out) as reference, tarfile.open(duplicate, "w:gz") as output:
+            for info in reference.getmembers():
+                output.addfile(info, reference.extractfile(info))
+            info = reference.getmember("bin/zulip-http")
+            output.addfile(info, reference.extractfile(info))
+        with self.assertRaisesRegex(ValueError, "unexpected, or duplicate paths"):
+            verify_bundle(duplicate, BUILD_ID, sha256_file(duplicate))
 
     def test_only_the_clean_root_is_accepted(self) -> None:
         with mock.patch("build_standalone_bundle.git", side_effect=[str(self.repo), "", BUILD_ID]):
