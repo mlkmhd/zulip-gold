@@ -6,7 +6,11 @@ from django.utils.translation import gettext_lazy, override
 from typing_extensions import override as type_override
 
 from zerver.lib import message_report
-from zerver.lib.message_report import format_report_confirmation, format_report_preview
+from zerver.lib.message_report import (
+    format_report_confirmation,
+    format_report_heading,
+    format_report_preview,
+)
 
 
 class ReportPreviewRustTest(SimpleTestCase):
@@ -67,3 +71,39 @@ class ReportConfirmationRustTest(SimpleTestCase):
             format_report_confirmation("link", "Other")
         with patch.object(message_report, "_", return_value="{reason} {message_url}"):
             self.assertEqual(format_report_confirmation("\ud800", "OTHER"), "other \ud800")
+
+
+class ReportHeadingRustTest(SimpleTestCase):
+    def test_native_heading_and_original_label_preserve_text(self) -> None:
+        native = message_report._format_prepared_report_heading
+        if native is None:
+            self.skipTest("Rust report heading is unavailable")
+        templates = (
+            "{reporting_user_mention} ← {reported_user_mention} {reported_message_date_sent}",
+            "{recipient_user} {recipient_user} {{{reported_message_date_sent}}}",
+            "{list_of_direct_message_recipients}",
+            "پیام اصلی: {channel_message_link}",
+            "[پیام اصلی]({direct_message_link})",
+            "{{}} {{recipient_user}}",
+        )
+
+        values = ("", "سلام", "🙂", "{now}", "e\u0301")
+        for template, first, second in product(templates, values, values):
+            fields = {
+                "reporting_user_mention": first,
+                "reported_user_mention": second,
+                "reported_message_date_sent": "2026-11-27 / fa",
+                "recipient_user": first,
+                "list_of_direct_message_recipients": second,
+                "channel_message_link": first,
+                "direct_message_link": second,
+            }
+            expected = template.format(**fields)
+            self.assertEqual(native(template, fields), expected)
+            self.assertEqual(format_report_heading(template, **fields), expected)
+
+    def test_python_semantics_for_other_format_directives(self) -> None:
+        self.assertEqual(format_report_heading("{user!r:>5}", user="x"), "  'x'")
+        self.assertEqual(format_report_heading("{user}", user="\ud800"), "\ud800")
+        with self.assertRaises(KeyError):
+            format_report_heading("{missing}", user="x")

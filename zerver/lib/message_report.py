@@ -66,6 +66,22 @@ def format_report_preview(
 """
 
 
+_rust_report_heading = load_native_contract("ZULIP_RUST_REPORT_HEADING", "REPORT_HEADING_API")
+_format_prepared_report_heading = cast(
+    "Callable[[str, dict[str, str]], str | None] | None",
+    getattr(_rust_report_heading, "format_prepared_report_heading", None),
+)
+
+
+def format_report_heading(template: str, **fields: str) -> str:
+    native = _format_prepared_report_heading
+    if native is not None:
+        result = native(template, fields)
+        if result is not None:
+            return result
+    return template.format(**fields)
+
+
 def send_message_report(
     reporting_user: UserProfile,
     realm: Realm,
@@ -85,9 +101,10 @@ def send_message_report(
     # Build reported message header
     if is_1_to_1_message(reported_message):
         if reported_user != reporting_user:
-            report_header = _(
-                "{reporting_user_mention} reported a message sent by {reported_user_mention} at {reported_message_date_sent}."
-            ).format(
+            report_header = format_report_heading(
+                _(
+                    "{reporting_user_mention} reported a message sent by {reported_user_mention} at {reported_message_date_sent}."
+                ),
                 reporting_user_mention=reporting_user_mention,
                 reported_user_mention=reported_user_mention,
                 reported_message_date_sent=reported_message_date_sent,
@@ -103,18 +120,20 @@ def send_message_report(
                 )
             else:
                 recipient_user = reporting_user_mention
-            report_header = _(
-                "{reporting_user_mention} reported a message sent by {reported_user_mention} to {recipient_user} at {reported_message_date_sent}."
-            ).format(
+            report_header = format_report_heading(
+                _(
+                    "{reporting_user_mention} reported a message sent by {reported_user_mention} to {recipient_user} at {reported_message_date_sent}."
+                ),
                 reporting_user_mention=reporting_user_mention,
                 reported_user_mention=reported_user_mention,
                 recipient_user=recipient_user,
                 reported_message_date_sent=reported_message_date_sent,
             )
     elif reported_message.recipient.type == Recipient.DIRECT_MESSAGE_GROUP:
-        report_header = _(
-            "{reporting_user_mention} reported a message sent by {reported_user_mention} to {list_of_direct_message_recipients} at {reported_message_date_sent}."
-        ).format(
+        report_header = format_report_heading(
+            _(
+                "{reporting_user_mention} reported a message sent by {reported_user_mention} to {list_of_direct_message_recipients} at {reported_message_date_sent}."
+            ),
             reporting_user_mention=reporting_user_mention,
             reported_user_mention=reported_user_mention,
             list_of_direct_message_recipients=get_user_mentions_for_display(
@@ -137,9 +156,10 @@ def send_message_report(
             topic_name,
             reported_message.id,
         )
-        report_header = _(
-            "{reporting_user_mention} reported a message sent by {reported_user_mention} at {reported_message_date_sent}."
-        ).format(
+        report_header = format_report_heading(
+            _(
+                "{reporting_user_mention} reported a message sent by {reported_user_mention} at {reported_message_date_sent}."
+            ),
             reporting_user_mention=reporting_user_mention,
             reported_user_mention=reported_user_mention,
             reported_message_date_sent=reported_message_date_sent,
@@ -149,8 +169,9 @@ def send_message_report(
 
     # Build report context and message preview block
     if reported_message.is_channel_message:
-        original_message_string = _("Original message at {channel_message_link}").format(
-            channel_message_link=channel_message_link
+        original_message_string = format_report_heading(
+            _("Original message at {channel_message_link}"),
+            channel_message_link=channel_message_link,
         )
     else:
         direct_message_link = pm_message_url(
@@ -160,8 +181,8 @@ def send_message_report(
                 display_recipient=get_display_recipient(reported_message.recipient),
             ),
         )
-        original_message_string = _("[Original message]({direct_message_link})").format(
-            direct_message_link=direct_message_link
+        original_message_string = format_report_heading(
+            _("[Original message]({direct_message_link})"), direct_message_link=direct_message_link
         )
 
     reported_message_content = truncate_content(
