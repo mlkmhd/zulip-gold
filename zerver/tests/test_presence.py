@@ -354,6 +354,30 @@ class UserPresenceTests(ZulipTestCase):
         self.assertEqual(set(json["presences"].keys()), {str(hamlet.id)})
         self.assertEqual(json["presence_last_update_id"], last_update_id + 1)
 
+    def test_prepared_presence_response_keeps_callback_order_and_objects(self) -> None:
+        from zerver.lib import presence
+
+        native = presence._prepared_presence_response
+        if native is None:
+            self.skipTest("Prepared Rust presence response is not available")
+        trace: list[str] = []
+        presences: dict[str, object] = {}
+
+        def clock() -> float:
+            trace.append("clock")
+            return 9.25
+
+        def fetch() -> tuple[dict[str, object], int]:
+            trace.append("fetch")
+            return presences, 17
+
+        result = native(clock, fetch)
+        self.assertEqual(trace, ["clock", "fetch"])
+        self.assertEqual(list(result), ["presences", "server_timestamp", "presence_last_update_id"])
+        self.assertIs(result["presences"], presences)
+        self.assertEqual(result["server_timestamp"], 9.25)
+        self.assertEqual(result["presence_last_update_id"], 17)
+
     def test_prepared_cursor_keeps_empty_and_arbitrary_integer_semantics(self) -> None:
         from zerver.lib.presence import presence_cursor_for_rows
 

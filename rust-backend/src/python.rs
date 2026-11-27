@@ -516,6 +516,7 @@ mod _zulip_backend {
         module.add("PRESENCE_SINGLE_USER_RESPONSE_API", 1)?;
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
         module.add("PREPARED_PRESENCE_CURSOR_API", 1)?;
+        module.add("PREPARED_PRESENCE_RESPONSE_API", 1)?;
         module.add("REMINDER_NOTE_TEXT_API", 1)?;
         module.add("REMINDER_WIDGET_LABEL_API", 1)?;
         module.add("REMINDER_TOPIC_CAPTION_API", 1)?;
@@ -1690,6 +1691,21 @@ mod _zulip_backend {
             })
             .collect::<Option<Vec<_>>>()?;
         markdown_serialization::serialize(&nodes, &empty_tags)
+    }
+
+    #[pyfunction]
+    fn prepared_presence_response<'py>(
+        clock: &Bound<'py, PyAny>,
+        fetch: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let timestamp = clock.call0()?;
+        let values = fetch.call0()?;
+        let values = values.cast::<PyTuple>()?;
+        let response = PyDict::new(clock.py());
+        response.set_item("presences", values.get_item(0)?)?;
+        response.set_item("server_timestamp", timestamp)?;
+        response.set_item("presence_last_update_id", values.get_item(1)?)?;
+        Ok(response)
     }
 
     #[pyfunction]

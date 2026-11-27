@@ -20,6 +20,12 @@ _rust_presence_cursor = load_native_contract(
 _prepared_presence_cursor = getattr(_rust_presence_cursor, "prepared_presence_cursor", None)
 
 
+_rust_presence_response = load_native_contract(
+    "ZULIP_RUST_PREPARED_PRESENCE_RESPONSE", "PREPARED_PRESENCE_RESPONSE_API"
+)
+_prepared_presence_response = getattr(_rust_presence_response, "prepared_presence_response", None)
+
+
 def presence_cursor_for_rows(
     rows: Sequence[Mapping[str, Any]], last_update_id_fetched_by_client: int | None
 ) -> int | None:
@@ -346,6 +352,9 @@ def get_presences_for_realm(
     )
 
 
+_REFERENCE_PRESENCES_FOR_REALM = get_presences_for_realm
+
+
 def get_presence_response(
     requesting_user_profile: UserProfile,
     slim_presence: bool,
@@ -353,6 +362,21 @@ def get_presence_response(
     history_limit_days: int | None = None,
 ) -> dict[str, Any]:
     realm = requesting_user_profile.realm
+    if (
+        _prepared_presence_response is not None
+        and get_presences_for_realm is _REFERENCE_PRESENCES_FOR_REALM
+    ):
+        return _prepared_presence_response(
+            time.time,
+            lambda: get_presences_for_realm(
+                realm,
+                slim_presence,
+                last_update_id_fetched_by_client,
+                history_limit_days,
+                requesting_user_profile,
+            ),
+        )
+
     server_timestamp = time.time()
     presences, last_update_id_fetched_by_server = get_presences_for_realm(
         realm,
