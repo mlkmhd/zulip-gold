@@ -233,6 +233,9 @@ mod python_notification_group;
 mod python_email_plain_prefix;
 
 #[cfg(feature = "python")]
+mod python_mirrored_subject;
+
+#[cfg(feature = "python")]
 mod python_onboarding_text;
 
 #[cfg(feature = "python")]

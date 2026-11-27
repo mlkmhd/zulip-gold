@@ -8,6 +8,7 @@ from email.message import EmailMessage
 from email.message import Message as MIMEMessage
 from email.utils import parseaddr
 from re import Match
+from typing import cast
 
 from django.conf import settings
 from django.db.models import Q
@@ -497,6 +498,32 @@ def is_forwarded(subject: str) -> bool:
     return bool(re.match(reg, subject, flags=re.IGNORECASE))
 
 
+_rust_mirrored_subject = load_native_contract(
+    "ZULIP_RUST_PREPARED_MIRRORED_SUBJECT", "PREPARED_MIRRORED_SUBJECT_API"
+)
+
+
+def _prepare_stripped_mirrored_subject(
+    subject: str, empty_topic_only: bool
+) -> tuple[str, bool, bool]:
+    prepare = getattr(_rust_mirrored_subject, "prepare_mirrored_subject", None)
+    if callable(prepare):
+        result = cast(
+            "tuple[str, bool, bool] | None",
+            prepare(subject, empty_topic_only, MAX_TOPIC_NAME_LENGTH),
+        )
+        if result is not None:
+            return result
+
+    # Remove disallowed characters rather than rejecting the entire email.
+    subject = "".join(char for char in subject if is_character_printable(char))
+    return (
+        subject,
+        not subject and not empty_topic_only,
+        empty_topic_only or len(subject) > MAX_TOPIC_NAME_LENGTH,
+    )
+
+
 def check_access_for_channel_email_address(channel_email_address: ChannelEmailAddress) -> None:
     channel = channel_email_address.channel
     sender = channel_email_address.sender
@@ -533,19 +560,19 @@ def process_stream_message(to: str, message: EmailMessage) -> None:
     if "include_quotes" not in options:
         options["include_quotes"] = is_forwarded(subject_header)
 
-    subject = strip_from_subject(subject_header)
-    # We don't want to reject email messages with disallowed characters in the Subject,
-    # so we just remove them to make it a valid Zulip topic name.
-    subject = "".join([char for char in subject if is_character_printable(char)])
-    if channel.topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value:
-        options["subject_in_body"] = True
+    stripped_subject = strip_from_subject(subject_header)
+    empty_topic_only = channel.topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value
+    subject, use_default_topic, subject_in_body = _prepare_stripped_mirrored_subject(
+        stripped_subject, empty_topic_only
+    )
+    if empty_topic_only:
         topic = ""
-    elif subject == "":
+    elif use_default_topic:
         topic = _("Email with no subject")
     else:
         topic = subject
 
-    if len(subject) > MAX_TOPIC_NAME_LENGTH:
+    if subject_in_body:
         options["subject_in_body"] = True
 
     body = construct_zulip_body(message, subject, realm, sender=sender, **options)
