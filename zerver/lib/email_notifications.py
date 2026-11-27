@@ -81,6 +81,9 @@ _rust_email_plain_spoilers = load_native_contract(
 )
 _original_email_fence = FENCE_RE
 
+_rust_email_date_order = load_native_contract(
+    "ZULIP_RUST_NOTIFICATION_DATE_ORDER", "PREPARED_NOTIFICATION_DATE_ORDER_API"
+)
 _rust_email_sender_blocks = load_native_contract(
     "ZULIP_RUST_EMAIL_SENDER_BLOCKS", "EMAIL_SENDER_BLOCKS_API"
 )
@@ -495,6 +498,20 @@ def render_email_html_body(message: Message, user: UserProfile) -> Markup:
     return render(fragment)
 
 
+def _order_notification_messages(messages: list[Message]) -> None:
+    order = getattr(_rust_email_date_order, "order_prepared_notification_dates", None)
+    if callable(order) and type(messages) is list:
+        dates = [
+            message.__dict__.get("date_sent") if type(message) is Message else None
+            for message in messages
+        ]
+        indices = cast("list[int] | None", order(dates))
+        if indices is not None:
+            messages[:] = [messages[index] for index in indices]
+            return
+    messages.sort(key=lambda message: message.date_sent)
+
+
 def build_message_list(
     user: UserProfile,
     messages: list[Message],
@@ -567,7 +584,7 @@ def build_message_list(
     assert len(messages) > 0
     recipients = {(message.recipient_id, message.topic_name().lower()) for message in messages}
     assert len(recipients) == 1, f"Unexpectedly multiple recipients: {recipients!r}"
-    messages.sort(key=lambda message: message.date_sent)
+    _order_notification_messages(messages)
 
     sender_block = [build_sender_payload(messages[0])]
     messages_to_render = MessageListPayload(senders=sender_block)
