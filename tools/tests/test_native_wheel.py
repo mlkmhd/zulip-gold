@@ -2,13 +2,16 @@ import hashlib
 import json
 import os
 import platform
+import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import ModuleType
 from unittest import TestCase, mock, skipUnless
 
+from scripts.lib import zulip_tools
 from scripts.lib.select_native_wheel import (
     RELEASE_WHEEL_DIR,
     find_git_wheel_dir,
@@ -178,6 +181,62 @@ class ReleaseWheelTest(TestCase):
         subprocess.run(preflight, cwd=checkout, env=env, check=True)
         self.assertFalse((checkout / RELEASE_WHEEL_DIR).exists())
         self.assertEqual(list(output.iterdir()), [])
+
+    def test_tarball_upgrade_checks_bundled_wheel_before_system_updates(self) -> None:
+        class BeforeSystemUpdateError(Exception):
+            pass
+
+        repo = Path(__file__).resolve().parents[2]
+        upgrade = repo / "scripts/lib/upgrade-zulip-stage-3"
+        version = ModuleType("version")
+        version.__dict__["ZULIP_VERSION"] = "13.test"
+        check_wheel = [
+            str(self.root / "scripts/lib/create-production-venv"),
+            str(self.root),
+            "--check-rust-wheel",
+        ]
+        apt = ["apt-get", "update"]
+
+        def run_command(command: list[str]) -> int:
+            if command == check_wheel:
+                select_wheel(self.root, self.bundled, "x86_64")
+                return 0
+            if command == apt:
+                raise BeforeSystemUpdateError
+            self.fail(f"Unexpected system command: {command}")
+
+        for state, machine, expected, failure in (
+            ("absent", "x86_64", [apt], BeforeSystemUpdateError),
+            ("valid", "x86_64", [check_wheel, apt], BeforeSystemUpdateError),
+            ("corrupt", "x86_64", [check_wheel], ValueError),
+        ):
+            if state == "valid" and not self.bundled.exists():
+                stage_release_wheel(self.root, self.source, "x86_64")
+            if state == "corrupt":
+                (self.bundled / WHEEL_NAME).write_bytes(b"corrupt")
+            with (
+                self.subTest(state=state, machine=machine),
+                mock.patch.object(sys, "argv", [str(upgrade), str(self.root)]),
+                mock.patch.dict(sys.modules, {"version": version}),
+                mock.patch.object(sys, "path", sys.path[:]),
+                mock.patch.dict(os.environ),
+                mock.patch.object(os, "chdir"),
+                mock.patch.object(os, "umask"),
+                mock.patch.object(zulip_tools, "assert_running_as_root"),
+                mock.patch.object(zulip_tools, "get_config_file"),
+                mock.patch.object(zulip_tools, "get_config", return_value=False),
+                mock.patch.object(zulip_tools, "parse_version_from", return_value="12.test"),
+                mock.patch.object(
+                    platform,
+                    "freedesktop_os_release",
+                    return_value={"ID": "ubuntu", "VERSION_ID": "24.04"},
+                ),
+                mock.patch.object(platform, "machine", return_value=machine),
+                mock.patch.object(subprocess, "check_call", side_effect=run_command) as command,
+                self.assertRaises(failure),
+            ):
+                runpy.run_path(str(upgrade), run_name="__main__")
+            self.assertEqual(command.call_args_list, [mock.call(argv) for argv in expected])
 
     def test_automatic_build_skips_without_touching_the_output(self) -> None:
         root = Path(__file__).resolve().parents[2]

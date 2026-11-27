@@ -24,6 +24,7 @@ os.environ["LANGUAGE"] = "C.UTF-8"
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from scripts.lib.select_native_wheel import (
     GIT_WHEEL_STORE,
+    bundled_release_wheel_dir,
     find_git_wheel_dir,
     supported_wheel_platform,
 )
@@ -145,9 +146,16 @@ if (
         rust_wheel_dir = str(staged_wheel)
         logging.info("Using a native Rust wheel staged for this Git commit.")
 
+check_rust_wheel = rust_wheel_dir is not None
 if rust_wheel_dir is not None:
     venv_command.extend(["--git-deployment", "--rust-wheel-dir", rust_wheel_dir])
-    # Check the staged wheel before changing any system packages.
+elif not args.from_git and bundled_release_wheel_dir(Path(deploy_path).resolve()) is not None:
+    check_rust_wheel = supported_wheel_platform(
+        platform.freedesktop_os_release(), platform.machine()
+    )
+
+if check_rust_wheel:
+    # Check staged Git and bundled release wheels before changing any system packages.
     subprocess.check_call([*venv_command, "--check-rust-wheel"])
 
 if not (args.skip_restart or args.skip_puppet):

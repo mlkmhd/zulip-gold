@@ -31,6 +31,15 @@ def supported_wheel_platform(distro: dict[str, str], machine: str) -> bool:
     )
 
 
+def bundled_release_wheel_dir(root: Path) -> Path | None:
+    if (root / ".git").exists():
+        return None
+    bundled = root / RELEASE_WHEEL_DIR
+    if bundled.exists() or bundled.is_symlink():
+        return bundled
+    return None
+
+
 def git_checkout_build_id(root: Path, git_preexec: Callable[[], None] | None) -> str:
     checkout, build_id = subprocess.check_output(
         ["git", "-C", str(root), "rev-parse", "--show-toplevel", "HEAD"],

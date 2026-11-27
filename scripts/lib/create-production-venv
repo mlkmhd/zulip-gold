@@ -11,7 +11,7 @@ if ZULIP_PATH not in sys.path:
     sys.path.append(ZULIP_PATH)
 
 from scripts.lib.select_native_wheel import (
-    RELEASE_WHEEL_DIR,
+    bundled_release_wheel_dir,
     select_wheel,
     supported_wheel_platform,
 )
@@ -35,10 +35,8 @@ root = Path(args.deploy_path).resolve()
 is_git_checkout = (root / ".git").exists()
 if args.git_deployment and (wheel_dir is None or not is_git_checkout):
     parser.error("Git wheel installation requires a staged wheel and a deployment checkout")
-if wheel_dir is None and wheel_supported and not is_git_checkout:
-    bundled = root / RELEASE_WHEEL_DIR
-    if bundled.exists() or bundled.is_symlink():
-        wheel_dir = bundled
+if wheel_dir is None and wheel_supported:
+    wheel_dir = bundled_release_wheel_dir(root)
 
 if wheel_dir is not None:
     if not wheel_supported:
