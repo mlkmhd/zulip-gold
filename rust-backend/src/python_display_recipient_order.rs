@@ -1,7 +1,7 @@
 //! Sort indices of supplied display-only member IDs, separately per group.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyList, PyTuple};
+use pyo3::types::{PyInt, PyList, PySet, PyTuple};
 
 #[pyfunction]
 pub(crate) fn plan_display_recipient_order(groups: &Bound<'_, PyAny>) -> Option<Vec<Vec<usize>>> {
@@ -26,4 +26,33 @@ pub(crate) fn plan_display_recipient_order(groups: &Bound<'_, PyAny>) -> Option<
         );
     }
     Some(output)
+}
+
+type RecipientPartitions<'py> = (Bound<'py, PySet>, Bound<'py, PySet>);
+
+#[pyfunction]
+pub(crate) fn partition_prepared_display_recipients<'py>(
+    recipients: &Bound<'py, PyAny>,
+    stream_type: &Bound<'py, PyAny>,
+) -> Option<RecipientPartitions<'py>> {
+    let recipients = recipients.cast_exact::<PySet>().ok()?;
+    let stream_type = stream_type.cast_exact::<PyInt>().ok()?;
+    let channels = PySet::empty(recipients.py()).ok()?;
+    for row in recipients.iter() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 3 || !row.iter().all(|field| field.cast_exact::<PyInt>().is_ok()) {
+            return None;
+        }
+        if row.get_item(1).ok()?.eq(stream_type).ok()? {
+            channels.add(row).ok()?;
+        }
+    }
+    // Keep Python set ordering of the remaining prepared tuples, so the two
+    // existing cache consumers observe the same set iteration semantics.
+    let others = recipients
+        .call_method1("difference", (&channels,))
+        .ok()?
+        .cast_into_exact::<PySet>()
+        .ok()?;
+    Some((channels, others))
 }

@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Optional, TypedDict
+from typing import TYPE_CHECKING, Optional, TypedDict, cast
 
 from django.db.models import QuerySet
 
@@ -26,6 +26,10 @@ except ImportError:
 
 _rust_plan_display_recipient_order = getattr(
     _rust_display_recipient_order, "plan_display_recipient_order", None
+)
+
+_rust_display_recipient_partition = load_native_contract(
+    "ZULIP_RUST_DISPLAY_RECIPIENT_PARTITION", "DISPLAY_RECIPIENT_PARTITION_API"
 )
 
 display_recipient_fields = [
@@ -252,6 +256,25 @@ def bulk_fetch_user_display_recipients(
     return result
 
 
+RecipientRow = tuple[int, int, int]
+
+
+def _partition_display_recipients(
+    recipients: set[RecipientRow], stream_type: int
+) -> tuple[set[RecipientRow], set[RecipientRow]]:
+    partition = getattr(
+        _rust_display_recipient_partition, "partition_prepared_display_recipients", None
+    )
+    if callable(partition):
+        result = cast(
+            "tuple[set[RecipientRow], set[RecipientRow]] | None", partition(recipients, stream_type)
+        )
+        if result is not None:
+            return result
+    streams = {row for row in recipients if row[1] == stream_type}
+    return streams, recipients - streams
+
+
 def bulk_fetch_display_recipients(
     recipient_tuples: set[tuple[int, int, int]],
     recipient_dm_user_ids: Mapping[int, set[int]] = {},
@@ -263,10 +286,9 @@ def bulk_fetch_display_recipients(
 
     from zerver.models import Recipient
 
-    stream_recipients = {
-        recipient for recipient in recipient_tuples if recipient[1] == Recipient.STREAM
-    }
-    direct_message_recipients = recipient_tuples - stream_recipients
+    stream_recipients, direct_message_recipients = _partition_display_recipients(
+        recipient_tuples, Recipient.STREAM
+    )
 
     stream_display_recipients = bulk_fetch_stream_names(stream_recipients)
     direct_message_display_recipients = bulk_fetch_user_display_recipients(

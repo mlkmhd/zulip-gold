@@ -644,6 +644,7 @@ mod _zulip_backend {
         module.add("KATEX_SERVICE_RESPONSE_API", 1)?;
         module.add("DEVELOPMENT_KATEX_CLI_API", 1)?;
         module.add("RAW_LATEX_NOTIFICATION_API", 1)?;
+        module.add("DISPLAY_RECIPIENT_PARTITION_API", 1)?;
         module.add("DISPLAY_RECIPIENT_ORDER_API", 1)
     }
 
@@ -1117,7 +1118,9 @@ mod _zulip_backend {
     use crate::python_updown_duration_display::format_updown_duration_display;
 
     #[pymodule_export]
-    use crate::python_display_recipient_order::plan_display_recipient_order;
+    use crate::python_display_recipient_order::{
+        partition_prepared_display_recipients, plan_display_recipient_order,
+    };
 
     #[pymodule_export]
     use crate::python_sonarqube_display::{
