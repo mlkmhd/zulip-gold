@@ -134,6 +134,12 @@ _rust_prepared_markdown_list_detab = load_native_contract(
 _detab_prepared_markdown_list = getattr(
     _rust_prepared_markdown_list_detab, "detab_markdown_list", None
 )
+_rust_prepared_markdown_list_parent = load_native_contract(
+    "ZULIP_RUST_PREPARED_MARKDOWN_LIST_PARENT", "PREPARED_MARKDOWN_LIST_PARENT_API"
+)
+_select_prepared_markdown_list_parent = getattr(
+    _rust_prepared_markdown_list_parent, "select_prepared_markdown_list_parent", None
+)
 _rust_markdown_list_indent = (
     import_module("_zulip_backend")
     if os.environ.get("ZULIP_RUST_MARKDOWN_LIST_INDENT") == "1"
@@ -1708,6 +1714,13 @@ _STANDARD_ULIST_ITEMS = UListProcessor.get_items
 _STANDARD_LAYOUT_LAST_CHILD = markdown.blockprocessors.OListProcessor.lastChild
 
 
+_STOCK_LIST_INDENT_RE = re.compile(r"^(([ ]{2})+)")
+
+
+def _stock_list_tags(tags: object, expected: list[str]) -> bool:
+    return type(tags) is list and all(type(tag) is str for tag in tags) and tags == expected
+
+
 class ListIndentProcessor(markdown.blockprocessors.ListIndentProcessor):
     """Process unordered list blocks.
 
@@ -1747,6 +1760,24 @@ class ListIndentProcessor(markdown.blockprocessors.ListIndentProcessor):
             if result is not None:
                 level, steps = result
                 return level, descendants[steps]
+        elif (
+            _select_prepared_markdown_list_parent is not None
+            and type(self) is ListIndentProcessor
+            and type(parent) is Element
+            and type(block) is str
+            and type(self.tab_length) is int
+            and self.tab_length == 2
+            and type(self.parser.state) is markdown.blockparser.State
+            and getattr(self.lastChild, "__func__", None) is _STANDARD_LIST_LAST_CHILD
+            and _is_standard_list_start_pattern(self.INDENT_RE, _STOCK_LIST_INDENT_RE)
+            and _stock_list_tags(self.ITEM_TYPES, ["li"])
+            and _stock_list_tags(self.LIST_TYPES, ["ul", "ol"])
+        ):
+            result = _select_prepared_markdown_list_parent(
+                block, bool(self.parser.state.isstate("list")), parent, Element
+            )
+            if result is not None:
+                return cast(tuple[int, Element], result)
         return super().get_level(parent, block)
 
     @override

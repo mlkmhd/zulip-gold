@@ -51,7 +51,10 @@ class MarkdownListIndentTest(TestCase):
             if tight_list:
                 processor.parser.state.set("list")
             actual_level, actual_parent = processor.get_level(parent, block)
-            with mock.patch("zerver.lib.markdown._rust_markdown_list_indent", None):
+            with (
+                mock.patch("zerver.lib.markdown._rust_markdown_list_indent", None),
+                mock.patch("zerver.lib.markdown._select_prepared_markdown_list_parent", None),
+            ):
                 expected_level, expected_parent = processor.get_level(parent, block)
             if tight_list:
                 processor.parser.state.reset()
@@ -90,6 +93,25 @@ class MarkdownListIndentTest(TestCase):
             processor.tab_length = 4
             self.assertEqual(processor.looseDetab("    title"), "title")
             detab.assert_not_called()
+
+    def test_prepared_indent_parent_respects_custom_last_child(self) -> None:
+        import zerver.lib.markdown as md
+
+        processor = ListIndentProcessor(Markdown().parser)
+        root = Element("div")
+        nested = SubElement(root, "ul")
+        with (
+            mock.patch.object(md, "_rust_markdown_list_indent", None),
+            mock.patch.object(
+                md, "_select_prepared_markdown_list_parent", return_value=(1, nested)
+            ) as select,
+        ):
+            self.assertEqual(processor.get_level(root, "  item"), (1, nested))
+            select.assert_called_once_with("  item", False, root, Element)
+            select.reset_mock()
+            with mock.patch.object(processor, "lastChild", return_value=None):
+                self.assertEqual(processor.get_level(root, "  item"), (0, root))
+            select.assert_not_called()
 
     def test_rust_parser_is_used(self) -> None:
         import zerver.lib.markdown as markdown_module

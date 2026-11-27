@@ -600,6 +600,7 @@ mod _zulip_backend {
         module.add("MARKDOWN_LIST_LAYOUT_API", 1)?;
         module.add("PREPARED_MARKDOWN_LIST_START_API", 1)?;
         module.add("PREPARED_MARKDOWN_LIST_DETAB_API", 1)?;
+        module.add("PREPARED_MARKDOWN_LIST_PARENT_API", 1)?;
         module.add("MARKDOWN_TABLES_API", 1)?;
         module.add("MARKDOWN_TABLE_LAYOUT_API", 1)?;
         module.add("MARKDOWN_PRETTIFY_API", 1)?;
@@ -1807,6 +1808,42 @@ mod _zulip_backend {
             .map(|(tag, has_text)| Some((tag.to_str().ok()?, *has_text)))
             .collect::<Option<Vec<_>>>()?;
         markdown_list_indent_layout::plan_list_indentation(block.to_str().ok()?, tight_list, &nodes)
+    }
+
+    #[pyfunction]
+    fn select_prepared_markdown_list_parent<'py>(
+        block: &Bound<'py, PyString>,
+        tight_list: bool,
+        parent: &Bound<'py, PyAny>,
+        element_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<(usize, Bound<'py, PyAny>)>> {
+        let Ok(text) = block.to_str() else {
+            return Ok(None);
+        };
+        let indentation = text.bytes().take_while(|&b| b == b' ').count() / 2;
+        let mut level = usize::from(tight_list);
+        let mut current = parent.clone();
+        while indentation > level && current.len()? != 0 {
+            let child = current.get_item(-1)?;
+            if !child.get_type().is(element_type) {
+                return Ok(None);
+            }
+            let tag = child.getattr("tag")?;
+            if !tag.is_exact_instance_of::<PyString>() {
+                return Ok(None);
+            }
+            let tag = tag.cast::<PyString>()?;
+            let Ok(tag) = tag.to_str() else {
+                return Ok(None);
+            };
+            match tag {
+                "ul" | "ol" => level += 1,
+                "li" => {}
+                _ => break,
+            }
+            current = child;
+        }
+        Ok(Some((level, current)))
     }
 
     #[pyfunction]
