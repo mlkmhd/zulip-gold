@@ -796,7 +796,10 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_mirrored_assembly::assemble_prepared_mirrored_email;
+    use crate::python_mirrored_assembly::{
+        assemble_prepared_mirrored_email, finish_prepared_mirrored_body,
+        format_prepared_mirrored_headers,
+    };
 
     #[pymodule_export]
     use crate::python_mirrored_subject::prepare_mirrored_subject;

@@ -184,6 +184,36 @@ def _assemble_mirrored_email(preamble: str, body: str, postamble: str, max_lengt
     return preamble + body + postamble
 
 
+def _finish_mirrored_body(body: str) -> str:
+    empty_body = "(No email body)"
+    finish = getattr(_rust_mirrored_assembly, "finish_prepared_mirrored_body", None)
+    if callable(finish):
+        result = cast("str | None", finish(body, empty_body))
+        if result is not None:
+            return result
+    if not body.endswith("\n"):
+        body += "\n"
+    if not body.rstrip():
+        return empty_body
+    return body
+
+
+def _format_mirrored_headers(sender: str | None, subject: str | None) -> str:
+    format_headers = getattr(_rust_mirrored_assembly, "format_prepared_mirrored_headers", None)
+    if callable(format_headers):
+        result = cast("str | None", format_headers(sender, subject))
+        if result is not None:
+            return result
+    preamble = ""
+    if sender is not None:
+        preamble = f"**From:** {sender}\n"
+    if subject is not None:
+        preamble += f"**Subject:** {subject}\n"
+    if preamble:
+        preamble += "\n"
+    return preamble
+
+
 def construct_zulip_body(
     message: EmailMessage,
     subject: str,
@@ -202,19 +232,9 @@ def construct_zulip_body(
     if not include_footer:
         body = filter_footer(body)
 
-    if not body.endswith("\n"):
-        body += "\n"
-    if not body.rstrip():
-        body = "(No email body)"
-
-    preamble = ""
-    if show_sender:
-        from_address = str(message.get("From", ""))
-        preamble = f"**From:** {from_address}\n"
-    if subject_in_body:
-        preamble += f"**Subject:** {subject}\n"
-    if preamble != "":
-        preamble += "\n"
+    body = _finish_mirrored_body(body)
+    from_address = str(message.get("From", "")) if show_sender else None
+    preamble = _format_mirrored_headers(from_address, subject if subject_in_body else None)
 
     postamble = extract_and_upload_attachments(message, realm, sender)
     if postamble != "":
