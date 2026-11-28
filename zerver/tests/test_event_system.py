@@ -316,8 +316,8 @@ class EventsEndpointTest(ZulipTestCase):
     def test_register_partitions_only_selected_cards_without_copying(self) -> None:
         first = {"user_id": 16, "is_active": True, "full_name": "First active row"}
         tied = {"user_id": 16, "is_active": True, "full_name": "Second active row"}
-        inactive = {"user_id": 2, "is_active": False}
-        raw = {17: first, 8: inactive, 9: tied}
+        inactive: dict[str, object] = {"user_id": 2, "is_active": False}
+        raw: dict[int, dict[str, object]] = {17: first, 8: inactive, 9: tied}
         state = {"raw_users": raw}
         expected = deepcopy(state)
         with (
@@ -384,7 +384,7 @@ class EventsEndpointTest(ZulipTestCase):
                 else:
                     native.assert_called_once_with(rows, fallback)
                     if extension is not None:
-                        untouched = [
+                        untouched: list[dict[str, object]] = [
                             {"topic_name": "", "stream_id": 4},
                             {"topic_name": named["topic_name"], "stream_id": 6},
                         ]
@@ -399,7 +399,7 @@ class EventsEndpointTest(ZulipTestCase):
         user.enable_stream_audible_notifications = False
         user.enable_stream_push_notifications = True
         user.enable_stream_email_notifications = True
-        rows = {
+        rows: dict[str, list[dict[str, object]]] = {
             "subscriptions": [
                 {
                     "stream_id": 1,

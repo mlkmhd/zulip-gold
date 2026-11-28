@@ -42,6 +42,7 @@ class UnreadAggregateRustTest(SimpleTestCase):
                         for mid in ids[21:]
                     },
                     "unmuted_stream_msgs": set(ids[1:5]),
+                    "muted_stream_ids": set(),
                     "mentions": set(ids[::3]),
                     "old_unreads_missing": trial % 5 == 0,
                 }
@@ -65,6 +66,7 @@ class UnreadAggregateRustTest(SimpleTestCase):
             "pm_dict": {},
             "huddle_dict": {},
             "unmuted_stream_msgs": {3},
+            "muted_stream_ids": set(),
             "mentions": {3},
             "old_unreads_missing": False,
         }
@@ -87,6 +89,7 @@ class UnreadDetailsRustTest(SimpleTestCase):
             },
             "huddle_dict": {5: {"user_ids_string": "9,4,5,5"}},
             "unmuted_stream_msgs": {2},
+            "muted_stream_ids": set(),
             "mentions": {8, 5, 15},
             "old_unreads_missing": False,
         }
