@@ -130,6 +130,34 @@ pub(crate) fn redact_prepared_email_plaintext_spoilers<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn select_prepared_email_sender_label<'py>(
+    message: &Bound<'py, PyAny>,
+    channel_type: &Bound<'py, PyAny>,
+    group_type: &Bound<'py, PyAny>,
+    display_recipient: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if message
+        .getattr("recipient")?
+        .getattr("type")?
+        .eq(channel_type)?
+    {
+        return message.getattr("sender")?.getattr("full_name");
+    }
+    if message
+        .getattr("recipient")?
+        .getattr("type")?
+        .eq(group_type)?
+        && display_recipient
+            .call1((message.getattr("recipient")?,))?
+            .len()?
+            > 2
+    {
+        return message.getattr("sender")?.getattr("full_name");
+    }
+    Ok(PyString::new(message.py(), "").into_any())
+}
+
+#[pyfunction]
 pub(crate) fn group_prepared_email_sender_blocks(
     messages: &Bound<'_, PyAny>,
     blocks: &Bound<'_, PyList>,

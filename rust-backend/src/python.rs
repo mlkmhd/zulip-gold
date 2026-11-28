@@ -840,7 +840,7 @@ mod _zulip_backend {
     use crate::python_email_plain_prefix::{
         format_prepared_email_plaintext_urls, group_prepared_email_sender_blocks,
         prepend_prepared_email_plaintext_sender, quote_prepared_email_plaintext,
-        redact_prepared_email_plaintext_spoilers,
+        redact_prepared_email_plaintext_spoilers, select_prepared_email_sender_label,
     };
 
     #[pyfunction]

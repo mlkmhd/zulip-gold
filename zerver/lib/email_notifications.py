@@ -555,6 +555,25 @@ def _order_notification_messages(messages: list[Message]) -> None:
     messages.sort(key=lambda message: message.date_sent)
 
 
+def _email_sender_label(message: Message) -> str:
+    native = getattr(_rust_email_sender_blocks, "select_prepared_email_sender_label", None)
+    if callable(native):
+        return cast(
+            str,
+            native(
+                message, Recipient.STREAM, Recipient.DIRECT_MESSAGE_GROUP, get_display_recipient
+            ),
+        )
+    if message.recipient.type == Recipient.STREAM:
+        return message.sender.full_name
+    if (
+        message.recipient.type == Recipient.DIRECT_MESSAGE_GROUP
+        and len(get_display_recipient(message.recipient)) > 2
+    ):
+        return message.sender.full_name
+    return ""
+
+
 def build_message_list(
     user: UserProfile,
     messages: list[Message],
@@ -564,15 +583,6 @@ def build_message_list(
     Builds the message list object for the message notification email and
     digest email template. All `messages` share the same recipient (and topic).
     """
-
-    def sender_string(message: Message) -> str:
-        if message.recipient.type == Recipient.STREAM:
-            return message.sender.full_name
-        elif message.recipient.type == Recipient.DIRECT_MESSAGE_GROUP:
-            display_recipient = get_display_recipient(message.recipient)
-            if len(display_recipient) > 2:
-                return message.sender.full_name
-        return ""
 
     def prepend_sender_to_message(
         message_plain: str, message_html: Markup, sender: str
@@ -598,7 +608,7 @@ def build_message_list(
         return FormattedText(plain=plain, html=html)
 
     def build_sender_payload(message: Message) -> SenderPayload:
-        sender = sender_string(message)
+        sender = _email_sender_label(message)
         return SenderPayload(sender=sender, content=[build_message_payload(message, sender)])
 
     def digest_block_header(message: Message) -> FormattedText:
@@ -639,12 +649,16 @@ def build_message_list(
     group = getattr(_rust_email_sender_blocks, "group_prepared_email_sender_blocks", None)
     if callable(group):
         group(
-            messages[1:], sender_block, sender_string, build_message_payload, build_sender_payload
+            messages[1:],
+            sender_block,
+            _email_sender_label,
+            build_message_payload,
+            build_sender_payload,
         )
         return messages_to_render
 
     for message in messages[1:]:
-        sender = sender_string(message)
+        sender = _email_sender_label(message)
         # Same message sender, collapse again using object attributes
         if sender_block[-1].sender == sender:
             sender_block[-1].content.append(build_message_payload(message))
