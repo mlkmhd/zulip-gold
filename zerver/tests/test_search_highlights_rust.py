@@ -111,6 +111,7 @@ class SearchHighlightEndpointTest(ZulipTestCase):
         backend = extension()
         native = backend.assemble_search_highlights
         enabled = native_search_highlights.available()
+        selected_native = native_search_highlights._assemble_selected
         reader = self.example_user("cordelia")
         self.login_user(reader)
         message_id = self.send_stream_message(
@@ -170,9 +171,19 @@ class SearchHighlightEndpointTest(ZulipTestCase):
                         full_url = prefix + url
 
                         with self.subTest(pgroonga=use_pgroonga, path=full_url):
+                            expected_ids = [message_id, second_id]
+                            expects_selected = (
+                                enabled and url == "/messages" and selected_native is not None
+                            )
+                            selected = (
+                                Mock(wraps=selected_native) if selected_native is not None else None
+                            )
                             with patch.object(native_search_highlights, "_backend", None):
                                 expected = request(full_url, args)
                             with (
+                                patch.object(
+                                    native_search_highlights, "_assemble_selected", selected
+                                ),
                                 patch.object(
                                     native_search_highlights,
                                     "assemble",
@@ -184,7 +195,35 @@ class SearchHighlightEndpointTest(ZulipTestCase):
                                 ) as old,
                             ):
                                 self.assertEqual(request(full_url, args), expected)
-                            self.assertEqual(active.call_count, 1 if enabled else 0)
+                            if expects_selected:
+                                assert selected is not None
+                                selected.assert_called_once()
+                                self.assertCountEqual(
+                                    [row[0] for row in selected.call_args.args[0]], expected_ids
+                                )
+                                active.assert_not_called()
+                                with (
+                                    patch.object(
+                                        native_search_highlights,
+                                        "_assemble_selected",
+                                        return_value=None,
+                                    ) as declined,
+                                    patch.object(
+                                        native_search_highlights,
+                                        "assemble",
+                                        wraps=native_search_highlights.assemble,
+                                    ) as fallback,
+                                ):
+                                    self.assertEqual(request(full_url, args), expected)
+                                declined.assert_called_once()
+                                fallback.assert_called_once()
+                                self.assertCountEqual(
+                                    [row[0] for row in fallback.call_args.args[0]], expected_ids
+                                )
+                            else:
+                                if selected is not None:
+                                    selected.assert_not_called()
+                                self.assertEqual(active.call_count, 1 if enabled else 0)
                             self.assertEqual(old.call_count, 0 if enabled else 4)
 
                             messages = orjson.loads(expected[1])["messages"]
@@ -211,13 +250,15 @@ class SearchHighlightEndpointTest(ZulipTestCase):
                                 ("declined", Mock(return_value=None)),
                                 ("older", None),
                             ):
-                                expected_ids = [message_id, second_id]
                                 optional_backend = (
                                     SimpleNamespace(assemble_search_highlights=native_for_mode)
                                     if native_for_mode is not None
                                     else SimpleNamespace()
                                 )
                                 with (
+                                    patch.object(
+                                        native_search_highlights, "_assemble_selected", None
+                                    ),
                                     patch.object(
                                         native_search_highlights, "_backend", optional_backend
                                     ),
