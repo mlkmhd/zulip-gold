@@ -3,13 +3,14 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from pydantic import TypeAdapter, ValidationError
+from typing_extensions import TypeForm
 
 from zerver.lib import scheduled_messages
 
 
 class PreparedScheduledInputRustTest(SimpleTestCase):
     def test_builtin_annotations_keep_original_values_and_validation_errors(self) -> None:
-        examples = (
+        examples: tuple[tuple[TypeForm[object], tuple[object, ...]], ...] = (
             (
                 scheduled_messages.ScheduledJobInteger,
                 (

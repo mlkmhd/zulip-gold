@@ -257,9 +257,12 @@ class DisplayRecipientOrderNativeGroupTest(ZulipTestCase):
         second_members = [d, b, a]
         first = get_or_create_direct_message_group(first_members)
         second = get_or_create_direct_message_group(second_members)
+        first_recipient_id = first.recipient_id
+        second_recipient_id = second.recipient_id
+        assert first_recipient_id is not None and second_recipient_id is not None
         selectors = {
-            (first.recipient_id, Recipient.DIRECT_MESSAGE_GROUP, first.id),
-            (second.recipient_id, Recipient.DIRECT_MESSAGE_GROUP, second.id),
+            (first_recipient_id, Recipient.DIRECT_MESSAGE_GROUP, first.id),
+            (second_recipient_id, Recipient.DIRECT_MESSAGE_GROUP, second.id),
         }
         native = display_recipient._rust_plan_display_recipient_order
         assert native is not None
@@ -272,9 +275,9 @@ class DisplayRecipientOrderNativeGroupTest(ZulipTestCase):
             [frozenset(group) for group in planner.call_args.args[0]],
             [frozenset(first_members), frozenset(second_members)],
         )
-        self.assertEqual(set(result), {first.recipient_id, second.recipient_id})
+        self.assertEqual(set(result), {first_recipient_id, second_recipient_id})
         for key, members in (
-            (first.recipient_id, first_members),
-            (second.recipient_id, second_members),
+            (first_recipient_id, first_members),
+            (second_recipient_id, second_members),
         ):
             self.assertEqual([row["id"] for row in result[key]], sorted(members))

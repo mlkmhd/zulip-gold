@@ -43,8 +43,8 @@ class LogDisplayRustTest(TestCase):
             template(False),
             "%(asctime)s %(zulip_level_abbrev)-4s [%(zulip_origin)s] %(message)s",
         )
-        for invalid in (0, 1, "false", None):
-            self.assertIsNone(template(invalid))
+        for flag in (0, 1, "false", None):
+            self.assertIsNone(template(flag))
 
     def test_abbreviation_keeps_the_original_eager_slice_and_level_map(self) -> None:
         native = logging_util._rust_log_level_display_prefix
