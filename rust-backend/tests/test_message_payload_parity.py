@@ -18,6 +18,8 @@ from unittest.mock import ANY, patch
 from test_mobile_reply_links import PLAIN, REPLY, load_reply_links
 from typing_extensions import override
 
+from zerver.lib.native_backend import is_exact_runtime_type
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -73,6 +75,7 @@ def set_sender_avatar(obj, gravatar, visible):
         ),
         get_fake_email_domain=lambda host: "hidden." + host,
         native_message_payload=bridge,
+        is_exact_runtime_type=is_exact_runtime_type,
         reply_links=replies,
         plain_reply_link_fields=replies.plain_reply_link_fields,
         _REFERENCE_REPLY_FIELDS=replies.plain_reply_link_fields,
