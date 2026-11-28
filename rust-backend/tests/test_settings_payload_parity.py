@@ -11,12 +11,47 @@ from enum import Enum
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Protocol, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+class SettingsExtension(Protocol):
+    def snapshot_settings_properties(
+        self, source: object, schema: dict[str, object], /
+    ) -> dict[str, object] | None: ...
+
+
+class SettingsBridge(Protocol):
+    _backend: SettingsExtension | None
+
+    def format_emoji_choices(self, choices: object, /) -> list[dict[str, str]] | None: ...
+
+    def format_notification_sounds(self, files: list[str], /) -> list[str] | None: ...
+
+    def snapshot_properties(
+        self, source: object, schema: dict[str, object], /
+    ) -> dict[str, object]: ...
+
+
+class SettingsFixture(Protocol):
+    UserProfile: SimpleNamespace
+    RealmUserDefault: SimpleNamespace
+    os: SimpleNamespace
+
+    def emojiset_choices(self, source: object = None, /) -> list[dict[str, str]]: ...
+
+    def get_available_notification_sounds(self) -> list[str]: ...
+
+    def get_settings(
+        self, state: dict[str, object], settings_user: object, realm: object, /
+    ) -> dict[str, object]: ...
+
+
+def load_bridge(*, enabled: bool) -> SettingsBridge:
     path = ROOT / "zerver/lib/native_settings_payload.py"
     spec = util.spec_from_file_location("native_settings_payload", path)
     assert spec is not None and spec.loader is not None
@@ -24,9 +59,8 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     with patch.dict(os.environ, {"ZULIP_RUST_SETTINGS_PAYLOAD": str(int(enabled))}):
         spec.loader.exec_module(module)
     if not enabled:
-        module._catalog_backend = None
-        module._snapshot_backend = None
-    return module
+        vars(module).update(_catalog_backend=None, _snapshot_backend=None)
+    return cast(SettingsBridge, module)
 
 
 def find_function(tree: ast.Module, name: str) -> ast.FunctionDef:
@@ -41,7 +75,7 @@ class Policy(Enum):
     never = 3
 
 
-def load_formatters(source: Path, bridge: ModuleType) -> ModuleType:
+def load_formatters(source: Path, bridge: SettingsBridge) -> SettingsFixture:
     module = ModuleType("settings_formatters")
     vars(module).update(
         os=SimpleNamespace(path=os.path),
@@ -84,7 +118,7 @@ def load_formatters(source: Path, bridge: ModuleType) -> ModuleType:
     assert isinstance(fn, ast.FunctionDef)
     fn.body[0:0] = sections
     exec(compile(ast.fix_missing_locations(wrapper), str(events), "exec"), vars(module))  # noqa: S102
-    return module
+    return cast(SettingsFixture, module)
 
 
 class SettingsSource:
@@ -100,12 +134,20 @@ class SettingsSource:
 
 
 class SettingsPayloadParityTest(unittest.TestCase):
+    bridge: SettingsBridge
+    extension: SettingsExtension
+    native: SettingsFixture
+    reference: SettingsFixture
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         source = ROOT / "zerver"
         baseline = Path(os.environ.get("ZULIP_SETTINGS_REFERENCE_DIR", source))
         cls.bridge = load_bridge(enabled=True)
-        assert cls.bridge._backend is not None
+        extension = cls.bridge._backend
+        assert extension is not None
+        cls.extension = extension
         cls.native = load_formatters(source, cls.bridge)
         cls.reference = load_formatters(baseline, load_bridge(enabled=False))
 
@@ -119,7 +161,7 @@ class SettingsPayloadParityTest(unittest.TestCase):
                 "unrelated_metadata": i,
             }
             fields.update({f"prop_{n}": rng.randrange(200) for n in range(rng.randrange(20))})
-            schema = dict.fromkeys(
+            schema: dict[str, object] = dict.fromkeys(
                 key for key in fields if key not in ("timezone", "unrelated_metadata")
             )
             choices = (("google", "Google"), ("example", "نمونه"), ("text", "Plain text"))
@@ -149,10 +191,10 @@ class SettingsPayloadParityTest(unittest.TestCase):
             self.assertEqual(outputs[0], outputs[1])
             self.assertEqual(traces[:2], traces[2:])
             self.assertNotIn("unrelated_metadata", traces[0])
-            native_projection = self.bridge._backend.snapshot_settings_properties(
+            native_projection = self.extension.snapshot_settings_properties(
                 SettingsSource(fields), schema
             )
-            self.assertIsNotNone(native_projection)
+            assert native_projection is not None
             self.assertEqual(list(native_projection), list(schema))
 
     def test_catalog_filtering_and_fallback(self) -> None:
