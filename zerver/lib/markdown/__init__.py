@@ -2,7 +2,7 @@
 # detailed documentation on our Markdown syntax.
 import logging
 import os
-import re
+import re as re
 import time
 from collections import deque
 from collections.abc import Callable
@@ -13,7 +13,8 @@ from importlib import import_module
 from re import Match, Pattern
 from typing import Generic, Literal, Optional, TypeAlias, TypedDict, TypeVar, cast
 from urllib import parse as urlparse
-from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlunsplit
+from urllib.parse import urlsplit as urlsplit
 from xml.etree.ElementTree import Element, SubElement
 
 import ahocorasick
@@ -84,13 +85,15 @@ from zerver.lib.thumbnail import (
 from zerver.lib.timeout import unsafe_timeout
 from zerver.lib.topic_link_util import TOPIC_LINK_SYNTAX_FOR_DISPLAY
 from zerver.lib.types import LinkifierDict
-from zerver.lib.url_encoding import encode_channel, encode_hash_component
+from zerver.lib.url_encoding import encode_channel as encode_channel
+from zerver.lib.url_encoding import encode_hash_component as encode_hash_component
 from zerver.lib.url_preview.types import UrlEmbedData, UrlOEmbedData
-from zerver.models import Message, Realm, UserProfile
+from zerver.models import Message as Message
+from zerver.models import Realm, UserProfile
 from zerver.models.groups import NamedUserGroup, SystemGroups
 from zerver.models.linkifiers import linkifiers_for_realm
 from zerver.models.realm_emoji import EmojiInfo, get_name_keyed_dict_for_active_realm_emoji
-from zerver.models.streams import StreamTopicsPolicyEnum
+from zerver.models.streams import StreamTopicsPolicyEnum as StreamTopicsPolicyEnum
 
 ReturnT = TypeVar("ReturnT")
 
