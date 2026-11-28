@@ -418,6 +418,7 @@ mod _zulip_backend {
         module.add("EMAIL_IMAGE_PREVIEWS_API", 1)?;
         module.add("EMAIL_NARROW_DISPLAY_LINKS_API", 1)?;
         module.add("EMAIL_JOB_FORMAT_API", 1)?;
+        module.add("EMAIL_HEADER_SELECTION_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -910,6 +911,27 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn select_prepared_email_header<'py>(
+        option: &Bound<'py, PyAny>,
+        header: &Bound<'py, PyAny>,
+        name: &Bound<'py, PyAny>,
+        doubled: &Bound<'py, PyAny>,
+        missing: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyString>> {
+        if option.is_truthy()? && header.is_truthy()? {
+            return Err(PyErr::from_value(doubled.call1((name,))?));
+        }
+        if !option.is_truthy()? && !header.is_truthy()? {
+            return Err(PyErr::from_value(missing.call1((name,))?));
+        }
+        if option.is_truthy()? {
+            option.str()
+        } else {
+            header.str()
+        }
     }
 
     #[pyfunction]

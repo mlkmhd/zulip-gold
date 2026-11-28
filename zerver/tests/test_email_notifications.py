@@ -23,6 +23,35 @@ from zilencer.models import RemoteZulipServer
 
 
 class TestCustomEmails(ZulipTestCase):
+    def test_prepared_header_preserves_selection_and_truth_check_order(self) -> None:
+        from zerver.lib import send_email as email_module
+
+        native = email_module._select_prepared_email_header
+        if native is None:
+            self.skipTest("Rust email header selector unavailable")
+
+        events: list[str] = []
+
+        class Observed(str):
+            __slots__ = ()
+
+            def __bool__(self) -> bool:
+                events.append(str(self))
+                return str(self) == "option"
+
+        def run() -> tuple[str, list[str]]:
+            events.clear()
+            output = email_module.get_header(Observed("option"), Observed("header"), "from")
+            return output, events.copy()
+
+        with patch.object(email_module, "_select_prepared_email_header", None):
+            expected = run()
+        with patch.object(email_module, "_select_prepared_email_header", wraps=native) as select:
+            self.assertEqual(run(), expected)
+            select.assert_called_once()
+        self.assertEqual(expected, ("option", ["option", "header", "option", "option"]))
+        self.assertEqual(email_module.get_header("", "عنوان", "from"), "عنوان")
+
     def test_send_custom_email_argument(self) -> None:
         hamlet = self.example_user("hamlet")
         email_subject = "subject_test"

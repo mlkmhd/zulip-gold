@@ -600,7 +600,19 @@ def queue_scheduled_emails(email: ScheduledEmail) -> None:
     email.delete()
 
 
+_rust_email_header_selection = load_native_contract(
+    "ZULIP_RUST_EMAIL_HEADER_SELECTION", "EMAIL_HEADER_SELECTION_API"
+)
+_select_prepared_email_header = getattr(
+    _rust_email_header_selection, "select_prepared_email_header", None
+)
+
+
 def get_header(option: str | None, header: str | None, name: str) -> str:
+    if _select_prepared_email_header is not None:
+        return _select_prepared_email_header(
+            option, header, name, DoubledEmailArgumentError, NoEmailArgumentError
+        )
     if option and header:
         raise DoubledEmailArgumentError(name)
     if not option and not header:
