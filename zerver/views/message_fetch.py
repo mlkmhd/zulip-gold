@@ -152,6 +152,20 @@ def get_search_fields_batch(rows: Iterable[SearchHighlightRow]) -> dict[int, dic
     }
 
 
+def get_selected_search_fields(rows: list[tuple[Any, ...]]) -> dict[int, dict[str, str]]:
+    # The already selected ORM rows end with topic, content, and both match ranges.
+    projected = native_search_highlights.assemble_selected(rows)
+    if projected is not None:
+        return projected
+
+    def search_rows() -> Iterable[SearchHighlightRow]:
+        for row in rows:
+            topic, content, content_matches, topic_matches = row[-4:]
+            yield row[0], content, topic, content_matches, topic_matches
+
+    return get_search_fields_batch(search_rows())
+
+
 def clean_narrow_for_web_public_api(
     narrow: list[NarrowParameter] | None,
 ) -> list[NarrowParameter] | None:
@@ -370,17 +384,7 @@ def get_messages_backend(
 
         search_fields: dict[int, dict[str, str]] = {}
         if is_search:
-            projected = native_search_highlights.assemble_selected(rows)
-            if projected is None:
-
-                def search_rows() -> Iterable[SearchHighlightRow]:
-                    for row in rows:
-                        topic, content, content_matches, topic_matches = row[-4:]
-                        yield row[0], content, topic, content_matches, topic_matches
-
-                search_fields = get_search_fields_batch(search_rows())
-            else:
-                search_fields = projected
+            search_fields = get_selected_search_fields(rows)
 
         message_list = messages_for_ids(
             message_ids=result_message_ids,
@@ -439,22 +443,23 @@ def messages_in_narrow_backend(
             ),
         )
 
-    rows = query.values(
-        "id",
-        "escaped_topic_name",
-        "rendered_content",
-        *["content_matches", "topic_matches"] if is_search else [],
-    )
-    fields_by_id = get_search_fields_batch(
-        (
-            row["id"],
-            row["rendered_content"],
-            row["escaped_topic_name"],
-            row.get("content_matches", []),
-            row.get("topic_matches", []),
+    if is_search:
+        fields_by_id = get_selected_search_fields(
+            list(
+                query.values_list(
+                    "id",
+                    "escaped_topic_name",
+                    "rendered_content",
+                    "content_matches",
+                    "topic_matches",
+                )
+            )
         )
-        for row in rows
-    )
+    else:
+        rows = query.values("id", "escaped_topic_name", "rendered_content")
+        fields_by_id = get_search_fields_batch(
+            (row["id"], row["rendered_content"], row["escaped_topic_name"], [], []) for row in rows
+        )
     if needs_plain_reply_links(RequestNotes.get_notes(request).client_name):
         for fields in fields_by_id.values():
             fields["match_content"] = render_plain_reply_links(fields["match_content"])

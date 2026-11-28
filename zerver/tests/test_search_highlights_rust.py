@@ -172,9 +172,7 @@ class SearchHighlightEndpointTest(ZulipTestCase):
 
                         with self.subTest(pgroonga=use_pgroonga, path=full_url):
                             expected_ids = [message_id, second_id]
-                            expects_selected = (
-                                enabled and url == "/messages" and selected_native is not None
-                            )
+                            expects_selected = enabled and selected_native is not None
                             selected = (
                                 Mock(wraps=selected_native) if selected_native is not None else None
                             )
