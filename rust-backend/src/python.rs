@@ -1258,13 +1258,15 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_push_text::{
-        assemble_prepared_apns_message, classify_mobile_quote_attribution,
-        format_apns_channel_title, format_apns_group_title, format_mobile_base_payload,
-        format_mobile_channel_recipient, format_mobile_direct_recipient_ids,
-        format_mobile_message_identity, format_mobile_ordered_list, format_mobile_remove_fields,
-        format_mobile_spoiler_header, format_prepared_android_message, plan_mobile_quote_collapse,
-        quote_mobile_push_text, render_mobile_push_element_text, render_plain_mobile_preview_tree,
-        render_prepared_apns_subtitle, render_prepared_apns_title, truncate_mobile_push_text,
+        assemble_prepared_apns_message, assemble_prepared_apns_remove,
+        classify_mobile_quote_attribution, format_apns_channel_title, format_apns_group_title,
+        format_mobile_base_payload, format_mobile_channel_recipient,
+        format_mobile_direct_recipient_ids, format_mobile_message_identity,
+        format_mobile_ordered_list, format_mobile_remove_fields, format_mobile_spoiler_header,
+        format_prepared_android_message, plan_mobile_quote_collapse, quote_mobile_push_text,
+        remove_legacy_apns_fields, render_mobile_push_element_text,
+        render_plain_mobile_preview_tree, render_prepared_apns_subtitle,
+        render_prepared_apns_title, truncate_mobile_push_text,
     };
 
     #[pymodule_export]

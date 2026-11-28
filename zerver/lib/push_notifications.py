@@ -1101,8 +1101,9 @@ def remove_obsolete_fields_apns(payload: dict[str, Any]) -> None:
     # These fields are not used by iOS clients. The legacy
     # app requires these in FCM messages, even though we don't
     # end up doing anything with them.
-    payload.pop("server")
-    payload.pop("realm_id")
+    if not native_push_text.remove_legacy_apns_fields(payload):
+        payload.pop("server")
+        payload.pop("realm_id")
 
 
 def get_message_payload(
@@ -1440,11 +1441,11 @@ def get_remove_payload_apns(user_profile: UserProfile, message_ids: list[int]) -
             zulip_message_ids=",".join(str(id) for id in message_ids),
         )
     remove_obsolete_fields_apns(zulip_data)
-    apns_data = {
-        "badge": get_apns_badge_count(user_profile, message_ids),
-        "custom": {"zulip": zulip_data},
-    }
-    return apns_data
+    badge = get_apns_badge_count(user_profile, message_ids)
+    prepared = native_push_text.assemble_apns_remove(badge, zulip_data)
+    if prepared is not None:
+        return prepared
+    return {"badge": badge, "custom": {"zulip": zulip_data}}
 
 
 def get_remove_payload_data_to_encrypt(

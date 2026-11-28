@@ -572,6 +572,26 @@ pub(crate) fn render_prepared_apns_subtitle<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn remove_legacy_apns_fields(payload: &Bound<'_, PyDict>) -> PyResult<()> {
+    payload.del_item("server")?;
+    payload.del_item("realm_id")
+}
+
+#[pyfunction]
+pub(crate) fn assemble_prepared_apns_remove<'py>(
+    badge: &Bound<'py, PyAny>,
+    payload: &Bound<'py, PyDict>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = payload.py();
+    let custom = PyDict::new(py);
+    custom.set_item("zulip", payload)?;
+    let envelope = PyDict::new(py);
+    envelope.set_item("badge", badge)?;
+    envelope.set_item("custom", custom)?;
+    Ok(envelope)
+}
+
+#[pyfunction]
 pub(crate) fn assemble_prepared_apns_message<'py>(
     title: &Bound<'py, PyAny>,
     subtitle: &Bound<'py, PyAny>,

@@ -166,6 +166,19 @@ _apns_message_envelope_backend = load_native_contract(
 )
 
 
+def remove_legacy_apns_fields(payload: dict[str, object]) -> bool:
+    native = getattr(_apns_message_envelope_backend, "remove_legacy_apns_fields", None)
+    if not callable(native) or type(payload) is not dict:
+        return False
+    native(payload)
+    return True
+
+
+def assemble_apns_remove(badge: int, payload: dict[str, object]) -> dict[str, object] | None:
+    native = getattr(_apns_message_envelope_backend, "assemble_prepared_apns_remove", None)
+    return cast("dict[str, object]", native(badge, payload)) if callable(native) else None
+
+
 def assemble_apns_message(
     title: str,
     subtitle: str,
