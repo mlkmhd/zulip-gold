@@ -8,6 +8,7 @@ import json
 import socket
 from base64 import b64encode
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -60,11 +61,11 @@ def response(case: StatusCase, browser: bool, method: str, host: str) -> Result:
 
 
 def run_parity() -> None:
-    from _zulip_backend import thumbnail_status_complete
-
     from zerver.lib import native_thumbnail_status, thumbnail
     from zerver.models import Attachment, ImageAttachment, UserProfile
 
+    thumbnail_status_complete = import_module("_zulip_backend").thumbnail_status_complete
+    assert callable(thumbnail_status_complete)
     assert native_thumbnail_status.available()
     owner = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
     member = UserProfile.objects.get(realm=owner.realm, delivery_email="prospero@zulip.com")

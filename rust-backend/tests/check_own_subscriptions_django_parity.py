@@ -7,6 +7,7 @@ import argparse
 import json
 import socket
 from base64 import b64encode
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -53,13 +54,15 @@ def response(
 
 
 def run_parity() -> None:
-    from _zulip_backend import assemble_own_subscription_batch
-
     from zerver.lib import native_channel_payload
     from zerver.lib.streams import create_stream_if_needed
     from zerver.models import NamedUserGroup, Stream, Subscription, UserProfile
     from zerver.models.groups import SystemGroups
 
+    assemble_own_subscription_batch = import_module(
+        "_zulip_backend"
+    ).assemble_own_subscription_batch
+    assert callable(assemble_own_subscription_batch)
     assert native_channel_payload.own_subscriptions_available()
     assert native_channel_payload._backend is None
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
@@ -97,8 +100,10 @@ def run_parity() -> None:
     def enroll(
         channel: Stream, actor: UserProfile, *, active: bool = True, user_active: bool = True
     ) -> Subscription:
+        recipient_id = channel.recipient_id
+        assert recipient_id is not None
         return Subscription.objects.create(
-            recipient_id=channel.recipient_id,
+            recipient_id=recipient_id,
             user_profile=actor,
             active=active,
             is_user_active=user_active,
