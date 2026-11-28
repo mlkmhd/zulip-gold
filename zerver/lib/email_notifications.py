@@ -687,6 +687,12 @@ def include_realm_name_in_missedmessage_emails_subject(user_profile: UserProfile
     )
 
 
+_email_thread_id_backend = load_native_contract("ZULIP_RUST_EMAIL_THREAD_ID", "EMAIL_THREAD_ID_API")
+_format_prepared_email_thread_id = getattr(
+    _email_thread_id_backend, "format_prepared_email_thread_id", None
+)
+
+
 def prepare_synthetic_root_message_id(
     recipient_type: int,
     recipient_id: int,
@@ -699,7 +705,19 @@ def prepare_synthetic_root_message_id(
     message's `Message-ID` header is derived from the recipient_id (and topic
     for channel messages), ensuring consistency across all emails in the thread.
     """
-    if recipient_type == Recipient.DIRECT_MESSAGE_GROUP:
+    is_dm = recipient_type == Recipient.DIRECT_MESSAGE_GROUP
+    native = _format_prepared_email_thread_id
+    if callable(native) and (is_dm or topic_name is not None):
+        result = cast(
+            "str | None",
+            native(
+                recipient_id, None if is_dm else topic_name, settings.EXTERNAL_HOST_WITHOUT_PORT
+            ),
+        )
+        if result is not None:
+            return result
+
+    if is_dm:
         id_left = f"{recipient_id}"
     else:
         assert topic_name is not None

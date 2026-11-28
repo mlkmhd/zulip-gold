@@ -391,6 +391,7 @@ mod _zulip_backend {
         module.add("PREPARED_CACHED_MESSAGE_FRAME_API", 1)?;
         module.add("DISPLAY_MENTION_API", 1)?;
         module.add("EMAIL_PLAIN_PREFIX_API", 1)?;
+        module.add("EMAIL_THREAD_ID_API", 1)?;
         module.add("EMAIL_PLAIN_SPOILER_API", 1)?;
         module.add("EMAIL_SENDER_BLOCKS_API", 1)?;
         module.add("EMAIL_CUSTOM_EMOJI_API", 1)?;
@@ -834,6 +835,43 @@ mod _zulip_backend {
         prepend_prepared_email_plaintext_sender, quote_prepared_email_plaintext,
         redact_prepared_email_plaintext_spoilers,
     };
+
+    #[pyfunction]
+    fn format_prepared_email_thread_id(
+        recipient_id: &Bound<'_, PyAny>,
+        topic: &Bound<'_, PyAny>,
+        hostname: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<String>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+
+        let Ok(recipient_id) = recipient_id.cast_exact::<PyInt>() else {
+            return Ok(None);
+        };
+        let Ok(recipient_id) = recipient_id.extract::<i64>() else {
+            return Ok(None);
+        };
+        let Ok(hostname) = hostname.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        let Ok(hostname) = hostname.to_str() else {
+            return Ok(None);
+        };
+
+        if topic.is_none() {
+            return Ok(Some(format!("<{recipient_id}@{hostname}>")));
+        }
+        let Ok(topic) = topic.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        // Keep CPython's Unicode version and contextual case mapping, since
+        // even a one-character difference would split existing email threads.
+        let lowered = topic.call_method0("lower")?.cast_into_exact::<PyString>()?;
+        let Ok(lowered) = lowered.to_str() else {
+            return Ok(None);
+        };
+        let encoded = STANDARD.encode(lowered.as_bytes());
+        Ok(Some(format!("<{recipient_id}.{encoded}@{hostname}>")))
+    }
 
     #[pymodule_export]
     use crate::python_email_emoji_source::{extract_email_emoji_code, format_email_emoji_source};
