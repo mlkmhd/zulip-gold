@@ -148,6 +148,7 @@ class KatexRequestRustTest(SimpleTestCase):
                 events.append("port")
 
                 class Port:
+                    @override
                     def __format__(self, spec: str) -> str:
                         events.append(("format", spec))
                         return "9756"
@@ -165,10 +166,17 @@ class KatexRequestRustTest(SimpleTestCase):
                 return False
 
         session = Mock()
-        session.post.side_effect = lambda *args, **kwargs: (
-            events.append(("post", args, kwargs)) or SimpleNamespace(status_code=200, content=b"ok")
-        )
-        factory = Mock(side_effect=lambda: events.append("factory") or session)
+
+        def post(*args: object, **kwargs: object) -> SimpleNamespace:
+            events.append(("post", args, kwargs))
+            return SimpleNamespace(status_code=200, content=b"ok")
+
+        def make_session() -> Mock:
+            events.append("factory")
+            return session
+
+        session.post.side_effect = post
+        factory = Mock(side_effect=make_session)
         with (
             patch.object(tex, "_rust_katex_response", self.extension),
             patch.object(tex, "KatexSession", factory),

@@ -25,7 +25,7 @@ class KatexResponseRustTest(SimpleTestCase):
 
     def test_matching_default_only_decodes_the_existing_success_body(self) -> None:
         backend = tex._rust_katex_success
-        if getattr(backend, "KATEX_SUCCESS_BYTES_API", None) != 1:
+        if backend is None or getattr(backend, "KATEX_SUCCESS_BYTES_API", None) != 1:
             self.skipTest("Matching native success decoder is not selected")
         content = "\u001f <span>فارسی 🙂</span>\u0085\n".encode()
         session = Mock()

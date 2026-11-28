@@ -1,5 +1,6 @@
 import locale
 import os
+import subprocess
 import sys
 from importlib import import_module
 from types import SimpleNamespace
@@ -142,7 +143,7 @@ class KatexInputRustTest(SimpleTestCase):
             patch.object(self.extension, "run_katex_cli") as run,
             patch.object(self.extension, "select_katex_encoding", side_effect=failure),
             patch.object(tex, "_subprocess_check_output", check),
-            patch.object(tex.subprocess, "check_output", check),
+            patch.object(subprocess, "check_output", check),
             self.assertRaises(NotImplementedError) as caught,
         ):
             tex.render_tex("x")
@@ -160,7 +161,7 @@ class KatexInputRustTest(SimpleTestCase):
             patch.object(self.extension, "run_katex_cli") as run,
             patch.object(self.extension, "encode_katex_input", side_effect=NotImplementedError),
             patch.object(tex, "_subprocess_check_output", check),
-            patch.object(tex.subprocess, "check_output", check),
+            patch.object(subprocess, "check_output", check),
         ):
             self.assertEqual(tex.render_tex("x"), "fallback")
         run.assert_not_called()

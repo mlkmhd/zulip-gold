@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from django.conf import settings
 from django.test import override_settings
+from typing_extensions import override
 
 from zerver.lib import markdown, tex
 from zerver.lib.test_classes import ZulipTestCase
@@ -17,6 +18,7 @@ from zerver.lib.test_classes import ZulipTestCase
 
 @override_settings(KATEX_SERVER=False, PRODUCTION=False)
 class TexRustTest(ZulipTestCase):
+    @override
     def setUp(self) -> None:
         super().setUp()
         if sys.platform != "linux" or sys.flags.warn_default_encoding:

@@ -199,7 +199,7 @@ class RawLatexNotificationContractTest(ZulipTestCase):
             rendered_content=html,
         )
         backend = tex._rust_raw_latex
-        if getattr(backend, "RAW_LATEX_NOTIFICATION_API", None) == 1:
+        if backend is not None and getattr(backend, "RAW_LATEX_NOTIFICATION_API", None) == 1:
             with patch.object(
                 backend, "change_katex_to_raw_latex", wraps=backend.change_katex_to_raw_latex
             ) as convert:
