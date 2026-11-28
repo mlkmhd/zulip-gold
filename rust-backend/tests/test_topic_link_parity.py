@@ -6,10 +6,11 @@ import unicodedata
 import unittest
 from importlib import import_module
 from pathlib import Path
-from typing import TypeAlias
+from typing import Protocol, TypeAlias, cast
 from urllib.parse import urlsplit
 
 from check_autolink_parity import cases, patterns
+from typing_extensions import override
 
 Candidate: TypeAlias = tuple[str, str, int, int | None]
 SPLITTER = re.compile(r"""[ !;),'"]""")
@@ -55,10 +56,28 @@ def select_matches(matches: list[Candidate]) -> list[tuple[str, str]]:
     return [(url, label) for url, label, _, _ in kept]
 
 
+LinkPolicy: TypeAlias = tuple[str, list[str], list[str], bool]
+Links: TypeAlias = list[tuple[str, str]]
+
+
+class TopicPlanner(Protocol):
+    def plan_markdown_topic_links(
+        self, topic: str, candidates: list[Candidate], policy: LinkPolicy, /
+    ) -> Links | None: ...
+
+    def select_markdown_topic_links(self, candidates: list[Candidate], /) -> Links | None: ...
+
+
 class TopicLinkParityTest(unittest.TestCase):
+    native: TopicPlanner
+    tlds: list[str]
+    schemes: list[str]
+    regexes: dict[bool, re.Pattern[str]]
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
-        cls.native = import_module("_zulip_backend")
+        cls.native = cast(TopicPlanner, import_module("_zulip_backend"))
         source = Path(__file__).resolve().parents[2] / "zerver/lib/markdown/__init__.py"
         cls.tlds, cls.schemes, cls.regexes = patterns(source)
 
@@ -76,7 +95,7 @@ class TopicLinkParityTest(unittest.TestCase):
         topic = "🙂(example.com/ref,  example.org; x@example.com"
         # The 'example.com/ref' link begins inside the segment, but loses
         # to a preceding one-codepoint linkifier according to the reference.
-        linkifiers = [("https://example.test/emoji", "🙂", 0, 0)]
+        linkifiers: list[Candidate] = [("https://example.test/emoji", "🙂", 0, 0)]
         self.assertTrue(self.compare_plan(topic, False, linkifiers))
         self.assertEqual(
             self.native.plan_markdown_topic_links(
@@ -95,7 +114,7 @@ class TopicLinkParityTest(unittest.TestCase):
         delegated = 0
         for text, files in cases(443_811, 60_000, unicode_scalars=False):
             candidate_count = rng.randrange(4)
-            linkifiers = []
+            linkifiers: list[Candidate] = []
             for idx in range(candidate_count):
                 start = rng.randrange(len(text) + 1)
                 label = text[start : start + rng.randrange(14)]
