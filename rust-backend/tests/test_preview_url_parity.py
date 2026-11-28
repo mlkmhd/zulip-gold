@@ -7,12 +7,15 @@ import os
 import random
 import re
 import unittest
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Literal
+from typing import Literal, Protocol, cast
 from unittest.mock import patch
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlsplit
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,7 +31,16 @@ class DeferredMedia:
     type: Literal["file", "folder"]
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+class PreviewExtension(Protocol):
+    markdown_preview_url_value: Callable[..., object]
+    markdown_dropbox_preview: Callable[..., object]
+
+
+class PreviewBridge(Protocol):
+    _backend: PreviewExtension | None
+
+
+def load_bridge(*, enabled: bool) -> PreviewBridge:
     spec = importlib.util.spec_from_file_location(
         "native_preview_urls", ROOT / "zerver/lib/markdown/native_preview_urls.py"
     )
@@ -36,10 +48,10 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_MARKDOWN_PREVIEW_URLS": str(int(enabled))}):
         spec.loader.exec_module(module)
-    return module
+    return cast(PreviewBridge, module)
 
 
-def load_processor(bridge: ModuleType) -> type:
+def load_processor(bridge: PreviewBridge) -> type:
     path = ROOT / "zerver/lib/markdown/__init__.py"
     source = ast.parse(path.read_text(), filename=str(path))
     processor = next(
@@ -93,7 +105,9 @@ def load_processor(bridge: ModuleType) -> type:
     }
     # Compile only the selected methods from repository source, not fixture input.
     exec(compile(oracle, str(path), "exec"), namespace)  # noqa: S102
-    return namespace[processor.name]
+    cls = namespace[processor.name]
+    assert isinstance(cls, type)
+    return cls
 
 
 def make_processor(cls: type, *, enabled: bool = True) -> SimpleNamespace:
@@ -124,10 +138,18 @@ def outcome(processor: SimpleNamespace, method: str, url: str) -> tuple[object, 
 
 
 class PreviewUrlsTest(unittest.TestCase):
+    bridge: PreviewBridge
+    extension: PreviewExtension
+    native_class: type
+    reference_class: type
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.bridge = load_bridge(enabled=True)
-        assert cls.bridge._backend is not None
+        extension = cls.bridge._backend
+        assert extension is not None
+        cls.extension = extension
         cls.native_class = load_processor(cls.bridge)
         cls.reference_class = load_processor(load_bridge(enabled=False))
 
@@ -207,7 +229,7 @@ class PreviewUrlsTest(unittest.TestCase):
 
     def test_native_bridge_takes_all_five_dispatch_paths(self) -> None:
         native = make_processor(self.native_class)
-        extension = self.bridge._backend
+        extension = self.extension
         value = extension.markdown_preview_url_value
         dropbox = extension.markdown_dropbox_preview
         with (
