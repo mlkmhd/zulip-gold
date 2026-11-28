@@ -81,6 +81,8 @@ MAPS = (
     "channel-details-map.conf",
     "subscription-status-map.conf",
     "channel-members-map.conf",
+    "read-receipts-map.conf",
+    "user-groups-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -101,6 +103,8 @@ ROUTES = (
             "channel-details-routes.conf",
             "subscription-status-routes.conf",
             "channel-members-routes.conf",
+            "read-receipts-routes.conf",
+            "user-groups-routes.conf",
         ),
     ),
 )
@@ -229,6 +233,7 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
+    from check_read_receipts import seed_accounting_message
     from check_scheduled_messages_read_proxy import seed_reminder_cards
     from django.utils.timezone import now
 
@@ -330,6 +335,8 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
             )
             rows.callback(status.delete)
             reminders = seed_reminder_cards(member, (), rows)
+            receipt_message = seed_accounting_message(member)
+            rows.callback(receipt_message.delete)
             run_session(
                 args,
                 directory,
@@ -355,6 +362,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 },
                 reminders[member.id],
                 subscribed_channel.id,
+                receipt_message.id,
             )
     finally:
         member.password = previous_password
@@ -375,6 +383,7 @@ def run_session(
     expected_new_reads: dict[str, dict[str, str | int]],
     expected_reminders: list[dict[str, object]],
     subscribed_channel_id: int,
+    receipt_message_id: int,
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
@@ -382,7 +391,18 @@ def run_session(
     subscribed_path = f"/json/users/{user_id}/subscriptions/{subscribed_channel_id}"
     unsubscribed_path = f"/json/users/{user_id}/subscriptions/{channel_id}"
     members_path = f"/json/streams/{subscribed_channel_id}/members"
-    reads = (*READS, status_path, details_path, subscribed_path, unsubscribed_path, members_path)
+    receipts_path = f"/json/messages/{receipt_message_id}/read_receipts"
+    groups_path = "/json/user_groups"
+    reads = (
+        *READS,
+        status_path,
+        details_path,
+        subscribed_path,
+        unsubscribed_path,
+        members_path,
+        receipts_path,
+        groups_path,
+    )
     queries = {
         **ACTIVITY_QUERIES,
         status_path: "get_status_backend",
@@ -390,6 +410,8 @@ def run_session(
         subscribed_path: "get_subscription_backend",
         unsubscribed_path: "get_subscription_backend",
         members_path: "get_subscribers_backend",
+        receipts_path: "read_receipts",
+        groups_path: "get_user_groups",
     }
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -605,6 +627,14 @@ def run_session(
                 data = result["body"]
                 assert isinstance(data, dict)
                 assert user_id in data["subscribers"]
+            if path == receipts_path:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["user_ids"] == []
+            if path == groups_path:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["user_groups"]
             if path in expected_new_reads:
                 data = result["body"]
                 assert isinstance(data, dict)
@@ -632,6 +662,8 @@ def run_session(
                 "ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT": "1",
                 "ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT": "1",
                 "ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT": "1",
+                "ZULIP_RUST_READ_RECEIPTS_READ_PILOT": "1",
+                "ZULIP_RUST_USER_GROUP_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:
