@@ -86,6 +86,22 @@ class FromAddress:
             )
 
 
+_rust_email_subject = load_native_contract(
+    "ZULIP_RUST_EMAIL_SUBJECT_NORMALIZATION", "EMAIL_SUBJECT_NORMALIZATION_API"
+)
+_normalize_prepared_email_subject = getattr(
+    _rust_email_subject, "normalize_prepared_email_subject", None
+)
+
+
+def normalize_email_subject(subject: str) -> str:
+    if _normalize_prepared_email_subject is not None:
+        normalized = _normalize_prepared_email_subject(subject)
+        if normalized is not None:
+            return normalized
+    return subject.strip().replace("\n", "").replace("\r", "")
+
+
 def build_email(
     template_prefix: str,
     to_user_ids: list[int] | None = None,
@@ -163,13 +179,10 @@ def build_email(
         return inliner.inline(template)
 
     def render_templates() -> tuple[str, str, str]:
-        email_subject = (
+        email_subject = normalize_email_subject(
             loader.render_to_string(
                 template_prefix + ".subject.txt", context=context, using="Jinja2_plaintext"
             )
-            .strip()
-            .replace("\n", "")
-            .replace("\r", "")
         )
         message = loader.render_to_string(
             template_prefix + ".txt", context=context, using="Jinja2_plaintext"

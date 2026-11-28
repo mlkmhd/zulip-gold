@@ -8,6 +8,7 @@ from django.core import mail
 from django.core.mail.message import EmailMultiAlternatives
 from django.test import override_settings
 from django_auth_ldap.config import LDAPSearch
+from typing_extensions import override
 
 from zerver.lib.email_notifications import (
     enqueue_welcome_emails,
@@ -23,6 +24,48 @@ from zilencer.models import RemoteZulipServer
 
 
 class TestCustomEmails(ZulipTestCase):
+    def test_rendered_email_subject(self) -> None:
+        from zerver.lib import send_email as email_module
+
+        with patch(
+            "zerver.lib.send_email.loader.render_to_string",
+            side_effect=["\u2003عنوان \r\n پیام\u00a0", "body", "<p>body</p>"],
+        ):
+            email = email_module.build_email(
+                "example", to_emails=["reader@example.invalid"], language="en"
+            )
+
+        self.assertEqual(email.subject, "عنوان  پیام")
+        self.assertEqual(email.body, "body")
+        self.assertIn("<p>body</p>", email.alternatives[0].content)
+
+    def test_native_rendered_email_subject_matches_python(self) -> None:
+        from zerver.lib import send_email as email_module
+
+        native = email_module._normalize_prepared_email_subject
+        if native is None:
+            self.skipTest("Rust email subject normalization unavailable")
+
+        whitespace = [chr(codepoint) for codepoint in range(0x110000) if chr(codepoint).isspace()]
+        for boundary in [*whitespace, "\u200b", "\ufeff"]:
+            for subject in [boundary + "a \r\n ب" + boundary, boundary * 2, "a" + boundary + "b"]:
+                with self.subTest(subject=subject):
+                    self.assertEqual(
+                        native(subject), subject.strip().replace("\n", "").replace("\r", "")
+                    )
+
+        class CustomSubject(str):
+            __slots__ = ()
+
+            @override
+            def strip(self, _chars: str | None = None, /) -> str:
+                return "custom"
+
+        self.assertIsNone(native(CustomSubject("ordinary")))
+        self.assertEqual(email_module.normalize_email_subject(CustomSubject("ordinary")), "custom")
+        self.assertIsNone(native("\ud800"))
+        self.assertEqual(email_module.normalize_email_subject(" \ud800 "), "\ud800")
+
     def test_prepared_header_preserves_selection_and_truth_check_order(self) -> None:
         from zerver.lib import send_email as email_module
 

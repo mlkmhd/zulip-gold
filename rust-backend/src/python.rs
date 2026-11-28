@@ -419,6 +419,7 @@ mod _zulip_backend {
         module.add("EMAIL_NARROW_DISPLAY_LINKS_API", 1)?;
         module.add("EMAIL_JOB_FORMAT_API", 1)?;
         module.add("EMAIL_HEADER_SELECTION_API", 1)?;
+        module.add("EMAIL_SUBJECT_NORMALIZATION_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -911,6 +912,20 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn normalize_prepared_email_subject(subject: &Bound<'_, PyAny>) -> Option<String> {
+        let subject = subject.cast_exact::<PyString>().ok()?.to_str().ok()?;
+        // Python's default strip also treats the four ASCII separators as whitespace.
+        let trimmed = subject
+            .trim_matches(|c: char| c.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&c));
+        Some(
+            trimmed
+                .chars()
+                .filter(|c| !matches!(c, '\r' | '\n'))
+                .collect(),
+        )
     }
 
     #[pyfunction]
