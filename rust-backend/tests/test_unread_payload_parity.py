@@ -11,8 +11,13 @@ from dataclasses import asdict, dataclass
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import TypeAlias
+from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
+
+if TYPE_CHECKING:
+    from zerver.lib.message import UnreadMessagesResult
 
 ROOT = Path(__file__).resolve().parents[2]
 FALLBACK_TOPIC = "general chat"
@@ -29,7 +34,29 @@ class Details:
     unmuted_stream_msg: bool | None = None
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+class UnreadBridge(Protocol):
+    _backend: ModuleType | None
+
+    def aggregate(
+        self, rows: UnreadRows, allow_empty: bool, fallback: str, /
+    ) -> "UnreadMessagesResult | None": ...
+
+    def format_details(
+        self, user_id: int, rows: UnreadRows, model: type[Details], /
+    ) -> dict[str, Details] | None: ...
+
+
+class UnreadFixture(Protocol):
+    def aggregate_unread_data(
+        self, rows: UnreadRows, allow_empty: bool, /
+    ) -> "UnreadMessagesResult": ...
+
+    def format_unread_message_details(
+        self, my_user_id: int, rows: UnreadRows, /
+    ) -> dict[str, Details]: ...
+
+
+def load_bridge(*, enabled: bool) -> UnreadBridge:
     path = ROOT / "zerver/lib/native_unread.py"
     spec = util.spec_from_file_location("native_unread", path)
     assert spec is not None and spec.loader is not None
@@ -37,12 +64,11 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     with patch.dict(os.environ, {"ZULIP_RUST_UNREAD_PAYLOAD": str(int(enabled))}):
         spec.loader.exec_module(module)
     if not enabled:
-        module._aggregate_backend = None
-        module._details_backend = None
-    return module
+        vars(module).update(_aggregate_backend=None, _details_backend=None)
+    return cast(UnreadBridge, module)
 
 
-def load_formatters(module: ModuleType, path: Path) -> ModuleType:
+def load_formatters(module: UnreadBridge, path: Path) -> UnreadFixture:
     source = ast.parse(path.read_text(), filename=str(path))
     helpers = {
         "aggregate_streams",
@@ -51,7 +77,7 @@ def load_formatters(module: ModuleType, path: Path) -> ModuleType:
         "aggregate_unread_data",
         "format_unread_message_details",
     }
-    funcs = [
+    funcs: list[ast.stmt] = [
         node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in helpers
     ]
     scope = ModuleType("unread_formatters")
@@ -75,7 +101,7 @@ def load_formatters(module: ModuleType, path: Path) -> ModuleType:
         native_format_unread_details=module.format_details,
     )
     exec(compile(ast.Module(funcs, []), str(path), "exec"), vars(scope))  # noqa: S102
-    return scope
+    return cast(UnreadFixture, scope)
 
 
 def raw(
@@ -99,7 +125,13 @@ def raw(
 
 
 class UnreadPayloadTests(unittest.TestCase):
+    bridge: UnreadBridge
+    disabled: UnreadBridge
+    native: UnreadFixture
+    reference: UnreadFixture
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         source = ROOT / "zerver/lib/message.py"
         cls.bridge = load_bridge(enabled=True)
@@ -118,7 +150,7 @@ class UnreadPayloadTests(unittest.TestCase):
             self.assertEqual(self.native.aggregate_unread_data(rows, allow_empty), expected)
 
         details = self.bridge.format_details(my_user_id, rows, Details)
-        self.assertIsNotNone(details)
+        assert details is not None
         expected_details = self.reference.format_unread_message_details(my_user_id, rows)
         self.assertEqual(
             [(key, asdict(value)) for key, value in details.items()],
@@ -186,7 +218,7 @@ class UnreadPayloadTests(unittest.TestCase):
         for _ in range(4000):
             ids = rng.sample(range(-50, 100), rng.randrange(31))
             pms = {}
-            streams = {}
+            streams: dict[int, dict[str, int | str]] = {}
             huddles = {}
             mentions = set()
             unmuted = set()
@@ -222,10 +254,12 @@ class UnreadPayloadTests(unittest.TestCase):
 
     def test_empty_and_capped_snapshot(self) -> None:
         self.assert_payloads_equal(raw())
-        streams = {i: {"stream_id": 1, "topic": "start"} for i in reversed(range(50_000))}
+        streams: dict[int, dict[str, int | str]] = {
+            i: {"stream_id": 1, "topic": "start"} for i in reversed(range(50_000))
+        }
         rows = raw(streams=streams, unmuted={1, 2}, old_missing=True)
         native = self.bridge.aggregate(rows, True, FALLBACK_TOPIC)
-        self.assertIsNotNone(native)
+        assert native is not None
         self.assertEqual(native, self.reference.aggregate_unread_data(rows, True))
         self.assertEqual(native["streams"][0]["unread_message_ids"], list(range(50_000)))
 
