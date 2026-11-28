@@ -6,9 +6,34 @@ import unittest
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import ModuleType
+from typing import Protocol, cast
 from unittest.mock import patch
 
+from typing_extensions import override
+
 from zerver.lib.native_backend import supports_default_rust_backend
+
+
+class ReplyExtension(Protocol):
+    def render_mobile_plain_reply_links(self, html: str, /) -> str | None: ...
+
+    def mobile_plain_reply_link_fields(
+        self, data: Mapping[str, str | None], fields: tuple[str, ...], /
+    ) -> dict[str, str] | None: ...
+
+    def mobile_client_needs_plain_reply_links(self, client: str | None, /) -> bool | None: ...
+
+
+class ReplyFixture(Protocol):
+    _rust_reply_links: ReplyExtension | None
+
+    def render_plain_reply_links(self, html: str, /) -> str: ...
+
+    def plain_reply_link_fields(
+        self, data: Mapping[str, str | None], /, *fields: str
+    ) -> dict[str, str]: ...
+
+    def needs_plain_reply_links(self, client: str | None, /) -> bool: ...
 
 
 def load_reply_links(*, enabled: bool | None) -> ModuleType:
@@ -39,19 +64,27 @@ PLAIN = '<a href="#narrow/channel/123-hello">A &amp; B · <mark>سلام</mark>\
 
 
 class MobileReplyLinksTest(unittest.TestCase):
+    reference: ReplyFixture
+    native: ReplyFixture
+    extension: ReplyExtension
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
-        cls.reference = load_reply_links(enabled=False)
-        cls.native = load_reply_links(enabled=True)
-        assert cls.native._rust_reply_links is not None
+        cls.reference = cast(ReplyFixture, load_reply_links(enabled=False))
+        cls.native = cast(ReplyFixture, load_reply_links(enabled=True))
+        extension = cls.native._rust_reply_links
+        assert extension is not None
+        cls.extension = extension
 
     def test_matching_wheel_uses_default_and_preserves_every_code_point(self) -> None:
-        extension = self.native._rust_reply_links
+        extension = self.extension
         if getattr(extension, "MOBILE_REPLY_LINKS_API", None) != 1:
             self.skipTest("Matching reply link contract is not available")
         self.assertIsNone(self.reference._rust_reply_links)
         if supports_default_rust_backend():
-            self.assertIs(load_reply_links(enabled=None)._rust_reply_links, extension)
+            default = cast(ReplyFixture, load_reply_links(enabled=None))
+            self.assertIs(default._rust_reply_links, extension)
         surrogates = "".join(map(chr, range(0xD800, 0xE000)))
         html = REPLY.replace("world", surrogates).replace("hello", "é\udfff")
         expected = self.reference.render_plain_reply_links(html)
@@ -91,6 +124,7 @@ class MobileReplyLinksTest(unittest.TestCase):
         self.assertIs(rendered["content"], marker_only)
         self.assertEqual(data["previous"], input_html)
         unchanged = data["without"]
+        assert unchanged is not None
         self.assertIs(self.native.render_plain_reply_links(unchanged), unchanged)
 
     def test_seeded_differential(self) -> None:
@@ -133,22 +167,27 @@ class MobileReplyLinksTest(unittest.TestCase):
                 self.values_by_key = {"content": REPLY}
                 self.lookups: list[str] = []
 
+            @override
             def __getitem__(self, field: str) -> str:
                 self.lookups.append(field)
                 return self.values_by_key[field]
 
+            @override
             def __len__(self) -> int:
                 return len(self.values_by_key)
 
+            @override
             def __iter__(self) -> Iterator[str]:
                 return iter(self.values_by_key)
 
         class CustomName(str):
             __slots__ = ()
 
+            @override
             def __hash__(self) -> int:
                 return hash("ZulipiOS")
 
+            @override
             def __eq__(self, other: object) -> bool:
                 return other == "ZulipiOS"
 
@@ -173,25 +212,26 @@ class MobileReplyLinksTest(unittest.TestCase):
             )
 
     def test_public_helpers_use_native_exports_when_enabled(self) -> None:
-        extension = self.native._rust_reply_links
-        for export, call, args in (
+        extension = self.extension
+        for export, call in (
             (
                 "mobile_client_needs_plain_reply_links",
-                self.native.needs_plain_reply_links,
-                ("ZulipFlutter",),
+                lambda: self.native.needs_plain_reply_links("ZulipFlutter"),
             ),
-            ("render_mobile_plain_reply_links", self.native.render_plain_reply_links, (REPLY,)),
+            (
+                "render_mobile_plain_reply_links",
+                lambda: self.native.render_plain_reply_links(REPLY),
+            ),
             (
                 "mobile_plain_reply_link_fields",
-                self.native.plain_reply_link_fields,
-                ({"content": REPLY}, "content"),
+                lambda: self.native.plain_reply_link_fields({"content": REPLY}, "content"),
             ),
         ):
             with (
                 self.subTest(export=export),
                 patch.object(extension, export, wraps=getattr(extension, export)) as native,
             ):
-                call(*args)
+                call()
                 native.assert_called_once()
 
 
