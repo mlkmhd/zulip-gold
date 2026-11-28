@@ -417,6 +417,7 @@ mod _zulip_backend {
         module.add("EMAIL_INLINE_IMAGE_LINKS_API", 1)?;
         module.add("EMAIL_IMAGE_PREVIEWS_API", 1)?;
         module.add("EMAIL_NARROW_DISPLAY_LINKS_API", 1)?;
+        module.add("EMAIL_JOB_FORMAT_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -909,6 +910,19 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn update_prepared_email_job_format(job: &Bound<'_, PyAny>) -> PyResult<()> {
+        for (legacy, current) in [("to_email", "to_emails"), ("to_user_id", "to_user_ids")] {
+            if job.contains(legacy)? {
+                if !job.get_item(legacy)?.is_none() {
+                    job.set_item(current, PyList::new(job.py(), [job.get_item(legacy)?])?)?;
+                }
+                job.del_item(legacy)?;
+            }
+        }
+        Ok(())
     }
 
     #[pyfunction]

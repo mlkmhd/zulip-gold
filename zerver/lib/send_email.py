@@ -34,6 +34,7 @@ from django.utils.translation import override as override_language
 
 from confirmation.models import generate_key
 from zerver.lib.logging_util import log_to_file
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.queue import queue_event_on_commit
 from zerver.models import Realm, RealmAuditLog, ScheduledEmail, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
@@ -554,9 +555,19 @@ def clear_scheduled_emails(user_ids: list[int], email_type: int | None = None) -
     ScheduledEmail.objects.filter(id__in=item_ids).exclude(Exists(subquery)).delete()
 
 
+_rust_email_job_format = load_native_contract("ZULIP_RUST_EMAIL_JOB_FORMAT", "EMAIL_JOB_FORMAT_API")
+_update_prepared_email_job_format = getattr(
+    _rust_email_job_format, "update_prepared_email_job_format", None
+)
+
+
 def handle_send_email_format_changes(job: dict[str, Any]) -> None:
     # Reformat any jobs that used the old to_email
     # and to_user_ids argument formats.
+    if _update_prepared_email_job_format is not None:
+        _update_prepared_email_job_format(job)
+        return
+
     if "to_email" in job:
         if job["to_email"] is not None:
             job["to_emails"] = [job["to_email"]]

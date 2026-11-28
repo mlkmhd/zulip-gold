@@ -108,6 +108,51 @@ class TestBuildEmail(ZulipTestCase):
 
 
 class TestSendEmail(ZulipTestCase):
+    def test_prepared_email_job_preserves_legacy_value_and_priority(self) -> None:
+        from zerver.lib import send_email as email_module
+
+        values = ({}, {"to_email": None, "to_user_id": None}, {"to_email": "", "to_user_id": 0})
+        for old in values:
+            with self.subTest(old=old):
+                job = {"before": True, **old, "to_emails": ["current"], "to_user_ids": [19]}
+                reference = job.copy()
+                with mock.patch.object(email_module, "_update_prepared_email_job_format", None):
+                    email_module.handle_send_email_format_changes(reference)
+                email_module.handle_send_email_format_changes(job)
+                self.assertEqual(list(job.items()), list(reference.items()))
+                self.assertEqual(
+                    job["to_emails"], [""] if old.get("to_email") == "" else ["current"]
+                )
+                self.assertEqual(job["to_user_ids"], [0] if old.get("to_user_id") == 0 else [19])
+
+    def test_worker_upgrades_legacy_email_job_without_mutating_event(self) -> None:
+        from zerver.lib import send_email as email_module
+
+        worker = ImmediateEmailSenderWorker()
+        event = {
+            "template_prefix": "test-template",
+            "to_email": "test@example.test",
+            "failed_tries": 1,
+        }
+        before = event.copy()
+        native = email_module._update_prepared_email_job_format
+        with (
+            mock.patch("zerver.worker.email_senders_base.send_immediate_email") as deliver,
+            mock.patch.object(
+                email_module, "_update_prepared_email_job_format", wraps=native
+            ) as adapter,
+        ):
+            if native is None:
+                with mock.patch.object(email_module, "_update_prepared_email_job_format", None):
+                    worker.send_email(event)
+            else:
+                worker.send_email(event)
+                adapter.assert_called_once()
+        deliver.assert_called_once_with(
+            template_prefix="test-template", to_emails=["test@example.test"]
+        )
+        self.assertEqual(event, before)
+
     @override_settings(
         EMAIL_MAX_CONNECTION_LIFETIME_IN_MINUTES=5,
     )
