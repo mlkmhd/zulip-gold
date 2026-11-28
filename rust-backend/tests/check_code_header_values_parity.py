@@ -16,7 +16,7 @@ def main() -> None:
 
     extension = import_module("_zulip_backend")
     checked = accepted = delegated = 0
-    differences = []
+    differences: list[dict[str, object]] = []
 
     def check(expression: str | None) -> None:
         nonlocal checked, accepted, delegated

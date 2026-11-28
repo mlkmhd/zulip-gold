@@ -36,7 +36,7 @@ def main() -> None:
             result = extension.encode_katex_input(content, encoding)
             if args.mutant_newlines:
                 result = result.replace(b"\r\n", b"\n")
-            actual = ("returned", result)
+            actual: tuple[object, ...] = ("returned", result)
         except (UnicodeError, LookupError) as error:
             actual = ("raised", type(error).__name__, error.args)
         checked += 1

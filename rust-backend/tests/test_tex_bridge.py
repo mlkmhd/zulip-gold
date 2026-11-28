@@ -12,11 +12,14 @@ from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
+from typing_extensions import override
+
 
 @unittest.skipUnless(
     sys.platform == "linux" and shutil.which("node"), "Linux and Node.js are required"
 )
 class TexBridgeTest(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.extension = import_module("_zulip_backend")
         directory = tempfile.TemporaryDirectory(prefix="zulip katex ")
