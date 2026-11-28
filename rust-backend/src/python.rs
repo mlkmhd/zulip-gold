@@ -456,6 +456,7 @@ mod _zulip_backend {
         module.add("API_ENUM_DISPLAY_API", 1)?;
         module.add("API_RETURN_INDENT_API", 1)?;
         module.add("URL_FRAGMENTS_API", 1)?;
+        module.add("PREPARED_MESSAGE_LINK_ROUTER_API", 1)?;
         module.add("PREPARED_GROUP_DM_MEMBER_IDS_API", 1)?;
         module.add("PREPARED_PERSONAL_NARROW_URL_API", 1)?;
         module.add("PREPARED_GROUP_NARROW_URL_API", 1)?;
@@ -4640,6 +4641,20 @@ mod _zulip_backend {
             "subject"
         };
         message.as_any().get_item(field)
+    }
+
+    #[pyfunction]
+    fn route_prepared_message_link<'py>(
+        message: &Bound<'py, PyAny>,
+        stream_link: &Bound<'py, PyAny>,
+        direct_link: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let callback = if message.get_item("type")?.eq("stream")? {
+            stream_link
+        } else {
+            direct_link
+        };
+        callback.call0()
     }
 
     #[pyfunction]

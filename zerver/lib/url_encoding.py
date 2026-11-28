@@ -12,6 +12,12 @@ from zerver.lib.types import UserDisplayRecipient
 from zerver.models import Realm, Stream, UserProfile
 
 _rust_url_fragments = load_native_contract("ZULIP_RUST_URL_FRAGMENTS", "URL_FRAGMENTS_API")
+_rust_message_link_router = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_LINK_ROUTER", "PREPARED_MESSAGE_LINK_ROUTER_API"
+)
+_route_prepared_message_link = getattr(
+    _rust_message_link_router, "route_prepared_message_link", None
+)
 _build_prepared_pm_message_url = getattr(_rust_url_fragments, "build_prepared_pm_message_url", None)
 _build_prepared_channel_topic_url = getattr(
     _rust_url_fragments, "build_prepared_channel_topic_url", None
@@ -250,6 +256,16 @@ def message_link_url(
     """Builds a link to a message. Passing a realm produces an absolute
     URL; passing None produces a link relative to the Zulip server.
     """
+    if _route_prepared_message_link is not None:
+        return _route_prepared_message_link(
+            message,
+            lambda: stream_message_url(
+                realm=realm, message=message, conversation_link=conversation_link
+            ),
+            lambda: pm_message_url(
+                realm=realm, message=message, conversation_link=conversation_link
+            ),
+        )
     if message["type"] == "stream":
         url = stream_message_url(
             realm=realm,

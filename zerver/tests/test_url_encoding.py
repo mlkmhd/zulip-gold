@@ -148,6 +148,60 @@ class URLEncodeTest(ZulipTestCase):
         expected_relative_channel_message_url = f"#narrow/{encode_channel(channel.id, channel.name, True)}/topic/{encode_hash_component(topic)}/near/{channel_message_id}"
         self.assertEqual(relative_channel_message_url, expected_relative_channel_message_url)
 
+    def test_message_link_routes_exactly_once_after_comparison(self) -> None:
+        native_router = url_encoding._route_prepared_message_link
+
+        class Comparable:
+            def __init__(self, events: list[tuple[str, object]], as_channel: bool) -> None:
+                self.events = events
+                self.as_channel = as_channel
+
+            @override
+            def __eq__(self, other: object) -> bool:
+                self.events.append(("compare", other))
+                return self.as_channel
+
+            __hash__ = None  # type: ignore[assignment]
+
+        class MessageInput(dict[str, object]):
+            def __init__(self, events: list[tuple[str, object]], as_channel: bool) -> None:
+                super().__init__()
+                self.events = events
+                self.as_channel = as_channel
+
+            @override
+            def __getitem__(self, key: str, /) -> object:
+                self.events.append(("get", key))
+                return Comparable(self.events, self.as_channel)
+
+        for router in (native_router, None):
+            for as_channel in (True, False):
+                with self.subTest(native=router is not None, as_channel=as_channel):
+                    events: list[tuple[str, object]] = []
+                    source = MessageInput(events, as_channel)
+                    with (
+                        patch.object(url_encoding, "_route_prepared_message_link", router),
+                        patch.object(
+                            url_encoding, "stream_message_url", return_value="channel"
+                        ) as stream,
+                        patch.object(url_encoding, "pm_message_url", return_value="dm") as direct,
+                    ):
+                        self.assertEqual(
+                            message_link_url(None, source, conversation_link=True),
+                            "channel" if as_channel else "dm",
+                        )
+                    selected, unused = (stream, direct) if as_channel else (direct, stream)
+                    selected.assert_called_once_with(
+                        realm=None, message=source, conversation_link=True
+                    )
+                    unused.assert_not_called()
+                    self.assertEqual(events, [("get", "type"), ("compare", "stream")])
+
+    def test_message_link_missing_type(self) -> None:
+        with self.assertRaises(KeyError) as error:
+            message_link_url(None, {})
+        self.assertEqual(error.exception.args, ("type",))
+
     def test_message_link_url_without_a_realm(self) -> None:
         realm = get_realm("zulip")
         channel_message = dict(
