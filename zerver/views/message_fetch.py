@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
@@ -35,6 +35,20 @@ from zerver.lib.response import json_success
 from zerver.lib.topic import DB_TOPIC_NAME, MATCH_TOPIC
 from zerver.lib.typed_endpoint import ApiParamConfig, typed_endpoint
 from zerver.models import UserMessage, UserProfile
+
+if TYPE_CHECKING:
+    from typing import TypedDict
+
+    from django.db.models import QuerySet
+    from django_stubs_ext import WithAnnotations
+
+    from zerver.models import Message
+
+    class SearchAnnotations(TypedDict):
+        escaped_topic_name: str
+        content_matches: Iterable[tuple[int, int]]
+        topic_matches: Iterable[tuple[int, int]]
+
 
 MAX_MESSAGES_PER_FETCH = 5000
 _fetch_response_backend = load_native_contract(
@@ -436,7 +450,7 @@ def messages_in_narrow_backend(
     )
 
     if not is_search:
-        # `add_narrow_conditions` adds the following columns only if narrow has search operands.
+        # add_narrow_conditions adds the escaped topic only for search terms.
         query = query.annotate(
             escaped_topic_name=Func(
                 F(DB_TOPIC_NAME), function="escape_html", output_field=TextField()
@@ -444,9 +458,11 @@ def messages_in_narrow_backend(
         )
 
     if is_search:
+        # add_narrow_conditions supplies these annotations for search terms.
+        search_query = cast("QuerySet[WithAnnotations[Message, SearchAnnotations]]", query)
         fields_by_id = get_selected_search_fields(
             list(
-                query.values_list(
+                search_query.values_list(
                     "id",
                     "escaped_topic_name",
                     "rendered_content",
@@ -457,11 +473,13 @@ def messages_in_narrow_backend(
         )
     else:
         selected_rows = list(query.values_list("id", "escaped_topic_name", "rendered_content"))
-        fields_by_id = native_search_highlights.assemble_unhighlighted(selected_rows)
-        if fields_by_id is None:
+        native_fields = native_search_highlights.assemble_unhighlighted(selected_rows)
+        if native_fields is None:
             fields_by_id = get_search_fields_batch(
                 (message_id, content, topic, [], []) for message_id, topic, content in selected_rows
             )
+        else:
+            fields_by_id = native_fields
     if needs_plain_reply_links(RequestNotes.get_notes(request).client_name):
         for fields in fields_by_id.values():
             fields["match_content"] = render_plain_reply_links(fields["match_content"])
