@@ -16,9 +16,9 @@ class MessageTopicFieldRustTest(SimpleTestCase):
         for current, legacy in product(values, repeat=2):
             with self.subTest(current=current, legacy=legacy):
                 for message, expected in (
-                    ({"topic": current, "subject": legacy}, current),
+                    ({"topic": current, topic.TOPIC_NAME: legacy}, current),
                     ({"topic": current}, current),
-                    ({"subject": legacy}, legacy),
+                    ({topic.TOPIC_NAME: legacy}, legacy),
                 ):
                     with patch.object(
                         topic, "_select_prepared_message_topic_field", wraps=native
@@ -29,7 +29,7 @@ class MessageTopicFieldRustTest(SimpleTestCase):
     def test_missing_field_preserves_error(self) -> None:
         with self.assertRaises(KeyError) as error:
             topic.get_topic_from_message_info({})
-        self.assertEqual(error.exception.args, ("subject",))
+        self.assertEqual(error.exception.args, (topic.TOPIC_NAME,))
 
     def test_dict_subclass_preserves_lookup_order(self) -> None:
         events = []
@@ -43,12 +43,12 @@ class MessageTopicFieldRustTest(SimpleTestCase):
             @override
             def __getitem__(self, key: str, /) -> str:
                 events.append(("get", key))
-                return "alternate subject"
+                return "alternate topic"
 
         with patch.object(topic, "_select_prepared_message_topic_field") as select:
             self.assertEqual(
                 topic.get_topic_from_message_info(LegacyMessage(topic="unused")),
-                "alternate subject",
+                "alternate topic",
             )
             select.assert_not_called()
-        self.assertEqual(events, [("contains", "topic"), ("get", "subject")])
+        self.assertEqual(events, [("contains", "topic"), ("get", topic.TOPIC_NAME)])

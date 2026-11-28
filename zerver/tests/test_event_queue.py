@@ -1464,7 +1464,7 @@ class EventQueueTest(ZulipTestCase):
             actual = queue.contents(include_internal_data=True)
             witness.assert_called_once()
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual), 3)
+        self.assert_length(actual, 3)
         for item, original in zip(actual, (early, real, latest), strict=True):
             self.assertIs(item, original)
         self.assertEqual(queue.virtual_events, {})

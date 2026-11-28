@@ -951,7 +951,7 @@ class ScheduledMessageTest(ZulipTestCase):
         ScheduledMessage.objects.filter(id=job.id).update(
             scheduled_timestamp=now - timedelta(minutes=1)
         )
-        with transaction.atomic(), time_machine.travel(now, tick=False):
+        with transaction.atomic(durable=True), time_machine.travel(now, tick=False):
             with (
                 mock.patch.object(scheduled_messages, "_scheduled_orm_claim_backend", None),
                 CaptureQueriesContext(connection) as reference_queries,
@@ -961,7 +961,7 @@ class ScheduledMessageTest(ZulipTestCase):
                 actual = scheduled_messages._claim_due_scheduled_message()
         self.assertEqual(actual, job)
         self.assertEqual(actual, expected)
-        self.assertEqual(len(native_queries), 1)
+        self.assert_length(native_queries, 1)
         self.assertEqual(
             [query["sql"] for query in native_queries],
             [query["sql"] for query in reference_queries],
@@ -981,7 +981,7 @@ class ScheduledMessageTest(ZulipTestCase):
             with self.subTest(failed=failed):
                 results = []
                 for native in (False, True):
-                    with transaction.atomic():
+                    with transaction.atomic(durable=True):
                         job.refresh_from_db()
                         if failed:
                             job.failed = True
@@ -999,7 +999,7 @@ class ScheduledMessageTest(ZulipTestCase):
                                 scheduled_messages._persist_failed_scheduled_job(job)
                             else:
                                 scheduled_messages.mark_scheduled_job_delivered(job, delivered_id)
-                        self.assertEqual(len(queries), 1)
+                        self.assert_length(queries, 1)
                         observer.assert_called_once()
                         signal = observer.call_args.kwargs
                         self.assertFalse(signal["created"])

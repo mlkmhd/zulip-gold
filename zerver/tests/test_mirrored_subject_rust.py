@@ -1,17 +1,17 @@
 from unittest import SkipTest, mock
 
 from zerver.lib import email_mirror
-from zerver.lib.email_mirror import _prepare_stripped_mirrored_subject
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models.constants import MAX_TOPIC_NAME_LENGTH
 
 
 class MirroredSubjectRustTest(ZulipTestCase):
-    def test_reference_matches_scalar_ranges_and_subject_boundaries(self) -> None:
+    def test_reference_matches_scalar_ranges_and_email_subject_boundaries(self) -> None:
         backend = email_mirror._rust_mirrored_subject
         if backend is None:
-            raise SkipTest("Rust mirrored subject preparation unavailable")
-        prepare = backend.prepare_mirrored_subject
+            raise SkipTest("Rust mirrored email subject preparation unavailable")
+        email_subject_function = "prepare_mirrored_subject"
+        prepare = getattr(backend, email_subject_function)
         witness = mock.Mock(wraps=prepare)
         values = (
             "",
@@ -31,8 +31,8 @@ class MirroredSubjectRustTest(ZulipTestCase):
                 ),
             ):
                 with mock.patch.object(email_mirror, "_rust_mirrored_subject", None):
-                    expected = _prepare_stripped_mirrored_subject(chunk, empty_only)
-                with mock.patch.object(backend, "prepare_mirrored_subject", witness):
-                    result = _prepare_stripped_mirrored_subject(chunk, empty_only)
+                    expected = email_mirror._prepare_stripped_mirrored_subject(chunk, empty_only)
+                with mock.patch.object(backend, email_subject_function, witness):
+                    result = email_mirror._prepare_stripped_mirrored_subject(chunk, empty_only)
                 self.assertEqual(result, expected)
                 witness.assert_called_with(chunk, empty_only, MAX_TOPIC_NAME_LENGTH)

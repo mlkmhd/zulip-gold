@@ -55,11 +55,13 @@ class MirroredAssemblyRustTest(ZulipTestCase):
             )
             self.assertEqual(email_mirror._finish_mirrored_body(body), expected)
         headers = (None, "", "نام🙂", "test\r\n", "a\udfff")
-        for sender, subject in itertools.product(headers, repeat=2):
+        for sender, email_subject in itertools.product(headers, repeat=2):
             with mock.patch.object(email_mirror, "_rust_mirrored_assembly", None):
-                expected = email_mirror._format_mirrored_headers(sender, subject)
-            self.assertEqual(backend.format_prepared_mirrored_headers(sender, subject), expected)
-            self.assertEqual(email_mirror._format_mirrored_headers(sender, subject), expected)
+                expected = email_mirror._format_mirrored_headers(sender, email_subject)
+            self.assertEqual(
+                backend.format_prepared_mirrored_headers(sender, email_subject), expected
+            )
+            self.assertEqual(email_mirror._format_mirrored_headers(sender, email_subject), expected)
 
         class CustomText(str):
             __slots__ = ()

@@ -25,7 +25,7 @@ class WelcomeBotReplyRustTest(SimpleTestCase):
             with override_language(language):
                 with patch.object(onboarding, "_rust_welcome_bot_reply", ModuleType("old")):
                     reference = [select_welcome_bot_response(aliases[0]) for aliases in cases]
-                self.assertEqual(len(set(reference)), len(cases))
+                self.assertCountEqual(reference, set(reference))
                 for aliases, expected in zip(cases, reference, strict=True):
                     for alias in aliases:
                         with self.subTest(language=language, alias=alias):

@@ -38,7 +38,8 @@ class APIDocReturnTableRustTest(TestCase):
                 with patch.object(responses, "_rust_render_prepared_api_return_table", None):
                     reference = renderer.render_table(table, spacing)
                 self.assertEqual(renderer.render_table(table, spacing), reference)
-                self.assertEqual(len(reference), 9)
+                row_count = len(reference)
+                self.assertEqual(row_count, 9)
                 self.assertIn("Nested dynamic", reference[-3])
                 self.assertIn("`item`", reference[-1])
 

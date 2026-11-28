@@ -173,7 +173,7 @@ class FencedBlockPreprocessorTest(ZulipTestCase):
             fenced_code, _rust_fenced_base_line=None, _rust_fenced_input_dispatch=None
         ):
             expected = render()
-        self.assertEqual(len(expected[1]), 5)
+        self.assert_length(expected[1], 5)
         base = fenced_code._rust_fenced_base_line
         iterator = fenced_code._rust_fenced_input_dispatch
         if base is None or iterator is None:

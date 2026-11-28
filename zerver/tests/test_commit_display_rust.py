@@ -44,8 +44,8 @@ class CommitDisplayRustTest(TestCase):
         if getattr(module, "COMMIT_DISPLAY_API", None) == 1:
             surrogate_points = list(map(chr, range(0xD800, 0xE000)))
             special = "".join(surrogate_points)
-            subject = special + "\r"
-            self.assertEqual(project(special, subject + "\nignored"), (special[:11], subject))
+            summary = special + "\r"
+            self.assertEqual(project(special, summary + "\nignored"), (special[:11], summary))
             names = ["\ud7ff", "\ue000", "🙂", "a", *surrogate_points]
             self.assertEqual(rank(names, len(names)), [(name, 1) for name in sorted(names)])
 

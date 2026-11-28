@@ -19,12 +19,12 @@ class EditHistoryAssemblyRustTest(SimpleTestCase):
             id=993,
             sender_id=9,
             is_channel_message=True,
-            subject="",
             date_sent=created,
             last_edit_time=edited,
             content="final",
             rendered_content="<p>new</p>",
         )
+        message.set_topic_name("")
         rows: list[EditHistoryEvent] = [
             {
                 "timestamp": datetime_to_timestamp(edited),

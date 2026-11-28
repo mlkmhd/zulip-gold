@@ -33,9 +33,10 @@ class DigestTopicSamplesRustTest(SimpleTestCase):
         self.assertEqual(add.call_count, len(messages))
         self.assertIs(actual.sample_messages, sample_list)
         self.assertIs(actual.human_senders, sender_set)
-        self.assertEqual(len(actual.sample_messages), 2)
-        self.assertIs(actual.sample_messages[0], first)
-        self.assertIs(actual.sample_messages[1], second)
+        for actual_sample, expected_sample in zip(
+            actual.sample_messages, (first, second), strict=True
+        ):
+            self.assertIs(actual_sample, expected_sample)
         self.assertEqual(actual.length(), expected.length())
         self.assertEqual(actual.human_senders, expected.human_senders)
         self.assertEqual(actual.length(), 3)

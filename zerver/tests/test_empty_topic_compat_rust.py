@@ -51,12 +51,12 @@ class EmptyTopicCompatibilityRustTest(SimpleTestCase):
             id=3,
             sender_id=9,
             is_channel_message=True,
-            subject="",
             date_sent=created,
             last_edit_time=edited,
             content="test",
             rendered_content="<p>test</p>",
         )
+        message.set_topic_name("")
         for allows in (False, True):
             with self.subTest(allows=allows):
                 with patch.object(topic, "_rust_empty_topic_compat", ModuleType("old")):
