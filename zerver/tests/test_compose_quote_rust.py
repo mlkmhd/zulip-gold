@@ -219,7 +219,7 @@ class ComposeQuoteDjangoDispatchRustTest(SimpleTestCase):
 class ExactComposeQuoteBudgetTest(SimpleTestCase):
     def test_surrogate_input_with_real_closer_matches_original_without_replaying(self) -> None:
         backend = compose_reply._rust_exact_compose_quote
-        if getattr(backend, "COMPOSE_QUOTE_BUDGET_API", None) != 1:
+        if backend is None or getattr(backend, "COMPOSE_QUOTE_BUDGET_API", None) != 1:
             self.skipTest("Matching Rust compose quote budget contract is not available")
         source = "~~~\n\ud800" + "🙂" * 60
         with (
@@ -237,7 +237,7 @@ class ExactComposeQuoteBudgetTest(SimpleTestCase):
 
     def test_nonliteral_closer_result_does_not_replay_callbacks(self) -> None:
         backend = compose_reply._rust_exact_compose_quote
-        if getattr(backend, "COMPOSE_QUOTE_BUDGET_API", None) != 1:
+        if backend is None or getattr(backend, "COMPOSE_QUOTE_BUDGET_API", None) != 1:
             self.skipTest("Matching Rust compose quote budget contract is not available")
         events: list[tuple[str, str]] = []
 

@@ -115,7 +115,7 @@ class FencedQuoteDelimiterContractTest(SimpleTestCase):
 
     def test_default_uses_rust_for_surrogates_and_large_input(self) -> None:
         backend = fenced_code._rust_quote_delimiter
-        if getattr(backend, "FENCED_QUOTE_DELIMITER_API", None) != 1:
+        if backend is None or getattr(backend, "FENCED_QUOTE_DELIMITER_API", None) != 1:
             self.skipTest("Matching fenced quote delimiter contract is not available")
 
         source = "x" * (8 * 1024 * 1024) + "\ud800\n   ````"

@@ -218,7 +218,7 @@ class EmojiPresentationSelectorContractTest(SimpleTestCase):
 
     def test_current_wheel_preserves_custom_unicode_and_noop_identity(self) -> None:
         backend = emoji_utils._rust_emoji_selector
-        if getattr(backend, "EMOJI_PRESENTATION_SELECTOR_API", None) != 1:
+        if backend is None or getattr(backend, "EMOJI_PRESENTATION_SELECTOR_API", None) != 1:
             self.skipTest("Matching emoji presentation selector contract is not available")
 
         original = "✋\ufe0e\ud800"
@@ -250,7 +250,7 @@ class EmojiHexLabelContractTest(SimpleTestCase):
 
     def test_default_matching_wheel_uses_the_exact_encoder(self) -> None:
         backend = emoji_utils._rust_emoji_encoder
-        if getattr(backend, "EMOJI_HEX_LABEL_API", None) != 1:
+        if backend is None or getattr(backend, "EMOJI_HEX_LABEL_API", None) != 1:
             self.skipTest("Matching emoji hex label contract is not available")
         with patch.object(
             backend, "encode_exact_emoji_codepoints", wraps=backend.encode_exact_emoji_codepoints
@@ -281,7 +281,7 @@ class EmojiCanonicalHexDecodeContractTest(SimpleTestCase):
 
     def test_default_matching_wheel_decodes_canonical_label(self) -> None:
         backend = emoji_utils._rust_emoji_decoder
-        if getattr(backend, "EMOJI_CANONICAL_HEX_DECODE_API", None) != 1:
+        if backend is None or getattr(backend, "EMOJI_CANONICAL_HEX_DECODE_API", None) != 1:
             self.skipTest("Matching Rust hex decode contract is not available")
         with patch.object(
             backend, "decode_exact_emoji_codepoints", wraps=backend.decode_exact_emoji_codepoints

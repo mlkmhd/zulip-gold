@@ -149,7 +149,7 @@ class ImportBodyDjangoDispatchRustTest(SimpleTestCase):
 
     def test_exact_matching_wheel_keeps_unicode_and_whitespace_in_import_record(self) -> None:
         backend = message._rust_exact_import_body
-        if getattr(backend, "IMPORT_BODY_TEXT_API", None) != 1:
+        if backend is None or getattr(backend, "IMPORT_BODY_TEXT_API", None) != 1:
             self.skipTest("Matching Rust import body contract is not available")
 
         body = " \ud800\0" + "🙂" * 23

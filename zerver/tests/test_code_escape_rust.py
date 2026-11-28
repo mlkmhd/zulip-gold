@@ -122,7 +122,7 @@ class FencedCodeEscapeContractTest(SimpleTestCase):
 
     def test_matching_default_preserves_identity_and_unicode(self) -> None:
         backend = fenced_code._rust_code_escape
-        if getattr(backend, "FENCED_CODE_ESCAPE_API", None) != 1:
+        if backend is None or getattr(backend, "FENCED_CODE_ESCAPE_API", None) != 1:
             self.skipTest("Matching Rust fenced code escaping contract is not available")
 
         processor = fenced_code.FencedBlockPreprocessor(Markdown())

@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from markdown import Markdown
+from typing_extensions import override
 
 from zerver.lib.markdown import fenced_code
 
@@ -16,7 +17,7 @@ class FencedQuoteTextContractTest(SimpleTestCase):
 
     def test_default_preserves_literal_line_boundaries(self) -> None:
         backend = fenced_code._rust_fenced_quote_text
-        if getattr(backend, "FENCED_QUOTE_TEXT_API", None) != 1:
+        if backend is None or getattr(backend, "FENCED_QUOTE_TEXT_API", None) != 1:
             self.skipTest("Matching fenced quote text contract is not available")
         source = "x" * (8 * 1024 * 1024) + "\ud800\n\nα\r\u2028\n"
         processor = fenced_code.FencedBlockPreprocessor(Markdown())
@@ -32,6 +33,7 @@ class FencedQuoteTextContractTest(SimpleTestCase):
         class CustomSplit(str):
             __slots__ = ()
 
+            @override
             def split(self, *args: object, **kwargs: object) -> list[str]:
                 return ["custom"]
 
