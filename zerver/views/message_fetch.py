@@ -456,10 +456,12 @@ def messages_in_narrow_backend(
             )
         )
     else:
-        rows = query.values("id", "escaped_topic_name", "rendered_content")
-        fields_by_id = get_search_fields_batch(
-            (row["id"], row["rendered_content"], row["escaped_topic_name"], [], []) for row in rows
-        )
+        selected_rows = list(query.values_list("id", "escaped_topic_name", "rendered_content"))
+        fields_by_id = native_search_highlights.assemble_unhighlighted(selected_rows)
+        if fields_by_id is None:
+            fields_by_id = get_search_fields_batch(
+                (message_id, content, topic, [], []) for message_id, topic, content in selected_rows
+            )
     if needs_plain_reply_links(RequestNotes.get_notes(request).client_name):
         for fields in fields_by_id.values():
             fields["match_content"] = render_plain_reply_links(fields["match_content"])

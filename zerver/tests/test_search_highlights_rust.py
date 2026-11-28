@@ -107,6 +107,44 @@ class SearchHighlightProjectionTest(SimpleTestCase):
 
 
 class SearchHighlightEndpointTest(ZulipTestCase):
+    def test_narrow_without_search_formats_only_the_selected_rows(self) -> None:
+        backend = extension()
+        native = getattr(backend, "assemble_unhighlighted_narrow_matches", None)
+        if native is None or not native_search_highlights.available():
+            self.skipTest("Native narrow formatting not available")
+        reader = self.example_user("cordelia")
+        self.login_user(reader)
+        chosen = self.send_stream_message(reader, "Verona", content="سلام 🙂", topic_name="a & b")
+        other = self.send_stream_message(
+            reader, "Verona", content="another", topic_name="different"
+        )
+        args = {
+            "msg_ids": orjson.dumps([chosen, other]).decode(),
+            "narrow": orjson.dumps([{"operator": "topic", "operand": "a & b"}]).decode(),
+        }
+        for fetch in (
+            lambda: self.api_get(reader, "/api/v1/messages/matches_narrow", args),
+            lambda: self.client_get("/json/messages/matches_narrow", args),
+        ):
+            with patch.object(native_search_highlights, "_backend", None):
+                reference = self.assert_json_success(fetch())
+            with patch.object(
+                native_search_highlights, "_assemble_unhighlighted", wraps=native
+            ) as active:
+                self.assertEqual(self.assert_json_success(fetch()), reference)
+            active.assert_called_once()
+            rows = active.call_args.args[0]
+            self.assertEqual([row[0] for row in rows], [chosen])
+            self.assertEqual(set(reference["messages"]), {str(chosen)})
+            with patch.object(
+                native_search_highlights, "_assemble_unhighlighted", return_value=None
+            ) as declined:
+                self.assertEqual(self.assert_json_success(fetch()), reference)
+            declined.assert_called_once()
+            result = native(rows)[chosen]
+            self.assertIs(result["match_content"], rows[0][2])
+            self.assertIs(result[MATCH_TOPIC], rows[0][1])
+
     def test_both_routes_send_only_selected_rows_in_one_native_batch(self) -> None:
         backend = extension()
         native = backend.assemble_search_highlights

@@ -725,6 +725,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_search_highlights::{
         assemble_search_highlights, assemble_selected_search_highlights,
+        assemble_unhighlighted_narrow_matches,
     };
 
     #[pymodule_export]

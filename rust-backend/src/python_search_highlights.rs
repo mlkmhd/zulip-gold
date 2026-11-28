@@ -159,6 +159,36 @@ pub(crate) fn assemble_selected_search_highlights<'py>(
     assemble_highlights(py, rows, true)
 }
 
+#[pyfunction]
+pub(crate) fn assemble_unhighlighted_narrow_matches<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyDict>> {
+    let result = PyDict::new(py);
+    let content_key = pyo3::intern!(py, "match_content");
+    let subject_key = pyo3::intern!(py, "match_subject");
+    for row in rows.cast_exact::<PyList>().ok()?.iter() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 3 {
+            return None;
+        }
+        let id = row.get_item(0).ok()?;
+        let topic = row.get_item(1).ok()?;
+        let content = row.get_item(2).ok()?;
+        if !id.is_exact_instance_of::<PyInt>()
+            || !topic.is_exact_instance_of::<PyString>()
+            || !content.is_exact_instance_of::<PyString>()
+        {
+            return None;
+        }
+        let fields = PyDict::new(py);
+        fields.set_item(content_key, content).ok()?;
+        fields.set_item(subject_key, topic).ok()?;
+        result.set_item(id, fields).ok()?;
+    }
+    Some(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::highlight as highlight_bytes;
