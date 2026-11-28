@@ -17,12 +17,8 @@ from django_cte import CTE, with_cte
 
 from analytics.lib.counts import COUNT_STATS
 from analytics.models import RealmCount
-from zerver.lib import (
-    native_onboarding_text,
-    native_recent_conversations,
-    native_topic_text,
-    native_unread_replay,
-)
+from zerver.lib import native_onboarding_text, native_recent_conversations, native_unread_replay
+from zerver.lib import native_topic_text as native_topic_text
 from zerver.lib.cache import generic_bulk_cached_fetch, to_dict_cache_key_id
 from zerver.lib.display_recipient import get_display_recipient_by_id
 from zerver.lib.event_types import MessageDetails
@@ -68,7 +64,7 @@ from zerver.models import (
     UserProfile,
     UserTopic,
 )
-from zerver.models.constants import MAX_TOPIC_NAME_LENGTH
+from zerver.models.constants import MAX_TOPIC_NAME_LENGTH as MAX_TOPIC_NAME_LENGTH
 from zerver.models.messages import get_usermessage_by_message_id
 from zerver.models.realms import MessageEditHistoryVisibilityPolicyEnum
 from zerver.models.recipients import DirectMessageGroup

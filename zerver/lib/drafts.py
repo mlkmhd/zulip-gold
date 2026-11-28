@@ -137,11 +137,11 @@ def normalize_draft_topic(topic: str) -> str:
         if "\0" not in truncated:
             return truncated
     else:
-        normalized = cast(
+        legacy_normalized = cast(
             str | None, _rust_draft_text.normalize_draft_topic(topic, MAX_TOPIC_NAME_LENGTH)
         )
-        if normalized is not None:
-            return normalized
+        if legacy_normalized is not None:
+            return legacy_normalized
     raise JsonableError(_("Topic must not contain null bytes"))
 
 
