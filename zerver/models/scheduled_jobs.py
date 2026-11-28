@@ -316,7 +316,8 @@ class ScheduledMessage(models.Model):
         )
 
     def to_reminder_dict(self) -> APIReminderDirectMessageDict:
-        assert self.reminder_target_message_id is not None
+        target_message_id = self.reminder_target_message_id
+        assert target_message_id is not None
         recipient, recipient_type_str = get_recipient_ids(self.recipient, self.sender.id)
         assert recipient_type_str == "private"
         timestamp = datetime_to_timestamp(self.scheduled_timestamp)
@@ -330,23 +331,17 @@ class ScheduledMessage(models.Model):
                     (self.content, self.rendered_content),
                     timestamp,
                     self.failed,
-                    self.reminder_target_message_id,
+                    target_message_id,
                 ),
             )
         reminder_id = self.id
         content = self.content
         rendered_content = self.rendered_content
         failed = self.failed
-        target_message_id = self.reminder_target_message_id
         native = getattr(
             _rust_prepared_scheduled_response, "format_prepared_scheduled_response", None
         )
-        if (
-            native is not None
-            and type(self) is ScheduledMessage
-            and not self._state.adding
-            and target_message_id is not None
-        ):
+        if native is not None and type(self) is ScheduledMessage and not self._state.adding:
             wire = native(
                 (
                     reminder_id,
