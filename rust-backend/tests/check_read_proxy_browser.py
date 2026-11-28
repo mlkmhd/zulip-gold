@@ -84,6 +84,7 @@ MAPS = (
     "subscribed-channels-map.conf",
     "channel-members-map.conf",
     "read-receipts-map.conf",
+    "user-group-details-map.conf",
     "user-groups-map.conf",
 )
 ROUTES = (
@@ -107,6 +108,7 @@ ROUTES = (
             "subscribed-channels-routes.conf",
             "channel-members-routes.conf",
             "read-receipts-routes.conf",
+            "user-group-details-routes.conf",
             "user-groups-routes.conf",
         ),
     ),
@@ -241,12 +243,14 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
     from check_scheduled_messages_read_proxy import seed_reminder_cards
     from django.utils.timezone import now
 
+    from zerver.actions.user_groups import check_add_user_group
     from zerver.lib.stream_subscription import get_user_subscribed_streams
     from zerver.lib.streams import create_stream_if_needed
     from zerver.models import (
         Attachment,
         ChannelFolder,
         CustomProfileField,
+        GroupGroupMembership,
         RealmEmoji,
         RealmFilter,
         UserMessage,
@@ -351,6 +355,16 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 is_bot=False,
             )
             assert reader.id != member.id and reader.send_read_receipts
+            group = check_add_user_group(
+                member.realm, "Browser read pilot group", [member], acting_user=member
+            )
+            rows.callback(group.delete)
+            subgroup = check_add_user_group(
+                member.realm, "Browser read pilot subgroup", [reader], acting_user=member
+            )
+            rows.callback(subgroup.delete)
+            membership = GroupGroupMembership.objects.create(supergroup=group, subgroup=subgroup)
+            rows.callback(membership.delete)
             UserMessage.objects.create(
                 message=populated_message,
                 user_profile=reader,
@@ -382,6 +396,9 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 reminders[member.id],
                 subscribed_channel.id,
                 {receipt_message.id: [], populated_message.id: [reader.id]},
+                group.id,
+                [member.id, reader.id],
+                subgroup.id,
             )
     finally:
         member.password = previous_password
@@ -403,6 +420,9 @@ def run_session(
     expected_reminders: list[dict[str, object]],
     subscribed_channel_id: int,
     expected_receipts: dict[int, list[int]],
+    group_id: int,
+    expected_group_members: list[int],
+    expected_subgroup_id: int,
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
@@ -416,6 +436,12 @@ def run_session(
         for message_id, readers in expected_receipts.items()
     }
     groups_path = "/json/user_groups"
+    group_members_path = f"{groups_path}/{group_id}/members"
+    subgroups_path = f"{groups_path}/{group_id}/subgroups"
+    group_details = {
+        group_members_path: ("members", sorted(expected_group_members)),
+        subgroups_path: ("subgroups", [expected_subgroup_id]),
+    }
     reads = (
         *READS,
         status_path,
@@ -426,6 +452,7 @@ def run_session(
         joined_channels_path,
         *receipts_by_path,
         groups_path,
+        *group_details,
     )
     queries = {
         **ACTIVITY_QUERIES,
@@ -437,6 +464,8 @@ def run_session(
         joined_channels_path: "get_subscribed_channels_backend",
         **dict.fromkeys(receipts_by_path, "read_receipts"),
         groups_path: "get_user_groups",
+        group_members_path: "get_user_group_members",
+        subgroups_path: "get_subgroups_of_user_group",
     }
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -575,6 +604,14 @@ def run_session(
                 # OpenAPI specifies membership, not ordering. Preserve the
                 # multiplicity check above, and compare the complete payload.
                 data["subscribed_channel_ids"] = sorted(ids)
+            if path in group_details and result["status"] == 200:
+                data = result["body"]
+                assert isinstance(data, dict)
+                key, expected_ids = group_details[path]
+                ids = data[key]
+                assert isinstance(ids, list) and all(type(value) is int for value in ids)
+                assert sorted(ids) == expected_ids
+                data[key] = sorted(ids)
             return result, routes[3]
 
         def current_workers() -> set[str]:
@@ -700,6 +737,7 @@ def run_session(
                 "ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT": "1",
                 "ZULIP_RUST_READ_RECEIPTS_READ_PILOT": "1",
                 "ZULIP_RUST_USER_GROUP_READ_PILOT": "1",
+                "ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:
