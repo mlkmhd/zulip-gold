@@ -1452,14 +1452,14 @@ python3 rust-backend/tools/build_standalone_bundle.py \
 ```
 
 The archive contains the executable and existing read-only nginx examples
-for twenty families: saved snippets, scheduled messages, reminders, realm
+for twenty-one families: saved snippets, scheduled messages, reminders, realm
 domains, realm linkifiers, custom profile field definitions, channel folders,
 attachments, custom emoji, channel lookups by name, channel details, channel
 listing, channel members, subscribed channel IDs, channel subscription status,
 user-group listing, user-group members and subgroups, one user's group membership,
-user status, and message read receipts. It contains an exact commit and SHA-256 manifest, but no
-settings, credentials, service installation, or route
-activation. The executable still expects the matching Zulip environment and,
+user status, message read receipts, and authenticated API channel topic history.
+It contains an exact commit and SHA-256 manifest, but no settings, credentials,
+service installation, or route activation. The executable still expects the matching Zulip environment and,
 where needed, its compiled locale data.
 Before using an artifact from elsewhere, verify it **without extracting it**.
 Use the full commit and archive SHA-256 obtained through a trusted channel,
@@ -1477,7 +1477,11 @@ change between revisions.
 
 This is a separate local artifact, not a change to the standard release
 or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
-covers all twenty families in a single synthetic session. The separate
+covers the twenty families with staged web routes in one synthetic session.
+[Channel topic history](#rehearse-authenticated-api-topic-history-and-rollback) is API-only;
+its web route stays in Django. Generate its lowercase table from the matching
+Django Python interpreter as described below; the archive does not include it.
+The separate
 [group-detail TLS rehearsal](#rehearse-opt-in-group-detail-routing-and-rollback-locally)
 and [single-user membership rehearsal](#rehearse-one-users-group-membership-read-and-rollback)
 also cover mobile API and web sessions, HEAD requests, and error responses.

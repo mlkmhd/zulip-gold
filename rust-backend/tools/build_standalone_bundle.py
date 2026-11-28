@@ -26,6 +26,8 @@ READ_CONFIGS = (
     "channel-list-routes.conf",
     "channel-members-map.conf",
     "channel-members-routes.conf",
+    "channel-topics-map.conf",
+    "channel-topics-routes.conf",
     "linkifiers-map.conf",
     "linkifiers-routes.conf",
     "profile-fields-map.conf",
