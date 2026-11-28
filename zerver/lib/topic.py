@@ -47,6 +47,14 @@ where we'll want to support "subject" for a while.
 """
 
 
+_rust_message_topic_field = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_TOPIC_FIELD", "PREPARED_MESSAGE_TOPIC_FIELD_API"
+)
+_select_prepared_message_topic_field = getattr(
+    _rust_message_topic_field, "select_prepared_message_topic_field", None
+)
+
+
 def get_topic_from_message_info(message_info: dict[str, Any]) -> str:
     """
     Use this where you are getting dicts that are based off of messages
@@ -56,6 +64,9 @@ def get_topic_from_message_info(message_info: dict[str, Any]) -> str:
     We prefer 'topic' to 'subject' here.  We expect at least one field
     to be present (or the caller must know how to handle KeyError).
     """
+    if _select_prepared_message_topic_field is not None and type(message_info) is dict:
+        return cast(str, _select_prepared_message_topic_field(message_info))
+
     if "topic" in message_info:
         return message_info["topic"]
 

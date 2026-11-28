@@ -386,6 +386,7 @@ mod _zulip_backend {
         module.add("PREPARED_DURATION_TEXT_API", 1)?;
         module.add("USER_STATUS_REPLAY_API", 1)?;
         module.add("TOPIC_TITLE_API", 1)?;
+        module.add("PREPARED_MESSAGE_TOPIC_FIELD_API", 1)?;
         module.add("MESSAGE_CONTENT_FINALIZER_API", 1)?;
         module.add("PREPARED_MESSAGE_ANNOTATIONS_API", 1)?;
         module.add("PREPARED_CACHED_MESSAGE_FRAME_API", 1)?;
@@ -4627,6 +4628,18 @@ mod _zulip_backend {
         let topic = encode_topic.call1((topic,))?;
         pyo3::types::PyString::new(py, "{}{}/topic/{}")
             .call_method1("format", (base, channel, topic))
+    }
+
+    #[pyfunction]
+    fn select_prepared_message_topic_field<'py>(
+        message: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let field = if message.contains("topic")? {
+            "topic"
+        } else {
+            "subject"
+        };
+        message.as_any().get_item(field)
     }
 
     #[pyfunction]
