@@ -11,12 +11,39 @@ from collections import defaultdict
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+ConversationMap: TypeAlias = dict[frozenset[int], dict[str, object]]
+Subscription: TypeAlias = tuple[int, int, bool]
+
+
+class ConversationBridge(Protocol):
+    def assembly_available(self) -> bool: ...
+
+    def assemble(
+        self, me: int, recent: dict[int, int], rows: object, /
+    ) -> ConversationMap | None: ...
+
+    def finalize(self, data: ConversationMap, /) -> list[dict[str, object]] | None: ...
+
+
+class ConversationReference(Protocol):
+    def assemble(
+        self, user: SimpleNamespace, recent: dict[int, int], rows: list[Subscription], /
+    ) -> ConversationMap: ...
+
+    def post_process_state(
+        self, user: None, state: dict[str, object], allow_null: bool, allow_empty: bool, /
+    ) -> None: ...
+
+
+def load_bridge(*, enabled: bool) -> ConversationBridge:
     path = ROOT / "zerver/lib/native_recent_conversations.py"
     spec = util.spec_from_file_location("native_recent_conversations", path)
     assert spec is not None and spec.loader is not None
@@ -24,12 +51,11 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     with patch.dict(os.environ, {"ZULIP_RUST_RECENT_CONVERSATIONS": str(int(enabled))}):
         spec.loader.exec_module(module)
     if not enabled:
-        module._assembly_backend = None
-        module._finalize_backend = None
-    return module
+        vars(module).update(_assembly_backend=None, _finalize_backend=None)
+    return cast(ConversationBridge, module)
 
 
-def load_reference() -> ModuleType:
+def load_reference() -> ConversationReference:
     workspace = Path(os.environ.get("ZULIP_RECENT_REFERENCE_DIR", ROOT / "zerver/lib"))
     message = workspace / "message.py"
     events = workspace / "events.py"
@@ -42,11 +68,11 @@ def load_reference() -> ModuleType:
     )
     # Compile only the Python-only row assembly, not Django's queries.
     positions = [
-        (index, node)
+        (index, node.target.id)
         for index, node in enumerate(recent_fn.body)
         if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
     ]
-    data_start = next(index for index, node in positions if node.target.id == "recipient_map")
+    data_start = next(index for index, name in positions if name == "recipient_map")
     data_end = next(
         index
         for index in range(data_start, len(recent_fn.body))
@@ -77,11 +103,15 @@ def load_reference() -> ModuleType:
     )
     syntax = ast.fix_missing_locations(ast.Module([recent_fn, post_process_fn], []))
     exec(compile(syntax, str(message), "exec"), vars(context))  # noqa: S102
-    return context
+    return cast(ConversationReference, context)
 
 
 class RecentConversationParityTest(unittest.TestCase):
+    bridge: ConversationBridge
+    reference: ConversationReference
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.bridge = load_bridge(enabled=True)
         assert cls.bridge.assembly_available()
@@ -89,10 +119,10 @@ class RecentConversationParityTest(unittest.TestCase):
 
     def compare(self, me: int, recent: dict[int, int], rows: list[tuple[int, int, bool]]) -> None:
         native = self.bridge.assemble(me, recent, rows)
-        self.assertIsNotNone(native)
+        assert native is not None
         expected = self.reference.assemble(SimpleNamespace(id=me), recent, rows)
         self.assertEqual(list(native.items()), list(expected.items()))
-        snapshot = {"raw_recent_private_conversations": expected}
+        snapshot: dict[str, object] = {"raw_recent_private_conversations": expected}
         self.reference.post_process_state(None, snapshot, False, True)
         final = self.bridge.finalize(native)
         self.assertIsNotNone(final)
@@ -114,6 +144,7 @@ class RecentConversationParityTest(unittest.TestCase):
         ]
         self.compare(2, recent, rows)
         state = self.bridge.assemble(2, recent, rows)
+        assert state is not None
         rendered = self.bridge.finalize(state)
         self.assertEqual(
             rendered,
