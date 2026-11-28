@@ -60,10 +60,10 @@ def plan(
         type(stream_mention) is not bool
         or any(type(ids) not in (set, frozenset) for ids in (alerts, mentions, topics))
         or any(
-            row._state.adding or row.get_deferred_fields() or type(row.pk) is not int
+            row._state.adding or row.get_deferred_fields() or type(row.id) is not int
             for row in rows
         )
-        or len({row.pk for row in rows}) != len(rows)
+        or len({row.id for row in rows}) != len(rows)
     ):
         return None
     flags = UserMessage.flags
