@@ -20,6 +20,42 @@ fn timeline_entry<'py>(
     Ok(row)
 }
 
+// Keep the earlier value on ties, like Python's two-argument max.
+fn consider_timestamp<'py>(
+    latest: &mut Bound<'py, PyAny>,
+    row: &Bound<'py, PyAny>,
+) -> PyResult<()> {
+    let timestamp = row.get_item("timestamp")?;
+    if timestamp.gt(&*latest)? {
+        *latest = timestamp;
+    }
+    Ok(())
+}
+
+#[pyfunction]
+pub(crate) fn prepared_message_edit_timestamps<'py>(
+    rows: &Bound<'py, PyAny>,
+    classify: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    let mut moved = 0i64.into_pyobject(rows.py())?.into_any();
+    let mut edited = moved.clone();
+    for row in rows.try_iter()? {
+        let row = row?;
+        if row.contains("prev_stream")?
+            || (row.contains("prev_topic")?
+                && !classify
+                    .call1((row.get_item("topic")?, row.get_item("prev_topic")?))?
+                    .is_truthy()?)
+        {
+            consider_timestamp(&mut moved, &row)?;
+        }
+        if row.contains("prev_content")? {
+            consider_timestamp(&mut edited, &row)?;
+        }
+    }
+    Ok((moved, edited))
+}
+
 #[pyfunction]
 pub(crate) fn assemble_prepared_edit_history<'py>(
     rows: &Bound<'py, PyAny>,

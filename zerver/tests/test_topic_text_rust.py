@@ -11,6 +11,7 @@ from typing_extensions import override
 
 from zerver.lib import message, native_topic_text, topic
 from zerver.lib.native_backend import supports_default_rust_backend
+from zerver.lib.types import FormattedEditHistoryEvent
 
 
 def extension() -> ModuleType:
@@ -92,6 +93,31 @@ class TopicTextRustTest(SimpleTestCase):
                                 self.assertIs(
                                     message.topic_resolve_toggled(current, previous), expected
                                 )
+
+    def test_edit_timestamps_match_reference_in_history_order(self) -> None:
+        native = message._prepared_message_edit_timestamps
+        if native is None:
+            self.skipTest("Rust timestamp preparation not available")
+
+        samples: list[FormattedEditHistoryEvent] = [
+            {"timestamp": -5, "prev_content": ""},
+            {"timestamp": 18, "prev_content": ""},
+            {"timestamp": 12, "prev_stream": 3, "prev_topic": "ignore missing current topic"},
+            {"timestamp": 9, "prev_topic": "ignored by higher value", "topic": "move"},
+            {"timestamp": 22, "prev_topic": "سؤال", "topic": "✔ سؤال"},
+            {"timestamp": 21, "prev_topic": "✔ سؤال", "topic": "سؤال"},
+            {"timestamp": 20, "prev_topic": "old", "topic": "new", "prev_content": "old"},
+            {"timestamp": 1},
+        ]
+        rng = Random(1128)
+        for n in range(100):
+            rows = rng.choices(samples, k=n % 19)
+            with patch.object(message, "_prepared_message_edit_timestamps", None):
+                expected = message._message_edit_timestamps(rows)
+            with patch.object(message, "_prepared_message_edit_timestamps", wraps=native) as run:
+                self.assertEqual(message._message_edit_timestamps(rows), expected)
+                run.assert_called_once()
+        self.assertEqual(message._message_edit_timestamps(samples), (20, 20))
 
     def test_noncanonical_objects_decline(self) -> None:
         native = extension()

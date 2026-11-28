@@ -387,6 +387,7 @@ mod _zulip_backend {
         module.add("USER_STATUS_REPLAY_API", 1)?;
         module.add("TOPIC_TITLE_API", 1)?;
         module.add("PREPARED_MESSAGE_TOPIC_FIELD_API", 1)?;
+        module.add("PREPARED_MESSAGE_EDIT_TIMESTAMPS_API", 1)?;
         module.add("MESSAGE_CONTENT_FINALIZER_API", 1)?;
         module.add("PREPARED_MESSAGE_ANNOTATIONS_API", 1)?;
         module.add("PREPARED_CACHED_MESSAGE_FRAME_API", 1)?;
@@ -780,7 +781,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_edit_history::assemble_prepared_edit_history;
+    use crate::python_edit_history::{
+        assemble_prepared_edit_history, prepared_message_edit_timestamps,
+    };
 
     #[pymodule_export]
     use crate::python_export_framing::{

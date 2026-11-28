@@ -432,6 +432,33 @@ def topic_resolve_toggled(topic: str, prev_topic: str) -> bool:
     return False
 
 
+_rust_message_edit_timestamps = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_EDIT_TIMESTAMPS", "PREPARED_MESSAGE_EDIT_TIMESTAMPS_API"
+)
+_prepared_message_edit_timestamps = getattr(
+    _rust_message_edit_timestamps, "prepared_message_edit_timestamps", None
+)
+
+
+def _message_edit_timestamps(edit_history: list[FormattedEditHistoryEvent]) -> tuple[int, int]:
+    if _prepared_message_edit_timestamps is not None:
+        return _prepared_message_edit_timestamps(
+            edit_history,
+            # Resolve after looking up the existing topic fields.
+            lambda current, previous: topic_resolve_toggled(current, previous),  # noqa: PLW0108
+        )
+    last_moved_timestamp = 0
+    last_edit_timestamp = 0
+    for item in edit_history:
+        if "prev_stream" in item:
+            last_moved_timestamp = max(last_moved_timestamp, item["timestamp"])
+        elif "prev_topic" in item and not topic_resolve_toggled(item["topic"], item["prev_topic"]):
+            last_moved_timestamp = max(last_moved_timestamp, item["timestamp"])
+        if "prev_content" in item:
+            last_edit_timestamp = max(last_edit_timestamp, item["timestamp"])
+    return last_moved_timestamp, last_edit_timestamp
+
+
 def messages_for_ids(
     message_ids: list[int],
     user_message_flags: dict[int, list[str]],
@@ -481,17 +508,9 @@ def messages_for_ids(
             # last_edit_timestamp, because the logic powering the database
             # field updates it on moves as well, and we'd like to show the
             # correct value for messages that had only been moved.
-            last_moved_timestamp = 0
-            last_edit_timestamp = 0
-            for item in msg_dict["edit_history"]:
-                if "prev_stream" in item:
-                    last_moved_timestamp = max(last_moved_timestamp, item["timestamp"])
-                elif "prev_topic" in item and not topic_resolve_toggled(
-                    item["topic"], item["prev_topic"]
-                ):
-                    last_moved_timestamp = max(last_moved_timestamp, item["timestamp"])
-                if "prev_content" in item:
-                    last_edit_timestamp = max(last_edit_timestamp, item["timestamp"])
+            last_moved_timestamp, last_edit_timestamp = _message_edit_timestamps(
+                msg_dict["edit_history"]
+            )
             if last_moved_timestamp != 0:
                 msg_dict["last_moved_timestamp"] = last_moved_timestamp
             if last_edit_timestamp != 0:
