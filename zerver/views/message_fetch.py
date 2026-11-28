@@ -16,6 +16,7 @@ from zerver.lib.exceptions import (
     JsonableError,
     MissingAuthenticationError,
 )
+from zerver.lib.markdown import render_message_markdown
 from zerver.lib.markdown.reply_links import needs_plain_reply_links, render_plain_reply_links
 from zerver.lib.message import get_first_visible_message_id, messages_for_ids
 from zerver.lib.narrow import (
@@ -449,14 +450,6 @@ def messages_in_narrow_backend(
         realm=user_profile.realm,
     )
 
-    if not is_search:
-        # add_narrow_conditions adds the escaped topic only for search terms.
-        query = query.annotate(
-            escaped_topic_name=Func(
-                F(DB_TOPIC_NAME), function="escape_html", output_field=TextField()
-            ),
-        )
-
     if is_search:
         # add_narrow_conditions supplies these annotations for search terms.
         search_query = cast("QuerySet[WithAnnotations[Message, SearchAnnotations]]", query)
@@ -472,7 +465,32 @@ def messages_in_narrow_backend(
             )
         )
     else:
-        selected_rows = list(query.values_list("id", "escaped_topic_name", "rendered_content"))
+        plain_query = query.annotate(
+            escaped_topic_name=Func(
+                F(DB_TOPIC_NAME), function="escape_html", output_field=TextField()
+            ),
+        )
+        raw_rows = list(plain_query.values_list("id", "escaped_topic_name", "rendered_content"))
+        legacy_ids = [message_id for message_id, _, html in raw_rows if html is None]
+        legacy_rows: dict[int, tuple[str, str]] = {}
+        if legacy_ids:
+            # Use the same visibility-filtered query even for legacy rows.
+            # A matches request should not save a new rendering or fetch previews.
+            for message in plain_query.filter(id__in=legacy_ids).select_related("sender", "realm"):
+                html = message.rendered_content
+                if html is None:
+                    html = render_message_markdown(
+                        message, message.content, no_previews=True
+                    ).rendered_content
+                legacy_rows[message.id] = (message.escaped_topic_name, html)
+
+        selected_rows = []
+        for message_id, topic, html in raw_rows:
+            if html is None:
+                if message_id not in legacy_rows:
+                    continue
+                topic, html = legacy_rows[message_id]
+            selected_rows.append((message_id, topic, html))
         native_fields = native_search_highlights.assemble_unhighlighted(selected_rows)
         if native_fields is None:
             fields_by_id = get_search_fields_batch(

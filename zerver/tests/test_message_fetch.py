@@ -3854,6 +3854,38 @@ class GetOldMessagesTest(ZulipTestCase):
         self.assertIn("http://foo.com", message["match_content"])
         self.assertEqual(message[MATCH_TOPIC], "test_topic")
 
+    def test_messages_in_narrow_renders_legacy_message_without_saving(self) -> None:
+        user = self.example_user("cordelia")
+        self.login_user(user)
+        legacy_id = self.send_stream_message(
+            user,
+            "Verona",
+            topic_name="legacy <&",
+            content="**Older message** with [docs](https://example.invalid).",
+        )
+        ordinary_id = self.send_stream_message(
+            user, "Verona", topic_name="ordinary", content="[Docs](https://example.invalid)."
+        )
+        non_matching_id = self.send_stream_message(user, "Verona", content="No link")
+        params = {
+            "msg_ids": orjson.dumps([legacy_id, ordinary_id, non_matching_id]).decode(),
+            "narrow": orjson.dumps([{"operator": "has", "operand": "link"}]).decode(),
+        }
+        path = "/json/messages/matches_narrow"
+        before = self.assert_json_success(self.client_get(path, params))["messages"]
+        self.assertEqual(set(before), {str(legacy_id), str(ordinary_id)})
+        self.assertIn("<strong>Older message</strong>", before[str(legacy_id)]["match_content"])
+        self.assertEqual(before[str(legacy_id)][MATCH_TOPIC], "legacy &lt;&amp;")
+
+        Message.objects.filter(id=legacy_id).update(
+            rendered_content=None, rendered_content_version=None
+        )
+        after = self.assert_json_success(self.client_get(path, params))["messages"]
+        self.assertEqual(after, before)
+        legacy = Message.objects.get(id=legacy_id)
+        self.assertIsNone(legacy.rendered_content)
+        self.assertIsNone(legacy.rendered_content_version)
+
     def test_get_messages_with_only_searching_anchor(self) -> None:
         """
         Test that specifying an anchor but 0 for num_before and num_after
