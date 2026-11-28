@@ -6,16 +6,49 @@ import copy
 import json
 import random
 import unittest
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import TypeAlias
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
 
 from test_message_payload_parity import ROOT, load_bridge
 from test_mobile_reply_links import PLAIN, REPLY, load_reply_links
+from typing_extensions import override
 
 Payload: TypeAlias = dict[str, object]
+ReplyFields: TypeAlias = Callable[..., dict[str, str]]
+
+
+class CacheNative(Protocol):
+    assemble_cached_message_frame: Callable[..., object]
+
+    def adapt_mobile_message_events(
+        self, events: list[Payload], render: Callable[..., object], /
+    ) -> bool: ...
+
+
+class ReplyFixture(Protocol):
+    needs_plain_reply_links: Callable[[str | None], bool]
+    plain_reply_link_fields: ReplyFields
+
+
+class CacheFixture(Protocol):
+    trace: list[tuple[object, ...]]
+    plain_reply_link_fields: ReplyFields
+    Message: SimpleNamespace
+    ReactionDict: type
+
+    def build_message_dict(self, **fields: object) -> Payload: ...
+
+    def events_for_client(self, client: SimpleNamespace, /) -> list[Payload]: ...
+
+
+def message_content(event: Payload) -> object:
+    message = event["message"]
+    assert isinstance(message, dict)
+    return message["content"]
 
 
 def take_method(module: ast.Module, owner: str, name: str) -> ast.FunctionDef:
@@ -28,8 +61,8 @@ def take_method(module: ast.Module, owner: str, name: str) -> ast.FunctionDef:
 
 
 def load_serializers(
-    bridge: ModuleType, replies: ModuleType, *, source_root: Path = ROOT
-) -> ModuleType:
+    bridge: ModuleType, reply_module: ModuleType, *, source_root: Path = ROOT
+) -> CacheFixture:
     cache_path = source_root / "zerver/lib/message_cache.py"
     event_path = source_root / "zerver/tornado/event_queue.py"
     cache_tree = ast.parse(cache_path.read_text(), filename=str(cache_path))
@@ -42,8 +75,9 @@ def load_serializers(
     frame = take_method(cache_tree, "MessageDict", "build_message_dict")
     frame.decorator_list = []
     format_events = take_method(queue_tree, "ClientDescriptor", "events_for_client")
-    events: list[object] = []
+    events: list[tuple[object, ...]] = []
     namespace = ModuleType("message_serializers")
+    replies = cast(ReplyFixture, reply_module)
 
     def timestamp(value: datetime) -> int:
         events.append(("timestamp", value))
@@ -90,8 +124,9 @@ def load_serializers(
     # Only the checked-out serializer definitions are compiled; no fixture text is code.
     selected = ast.Module([reactions, frame, format_events], [])
     exec(compile(selected, str(cache_path), "exec"), vars(namespace))  # noqa: S102
-    namespace._REFERENCE_REACTION_ROW = namespace.ReactionDict.build_dict_from_raw_db_row
-    return namespace
+    symbols = vars(namespace)
+    symbols["_REFERENCE_REACTION_ROW"] = symbols["ReactionDict"].build_dict_from_raw_db_row
+    return cast(CacheFixture, namespace)
 
 
 def raw_frame() -> Payload:
@@ -142,7 +177,14 @@ def for_client(client: str, events: list[Payload]) -> SimpleNamespace:
 
 
 class CachedMessageParityTest(unittest.TestCase):
+    bridge: ModuleType
+    extension: CacheNative
+    reference: CacheFixture
+    native: CacheFixture
+    rust_python_reply: CacheFixture
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.bridge = load_bridge(enabled=True)
         cls.reference = load_serializers(
@@ -150,7 +192,9 @@ class CachedMessageParityTest(unittest.TestCase):
         )
         cls.rust_python_reply = load_serializers(cls.bridge, load_reply_links(enabled=False))
         cls.native = load_serializers(cls.bridge, load_reply_links(enabled=True))
-        assert cls.bridge._backend is not None
+        extension = vars(cls.bridge)["_backend"]
+        assert extension is not None
+        cls.extension = cast(CacheNative, extension)
 
     def test_cache_frame_preserves_order_and_shared_objects(self) -> None:
         fields = raw_frame()
@@ -160,11 +204,13 @@ class CachedMessageParityTest(unittest.TestCase):
         self.assertTrue(result["is_me_message"])
         self.assertEqual(result["timestamp"], 0)
         self.assertIs(result["submessages"], fields["submessages"])
+        reactions = result["reactions"]
+        assert isinstance(reactions, list)
         self.assertEqual(
-            list(result["reactions"][0]), ["emoji_name", "emoji_code", "reaction_type", "user_id"]
+            list(reactions[0]), ["emoji_name", "emoji_code", "reaction_type", "user_id"]
         )
-        self.assertNotIn("message_id", result["reactions"][0])
-        self.assertEqual(result["reactions"][0]["user_id"], 8)
+        self.assertNotIn("message_id", reactions[0])
+        self.assertEqual(reactions[0]["user_id"], 8)
         self.assertIn(("topic", 7, "موضوع"), self.native.trace)
 
     def test_side_effects_and_reference_fallback_are_not_repeated(self) -> None:
@@ -248,8 +294,8 @@ class CachedMessageParityTest(unittest.TestCase):
             after = cache.events_for_client(for_client("ZulipFlutter", events))
             self.assertEqual(after, expectation)
             self.assertIs(after, events)
-            self.assertEqual(shared[1]["message"]["content"], REPLY)
-            self.assertEqual(after[1]["message"]["content"], PLAIN)
+            self.assertEqual(message_content(shared[1]), REPLY)
+            self.assertEqual(message_content(after[1]), PLAIN)
             self.assertIs(after[0], shared[0])
             self.assertIs(after[2], shared[2])
             self.assertIs(after[5], shared[5])
@@ -277,7 +323,7 @@ class CachedMessageParityTest(unittest.TestCase):
         events = mobile_fixture()
         call_count = 0
 
-        def convert(rows: Payload, *fields: str) -> Payload:
+        def convert(rows: Payload, *fields: str) -> dict[str, str]:
             nonlocal call_count
             call_count += 1
             if call_count == 2:
@@ -285,13 +331,13 @@ class CachedMessageParityTest(unittest.TestCase):
             return self.native.plain_reply_link_fields(rows, *fields)
 
         with self.assertRaisesRegex(RuntimeError, "reply conversion failed"):
-            self.bridge._backend.adapt_mobile_message_events(events, convert)
+            self.extension.adapt_mobile_message_events(events, convert)
         self.assertEqual(call_count, 2)
-        self.assertEqual(events[1]["message"]["content"], PLAIN)
+        self.assertEqual(message_content(events[1]), PLAIN)
         self.assertEqual(events[3]["rendered_content"], REPLY)
 
     def test_old_wheel_dispatch_and_unsupported_event(self) -> None:
-        extension = self.bridge._backend
+        extension = self.extension
         with (
             patch.object(
                 extension,
@@ -312,7 +358,7 @@ class CachedMessageParityTest(unittest.TestCase):
             self.native.events_for_client(for_client("ZulipFlutter", mobile_fixture()))
             adapt.assert_called_once()
 
-        events = [*mobile_fixture(), {"unknown": None}]
+        events: list[Payload] = [*mobile_fixture(), {"unknown": None}]
         initial = copy.deepcopy(events)
         self.assertFalse(
             extension.adapt_mobile_message_events(events, self.native.plain_reply_link_fields)
@@ -320,7 +366,7 @@ class CachedMessageParityTest(unittest.TestCase):
         self.assertEqual(events, initial)
         with self.assertRaises(KeyError):
             self.native.events_for_client(for_client("ZulipFlutter", events))
-        self.assertEqual(events[1]["message"]["content"], PLAIN)
+        self.assertEqual(message_content(events[1]), PLAIN)
 
         with patch.object(self.bridge, "_backend", ModuleType("legacy_extension")):
             self.assertEqual(
@@ -329,7 +375,7 @@ class CachedMessageParityTest(unittest.TestCase):
             )
             events = mobile_fixture()
             self.native.events_for_client(for_client("ZulipFlutter", events))
-            self.assertEqual(events[1]["message"]["content"], PLAIN)
+            self.assertEqual(message_content(events[1]), PLAIN)
 
 
 if __name__ == "__main__":
