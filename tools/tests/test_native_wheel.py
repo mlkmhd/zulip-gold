@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest import TestCase, mock, skipUnless
 
+from typing_extensions import override
+
 from scripts.lib import zulip_tools
 from scripts.lib.select_native_wheel import (
     RELEASE_WHEEL_DIR,
@@ -28,6 +30,7 @@ DIGEST = hashlib.sha256(WHEEL_BYTES).hexdigest()
 
 
 class ReleaseWheelTest(TestCase):
+    @override
     def setUp(self) -> None:
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -262,6 +265,7 @@ class ReleaseWheelTest(TestCase):
 
 
 class GitWheelStoreTest(TestCase):
+    @override
     def setUp(self) -> None:
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

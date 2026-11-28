@@ -14,11 +14,13 @@ from build_standalone_bundle import (
     verify_bundle,
     write_bundle,
 )
+from typing_extensions import override
 
 BUILD_ID = "a" * 40
 
 
 class StandaloneBundleTest(TestCase):
+    @override
     def setUp(self) -> None:
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
