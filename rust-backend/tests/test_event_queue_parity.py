@@ -12,12 +12,52 @@ from copy import deepcopy
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def load_bridge(*, enabled: bool, prepared: bool = False) -> ModuleType:
+Event: TypeAlias = dict[str, object]
+
+
+class QueueBridge(Protocol):
+    _backend: ModuleType | None
+    _fold_backend: ModuleType | None
+    _merge_backend: ModuleType | None
+
+    def classify(self, event: object, /) -> str | None: ...
+
+    def fold_flag_event(self, previous: object, current: object, /) -> bool: ...
+
+    def merge(self, queue: object, virtual_events: object, /) -> list[Event] | None: ...
+
+
+class Queue(Protocol):
+    def push(self, event: Event, /) -> None: ...
+
+    def to_dict(self) -> dict[str, object]: ...
+
+    def contents(self, include_internal: bool = False, /) -> list[Event]: ...
+
+    def prune(self, through: int, /) -> None: ...
+
+
+class QueueFactory(Protocol):
+    def __call__(self, queue_id: str, /) -> Queue: ...
+
+    def from_dict(self, data: dict[str, object], /) -> Queue: ...
+
+
+class QueueFixture(Protocol):
+    EventQueue: QueueFactory
+
+    def compute_full_event_type(self, event: Event, /) -> str: ...
+
+
+def load_bridge(*, enabled: bool, prepared: bool = False) -> QueueBridge:
     path = ROOT / "zerver/lib/native_event_queue.py"
     spec = util.spec_from_file_location("native_event_queue", path)
     assert spec is not None and spec.loader is not None
@@ -32,10 +72,10 @@ def load_bridge(*, enabled: bool, prepared: bool = False) -> ModuleType:
         },
     ):
         spec.loader.exec_module(module)
-    return module
+    return cast(QueueBridge, module)
 
 
-def load_queue(source: Path, bridge: ModuleType) -> ModuleType:
+def load_queue(source: Path, bridge: QueueBridge) -> QueueFixture:
     module = ModuleType("queue_formatters")
     vars(module).update(
         deque=deque,
@@ -46,17 +86,22 @@ def load_queue(source: Path, bridge: ModuleType) -> ModuleType:
     )
     tree = ast.parse(source.read_text(), filename=str(source))
     queue_parts = {"EventQueue", "compute_full_event_type", "prune_internal_data"}
-    nodes = [
+    nodes: list[ast.stmt] = [
         node
         for node in tree.body
         if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in queue_parts
     ]
     exec(compile(ast.Module(nodes, []), str(source), "exec"), vars(module))  # noqa: S102
-    return module
+    return cast(QueueFixture, module)
 
 
 class EventQueueParityTest(unittest.TestCase):
+    bridge: QueueBridge
+    native: QueueFixture
+    reference: QueueFixture
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         current = ROOT / "zerver/tornado/event_queue.py"
         baseline = Path(os.environ.get("ZULIP_QUEUE_REFERENCE", current))
@@ -68,7 +113,7 @@ class EventQueueParityTest(unittest.TestCase):
     def test_seeded_queue_operations(self) -> None:
         self._assert_seeded_queue_operations(self.native)
 
-    def _assert_seeded_queue_operations(self, native: ModuleType) -> None:
+    def _assert_seeded_queue_operations(self, native: QueueFixture) -> None:
         rng = random.Random(51820)
         for _ in range(2000):
             rust = native.EventQueue("test")
@@ -128,7 +173,7 @@ class EventQueueParityTest(unittest.TestCase):
         }
         expected = self.reference.EventQueue.from_dict(state).contents(True)
         merged = self.bridge.merge(deque([earlier, real]), virtual)
-        self.assertIsNotNone(merged)
+        assert merged is not None
         self.assertEqual(merged, expected)
         self.assertIs(merged[0], earlier)
         self.assertIs(merged[1], virtual["early"])
