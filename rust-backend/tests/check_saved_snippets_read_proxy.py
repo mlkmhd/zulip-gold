@@ -55,12 +55,15 @@ def compare(actual: ReadResult, expected: ReadResult, label: str) -> None:
 def benchmark(proxy: PrivateReadProxy, case: Case, count: int) -> tuple[float, float]:
     def one(_: int) -> float:
         start = time.monotonic()
-        status, body, _, _ = proxy.request(case.method, case.host, case.headers, case.path)
+        status, body, _headers, _peer = proxy.request(
+            case.method, case.host, case.headers, case.path
+        )
         elapsed = time.monotonic() - start
         assert status == 200 and json.loads(body)["saved_snippets"] == case.snippets, case.label
         return elapsed
 
-    rounds, latencies = [], []
+    rounds: list[float] = []
+    latencies: list[float] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(one, range(4)))
         for _ in range(3):

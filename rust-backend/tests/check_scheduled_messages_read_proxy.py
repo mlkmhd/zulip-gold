@@ -86,7 +86,8 @@ def benchmark(proxy: PrivateReadProxy, case: Case, count: int) -> tuple[float, f
         validate(case, result)
         return elapsed
 
-    samples, latencies = [], []
+    samples: list[float] = []
+    latencies: list[float] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(one, range(4)))
         for _ in range(3):

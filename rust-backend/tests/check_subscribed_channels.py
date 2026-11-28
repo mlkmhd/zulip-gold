@@ -81,10 +81,10 @@ def make_cases(cleanup: ExitStack) -> list[ChannelListCase]:
     )
     foreign_channel = Stream.objects.get(realm=foreign.realm, name="Pilot foreign subscription")
     assert len(metadata) == 3 and archived.deactivated
-    scenario_recipient_ids = [
-        stream.recipient_id
-        for stream in (public, private, web, archived, foreign_channel, *metadata)
-    ]
+    scenario_recipient_ids = []
+    for stream in (public, private, web, archived, foreign_channel, *metadata):
+        assert stream.recipient_id is not None
+        scenario_recipient_ids.append(stream.recipient_id)
     Subscription.objects.filter(
         user_profile__in=(member, guest, target, empty, bot, foreign),
         recipient__type=Recipient.STREAM,
