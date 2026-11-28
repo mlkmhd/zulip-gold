@@ -8,11 +8,11 @@ import logging
 import random
 import re
 import unittest
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from importlib import import_module
 from pathlib import Path
 from types import FunctionType, SimpleNamespace
-from typing import cast
+from typing import SupportsIndex, cast, overload
 from unittest.mock import ANY, Mock
 
 import lxml.html
@@ -92,6 +92,7 @@ class FencedQuoteParity(unittest.TestCase):
         class CustomSplit(str):
             __slots__ = ()
 
+            @override
             def split(self, *args: object, **kwargs: object) -> list[str]:
                 return ["overridden"]
 
@@ -199,7 +200,8 @@ class FencedCompletionParity(unittest.TestCase):
         class Rendered(str):
             __slots__ = ()
 
-            def split(self, sep: str, maxsplit: int = -1) -> list[str]:
+            @override
+            def split(self, sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str]:
                 seen.append(("split", sep, maxsplit))
                 if stage == "split":
                     raise error
@@ -487,7 +489,8 @@ def load_fence_stack(
         "Extension": Extension,
         "codehilite": codehilite,
     } | (extra or {})
-    exec(compile(ast.Module(body=future + body, type_ignores=[]), str(SOURCE), "exec"), namespace)  # noqa: S102
+    tree = ast.Module(body=[*future, *body], type_ignores=[])
+    exec(compile(tree, str(SOURCE), "exec"), namespace)  # noqa: S102
     return namespace
 
 
@@ -565,6 +568,7 @@ class FencedHandlerFactoryParity(unittest.TestCase):
         class Language(str):
             __slots__ = ()
 
+            @override
             def lower(self) -> str:
                 return "math"
 
@@ -725,8 +729,15 @@ class FencedInputDispatchParity(unittest.TestCase):
                     return second_line
                 raise StopIteration
 
-        class Stack(list):
-            def __getitem__(self, index: int) -> object:
+        class Stack(list[object]):
+            @overload
+            def __getitem__(self, index: SupportsIndex, /) -> object: ...
+
+            @overload
+            def __getitem__(self, index: slice, /) -> list[object]: ...
+
+            @override
+            def __getitem__(self, index: SupportsIndex | slice, /) -> object:
                 seen.append(index)
                 record("lookup")
                 return super().__getitem__(index)
@@ -867,11 +878,19 @@ class FencedCurlValidationParity(unittest.TestCase):
         class CustomLine(str):
             __slots__ = ()
 
-            def startswith(self, prefix: str) -> bool:
+            @override
+            def startswith(
+                self,
+                prefix: str | tuple[str, ...],
+                start: SupportsIndex | None = None,
+                end: SupportsIndex | None = None,
+                /,
+            ) -> bool:
                 self_test.assertEqual(prefix, "curl")
                 return False
 
-        class CustomLines(list):
+        class CustomLines(list[str]):
+            @override
             def __iter__(self) -> Iterator[str]:
                 yield "curl custom list"
 
@@ -917,12 +936,18 @@ def make_fenced_render_fixture(
     python_parser: bool = False,
     block_planner: object = None,
 ) -> FencedFixtureMarkdown:
-    def fixture_import(name: str, *args: object) -> object:
+    def fixture_import(
+        name: str,
+        globals: Mapping[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] | None = (),
+        level: int = 0,
+    ) -> object:
         # The source's run method imports only this renderer type; the real
         # Zulip package would require a provisioned Django environment.
         if name == "zerver.lib.markdown":
             return SimpleNamespace(ZulipMarkdown=FencedFixtureMarkdown)
-        return builtins.__import__(name, *args)
+        return builtins.__import__(name, globals, locals, fromlist, level)
 
     def render_tex(text: str, *, is_inline: bool) -> str | None:
         assert not is_inline
@@ -954,7 +979,7 @@ def make_fenced_render_fixture(
         parser = cast(FunctionType, scope["parse_fence_line"])
         reference = FunctionType(parser.__code__, scope | {"_rust_markdown_fences": None})
         scope.update(parse_fence_line=reference, _original_parse_fence_line=reference)
-    extension = cast(type[Extension], scope["FencedCodeExtension"])
+    extension = cast(Callable[[Mapping[str, bool]], Extension], scope["FencedCodeExtension"])
     extensions = [extension({"run_content_validators": True})]
     if highlight:
         extensions.append(CodeHiliteExtension(guess_lang=False))
@@ -998,7 +1023,8 @@ class FencedMarkdownRenderingParity(unittest.TestCase):
             factory = cast(Callable[..., object], scope["generic_handler"])
             captured: list[str] = []
 
-            class CustomOutput(list):
+            class CustomOutput(list[str]):
+                @override
                 def append(self, value: str) -> None:
                     captured.append(value)
                     processor.pop()
@@ -1146,6 +1172,7 @@ class FencedMarkdownRenderingParity(unittest.TestCase):
         class CustomLanguage(str):
             __slots__ = ()
 
+            @override
             def lower(self) -> str:
                 return "quote"
 
