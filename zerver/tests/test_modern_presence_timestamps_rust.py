@@ -27,7 +27,7 @@ class ModernPresenceTimestampsContractTest(SimpleTestCase):
 
     def test_modern_native_converter_does_not_enable_batch_or_legacy_flows(self) -> None:
         backend = native_presence._modern_backend
-        if getattr(backend, "PRESENCE_MODERN_TIMESTAMPS_API", None) != 1:
+        if backend is None or getattr(backend, "PRESENCE_MODERN_TIMESTAMPS_API", None) != 1:
             self.skipTest("Matching Rust modern presence timestamp contract is not available")
         active = datetime(2026, 1, 1, 8, 1, tzinfo=timezone.utc)
         connected = active + timedelta(seconds=17)

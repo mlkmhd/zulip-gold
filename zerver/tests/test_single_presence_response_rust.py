@@ -43,7 +43,7 @@ class SinglePresenceResponseContractTest(ZulipTestCase):
 
     def test_exact_finalizer_does_not_enable_batched_selection(self) -> None:
         backend = native_presence._single_response_backend
-        if getattr(backend, "PRESENCE_SINGLE_USER_RESPONSE_API", None) != 1:
+        if backend is None or getattr(backend, "PRESENCE_SINGLE_USER_RESPONSE_API", None) != 1:
             self.skipTest("Matching Rust single presence response contract is not available")
         payload = {
             "aggregated": {"status": "active", "timestamp": 17, "client": "website"},

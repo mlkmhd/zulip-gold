@@ -17,7 +17,7 @@ class DraftTopicTextContractTest(SimpleTestCase):
 
     def test_custom_truncator_preserves_supported_dispatch(self) -> None:
         backend = drafts._rust_draft_topic_text
-        if getattr(backend, "DRAFT_TOPIC_TEXT_API", None) != 1:
+        if backend is None or getattr(backend, "DRAFT_TOPIC_TEXT_API", None) != 1:
             self.skipTest("Matching Rust draft topic contract is not available")
         with patch.object(
             backend, "normalize_exact_draft_topic", wraps=backend.normalize_exact_draft_topic

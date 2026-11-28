@@ -40,7 +40,7 @@ class PreparedPresenceRowsContractTest(SimpleTestCase):
 
     def test_exact_rows_are_dispatched_and_validator_override_still_runs(self) -> None:
         backend = native_presence._rows_backend
-        if getattr(backend, "PREPARED_PRESENCE_ROWS_API", None) != 1:
+        if backend is None or getattr(backend, "PREPARED_PRESENCE_ROWS_API", None) != 1:
             self.skipTest("Matching Rust prepared presence rows contract is not available")
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         row = {

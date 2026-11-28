@@ -30,7 +30,7 @@ class DraftTimestampContractTest(SimpleTestCase):
 
     def test_current_wheel_and_custom_converter_are_kept_separate(self) -> None:
         backend = drafts._rust_default_draft_timestamp
-        if getattr(backend, "DRAFT_TIMESTAMP_API", None) != 1:
+        if backend is None or getattr(backend, "DRAFT_TIMESTAMP_API", None) != 1:
             self.skipTest("Matching Rust draft timestamp contract is not available")
         marker = datetime(2026, 1, 1, tzinfo=timezone.utc)
         with (

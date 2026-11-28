@@ -29,7 +29,7 @@ class LegacyPresenceDisplayContractTest(SimpleTestCase):
 
     def test_legacy_contract_does_not_enable_native_batch(self) -> None:
         backend = native_presence._legacy_display_backend
-        if getattr(backend, "PRESENCE_LEGACY_DISPLAY_API", None) != 1:
+        if backend is None or getattr(backend, "PRESENCE_LEGACY_DISPLAY_API", None) != 1:
             self.skipTest("Matching Rust legacy presence display contract is not available")
         active = datetime(2026, 1, 1, tzinfo=timezone.utc)
         connected = active + timedelta(seconds=30)

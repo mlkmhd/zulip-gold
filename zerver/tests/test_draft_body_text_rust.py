@@ -20,7 +20,7 @@ class DraftBodyTextContractTest(SimpleTestCase):
 
     def test_ordinary_body_uses_matching_wheel_and_custom_truncate_uses_python(self) -> None:
         backend = drafts._rust_draft_body_text
-        if getattr(backend, "DRAFT_BODY_TEXT_API", None) != 1:
+        if backend is None or getattr(backend, "DRAFT_BODY_TEXT_API", None) != 1:
             self.skipTest("Matching Rust draft body contract is not available")
         with patch.object(
             backend, "normalize_exact_draft_body", wraps=backend.normalize_exact_draft_body
