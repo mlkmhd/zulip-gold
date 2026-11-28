@@ -1860,6 +1860,66 @@ class TestMessageNotificationEmails(ZulipTestCase):
                 self.assertEqual(fragment.cssselect("a")[0].get("href"), "/first.png")
                 self.assertEqual(fragment.cssselect("img")[0].tail, " tail")
 
+    def test_prepared_email_image_previews_keep_single_link_and_drop_mixed_previews(self) -> None:
+        from zerver.lib import email_notifications
+
+        native = email_notifications._replace_prepared_email_image_previews
+        if native is None:
+            self.skipTest("Rust email image preview formatter is not available")
+
+        def render(body: str) -> bytes:
+            fragment = lxml.html.fragment_fromstring(body, create_parent=True)
+            relative_to_full_url(fragment, "https://example.test")
+            return lxml.html.tostring(fragment)
+
+        preview = (
+            '<div class="message_inline_image"><a href="/original.png" title="&lt;chart&gt;">'
+            '<img src="/thumbnail.webp"></a></div>'
+        )
+        cases = (
+            (
+                preview,
+                (
+                    b'<div><p><a href="https://example.test/original.png" target="_blank" '
+                    b'title="&lt;chart&gt;">/original.png</a></p></div>'
+                ),
+            ),
+            ("<p>before</p>" + preview + "tail" + preview, b"<div><p>before</p>tail</div>"),
+            (
+                preview.replace(' title="&lt;chart&gt;"', ""),
+                (
+                    b'<div><p><a href="https://example.test/original.png" target="_blank">'
+                    b"/original.png</a></p></div>"
+                ),
+            ),
+        )
+        for body, expected in cases:
+            with self.subTest(body=body):
+                with patch.object(
+                    email_notifications, "_replace_prepared_email_image_previews", wraps=native
+                ) as invoked:
+                    self.assertEqual(render(body), expected)
+                invoked.assert_called_once()
+                with patch.object(
+                    email_notifications, "_replace_prepared_email_image_previews", None
+                ):
+                    self.assertEqual(render(body), expected)
+
+        for body, error in (("<img>", AssertionError), ("<a>link</a>", KeyError)):
+            for replace in (native, None):
+                fragment = lxml.html.fragment_fromstring(
+                    f'<div class="message_inline_image">{body}</div>', create_parent=True
+                )
+                before = lxml.html.tostring(fragment)
+                with (
+                    patch.object(
+                        email_notifications, "_replace_prepared_email_image_previews", replace
+                    ),
+                    self.assertRaises(error),
+                ):
+                    relative_to_full_url(fragment, "https://example.test")
+                self.assertEqual(lxml.html.tostring(fragment), before)
+
     def test_spoilers_in_html_emails(self) -> None:
         test_data = '<div class="spoiler-block"><div class="spoiler-header">\n\n<p><a>header</a> text</p>\n</div><div class="spoiler-content" aria-hidden="true">\n\n<p>content</p>\n</div></div>\n\n<p>outside spoiler</p>'
         fragment = lxml.html.fromstring(test_data)

@@ -415,6 +415,7 @@ mod _zulip_backend {
         module.add("PREPARED_NOTIFICATION_DATE_ORDER_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_INLINE_IMAGE_LINKS_API", 1)?;
+        module.add("EMAIL_IMAGE_PREVIEWS_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -907,6 +908,45 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn replace_prepared_email_image_previews(
+        fragment: &Bound<'_, PyAny>,
+        link_builder: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        if fragment.len()? == 1
+            && fragment
+                .get_item(0)?
+                .call_method1("get", ("class",))?
+                .eq("message_inline_image")?
+        {
+            let inner = fragment.get_item(0)?;
+            let anchor = inner.call_method1("find", ("a",))?;
+            if anchor.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            let href = anchor.getattr("attrib")?.get_item("href")?;
+            let title = anchor.call_method1("get", ("title",))?;
+            inner.call_method0("clear")?;
+            inner.setattr("tag", "p")?;
+            let kwargs = PyDict::new(fragment.py());
+            kwargs.set_item("href", &href)?;
+            kwargs.set_item("target", "_blank")?;
+            if !title.is_none() {
+                kwargs.set_item("title", title)?;
+            }
+            let link = link_builder.call0()?.call((href,), Some(&kwargs))?;
+            inner.call_method1("append", (link,))?;
+        } else {
+            for preview in fragment
+                .call_method1("find_class", ("message_inline_image",))?
+                .try_iter()?
+            {
+                preview?.call_method0("drop_tree")?;
+            }
+        }
+        Ok(())
     }
 
     #[pyfunction]

@@ -162,6 +162,14 @@ _replace_prepared_email_inline_images = getattr(
 )
 
 
+_rust_email_image_previews = load_native_contract(
+    "ZULIP_RUST_EMAIL_IMAGE_PREVIEWS", "EMAIL_IMAGE_PREVIEWS_API"
+)
+_replace_prepared_email_image_previews = getattr(
+    _rust_email_image_previews, "replace_prepared_email_image_previews", None
+)
+
+
 def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None:
     # We handle narrow URLs separately because of two reasons:
     # 1: 'lxml' seems to be having an issue in dealing with URLs that begin
@@ -182,7 +190,9 @@ def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None
     # Because we were parsed with fragment_fromstring, we are
     # guaranteed there is a top-level <div>, and the original
     # top-level contents are within that.
-    if len(fragment) == 1 and fragment[0].get("class") == "message_inline_image":
+    if _replace_prepared_email_image_previews is not None:
+        _replace_prepared_email_image_previews(fragment, lambda: e.A)
+    elif len(fragment) == 1 and fragment[0].get("class") == "message_inline_image":
         # The next block handles most inline images, but for messages
         # where the entire Markdown input was just the URL of an image
         # (i.e. the entire body is a message_inline_image object), the
