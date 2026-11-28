@@ -6,11 +6,15 @@ import json
 import os
 import random
 import unittest
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = (
@@ -36,21 +40,59 @@ class RealmGroups:
     anonymous_group_membership: dict[int, dict[str, list[int]]]
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+GroupFields: TypeAlias = dict[str, object]
+MembershipRow: TypeAlias = tuple[str, int, int]
+GroupPayload: TypeAlias = tuple[list[GroupFields], dict[int, str], dict[int, dict[str, list[int]]]]
+
+
+class GroupBridge(Protocol):
+    def membership_available(self) -> bool: ...
+
+    def assemble_membership(
+        self, groups: list[int], rows: list[MembershipRow], model: type[Members], /
+    ) -> dict[int, Members] | None: ...
+
+    def assemble_group_payload(
+        self,
+        named: list[SimpleNamespace],
+        selected: set[int],
+        members: dict[int, Members],
+        anonymous: set[int],
+        to_timestamp: Callable[[int], int],
+        /,
+    ) -> GroupPayload | None: ...
+
+
+class GroupReference(Protocol):
+    def assemble_members(
+        self, groups: list[int], rows: list[MembershipRow], /
+    ) -> dict[int, Members]: ...
+
+    def assemble_groups(
+        self,
+        named: list[SimpleNamespace],
+        selected: set[int],
+        members: dict[int, Members],
+        anonymous: set[int],
+        /,
+    ) -> RealmGroups: ...
+
+
+def load_bridge(*, enabled: bool) -> GroupBridge:
     path = ROOT / "zerver/lib/native_group_payload.py"
     spec = util.spec_from_file_location("native_group_payload", path)
     assert spec is not None and spec.loader is not None
     module = util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_GROUP_PAYLOAD": str(int(enabled))}):
         spec.loader.exec_module(module)
-    return module
+    return cast(GroupBridge, module)
 
 
 def timestamp(value: int) -> int:
     return value + 4
 
 
-def load_reference() -> ModuleType:
+def load_reference() -> GroupReference:
     default = ROOT / "zerver/lib/user_groups.py"
     path = Path(os.environ.get("ZULIP_GROUP_REFERENCE", default))
     tree = ast.parse(path.read_text(), filename=str(path))
@@ -98,11 +140,15 @@ def load_reference() -> ModuleType:
     )
     # Only compile the Python response logic; do not run its Django queries.
     exec(compile(ast.fix_missing_locations(parts), str(path), "exec"), vars(module))  # noqa: S102
-    return module
+    return cast(GroupReference, module)
 
 
 class GroupPayloadParityTest(unittest.TestCase):
+    bridge: GroupBridge
+    reference: GroupReference
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.bridge = load_bridge(enabled=True)
         assert cls.bridge.membership_available()
@@ -120,7 +166,7 @@ class GroupPayloadParityTest(unittest.TestCase):
             ]
             expected_members = self.reference.assemble_members(groups, rows)
             native_members = self.bridge.assemble_membership(groups, rows, Members)
-            self.assertIsNotNone(native_members)
+            assert native_members is not None
             self.assertEqual(list(native_members.items()), list(expected_members.items()))
             named = [
                 SimpleNamespace(
@@ -167,8 +213,10 @@ class GroupPayloadParityTest(unittest.TestCase):
             **{f"{field}_id": 1 for field in FIELDS},
         )
         result = self.bridge.assemble_group_payload([group], {3}, raw, {1}, timestamp)
-        self.assertIsNotNone(result)
-        self.assertIs(result[0][0]["can_join_group"]["direct_members"], members.direct_members)
+        assert result is not None
+        join_group = result[0][0]["can_join_group"]
+        assert isinstance(join_group, dict)
+        self.assertIs(join_group["direct_members"], members.direct_members)
         self.assertIs(result[2][1]["direct_subgroups"], members.direct_subgroups)
         self.assertIsNone(self.bridge.assemble_membership([1], [("group", 3, 4)], Members))
         self.assertIsNone(self.bridge.assemble_membership([2**70], [], Members))
