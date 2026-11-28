@@ -6,14 +6,59 @@ import unittest
 from importlib import import_module
 from re import Match
 from types import SimpleNamespace
+from typing import Protocol, TypeAlias, cast
 from xml.etree.ElementTree import Element, SubElement
 
 from markdown import Markdown
 from markdown.inlinepatterns import Pattern
 from markdown.treeprocessors import InlineProcessor
 from markdown.util import AtomicString, Registry
+from typing_extensions import override
 
 EXTENSION = import_module("_zulip_backend")
+
+TextSlot: TypeAlias = tuple[str, bool]
+Snapshot: TypeAlias = tuple[
+    str, str, TextSlot | None, TextSlot | None, list[int], list[tuple[str, str]]
+]
+
+
+class Checkpoint(Protocol):
+    body: str | None
+
+    def take_checkpoint(
+        self,
+    ) -> tuple[tuple[object, object, object, object], object]: ...
+
+    def take_checkpoint_with_text(
+        self,
+    ) -> tuple[tuple[object, object, object, object], object, object]: ...
+
+    def complete(self, rendered: str | None) -> "Checkpoint": ...
+
+
+class Committer(Protocol):
+    def apply(
+        self,
+        plan: object,
+        paths: object,
+        image: object,
+        blocks: object,
+        history: object,
+        protected: object = None,
+        /,
+    ) -> None: ...
+
+
+class Priority(Protocol):
+    priority: float
+
+
+class RegistryLayout(Protocol):
+    # Private layout read by the real native bridge, not exposed by the stubs.
+    _is_sorted: bool
+    _priority: list[Priority]
+    _data: dict[str, object]
 
 
 class RendererError(Exception):
@@ -21,7 +66,7 @@ class RendererError(Exception):
 
 
 class TexCheckpointTransportTest(unittest.TestCase):
-    def fixture(self, data: str) -> tuple:
+    def fixture(self, data: str) -> tuple[Element, Element, Markdown, Checkpoint, Committer]:
         root = Element("div", {"kept": "yes"})
         paragraph = SubElement(root, "p")
         paragraph.text = data
@@ -30,7 +75,7 @@ class TexCheckpointTransportTest(unittest.TestCase):
             md=md,
             inlinePatterns=SimpleNamespace(_priority=[], _is_sorted=False),
         )
-        snapshots = [
+        snapshots: list[Snapshot] = [
             ("div", "div", None, None, [1], [("kept", "yes")]),
             ("p", "p", (data, False), None, [], []),
         ]
@@ -83,7 +128,9 @@ class TexCheckpointTransportTest(unittest.TestCase):
         with self.assertRaises(RendererError) as caught:
             (plan, paths, image, blocks), history = checkpoint.take_checkpoint()
             committer.apply(plan, paths, image, blocks, history)
-            render(checkpoint.body)
+            body = checkpoint.body
+            assert body is not None
+            render(body)
         del checkpoint
         self.assertIs(caught.exception, error)
         self.assertEqual(seen, ["first"])
@@ -105,7 +152,7 @@ class TexCheckpointTransportTest(unittest.TestCase):
         processor = SimpleNamespace(
             md=md, inlinePatterns=SimpleNamespace(_priority=[], _is_sorted=False)
         )
-        nodes = [
+        nodes: list[Snapshot] = [
             ("div", "div", (original, False), None, [1, 2], []),
             ("p", "p", (atomic, True), None, [], []),
             ("p", "p", ("$$first$$", False), (original_tail, False), [], []),
@@ -145,6 +192,7 @@ class TexCheckpointTransportTest(unittest.TestCase):
         seen: list[tuple[str, bool, bool, bool]] = []
 
         class ReferenceTex(Pattern):
+            @override
             def handleMatch(self, match: Match[str]) -> str:
                 seen.append(
                     (
@@ -168,11 +216,13 @@ class TexCheckpointTransportTest(unittest.TestCase):
         root, paragraph, md, _, committer = self.fixture("$$first$$ $$later$$")
         original = b"not interned".decode()
         root.text = original
-        snapshots = [
+        snapshots: list[Snapshot] = [
             ("div", "div", (original, False), None, [1], [("kept", "yes")]),
             ("p", "p", ("$$first$$ $$later$$", False), None, [], []),
         ]
-        first = EXTENSION.preflight_markdown_tex_checkpoint(snapshots, [(22, [])], [], 0)
+        first: Checkpoint = EXTENSION.preflight_markdown_tex_checkpoint(
+            snapshots, [(22, [])], [], 0
+        )
         plan, history, protected = first.take_checkpoint_with_text()
         committer.apply(*plan, history, protected)
         replacement = original.encode().decode()
@@ -194,35 +244,36 @@ class TexCheckpointTransportTest(unittest.TestCase):
                 paragraph = SubElement(root, "p")
                 paragraph.text = "$$first$$ $$later$$"
                 md = Markdown()
-                registry = Registry()
+                registry: Registry[object] = Registry()
+                layout = cast(RegistryLayout, registry)
                 registry.register(object(), "tex", 20)
                 registry.register(object(), "entity", 30)
                 processor = SimpleNamespace(md=md, inlinePatterns=registry)
-                nodes = [
+                nodes: list[Snapshot] = [
                     ("div", "div", None, None, [1], []),
                     ("p", "p", (paragraph.text, False), None, [], []),
                 ]
                 first = EXTENSION.preflight_markdown_tex_checkpoint(
                     nodes, [(20, []), (22, [])], [], 0
                 )
-                self.assertFalse(registry._is_sorted)
-                ordered = sorted(registry._priority, key=lambda item: item.priority, reverse=True)
+                self.assertFalse(layout._is_sorted)
+                ordered = sorted(layout._priority, key=lambda item: item.priority, reverse=True)
                 committer = EXTENSION.MarkdownInlineCheckpoint(
                     processor, [root, paragraph], ordered
                 )
                 committer.protect_registry()
                 plan, history, protected = first.take_checkpoint_with_text()
                 committer.apply(*plan, history, protected)
-                self.assertTrue(registry._is_sorted)
-                self.assertEqual(registry._priority, ordered)
+                self.assertTrue(layout._is_sorted)
+                self.assertEqual(layout._priority, ordered)
                 if changed == "registry":
                     processor.inlinePatterns = Registry()
                 elif changed == "handler":
-                    registry._data["tex"] = object()
+                    layout._data["tex"] = object()
                 elif changed == "order":
-                    registry._priority.reverse()
+                    layout._priority.reverse()
                 elif changed == "sorted":
-                    registry._is_sorted = False
+                    layout._is_sorted = False
                 second = first.complete("<b>output</b>")
                 plan, history, protected = second.take_checkpoint_with_text()
                 if changed == "none":
@@ -234,12 +285,13 @@ class TexCheckpointTransportTest(unittest.TestCase):
                     self.assertEqual(md.htmlStash.rawHtmlBlocks, [])
 
     def test_unknown_registry_and_over_budget_defer(self) -> None:
-        for patterns, data in [
+        cases: list[tuple[list[tuple[int, list[str]]], str]] = [
             ([(21, [])], "$$first$$"),
             ([(22, [])], " ".join(f"$${i}$$" for i in range(7))),
-        ]:
+        ]
+        for patterns, data in cases:
             with self.subTest(patterns=patterns, data=data):
-                nodes = [
+                nodes: list[Snapshot] = [
                     ("div", "div", None, None, [1], []),
                     ("p", "p", (data, False), None, [], []),
                 ]
