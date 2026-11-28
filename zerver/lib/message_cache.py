@@ -13,6 +13,7 @@ from zerver.lib.display_recipient import bulk_fetch_display_recipients
 from zerver.lib.markdown import render_message_markdown, reply_links, topic_links
 from zerver.lib.markdown import version as markdown_version
 from zerver.lib.markdown.reply_links import plain_reply_link_fields
+from zerver.lib.native_backend import is_exact_runtime_type
 from zerver.lib.query_helpers import query_for_ids
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.topic import DB_TOPIC_NAME, TOPIC_LINKS, TOPIC_NAME
@@ -267,7 +268,7 @@ class MessageDict:
         MessageDict.set_sender_avatar(obj, client_gravatar, can_access_sender)
         native_callbacks = (
             native_message_payload.has_content_finalizer()
-            and type(plain_reply_links) is bool
+            and is_exact_runtime_type(plain_reply_links, bool)
             and (
                 not plain_reply_links
                 or (

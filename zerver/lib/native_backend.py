@@ -4,6 +4,11 @@ from os import environ
 from types import ModuleType
 
 
+def is_exact_runtime_type(value: object, expected: type[object]) -> bool:
+    # Native guards must also work when callers replace typed Python values.
+    return type(value) is expected
+
+
 def supports_default_rust_backend() -> bool:
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         return False

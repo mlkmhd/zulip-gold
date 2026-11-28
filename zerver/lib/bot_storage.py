@@ -55,6 +55,10 @@ def lock_bot_storage(bot_profile: UserProfile) -> None:
         )
 
 
+def _is_stock_storage_entry(entry: object) -> bool:
+    return type(entry) is tuple and len(entry) == 2 and all(type(item) is str for item in entry)
+
+
 # Embedded bots can catch StateError inside an outer transaction.
 @transaction.atomic(savepoint=True)  # Roll back only this storage operation.
 def set_bot_storage(bot_profile: UserProfile, entries: list[tuple[str, str]]) -> None:
@@ -67,10 +71,7 @@ def set_bot_storage(bot_profile: UserProfile, entries: list[tuple[str, str]]) ->
         _rust_bot_storage is None
         and measure is not None
         and type(entries) is list
-        and all(
-            type(entry) is tuple and len(entry) == 2 and all(type(item) is str for item in entry)
-            for entry in entries
-        )
+        and all(_is_stock_storage_entry(entry) for entry in entries)
     )
     for key, value in entries:
         assert isinstance(key, str), "Key type should be str."

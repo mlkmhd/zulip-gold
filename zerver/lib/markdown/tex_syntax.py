@@ -4,7 +4,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import cast
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 _rust_tex_syntax = load_native_contract("ZULIP_RUST_MARKDOWN_TEX_SYNTAX", "MARKDOWN_TEX_SYNTAX_API")
 
@@ -45,7 +45,7 @@ class TexPattern:
         if (
             finder is None
             or type(data) is not str
-            or type(self.fallback) is not re.Pattern
+            or not is_exact_runtime_type(self.fallback, re.Pattern)
             or sys.implementation.name != "cpython"
             or sys.version_info[:2] != (3, 12)
             or self.fallback.pattern != _WRAPPED_TEX_RE

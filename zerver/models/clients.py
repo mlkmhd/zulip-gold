@@ -9,7 +9,7 @@ from typing_extensions import override
 
 from zerver.lib import cache
 from zerver.lib.cache import cache_with_key
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 _rust_client_defaults = (
     import_module("_zulip_backend")
@@ -51,10 +51,10 @@ class Client(models.Model):
         native = getattr(_native_client_read_defaults, "default_read_by_sender", None)
         if native is not None and type(sending_client) is str and sending_client.isascii():
             test_suite = settings.TEST_SUITE if sending_client == "test suite" else False
-            if type(test_suite) is bool:
+            if is_exact_runtime_type(test_suite, bool):
                 return cast(bool, native(sending_client, test_suite))
             # The reference returns the configured value unchanged for this name.
-            return cast(bool, test_suite)
+            return test_suite
 
         return (
             sending_client

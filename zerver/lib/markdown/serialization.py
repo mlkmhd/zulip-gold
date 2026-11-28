@@ -19,7 +19,7 @@ def to_html_string(root: Element) -> str:
         and python_to_html_string is _REFERENCE_HTML_SERIALIZER
         and serializers.to_html_string is _REFERENCE_HTML_SERIALIZER
         and vars(serializers).get("_serialize_html") is _REFERENCE_HTML_IMPL
-        and HTML_EMPTY is serializers.HTML_EMPTY
+        and HTML_EMPTY is vars(serializers).get("HTML_EMPTY")
         and type(HTML_EMPTY) is set
         and all(type(tag) is str for tag in HTML_EMPTY)
     ):

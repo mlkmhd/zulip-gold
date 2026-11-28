@@ -8,7 +8,7 @@ from typing import cast
 from django.db.models import QuerySet
 from django.db.models.query import ModelIterable
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import UserMessage
 
 try:
@@ -57,7 +57,7 @@ def plan(
     if not callable(native) or any(type(row) is not UserMessage for row in rows):
         return None
     if _backend is None and (
-        type(stream_mention) is not bool
+        not is_exact_runtime_type(stream_mention, bool)
         or any(type(ids) not in (set, frozenset) for ids in (alerts, mentions, topics))
         or any(
             row._state.adding or row.get_deferred_fields() or type(row.id) is not int

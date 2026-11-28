@@ -5,7 +5,7 @@ from markdown.blockparser import State
 from markdown.blockprocessors import OListProcessor
 from markdown.util import AtomicString
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 _rust_list_layout = load_native_contract(
     "ZULIP_RUST_MARKDOWN_LIST_LAYOUT", "MARKDOWN_LIST_LAYOUT_API"
@@ -34,11 +34,11 @@ def run_list_layout(processor: OListProcessor, parent: Element, blocks: list[str
         or type(processor.SIBLING_TAGS) is not list
         or any(type(tag) is not str for tag in processor.SIBLING_TAGS)
         or processor.SIBLING_TAGS != [processor.TAG]
-        or type(processor.LAZY_OL) is not bool
+        or not is_exact_runtime_type(processor.LAZY_OL, bool)
         or (processor.TAG == "ul" and not processor.LAZY_OL)
-        or type(processor.CHILD_RE) is not re.Pattern
+        or not is_exact_runtime_type(processor.CHILD_RE, re.Pattern)
         or _STOCK_CHILD[processor.TAG] != processor.CHILD_RE
-        or type(processor.INDENT_RE) is not re.Pattern
+        or not is_exact_runtime_type(processor.INDENT_RE, re.Pattern)
         or processor.INDENT_RE != _STOCK_INDENT
     ):
         return False
