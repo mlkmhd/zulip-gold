@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import random
+import sys
 import unittest
 from collections.abc import Callable
 from copy import deepcopy
@@ -28,8 +29,19 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     spec = util.spec_from_file_location("native_register_state", path)
     assert spec is not None and spec.loader is not None
     module = util.module_from_spec(spec)
-    with patch.dict(os.environ, {"ZULIP_RUST_REGISTER_STATE": str(int(enabled))}):
+    # This service-free fixture uses a stand-in only for the exact model type sentinel.
+    models = ModuleType("zerver.models")
+    models.UserProfile = object
+    with (
+        patch.dict(os.environ, {"ZULIP_RUST_REGISTER_STATE": str(int(enabled))}),
+        patch.dict(sys.modules, {"zerver.models": models}),
+    ):
         spec.loader.exec_module(module)
+    if not enabled:
+        module._profile_prune_backend = None
+        module._legacy_topics_backend = None
+        module._legacy_notifications_backend = None
+        module._user_partition_backend = None
     return module
 
 
@@ -167,7 +179,8 @@ class RegisterStateParityTest(unittest.TestCase):
         topic = {"topic_name": ""}
         self.assertFalse(self.bridge.fill_legacy_topics([topic, {}], FALLBACK))
         self.assertEqual(topic["topic_name"], "")
-        with patch.object(self.bridge, "_backend", SimpleNamespace()):
-            self.assertIsNone(self.bridge.partition_users({}))
-            self.assertFalse(self.bridge.fill_legacy_notifications([], [], None))
-            self.assertFalse(self.bridge.fill_legacy_topics([], FALLBACK))
+        with patch.dict(sys.modules, {"_zulip_backend": ModuleType("previous_wheel")}):
+            previous_wheel = load_bridge(enabled=True)
+        self.assertIsNone(previous_wheel.partition_users({}))
+        self.assertFalse(previous_wheel.fill_legacy_notifications([], [], None))
+        self.assertFalse(previous_wheel.fill_legacy_topics([], FALLBACK))

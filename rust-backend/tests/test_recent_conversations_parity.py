@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import random
+import sys
 import unittest
 from collections import defaultdict
 from importlib import util
@@ -22,6 +23,9 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     module = util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_RECENT_CONVERSATIONS": str(int(enabled))}):
         spec.loader.exec_module(module)
+    if not enabled:
+        module._assembly_backend = None
+        module._finalize_backend = None
     return module
 
 
@@ -147,7 +151,8 @@ class RecentConversationParityTest(unittest.TestCase):
         self.assertFalse(disabled.assembly_available())
         self.assertIsNone(disabled.assemble(1, {}, []))
         self.assertIsNone(disabled.finalize({}))
-        with patch.object(self.bridge, "_backend", SimpleNamespace()):
-            self.assertFalse(self.bridge.assembly_available())
-            self.assertIsNone(self.bridge.assemble(1, {}, []))
-            self.assertIsNone(self.bridge.finalize({}))
+        with patch.dict(sys.modules, {"_zulip_backend": ModuleType("previous_wheel")}):
+            previous_wheel = load_bridge(enabled=True)
+        self.assertFalse(previous_wheel.assembly_available())
+        self.assertIsNone(previous_wheel.assemble(1, {}, []))
+        self.assertIsNone(previous_wheel.finalize({}))

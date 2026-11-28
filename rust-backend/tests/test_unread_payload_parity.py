@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import random
+import sys
 import unittest
 from dataclasses import asdict, dataclass
 from importlib import util
@@ -35,6 +36,9 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     module = util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_UNREAD_PAYLOAD": str(int(enabled))}):
         spec.loader.exec_module(module)
+    if not enabled:
+        module._aggregate_backend = None
+        module._details_backend = None
     return module
 
 
@@ -244,10 +248,13 @@ class UnreadPayloadTests(unittest.TestCase):
         self.assertEqual(
             self.native.format_unread_message_details(2, unicode_ids)["33"].user_ids, [3, 11]
         )
-        with patch.object(self.bridge, "_backend", SimpleNamespace()):
-            self.assertEqual(
-                self.native.aggregate_unread_data(wide, True),
-                self.reference.aggregate_unread_data(wide, True),
-            )
+        with patch.dict(sys.modules, {"_zulip_backend": ModuleType("previous_wheel")}):
+            previous_wheel = load_bridge(enabled=True)
+        self.assertEqual(
+            load_formatters(previous_wheel, ROOT / "zerver/lib/message.py").aggregate_unread_data(
+                wide, True
+            ),
+            self.reference.aggregate_unread_data(wide, True),
+        )
         self.assertIsNone(self.disabled.aggregate(raw(), True, FALLBACK_TOPIC))
         self.assertIsNone(self.disabled.format_details(2, raw(), Details))

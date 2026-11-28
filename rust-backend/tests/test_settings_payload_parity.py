@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import random
+import sys
 import unittest
 from enum import Enum
 from importlib import util
@@ -22,6 +23,9 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     module = util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_SETTINGS_PAYLOAD": str(int(enabled))}):
         spec.loader.exec_module(module)
+    if not enabled:
+        module._catalog_backend = None
+        module._snapshot_backend = None
     return module
 
 
@@ -169,10 +173,11 @@ class SettingsPayloadParityTest(unittest.TestCase):
             self.bridge.format_emoji_choices((("plain", "نمونه"),)),
             [{"key": "plain", "text": "نمونه"}],
         )
-        with patch.object(self.bridge, "_backend", SimpleNamespace()):
-            self.assertEqual(
-                self.bridge.snapshot_properties(SettingsSource({"key": 3}), {"key": int}),
-                {"key": 3},
-            )
-            self.assertIsNone(self.bridge.format_notification_sounds([]))
-            self.assertIsNone(self.bridge.format_emoji_choices(()))
+        with patch.dict(sys.modules, {"_zulip_backend": ModuleType("previous_wheel")}):
+            previous_wheel = load_bridge(enabled=True)
+        self.assertEqual(
+            previous_wheel.snapshot_properties(SettingsSource({"key": 3}), {"key": int}),
+            {"key": 3},
+        )
+        self.assertIsNone(previous_wheel.format_notification_sounds([]))
+        self.assertIsNone(previous_wheel.format_emoji_choices(()))

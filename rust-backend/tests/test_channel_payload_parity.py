@@ -23,6 +23,9 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     module = util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_CHANNEL_PAYLOAD": str(int(enabled))}):
         spec.loader.exec_module(module)
+    if not enabled:
+        # On supported Ubuntu, the prepared contract is active even with the legacy flag off.
+        module._traffic_backend = None
     return module
 
 
@@ -50,7 +53,15 @@ def load_formatters(source: Path, bridge: ModuleType) -> tuple[ModuleType, list[
         path = source / file
         tree = ast.parse(path.read_text(), filename=str(path))
         selected = [
-            node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
+            node
+            for node in tree.body
+            if (isinstance(node, ast.FunctionDef) and node.name in names)
+            or (
+                file == "stream_traffic.py"
+                and isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in {"_reference_rounding", "_REFERENCE_MIN_AGE_DAYS"}
+            )
         ]
         if file == "subscription_info.py":
             for node in ast.walk(selected[0]):

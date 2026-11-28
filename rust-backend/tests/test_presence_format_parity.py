@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 import random
+import sys
 import unittest
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
@@ -32,6 +33,11 @@ def load_bridge(*, enabled: bool) -> ModuleType:
     module = util.module_from_spec(spec)
     with patch.dict(os.environ, {"ZULIP_RUST_PRESENCE_FORMAT": str(int(enabled))}):
         spec.loader.exec_module(module)
+    if not enabled:
+        # Keep the comparison on Python despite the supported-platform defaults.
+        module._modern_backend = None
+        module._legacy_display_backend = None
+        module._rows_backend = None
     return module
 
 
@@ -39,6 +45,7 @@ def load_formatters(backend: ModuleType, *, source_root: Path = ROOT) -> ModuleT
     source = source_root / "zerver/lib/presence.py"
     timestamp_source = source_root / "zerver/lib/timestamp.py"
     funcs = {
+        "_is_exact_presence_bool",
         "get_presence_dicts_for_rows",
         "get_modern_user_presence_info",
         "get_legacy_user_presence_info",
@@ -56,6 +63,7 @@ def load_formatters(backend: ModuleType, *, source_root: Path = ROOT) -> ModuleT
         timedelta=timedelta,
         timezone=timezone,
         datetime=datetime,
+        _prepared_datetime_to_epoch=None,
         UserPresence=UserPresence,
     )
     timestamp_tree = ast.parse(timestamp_source.read_text())
@@ -74,12 +82,22 @@ def load_formatters(backend: ModuleType, *, source_root: Path = ROOT) -> ModuleT
             or (
                 isinstance(node, ast.Assign)
                 and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id.startswith("_REFERENCE_")
+                and node.targets[0].id
+                in {
+                    "_REFERENCE_TIMESTAMP",
+                    "_REFERENCE_VERIFY_UTC",
+                    "_REFERENCE_TIMEDELTA",
+                    "_REFERENCE_DATE_DEFAULT",
+                    "_REFERENCE_MODERN",
+                    "_REFERENCE_LEGACY",
+                    "_REFERENCE_LEGACY_DETAILS",
+                }
             )
         )
     ]
     # Compile only the selected checked-out helpers, not any fixture data.
     exec(compile(ast.Module(timestamp_nodes, []), str(timestamp_source), "exec"), vars(module))  # noqa: S102
+    module.timestamp_module = SimpleNamespace(verify_UTC=module.verify_UTC)
     exec(compile(ast.Module(presence_nodes, []), str(source), "exec"), vars(module))  # noqa: S102
     return module
 
@@ -293,11 +311,12 @@ class PresenceParityTest(unittest.TestCase):
                 offset.assert_called_once_with(seconds=70)
             batch.assert_called_once()
             single.assert_called_once()
-        with patch.object(self.bridge, "_backend", ModuleType("previous_wheel")):
-            self.assert_ordered_equal(
-                self.native.get_presence_dicts_for_rows(rows, False),
-                self.reference.get_presence_dicts_for_rows(rows, False),
-            )
+        with patch.dict(sys.modules, {"_zulip_backend": ModuleType("previous_wheel")}):
+            old_bridge = load_bridge(enabled=True)
+        self.assert_ordered_equal(
+            load_formatters(old_bridge).get_presence_dicts_for_rows(rows, False),
+            self.reference.get_presence_dicts_for_rows(rows, False),
+        )
 
 
 if __name__ == "__main__":
