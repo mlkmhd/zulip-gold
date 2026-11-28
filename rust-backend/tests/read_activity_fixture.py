@@ -176,6 +176,7 @@ class ActivityObserver:
                 "user_profile_id": user_id,
                 "client_id": client_id,
             }, (label, "unexpected activity")
+            assert method.delivery_tag is not None
             self.channel.basic_ack(method.delivery_tag)
             return True
 

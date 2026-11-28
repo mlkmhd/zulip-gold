@@ -17,7 +17,9 @@ LIMIT = 100
 
 
 @contextmanager
-def private_redis(directory: Path, redis_bin: Path) -> Iterator[tuple[redis.Redis, PrivateQuota]]:
+def private_redis(
+    directory: Path, redis_bin: Path
+) -> Iterator[tuple[redis.Redis[bytes], PrivateQuota]]:
     if not redis_bin.is_absolute():
         raise RuntimeError("supply an absolute redis-server path")
     socket_path = directory / "quota.sock"
@@ -47,7 +49,9 @@ def private_redis(directory: Path, redis_bin: Path) -> Iterator[tuple[redis.Redi
     ]
     with process(arguments, directory / "redis.log") as child:
         wait_until(lambda: child.poll() is None and socket_path.is_socket())
-        client: redis.Redis = redis.Redis(unix_socket_path=str(socket_path), socket_timeout=2)
+        client: redis.Redis[bytes] = redis.Redis(
+            unix_socket_path=str(socket_path), socket_timeout=2
+        )
         try:
             server = client.info("server")
             assert server["process_id"] == child.pid and server["tcp_port"] == config.port
@@ -73,7 +77,7 @@ class QuotaSample:
 
 
 class QuotaCounter:
-    def __init__(self, client: redis.Redis, quota: PrivateQuota, user_id: int) -> None:
+    def __init__(self, client: redis.Redis[bytes], quota: PrivateQuota, user_id: int) -> None:
         self.client = client
         self.key = f"ratelimit:RateLimitedUser:{user_id}:api_by_user:gcra"
         self.field = f"{quota.window}:{quota.limit}"

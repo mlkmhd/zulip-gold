@@ -456,7 +456,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
         redis_service as quota_fixture,
         private_activity_broker(directory / "rabbit", args.rabbitmq_server, args.epmd) as (
             broker,
-            channel,
+            activity_channel,
         ),
         private_read_proxy(
             ROOT,
@@ -477,7 +477,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
             redis_environment = rust_quota_environment(quota)
             counters = {user.id: QuotaCounter(db, quota, user.id) for user in measured_users}
         baseline: dict[str, object] = {}
-        activity = ActivityObserver(channel, broker.shards)
+        activity = ActivityObserver(activity_channel, broker.shards)
 
         def read(case: ActivityCase) -> tuple[int, str]:
             counter = counters.get(case.user_id)
