@@ -1,14 +1,13 @@
 import random
 import re
 from collections.abc import Callable
-from typing import cast
 from unittest import TestCase, mock
 from xml.etree.ElementTree import Element
 
 from markdown import Markdown
 from markdown.inlinepatterns import InlineProcessor as Pattern
 from markdown.treeprocessors import InlineProcessor as PythonInlineProcessor
-from markdown.util import AtomicString, Registry
+from markdown.util import AtomicString
 
 from zerver.lib.markdown import inline_stash
 from zerver.lib.markdown.inline_stash import InlineProcessor
@@ -45,7 +44,6 @@ class MarkdownInlinePatternsTest(TestCase):
             cls: type[PythonInlineProcessor],
         ) -> tuple[str, list[tuple[str, str, int, int]]]:
             processor = cls(Markdown())
-            processor.inlinePatterns = cast(Registry[Pattern], ["first", "second"])
             calls: list[tuple[str, str, int, int]] = []
 
             def replacement(pattern: str, data: str, index: int, start: int) -> object:
@@ -54,11 +52,14 @@ class MarkdownInlinePatternsTest(TestCase):
 
             def apply(pattern: str, data: str, index: int, start: int) -> object:
                 calls.append((pattern, data, index, start))
-                processor.inlinePatterns = cast(Registry[Pattern], ["changed", "next", "extra"])
+                vars(processor)["inlinePatterns"] = ["changed", "next", "extra"]
                 processor._InlineProcessor__applyPattern = replacement  # type: ignore[attr-defined] # Incomplete upstream stubs.
                 return [AtomicString(data + "?"), True, 7]
 
-            with mock.patch.object(processor, "_InlineProcessor__applyPattern", apply):
+            with (
+                mock.patch.object(processor, "inlinePatterns", ["first", "second"]),
+                mock.patch.object(processor, "_InlineProcessor__applyPattern", apply),
+            ):
                 result = self.handle(processor)("text", 0)
             return result, calls
 
@@ -137,21 +138,24 @@ class MarkdownInlinePatternsTest(TestCase):
             )
 
     def test_rejected_match_and_ancestor_exclusion(self) -> None:
-        class RejectFirst(Pattern):
-            def handleMatch(
-                self, match: re.Match[str], data: str
-            ) -> tuple[Element | None, int | None, int | None]:
-                start, end = match.span()
-                if start == 0:
-                    return None, None, None
-                node = Element("em")
-                node.text = AtomicString("*literal*")
-                return node, start, end
+        def reject_match(
+            _handler: Pattern, match: re.Match[str], _data: str
+        ) -> tuple[Element | None, int | None, int | None]:
+            start, end = match.span()
+            if start == 0:
+                return None, None, None
+            node = Element("em")
+            node.text = AtomicString("*literal*")
+            return node, start, end
+
+        # The registry accepts the runtime inline callback signature above.
+        # The inherited one-argument stub describes the older Pattern API.
+        reject_first = type("RejectFirst", (Pattern,), {"handleMatch": reject_match})
 
         outputs = []
         for cls in [PythonInlineProcessor, InlineProcessor]:
             md = Markdown()
-            md.inlinePatterns.register(RejectFirst(r"(?<!\w)x(?!\w)"), "reject", 200)
+            md.inlinePatterns.register(reject_first(r"(?<!\w)x(?!\w)"), "reject", 200)
             md.treeprocessors.register(cls(md), "inline", 20)
             outputs.append(md.convert("x x [a [b](url)](url)"))
         self.assertEqual(*outputs)

@@ -1,5 +1,6 @@
 import random
 import re
+from typing import cast
 from unittest import TestCase, mock
 
 from markdown import Markdown, inlinepatterns
@@ -17,6 +18,7 @@ PATTERNS = [
 class MarkdownEmphasisTest(TestCase):
     def engine(self, *, use_python: bool = False) -> Markdown:
         engine = Markdown()
+        processor: inlinepatterns.Pattern
         for pattern, tag, name, priority in PATTERNS:
             if use_python:
                 processor = (
@@ -119,7 +121,8 @@ class MarkdownEmphasisTest(TestCase):
             self.skipTest("Rust emphasis parser is disabled")
         engine = self.engine()
         for _, _, name, _ in PATTERNS:
-            pattern = engine.inlinePatterns[name].getCompiledRegExp()
+            # The native wrapper implements match without inheriting re.Pattern.
+            pattern = cast(object, engine.inlinePatterns[name].getCompiledRegExp())
             assert isinstance(pattern, emphasis.EmphasisPattern)
             fallback = mock.Mock()
             fallback.match.side_effect = AssertionError
