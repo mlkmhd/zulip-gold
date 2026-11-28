@@ -53,6 +53,40 @@ pub(crate) fn split_resolved_topic_title<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn prepared_topic_resolution_toggled(
+    topic: &Bound<'_, PyAny>,
+    previous: &Bound<'_, PyAny>,
+    max_length: &Bound<'_, PyAny>,
+) -> Option<bool> {
+    let topic = python_string_bytes(topic.cast_exact::<PyString>().ok()?)?;
+    let previous_title = previous.cast_exact::<PyString>().ok()?;
+    let previous = python_string_bytes(previous_title)?;
+    let max_length = i128::from(
+        max_length
+            .cast_exact::<PyInt>()
+            .ok()?
+            .extract::<i64>()
+            .ok()?,
+    );
+    let marker = RESOLUTION_PREFIX.as_bytes();
+    Some(
+        match (topic.strip_prefix(marker), previous.strip_prefix(marker)) {
+            (None, Some(bare)) => topic.as_ref() == bare,
+            (Some(bare), None) => {
+                let previous_length = previous_title.as_any().len().ok()? as i128;
+                if previous_length <= max_length - RESOLUTION_PREFIX.chars().count() as i128 {
+                    bare == previous.as_ref()
+                } else {
+                    bare.strip_suffix(TOPIC_SUFFIX.as_bytes())
+                        .is_some_and(|preserved| previous.starts_with(preserved))
+                }
+            }
+            _ => false,
+        },
+    )
+}
+
+#[pyfunction]
 pub(crate) fn normalize_empty_topic_alias<'py>(
     topic: &Bound<'py, PyAny>,
     alias: &Bound<'py, PyAny>,

@@ -395,6 +395,19 @@ def visible_edit_history_for_message(
 # pre-truncation topic name in the message edit history object,
 # the logic for the topic resolved case is different here.
 def topic_resolve_toggled(topic: str, prev_topic: str) -> bool:
+    classify = native_topic_text.prepared_topic_resolution_toggled
+    if (
+        classify is not None
+        and type(RESOLVED_TOPIC_PREFIX) is str
+        and RESOLVED_TOPIC_PREFIX == "✔ "
+        and type(TOPIC_TRUNCATION_MESSAGE) is str
+        and TOPIC_TRUNCATION_MESSAGE == "..."
+        and type(MAX_TOPIC_NAME_LENGTH) is int
+    ):
+        result = classify(topic, prev_topic, MAX_TOPIC_NAME_LENGTH)
+        if result is not None:
+            return result
+
     resolved_prefix_len = len(RESOLVED_TOPIC_PREFIX)
     truncation_len = len(TOPIC_TRUNCATION_MESSAGE)
     # Topic unresolved

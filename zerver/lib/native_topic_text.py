@@ -17,6 +17,10 @@ truncate_topic_title = cast(
     "Callable[[str, int], str | None] | None",
     _optional_symbol("truncate_topic_title"),
 )
+prepared_topic_resolution_toggled = cast(
+    "Callable[[str, str, int], bool | None] | None",
+    _optional_symbol("prepared_topic_resolution_toggled"),
+)
 split_resolved_topic_title = cast(
     "Callable[[str], tuple[bool, str] | None] | None",
     _optional_symbol("split_resolved_topic_title"),

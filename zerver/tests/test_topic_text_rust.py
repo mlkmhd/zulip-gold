@@ -60,6 +60,39 @@ class TopicTextRustTest(SimpleTestCase):
                     self.assertIs(actual, title)
         self.assertEqual(native.truncate_topic_title("🙂" * 5, 2), "🙂" * 4 + "...")
 
+    def test_resolution_change_matches_reference_near_truncation(self) -> None:
+        native = extension()
+        classify = getattr(native, "prepared_topic_resolution_toggled", None)
+        if classify is None:
+            self.skipTest("Native resolution change detection not available")
+        pieces = ("a", "ی", "🙂", "e\u0301", "\0", "\ud800")
+        for max_length in (-2, 0, 3, 8, 60):
+            for piece in pieces:
+                for count in (0, 1, 4, 7, 56, 57, 58, 59, 60, 61):
+                    plain = piece * count
+                    clipped = plain[: max(0, max_length - 5)]
+                    for current, previous in (
+                        ("✔ " + plain, plain),
+                        ("✔ " + clipped + "...", plain),
+                        ("✔ " + clipped + "x...", plain),
+                        (plain, "✔ " + plain),
+                        (plain + "x", "✔ " + plain),
+                        ("✔ " + plain, "✔ " + plain),
+                        (plain, plain),
+                    ):
+                        with patch.object(message, "MAX_TOPIC_NAME_LENGTH", max_length):
+                            with patch.object(
+                                native_topic_text, "prepared_topic_resolution_toggled", None
+                            ):
+                                expected = message.topic_resolve_toggled(current, previous)
+                            self.assertIs(classify(current, previous, max_length), expected)
+                            with patch.object(
+                                native_topic_text, "prepared_topic_resolution_toggled", classify
+                            ):
+                                self.assertIs(
+                                    message.topic_resolve_toggled(current, previous), expected
+                                )
+
     def test_noncanonical_objects_decline(self) -> None:
         native = extension()
 
