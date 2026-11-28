@@ -301,12 +301,13 @@ class FencedLineParity(unittest.TestCase):
                 record("truth")
                 return stage in {"closed", "done"}
 
-        class Fence:  # noqa: PLW1641 - test an effectful comparison, not hashing.
-            def __eq__(self, other: object) -> object:
-                record("compare")
-                return Truth()
+        # Python permits a rich comparison to return a non-boolean
+        # object. Use a dynamic fixture to exercise its later truth check.
+        def compare_fence(_fence: object, _other: object) -> Truth:
+            record("compare")
+            return Truth()
 
-        fence = Fence()
+        fence = type("Fence", (), {"__eq__": compare_fence, "__hash__": None})()
         handler = SimpleNamespace(fence=fence, done=lambda: record("done"))
 
         def append(item: object) -> None:
@@ -516,15 +517,17 @@ class NestedFencedStackParity(unittest.TestCase):
         namespace = load_fence_stack(backend)
         base = cast(type, namespace["FencedBlockPreprocessor"])
 
-        class Processor(base):
-            def format_code(self, lang: str | None, text: str) -> str:
-                return f"code({lang}:{text})"
+        def format_code(_processor: object, lang: str | None, text: str) -> str:
+            return f"code({lang}:{text})"
 
-            def format_tex(self, text: str) -> str:
-                return f"math({text})"
+        def format_tex(_processor: object, text: str) -> str:
+            return f"math({text})"
 
+        processor_type = type(
+            "Processor", (base,), {"format_code": format_code, "format_tex": format_tex}
+        )
         md = Markdown()
-        processor = Processor(md, run_content_validators=True)
+        processor = processor_type(md, run_content_validators=True)
         output: list[str] = []
         error: object = None
         try:
@@ -652,11 +655,12 @@ class FencedInputCompletionParity(unittest.TestCase):
                 record("truth-error")
                 return stage != "already-padded"
 
-        class PaddingProbe:
-            def __ne__(self, other: object) -> object:
-                seen.append(("compared-to", other))
-                record("compare-error")
-                return Truth()
+        def compare_padding(_probe: object, other: object) -> Truth:
+            seen.append(("compared-to", other))
+            record("compare-error")
+            return Truth()
+
+        padding_probe = type("PaddingProbe", (), {"__ne__": compare_padding})
 
         class Output:
             def __len__(self) -> int:
@@ -666,7 +670,7 @@ class FencedInputCompletionParity(unittest.TestCase):
             def __getitem__(self, index: int) -> object:
                 seen.append(("index", index))
                 record("index-error")
-                return PaddingProbe()
+                return padding_probe()
 
             def append(self, line: str) -> None:
                 seen.append(("padding", line))
@@ -745,11 +749,10 @@ class FencedInputDispatchParity(unittest.TestCase):
         scope = load_fence_stack(backend)
         outer = cast(type, scope["OuterHandler"])
 
-        class Outer(outer):
-            def handle_line(self, line: object) -> None:
-                self_test.assertIs(line, first_line)
-                record("callback")
-                self.processor.handlers = Stack([SimpleNamespace(handle_line=second)])
+        def handle_line(handler: SimpleNamespace, line: object) -> None:
+            self.assertIs(line, first_line)
+            record("callback")
+            handler.processor.handlers = Stack([SimpleNamespace(handle_line=second)])
 
         def second(line: object) -> None:
             self.assertIs(line, second_line)
@@ -761,19 +764,18 @@ class FencedInputDispatchParity(unittest.TestCase):
             record("planner")
             return [("line", "planned", None, None, None)] if stage == "plan" else None
 
-        self_test = self
-        scope["OuterHandler"] = Outer
+        scope["OuterHandler"] = type("Outer", (outer,), {"handle_line": handle_line})
         if stage in {"planner-miss", "plan"}:
             scope["_rust_markdown_blocks"] = SimpleNamespace(plan_markdown_blocks=plan)
 
         base = cast(type, scope["FencedBlockPreprocessor"])
 
-        class Processor(base):
-            def push(self, handler: object) -> None:
-                self.handlers = Stack([handler])
+        def push(processor: SimpleNamespace, handler: object) -> None:
+            processor.handlers = Stack([handler])
 
+        processor_type = type("Processor", (base,), {"push": push})
         output: list[str] = []
-        processor = Processor(Markdown(), run_content_validators=False)
+        processor = processor_type(Markdown(), run_content_validators=False)
         result = None
         try:
             processor.handle_lines(Lines(), output, "python")
