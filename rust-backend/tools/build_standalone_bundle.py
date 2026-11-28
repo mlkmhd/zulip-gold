@@ -50,6 +50,8 @@ READ_CONFIGS = (
     "subscription-status-routes.conf",
     "user-group-details-map.conf",
     "user-group-details-routes.conf",
+    "user-group-membership-map.conf",
+    "user-group-membership-routes.conf",
     "user-groups-map.conf",
     "user-groups-routes.conf",
     "user-status-map.conf",
