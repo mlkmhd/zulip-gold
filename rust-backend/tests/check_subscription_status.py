@@ -105,10 +105,15 @@ def make_cases(cleanup: ExitStack) -> list[SubscriptionCase]:
         "can_subscribe_group",
     )
     for setting in group_settings:
-        settings_for_channel = dict.fromkeys(group_settings, nobody)
-        settings_for_channel[setting] = outer
         metadata, _ = create_stream_if_needed(
-            member.realm, f"Pilot metadata {setting}", invite_only=True, **settings_for_channel
+            member.realm,
+            f"Pilot metadata {setting}",
+            invite_only=True,
+            can_administer_channel_group=outer
+            if setting == "can_administer_channel_group"
+            else nobody,
+            can_add_subscribers_group=outer if setting == "can_add_subscribers_group" else nobody,
+            can_subscribe_group=outer if setting == "can_subscribe_group" else nobody,
         )
         metadata_cases.append((setting, metadata))
 

@@ -131,7 +131,7 @@ def make_cases(cleanup: ExitStack) -> list[StatusCase]:
     set_status(unsubscribed, "Away")
     set_status(foreign_target, "Other organization")
     set_status(admin, "")
-    with_emoji = {
+    with_emoji: dict[str, str | bool] = {
         "away": True,
         "status_text": "Working ☀",
         "emoji_name": "car",

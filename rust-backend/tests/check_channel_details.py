@@ -10,6 +10,7 @@ import socket
 import subprocess
 import tempfile
 from base64 import b64encode
+from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -48,7 +49,7 @@ ROUTES = "channel-details-routes.conf"
 
 @dataclass(frozen=True)
 class ChannelCase(ReadCase):
-    payload: dict[str, object] | None
+    payload: Mapping[str, object] | None
     message: str | None
 
 
@@ -214,7 +215,7 @@ def make_cases(cleanup: ExitStack) -> list[ChannelCase]:
         label: str,
         actor: UserProfile,
         channel_id: int | str,
-        payload: dict[str, object] | None = None,
+        payload: Mapping[str, object] | None = None,
         *,
         error: str | None = None,
         status: int | None = None,
