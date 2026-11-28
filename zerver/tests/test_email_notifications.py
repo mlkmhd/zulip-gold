@@ -37,7 +37,7 @@ class TestCustomEmails(ZulipTestCase):
 
         self.assertEqual(email.subject, "عنوان  پیام")
         self.assertEqual(email.body, "body")
-        self.assertIn("<p>body</p>", email.alternatives[0].content)
+        self.assertIn("<p>body</p>", str(email.alternatives[0][0]))
 
     def test_native_rendered_email_subject_matches_python(self) -> None:
         from zerver.lib import send_email as email_module
