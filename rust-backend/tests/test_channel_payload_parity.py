@@ -10,13 +10,39 @@ from datetime import datetime, timedelta, timezone
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 11, 22, tzinfo=timezone.utc)
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+ChannelFields: TypeAlias = dict[str, object]
+
+
+class ChannelBridge(Protocol):
+    _backend: ModuleType | None
+
+    def assemble_subscription(
+        self, subscription: ChannelFields, stream: ChannelFields, /
+    ) -> ChannelFields | None: ...
+
+    def average_weekly_traffic(self, age: int, count: int, /) -> tuple[int | None] | None: ...
+
+
+class ChannelFixture(Protocol):
+    def build_stream_dict_for_sub(
+        self, user: None, subscription: ChannelFields, stream: ChannelFields, /
+    ) -> ChannelFields: ...
+
+    def get_average_weekly_stream_traffic(
+        self, stream_id: int, created: datetime, counts: dict[int, int], /
+    ) -> int | None: ...
+
+
+def load_bridge(*, enabled: bool) -> ChannelBridge:
     path = ROOT / "zerver/lib/native_channel_payload.py"
     spec = util.spec_from_file_location("native_channel_payload", path)
     assert spec is not None and spec.loader is not None
@@ -25,11 +51,13 @@ def load_bridge(*, enabled: bool) -> ModuleType:
         spec.loader.exec_module(module)
     if not enabled:
         # On supported Ubuntu, the prepared contract is active even with the legacy flag off.
-        module._traffic_backend = None
-    return module
+        vars(module)["_traffic_backend"] = None
+    return cast(ChannelBridge, module)
 
 
-def load_formatters(source: Path, bridge: ModuleType) -> tuple[ModuleType, list[str], list[str]]:
+def load_formatters(
+    source: Path, bridge: ChannelBridge
+) -> tuple[ChannelFixture, list[str], list[str]]:
     module = ModuleType("channel_formatters")
     vars(module).update(
         UserProfile=object,
@@ -52,7 +80,7 @@ def load_formatters(source: Path, bridge: ModuleType) -> tuple[ModuleType, list[
     ]:
         path = source / file
         tree = ast.parse(path.read_text(), filename=str(path))
-        selected = [
+        selected: list[ast.stmt] = [
             node
             for node in tree.body
             if (isinstance(node, ast.FunctionDef) and node.name in names)
@@ -76,11 +104,18 @@ def load_formatters(source: Path, bridge: ModuleType) -> tuple[ModuleType, list[
                     if node.value.id == "stream_dict":
                         stream_fields.append(node.slice.value)
         exec(compile(ast.Module(selected, []), str(path), "exec"), vars(module))  # noqa: S102
-    return module, sub_fields, stream_fields
+    return cast(ChannelFixture, module), sub_fields, stream_fields
 
 
 class ChannelPayloadParityTest(unittest.TestCase):
+    bridge: ChannelBridge
+    native: ChannelFixture
+    reference: ChannelFixture
+    sub_fields: list[str]
+    stream_fields: list[str]
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         current = ROOT / "zerver/lib"
         baseline = Path(os.environ.get("ZULIP_CHANNEL_REFERENCE_DIR", current))
@@ -94,8 +129,8 @@ class ChannelPayloadParityTest(unittest.TestCase):
     def test_seeded_subscription_projection_preserves_aliases_and_order(self) -> None:
         rng = random.Random(160227)
         for i in range(4000):
-            sub = dict.fromkeys(self.sub_fields)
-            stream = dict.fromkeys(self.stream_fields)
+            sub: ChannelFields = dict.fromkeys(self.sub_fields)
+            stream: ChannelFields = dict.fromkeys(self.stream_fields)
             sub.update(
                 is_muted=bool(rng.getrandbits(1)),
                 color=rng.choice(("#76ce90", "", "#e79ab5")),
@@ -113,7 +148,7 @@ class ChannelPayloadParityTest(unittest.TestCase):
                 sub[field] = rng.choice((True, False, None))
             expected = self.reference.build_stream_dict_for_sub(None, sub, stream)
             result = self.bridge.assemble_subscription(sub, stream)
-            self.assertIsNotNone(result)
+            assert result is not None
             self.assertEqual(json.dumps(result), json.dumps(expected))
             self.assertIs(result["can_administer_channel_group"], group)
             self.assertEqual(self.native.build_stream_dict_for_sub(None, sub, stream), expected)
@@ -138,8 +173,8 @@ class ChannelPayloadParityTest(unittest.TestCase):
                 )
 
     def test_older_extension_and_unusual_python_values_fall_back(self) -> None:
-        stream = dict.fromkeys(self.stream_fields)
-        sub = dict.fromkeys(self.sub_fields)
+        stream: ChannelFields = dict.fromkeys(self.stream_fields)
+        sub: ChannelFields = dict.fromkeys(self.sub_fields)
         sub["is_muted"] = 1
         self.assertIsNone(self.bridge.assemble_subscription(sub, stream))
         self.assertFalse(self.native.build_stream_dict_for_sub(None, sub, stream)["in_home_view"])
