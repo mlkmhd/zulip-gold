@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 from secrets import token_urlsafe
+from typing import cast
 from urllib.parse import urlencode
 
 import django
@@ -124,11 +125,11 @@ def install_anchor(db: Path, certificate_der: bytes) -> None:
     db.mkdir(parents=True, mode=0o700)
     n = ctypes.CDLL("libnss3.so")
 
-    def fn(name: str, result: type | None, *args: type) -> ctypes._CFuncPtr:
+    def fn(name: str, result: type | None, *args: type) -> Callable[..., int | None]:
         f = getattr(n, name)
         f.restype = result
         f.argtypes = args
-        return f
+        return cast(Callable[..., int | None], f)
 
     ptr, cstr, status = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int
     assert fn("NSS_InitReadWrite", status, cstr)(f"sql:{db}".encode()) == 0
@@ -204,15 +205,16 @@ def chrome(
             start_new_session=True,
         ) as child,
     ):
-        assert child.stdin is not None and child.stdout is not None
+        commands, replies = child.stdin, child.stdout
+        assert commands is not None and replies is not None
 
         def send(command: dict[str, object]) -> dict[str, object]:
-            child.stdin.write(json.dumps(command) + "\n")
-            child.stdin.flush()
-            ready, _, _ = select.select([child.stdout], [], [], 15)
+            commands.write(json.dumps(command) + "\n")
+            commands.flush()
+            ready, _, _ = select.select([replies], [], [], 15)
             if not ready:
                 raise RuntimeError("private browser did not respond")
-            line = child.stdout.readline()
+            line = replies.readline()
             if not line:
                 raise RuntimeError("private browser exited: " + errors_last(directory))
             return json.loads(line)
@@ -220,7 +222,7 @@ def chrome(
         try:
             yield send
         finally:
-            child.stdin.close()
+            commands.close()
             try:
                 child.wait(timeout=6)
             except subprocess.TimeoutExpired:
@@ -615,12 +617,12 @@ def run_session(
                 selected = [
                     row for row in data["channel_folders"] if row["id"] in expected_folder_ids
                 ]
-                expected = (
+                expected_folders = (
                     expected_folder_ids
                     if path == ARCHIVED_CHANNEL_FOLDERS
                     else expected_folder_ids[:1]
                 )
-                assert tuple(row["id"] for row in selected) == expected
+                assert tuple(row["id"] for row in selected) == expected_folders
                 assert selected[0]["name"] == "پوشهٔ مرورگر"
                 assert selected[0]["creator_id"] == user_id and not selected[0]["is_archived"]
                 if path == ARCHIVED_CHANNEL_FOLDERS:
