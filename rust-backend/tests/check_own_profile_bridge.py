@@ -38,10 +38,10 @@ def main() -> None:
     for case in reference:
         user = UserProfile.objects.get(id=case["user"], realm_id=case["realm"])
         client = Client()
-        headers = {"HTTP_HOST": user.realm.host}
+        headers = {"Host": user.realm.host}
         if case["mode"] == "basic":
             token = b64encode(f"{user.delivery_email}:{user.api_key}".encode()).decode()
-            headers["HTTP_AUTHORIZATION"] = f"Basic {token}"
+            headers["Authorization"] = f"Basic {token}"
             url = "/api/v1/users/me"
         else:
             client.force_login(user)
@@ -49,19 +49,19 @@ def main() -> None:
 
         expected = {"result": "success", "msg": "", **case["payload"]}
         with patch.object(views, "get_own_profile_with_rust", side_effect=AssertionError):
-            default = client.get(url, {"ignored_example": "1"}, **headers)
+            default = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert default.status_code == 200 and default.json() == expected
         with (
             patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "1"}),
             patch.object(views, "get_users_for_api", side_effect=AssertionError),
         ):
-            enabled = client.get(url, {"ignored_example": "1"}, **headers)
+            enabled = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert enabled.status_code == 200 and enabled.json() == expected
         with (
             patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "1"}),
             patch.object(native, "assemble_own_profile", return_value=None),
         ):
-            fallback = client.get(url, {"ignored_example": "1"}, **headers)
+            fallback = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert fallback.status_code == 200 and fallback.json() == expected
 
     print("Matched 11 Django own-profile responses in default, native and fallback modes.")

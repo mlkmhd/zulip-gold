@@ -22,8 +22,8 @@ def emit_reference(path: Path) -> None:
     from zerver.actions.message_send import internal_send_private_message
     from zerver.lib.avatar import get_avatar_field
     from zerver.lib.timezone import canonicalize_timezone
-    from zerver.lib.users import is_cross_realm_bot_email
     from zerver.models import CustomProfileField, CustomProfileFieldValue, UserProfile
+    from zerver.models.users import is_cross_realm_bot_email
 
     members = UserProfile.objects.filter(realm__string_id="zulip", is_active=True)
     owner = members.get(delivery_email="desdemona@zulip.com")
@@ -108,15 +108,15 @@ def emit_reference(path: Path) -> None:
             if user.is_bot and mode == "session":
                 continue
             client = Client()
-            headers = {"HTTP_HOST": user.realm.host}
+            headers = {"Host": user.realm.host}
             if mode == "basic":
                 token = b64encode(f"{user.delivery_email}:{user.api_key}".encode()).decode()
-                headers["HTTP_AUTHORIZATION"] = f"Basic {token}"
+                headers["Authorization"] = f"Basic {token}"
                 url = "/api/v1/users/me"
             else:
                 client.force_login(user)
                 url = "/json/users/me"
-            response = client.get(url, {"ignored_example": "1"}, **headers)
+            response = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert response.status_code == 200
             body = response.json()
             assert body.pop("result") == "success" and body.pop("msg") == ""
