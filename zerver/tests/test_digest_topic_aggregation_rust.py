@@ -48,7 +48,7 @@ class DigestTopicAggregationRustTest(ZulipTestCase):
             actual = digest.get_recent_topics(sender.realm_id, stream_id, cutoff)
 
         assemble.assert_called_once()
-        self.assert_length(actual_queries, 1)
+        self.assert_length(actual_queries.captured_queries, 1)
         self.assertEqual(
             [query["sql"] for query in actual_queries],
             [query["sql"] for query in expected_queries],

@@ -111,7 +111,11 @@ class TestSendEmail(ZulipTestCase):
     def test_prepared_email_job_preserves_legacy_value_and_priority(self) -> None:
         from zerver.lib import send_email as email_module
 
-        values = ({}, {"to_email": None, "to_user_id": None}, {"to_email": "", "to_user_id": 0})
+        values: tuple[dict[str, str | int | None], ...] = (
+            {},
+            {"to_email": None, "to_user_id": None},
+            {"to_email": "", "to_user_id": 0},
+        )
         for old in values:
             with self.subTest(old=old):
                 job = {"before": True, **old, "to_emails": ["current"], "to_user_ids": [19]}

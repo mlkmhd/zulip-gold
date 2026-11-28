@@ -961,7 +961,7 @@ class ScheduledMessageTest(ZulipTestCase):
                 actual = scheduled_messages._claim_due_scheduled_message()
         self.assertEqual(actual, job)
         self.assertEqual(actual, expected)
-        self.assert_length(native_queries, 1)
+        self.assert_length(native_queries.captured_queries, 1)
         self.assertEqual(
             [query["sql"] for query in native_queries],
             [query["sql"] for query in reference_queries],
@@ -999,7 +999,7 @@ class ScheduledMessageTest(ZulipTestCase):
                                 scheduled_messages._persist_failed_scheduled_job(job)
                             else:
                                 scheduled_messages.mark_scheduled_job_delivered(job, delivered_id)
-                        self.assert_length(queries, 1)
+                        self.assert_length(queries.captured_queries, 1)
                         observer.assert_called_once()
                         signal = observer.call_args.kwargs
                         self.assertFalse(signal["created"])
