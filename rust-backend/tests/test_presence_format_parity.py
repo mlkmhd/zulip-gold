@@ -13,12 +13,61 @@ from datetime import datetime, timedelta, timezone
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import TypeAlias
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 Row: TypeAlias = dict[str, object]
+DatePolicy: TypeAlias = tuple[type[datetime], timezone]
+LegacySpec: TypeAlias = tuple[int, str, str]
+
+
+class PresenceNative(Protocol):
+    def format_presence_rows(
+        self, rows: list[Row], policy: DatePolicy, spec: LegacySpec | None, /
+    ) -> dict[str, dict[str, object]] | None: ...
+
+    def format_presence_information(
+        self,
+        active: datetime,
+        connected: datetime,
+        policy: DatePolicy,
+        spec: LegacySpec | None,
+        aggregate: bool,
+        /,
+    ) -> dict[str, object] | None: ...
+
+
+class PresenceBridge(Protocol):
+    _backend: PresenceNative | None
+
+    def finish_single_user(
+        self, modern: object, legacy: object, duration: int, offline_threshold: int, /
+    ) -> dict[str, object] | None: ...
+
+
+class PresenceFormatters(Protocol):
+    settings: SimpleNamespace
+    TimeZoneNotUTCError: type[Exception]
+
+    def get_presence_dicts_for_rows(
+        self, rows: list[Row], slim: bool, /
+    ) -> dict[str, dict[str, object]]: ...
+
+    def get_modern_user_presence_info(
+        self, active: datetime, connected: datetime, /
+    ) -> dict[str, object]: ...
+
+    def get_legacy_user_presence_info(
+        self, active: datetime, connected: datetime, /
+    ) -> dict[str, object]: ...
+
+    def format_legacy_presence_dict(
+        self, active: datetime, connected: datetime, /
+    ) -> dict[str, object]: ...
 
 
 class UserPresence:
@@ -26,7 +75,7 @@ class UserPresence:
     LEGACY_STATUS_IDLE = "idle"
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+def load_bridge(*, enabled: bool) -> PresenceBridge:
     path = ROOT / "zerver/lib/native_presence.py"
     spec = util.spec_from_file_location("native_presence", path)
     assert spec is not None and spec.loader is not None
@@ -35,13 +84,11 @@ def load_bridge(*, enabled: bool) -> ModuleType:
         spec.loader.exec_module(module)
     if not enabled:
         # Keep the comparison on Python despite the supported-platform defaults.
-        module._modern_backend = None
-        module._legacy_display_backend = None
-        module._rows_backend = None
-    return module
+        vars(module).update(_modern_backend=None, _legacy_display_backend=None, _rows_backend=None)
+    return cast(PresenceBridge, module)
 
 
-def load_formatters(backend: ModuleType, *, source_root: Path = ROOT) -> ModuleType:
+def load_formatters(backend: PresenceBridge, *, source_root: Path = ROOT) -> PresenceFormatters:
     source = source_root / "zerver/lib/presence.py"
     timestamp_source = source_root / "zerver/lib/timestamp.py"
     funcs = {
@@ -67,14 +114,14 @@ def load_formatters(backend: ModuleType, *, source_root: Path = ROOT) -> ModuleT
         UserPresence=UserPresence,
     )
     timestamp_tree = ast.parse(timestamp_source.read_text())
-    timestamp_nodes = [
+    timestamp_nodes: list[ast.stmt] = [
         node
         for node in timestamp_tree.body
         if isinstance(node, (ast.ClassDef, ast.FunctionDef))
         and node.name in ("verify_UTC", "datetime_to_timestamp", "TimeZoneNotUTCError")
     ]
     presence_tree = ast.parse(source.read_text())
-    presence_nodes = [
+    presence_nodes: list[ast.stmt] = [
         node
         for node in presence_tree.body
         if (
@@ -97,9 +144,10 @@ def load_formatters(backend: ModuleType, *, source_root: Path = ROOT) -> ModuleT
     ]
     # Compile only the selected checked-out helpers, not any fixture data.
     exec(compile(ast.Module(timestamp_nodes, []), str(timestamp_source), "exec"), vars(module))  # noqa: S102
-    module.timestamp_module = SimpleNamespace(verify_UTC=module.verify_UTC)
-    exec(compile(ast.Module(presence_nodes, []), str(source), "exec"), vars(module))  # noqa: S102
-    return module
+    namespace = vars(module)
+    namespace["timestamp_module"] = SimpleNamespace(verify_UTC=namespace["verify_UTC"])
+    exec(compile(ast.Module(presence_nodes, []), str(source), "exec"), namespace)  # noqa: S102
+    return cast(PresenceFormatters, module)
 
 
 def row(
@@ -120,10 +168,18 @@ def row(
 
 
 class PresenceParityTest(unittest.TestCase):
+    bridge: PresenceBridge
+    backend: PresenceNative
+    native: PresenceFormatters
+    reference: PresenceFormatters
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.bridge = load_bridge(enabled=True)
-        assert cls.bridge._backend is not None
+        backend = cls.bridge._backend
+        assert backend is not None
+        cls.backend = backend
         cls.native = load_formatters(cls.bridge)
         cls.reference = load_formatters(load_bridge(enabled=False))
 
@@ -170,16 +226,16 @@ class PresenceParityTest(unittest.TestCase):
     def test_seeded_ordered_presence_rows(self) -> None:
         rng = random.Random(780318)
         accepted = 0
-        native_format = self.bridge._backend.format_presence_rows
+        native_format = self.backend.format_presence_rows
 
-        def observe(*args: object) -> object:
+        def observe(rows: list[Row], policy: DatePolicy, spec: LegacySpec | None) -> object:
             nonlocal accepted
-            rendered = native_format(*args)
+            rendered = native_format(rows, policy, spec)
             if rendered is not None:
                 accepted += 1
             return rendered
 
-        with patch.object(self.bridge._backend, "format_presence_rows", observe):
+        with patch.object(self.backend, "format_presence_rows", observe):
             for _ in range(8000):
                 rows = []
                 for _ in range(rng.randrange(8)):
@@ -248,10 +304,10 @@ class PresenceParityTest(unittest.TestCase):
         custom = subclass(2026, 1, 1, tzinfo=timezone.utc)
         policy = (datetime, timezone.utc)
         self.assertIsNone(
-            self.bridge._backend.format_presence_information(custom, EPOCH, policy, None, False)
+            self.backend.format_presence_information(custom, EPOCH, policy, None, False)
         )
         self.assertIsNone(
-            self.bridge._backend.format_presence_rows([row(2, "match", None, future)], policy, None)
+            self.backend.format_presence_rows([row(2, "match", None, future)], policy, None)
         )
 
     def test_single_user_legacy_offline_applies_only_to_aggregate(self) -> None:
@@ -272,11 +328,11 @@ class PresenceParityTest(unittest.TestCase):
                 self.assertEqual(
                     list(result), ["active_timestamp", "idle_timestamp", "aggregated", "website"]
                 )
-                self.assertIs(result["aggregated"], legacy["aggregated"])
-                self.assertEqual(list(result["aggregated"]), ["status", "timestamp"])
-                self.assertEqual(
-                    result["aggregated"]["status"], "offline" if duration > 300 else "idle"
-                )
+                aggregate = result["aggregated"]
+                self.assertIs(aggregate, legacy["aggregated"])
+                assert isinstance(aggregate, dict)
+                self.assertEqual(list(aggregate), ["status", "timestamp"])
+                self.assertEqual(aggregate["status"], "offline" if duration > 300 else "idle")
                 self.assertEqual(result["website"], {"status": "idle", "timestamp": 290})
                 self.assertEqual(modern, {"active_timestamp": 240, "idle_timestamp": 290})
 
@@ -286,7 +342,7 @@ class PresenceParityTest(unittest.TestCase):
 
     def test_custom_callbacks_and_old_wheel_remain_in_python(self) -> None:
         rows = [row(1, "sender@example.test", EPOCH, EPOCH)]
-        backend = self.bridge._backend
+        backend = self.backend
         original_rows = backend.format_presence_rows
         original_single = backend.format_presence_information
         with (
