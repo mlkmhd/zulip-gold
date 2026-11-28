@@ -80,6 +80,7 @@ MAPS = (
     "channel-list-map.conf",
     "channel-details-map.conf",
     "subscription-status-map.conf",
+    "subscribed-channels-map.conf",
     "channel-members-map.conf",
     "read-receipts-map.conf",
     "user-groups-map.conf",
@@ -102,6 +103,7 @@ ROUTES = (
             "channel-list-routes.conf",
             "channel-details-routes.conf",
             "subscription-status-routes.conf",
+            "subscribed-channels-routes.conf",
             "channel-members-routes.conf",
             "read-receipts-routes.conf",
             "user-groups-routes.conf",
@@ -406,6 +408,7 @@ def run_session(
     subscribed_path = f"/json/users/{user_id}/subscriptions/{subscribed_channel_id}"
     unsubscribed_path = f"/json/users/{user_id}/subscriptions/{channel_id}"
     members_path = f"/json/streams/{subscribed_channel_id}/members"
+    joined_channels_path = f"/json/users/{user_id}/channels"
     receipts_by_path = {
         f"/json/messages/{message_id}/read_receipts": readers
         for message_id, readers in expected_receipts.items()
@@ -418,6 +421,7 @@ def run_session(
         subscribed_path,
         unsubscribed_path,
         members_path,
+        joined_channels_path,
         *receipts_by_path,
         groups_path,
     )
@@ -428,6 +432,7 @@ def run_session(
         subscribed_path: "get_subscription_backend",
         unsubscribed_path: "get_subscription_backend",
         members_path: "get_subscribers_backend",
+        joined_channels_path: "get_subscribed_channels_backend",
         **dict.fromkeys(receipts_by_path, "read_receipts"),
         groups_path: "get_user_groups",
     }
@@ -558,6 +563,16 @@ def run_session(
                 data["attachments"].sort(key=lambda row: row["id"])
                 for row in data["attachments"]:
                     row["message_ids"].sort()
+            if path == joined_channels_path and result["status"] == 200:
+                data = result["body"]
+                assert isinstance(data, dict)
+                ids = data["subscribed_channel_ids"]
+                assert isinstance(ids, list) and all(type(value) is int for value in ids)
+                assert len(ids) > 1 and len(ids) == len(set(ids))
+                assert subscribed_channel_id in ids and channel_id not in ids
+                # OpenAPI specifies membership, not ordering. Preserve the
+                # multiplicity check above, and compare the complete payload.
+                data["subscribed_channel_ids"] = sorted(ids)
             return result, routes[3]
 
         def current_workers() -> set[str]:
@@ -679,6 +694,7 @@ def run_session(
                 "ZULIP_RUST_CHANNEL_LIST_READ_PILOT": "1",
                 "ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT": "1",
                 "ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT": "1",
+                "ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT": "1",
                 "ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT": "1",
                 "ZULIP_RUST_READ_RECEIPTS_READ_PILOT": "1",
                 "ZULIP_RUST_USER_GROUP_READ_PILOT": "1",
