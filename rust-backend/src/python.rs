@@ -420,6 +420,7 @@ mod _zulip_backend {
         module.add("EMAIL_JOB_FORMAT_API", 1)?;
         module.add("EMAIL_HEADER_SELECTION_API", 1)?;
         module.add("EMAIL_SUBJECT_NORMALIZATION_API", 1)?;
+        module.add("EMAIL_QUERY_ENCODING_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -912,6 +913,73 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn encode_prepared_email_query(
+        values: &Bound<'_, PyList>,
+        campaign: &Bound<'_, PyAny>,
+    ) -> Option<String> {
+        fn encode(output: &mut String, value: &str) {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            for b in value.bytes() {
+                match b {
+                    b' ' => output.push('+'),
+                    b'-' | b'_' | b'.' | b'~' => output.push(char::from(b)),
+                    b if b.is_ascii_alphanumeric() => output.push(char::from(b)),
+                    _ => {
+                        output.push('%');
+                        output.push(char::from(HEX[(b >> 4) as usize]));
+                        output.push(char::from(HEX[(b & 15) as usize]));
+                    }
+                }
+            }
+        }
+
+        fn text(value: &Bound<'_, PyAny>) -> Option<String> {
+            Some(
+                value
+                    .cast_exact::<PyString>()
+                    .ok()?
+                    .to_str()
+                    .ok()?
+                    .to_owned(),
+            )
+        }
+
+        let campaign = text(campaign)?;
+        let mut indices = std::collections::HashMap::new();
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let mut put = |key: String, value: String| {
+            if let Some(&i) = indices.get(&key) {
+                let pair: &mut (String, String) = &mut pairs[i];
+                pair.1 = value;
+            } else {
+                indices.insert(key.clone(), pairs.len());
+                pairs.push((key, value));
+            }
+        };
+        for row in values.iter() {
+            let row = row.cast_exact::<PyTuple>().ok()?;
+            if row.len() != 2 {
+                return None;
+            }
+            put(text(&row.get_item(0).ok()?)?, text(&row.get_item(1).ok()?)?);
+        }
+        put("utm_source".to_owned(), "newsletter".to_owned());
+        put("utm_medium".to_owned(), "email".to_owned());
+        put("utm_campaign".to_owned(), campaign);
+
+        let mut output = String::new();
+        for (index, (key, value)) in pairs.iter().enumerate() {
+            if index > 0 {
+                output.push('&');
+            }
+            encode(&mut output, key);
+            output.push('=');
+            encode(&mut output, value);
+        }
+        Some(output)
     }
 
     #[pyfunction]

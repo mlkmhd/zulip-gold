@@ -717,6 +717,30 @@ class TestCustomWelcomeEmailSender(ZulipTestCase):
 
 
 class TestUtmParamsInEmailLinks(ZulipTestCase):
+    def test_native_email_query_order_and_encoding(self) -> None:
+        from zerver.lib import send_email as email_module
+
+        native = email_module._encode_prepared_email_query
+        if native is None:
+            self.skipTest("Rust email query formatting unavailable")
+        content = (
+            '<a href="https://zulip.com/help?utm_campaign=old&amp;x=1&amp;x=2'
+            '&amp;utm_source=old&amp;y=%2B%2A~%20#fragment">Example</a>'
+            '<a href="https://example.test/help?x=1">Unchanged</a>'
+        )
+        with patch.object(email_module, "_encode_prepared_email_query", None):
+            expected = email_module.add_utm_params_to_links(content, "خبر +")
+        with patch.object(email_module, "_encode_prepared_email_query", wraps=native) as encode:
+            self.assertEqual(email_module.add_utm_params_to_links(content, "خبر +"), expected)
+            encode.assert_called_once()
+        self.assertIn(
+            "utm_campaign=%D8%AE%D8%A8%D8%B1+%2B&amp;x=2&amp;utm_source=newsletter"
+            "&amp;y=%2B%2A~+&amp;utm_medium=email#fragment",
+            expected,
+        )
+        self.assertIn('href="https://example.test/help?x=1"', expected)
+        self.assertIsNone(native([("key", "\ud800")], "campaign"))
+
     def test_add_utm_paras_to_links(self) -> None:
         from zerver.lib.send_email import add_utm_params_to_links
 

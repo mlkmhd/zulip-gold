@@ -633,6 +633,10 @@ def get_header(option: str | None, header: str | None, name: str) -> str:
     return str(option or header)
 
 
+_rust_email_query = load_native_contract("ZULIP_RUST_EMAIL_QUERY", "EMAIL_QUERY_ENCODING_API")
+_encode_prepared_email_query = getattr(_rust_email_query, "encode_prepared_email_query", None)
+
+
 def add_utm_params_to_links(html_content: str, campaign_name: str) -> str:
     target_domains = {"zulip.com", "blog.zulip.com", "zulip.readthedocs.io"}
     soup = BeautifulSoup(html_content, "html.parser")
@@ -642,12 +646,16 @@ def add_utm_params_to_links(html_content: str, campaign_name: str) -> str:
         parsed = urlsplit(url)
 
         if parsed.netloc in target_domains:
-            query_params = dict(parse_qsl(parsed.query))
-            query_params["utm_source"] = "newsletter"
-            query_params["utm_medium"] = "email"
-            query_params["utm_campaign"] = campaign_name
-
-            new_query = urlencode(query_params)
+            query_pairs = parse_qsl(parsed.query)
+            new_query = None
+            if _encode_prepared_email_query is not None:
+                new_query = _encode_prepared_email_query(query_pairs, campaign_name)
+            if new_query is None:
+                query_params = dict(query_pairs)
+                query_params["utm_source"] = "newsletter"
+                query_params["utm_medium"] = "email"
+                query_params["utm_campaign"] = campaign_name
+                new_query = urlencode(query_params)
             new_url = urlunsplit(
                 (parsed.scheme, parsed.netloc, parsed.path, new_query, parsed.fragment)
             )
