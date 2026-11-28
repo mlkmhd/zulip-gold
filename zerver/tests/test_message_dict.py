@@ -807,7 +807,7 @@ class SewMessageAndReactionTest(ZulipTestCase):
 
         # Message dictionaries combine raw fields and mutable annotation lists.
         def run() -> list[dict[str, Any]]:
-            rows = [
+            rows: list[dict[str, Any]] = [
                 {"id": 3, "content": "earlier key"},
                 {"id": 7},
                 {"id": 3, "content": "last value"},
