@@ -85,6 +85,7 @@ MAPS = (
     "channel-members-map.conf",
     "read-receipts-map.conf",
     "user-group-details-map.conf",
+    "user-group-membership-map.conf",
     "user-groups-map.conf",
 )
 ROUTES = (
@@ -109,6 +110,7 @@ ROUTES = (
             "channel-members-routes.conf",
             "read-receipts-routes.conf",
             "user-group-details-routes.conf",
+            "user-group-membership-routes.conf",
             "user-groups-routes.conf",
         ),
     ),
@@ -442,6 +444,12 @@ def run_session(
         group_members_path: ("members", sorted(expected_group_members)),
         subgroups_path: ("subgroups", [expected_subgroup_id]),
     }
+    (inherited_member_id,) = (
+        member_id for member_id in expected_group_members if member_id != user_id
+    )
+    membership_path = f"{group_members_path}/{inherited_member_id}"
+    direct_membership_path = f"{membership_path}?direct_member_only=true"
+    membership_results = {membership_path: True, direct_membership_path: False}
     reads = (
         *READS,
         status_path,
@@ -453,6 +461,7 @@ def run_session(
         *receipts_by_path,
         groups_path,
         *group_details,
+        *membership_results,
     )
     queries = {
         **ACTIVITY_QUERIES,
@@ -466,6 +475,7 @@ def run_session(
         groups_path: "get_user_groups",
         group_members_path: "get_user_group_members",
         subgroups_path: "get_subgroups_of_user_group",
+        **dict.fromkeys(membership_results, "get_is_user_group_member"),
     }
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -612,6 +622,10 @@ def run_session(
                 assert isinstance(ids, list) and all(type(value) is int for value in ids)
                 assert sorted(ids) == expected_ids
                 data[key] = sorted(ids)
+            if path in membership_results and result["status"] == 200:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["is_user_group_member"] is membership_results[path]
             return result, routes[3]
 
         def current_workers() -> set[str]:
@@ -738,6 +752,7 @@ def run_session(
                 "ZULIP_RUST_READ_RECEIPTS_READ_PILOT": "1",
                 "ZULIP_RUST_USER_GROUP_READ_PILOT": "1",
                 "ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT": "1",
+                "ZULIP_RUST_USER_GROUP_MEMBERSHIP_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:

@@ -1477,11 +1477,10 @@ change between revisions.
 
 This is a separate local artifact, not a change to the standard release
 or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
-covers nineteen families in a single synthetic session. The separate
+covers all twenty families in a single synthetic session. The separate
 [group-detail TLS rehearsal](#rehearse-opt-in-group-detail-routing-and-rollback-locally)
-also covers mobile API and web sessions, HEAD requests, and error responses.
-The [single-user membership rehearsal](#rehearse-one-users-group-membership-read-and-rollback)
-covers the twentieth family independently.
+and [single-user membership rehearsal](#rehearse-one-users-group-membership-read-and-rollback)
+also cover mobile API and web sessions, HEAD requests, and error responses.
 Returning to Django requires a manual reconfiguration; a stopped Rust
 listener returns the normal proxy error instead of switching back automatically.
 A local rehearsal is not a production readiness gate.
