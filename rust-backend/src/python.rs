@@ -1264,7 +1264,7 @@ mod _zulip_backend {
         format_mobile_message_identity, format_mobile_ordered_list, format_mobile_remove_fields,
         format_mobile_spoiler_header, format_prepared_android_message, plan_mobile_quote_collapse,
         quote_mobile_push_text, render_mobile_push_element_text, render_plain_mobile_preview_tree,
-        render_prepared_apns_subtitle, truncate_mobile_push_text,
+        render_prepared_apns_subtitle, render_prepared_apns_title, truncate_mobile_push_text,
     };
 
     #[pymodule_export]

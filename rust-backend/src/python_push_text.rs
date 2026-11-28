@@ -470,6 +470,41 @@ pub(crate) fn format_mobile_channel_recipient(
 }
 
 #[pyfunction]
+pub(crate) fn render_prepared_apns_title<'py>(
+    message: &Bound<'py, PyAny>,
+    group_type: &Bound<'py, PyAny>,
+    channel: &Bound<'py, PyAny>,
+    topic: &Bound<'py, PyAny>,
+    display_recipient: &Bound<'py, PyAny>,
+    render_group: &Bound<'py, PyAny>,
+    render_channel: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if message
+        .getattr("recipient")?
+        .getattr("type")?
+        .eq(group_type)?
+    {
+        let recipients = display_recipient.call1((message.getattr("recipient")?,))?;
+        if !recipients.is_instance_of::<PyList>() {
+            return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+        }
+        if recipients.len()? > 2 {
+            let names = PyList::empty(message.py());
+            for member in recipients.try_iter()? {
+                names.append(member?.get_item("full_name")?)?;
+            }
+            return render_group.call1((names,));
+        }
+    } else if message.getattr("is_channel_message")?.is_truthy()? {
+        if channel.is_none() || topic.is_none() {
+            return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+        }
+        return render_channel.call1((channel, topic));
+    }
+    message.getattr("sender")?.getattr("full_name")
+}
+
+#[pyfunction]
 pub(crate) fn format_apns_group_title<'py>(
     names: &Bound<'py, PyList>,
 ) -> Option<Bound<'py, PyString>> {

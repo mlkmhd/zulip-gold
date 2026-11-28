@@ -1184,6 +1184,16 @@ def get_message_payload(
     return data
 
 
+def _format_apns_group_title(names: list[str]) -> str:
+    title = native_push_text.format_apns_group_title(names)
+    return ", ".join(sorted(names)) if title is None else title
+
+
+def _format_apns_channel_title(channel: str, topic: str) -> str:
+    title = native_push_text.format_apns_channel_title(channel, topic)
+    return f"#{channel} > {topic}" if title is None else title
+
+
 def get_apns_alert_title(
     message: Message,
     channel_name: str | None = None,
@@ -1192,17 +1202,26 @@ def get_apns_alert_title(
     """
     On an iOS notification, this is the first bolded line.
     """
+    render = native_push_text.get_apns_title_renderer()
+    if render is not None:
+        return render(
+            message,
+            Recipient.DIRECT_MESSAGE_GROUP,
+            channel_name,
+            topic_display_name,
+            get_display_recipient,
+            _format_apns_group_title,
+            _format_apns_channel_title,
+        )
     if message.recipient.type == Recipient.DIRECT_MESSAGE_GROUP:
         recipients = get_display_recipient(message.recipient)
         assert isinstance(recipients, list)
         if len(recipients) > 2:
             names = [r["full_name"] for r in recipients]
-            group_title = native_push_text.format_apns_group_title(names)
-            return ", ".join(sorted(names)) if group_title is None else group_title
+            return _format_apns_group_title(names)
     elif message.is_channel_message:
         assert channel_name is not None and topic_display_name is not None
-        channel_title = native_push_text.format_apns_channel_title(channel_name, topic_display_name)
-        return f"#{channel_name} > {topic_display_name}" if channel_title is None else channel_title
+        return _format_apns_channel_title(channel_name, topic_display_name)
     # For 1:1 direct messages, we just show the sender name.
     return message.sender.full_name
 

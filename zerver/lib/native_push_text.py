@@ -124,6 +124,11 @@ _apns_alert_title_backend = load_native_contract(
 )
 
 
+def get_apns_title_renderer() -> Callable[..., str] | None:
+    native = getattr(_apns_alert_title_backend, "render_prepared_apns_title", None)
+    return cast("Callable[..., str]", native) if callable(native) else None
+
+
 def format_apns_group_title(names: list[str]) -> str | None:
     native = getattr(_apns_alert_title_backend, "format_apns_group_title", None)
     return cast("str | None", native(names)) if callable(native) else None
