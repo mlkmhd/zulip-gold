@@ -155,6 +155,9 @@ def render_tex(tex: str, is_inline: bool = True) -> str | None:
             encode = getattr(cli, "encode_katex_input", None)
             try:
                 stdin = encode(tex, encoding) if encode is not None else tex.encode(encoding)
+            except NotImplementedError:
+                # Match the existing Python CLI fallback when input encoding is unsupported.
+                pass
             except UnicodeEncodeError:
                 if _rust_markdown_tex is not None:
                     raise
