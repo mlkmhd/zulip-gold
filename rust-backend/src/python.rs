@@ -794,8 +794,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_topic_text::{
-        format_legacy_empty_topic, normalize_empty_topic_alias, prepared_topic_resolution_toggled,
-        split_resolved_topic_title, truncate_topic_title,
+        format_legacy_empty_topic, format_prepared_topic_display, normalize_empty_topic_alias,
+        prepared_topic_resolution_toggled, split_resolved_topic_title, truncate_topic_title,
     };
 
     #[pymodule_export]

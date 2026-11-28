@@ -25,3 +25,7 @@ split_resolved_topic_title = cast(
     "Callable[[str], tuple[bool, str] | None] | None",
     _optional_symbol("split_resolved_topic_title"),
 )
+format_prepared_topic_display = cast(
+    "Callable[[str, str, Callable[[str], str]], str] | None",
+    _optional_symbol("format_prepared_topic_display"),
+)

@@ -41,6 +41,19 @@ pub(crate) fn truncate_topic_title<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn format_prepared_topic_display<'py>(
+    topic: &Bound<'py, PyAny>,
+    language: &Bound<'py, PyAny>,
+    localize_empty_topic: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if topic.eq("")? {
+        localize_empty_topic.call1((language,))
+    } else {
+        Ok(topic.clone())
+    }
+}
+
+#[pyfunction]
 pub(crate) fn split_resolved_topic_title<'py>(
     topic: &Bound<'py, PyAny>,
 ) -> Option<(bool, Bound<'py, PyString>)> {

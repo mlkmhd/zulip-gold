@@ -28,6 +28,51 @@ def extension() -> ModuleType:
 
 
 class TopicTextRustTest(SimpleTestCase):
+    def test_localized_display_uses_translation_only_for_empty_titles(self) -> None:
+        native = native_topic_text.format_prepared_topic_display
+        if native is None:
+            self.skipTest("Rust display topic formatting not available")
+
+        class EmptyTitle(str):  # noqa: PLW1641 - deliberately only exercises comparison.
+            __slots__ = ()
+
+            @override
+            def __eq__(self, other: object) -> bool:
+                return other == ""
+
+        class BrokenTitle(str):  # noqa: PLW1641 - deliberately only exercises comparison.
+            __slots__ = ()
+
+            @override
+            def __eq__(self, other: object) -> bool:
+                raise ValueError("topic comparison failed")
+
+        for title in ("", " ", "سؤال", "🙂", "\ud800", "\0", EmptyTitle("alias")):
+            for language in ("en", "de", "fa"):
+                with patch.object(native_topic_text, "format_prepared_topic_display", None):
+                    expected = topic.get_topic_display_name(title, language)
+                with patch.object(
+                    topic, "_localized_empty_topic_name", wraps=topic._localized_empty_topic_name
+                ) as localize:
+                    actual = topic.get_topic_display_name(title, language)
+                self.assertEqual(actual, expected)
+                if title == "":
+                    localize.assert_called_once_with(language)
+                else:
+                    localize.assert_not_called()
+                    self.assertIs(actual, title)
+
+        for implementation in (native, None):
+            with (
+                patch.object(native_topic_text, "format_prepared_topic_display", implementation),
+                patch.object(topic, "_localized_empty_topic_name") as localize,
+                self.assertRaisesMessage(ValueError, "topic comparison failed"),
+            ):
+                try:
+                    topic.get_topic_display_name(BrokenTitle("x"), "en")
+                finally:
+                    localize.assert_not_called()
+
     def test_resolution_prefix_is_literal_and_removed_once(self) -> None:
         native = extension()
         for title, expected in [

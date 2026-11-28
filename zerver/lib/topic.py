@@ -470,10 +470,17 @@ def maybe_rename_empty_topic_to_general_chat(
     return topic_name
 
 
+def _localized_empty_topic_name(language: str) -> str:
+    with override_language(language):
+        return _(Message.EMPTY_TOPIC_FALLBACK_NAME)
+
+
 def get_topic_display_name(topic_name: str, language: str) -> str:
+    render = native_topic_text.format_prepared_topic_display
+    if render is not None:
+        return render(topic_name, language, _localized_empty_topic_name)
     if topic_name == "":
-        with override_language(language):
-            return _(Message.EMPTY_TOPIC_FALLBACK_NAME)
+        return _localized_empty_topic_name(language)
     return topic_name
 
 
