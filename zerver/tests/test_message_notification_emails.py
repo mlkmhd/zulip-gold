@@ -1920,6 +1920,39 @@ class TestMessageNotificationEmails(ZulipTestCase):
                     relative_to_full_url(fragment, "https://example.test")
                 self.assertEqual(lxml.html.tostring(fragment), before)
 
+    def test_prepared_email_narrow_links_keep_display_and_title(self) -> None:
+        from zerver.lib import email_notifications
+
+        native = email_notifications._expand_prepared_email_narrow_links
+        if native is None:
+            self.skipTest("Rust email narrow link formatter is not available")
+
+        def render() -> lxml.html.HtmlElement:
+            fragment = lxml.html.fragment_fromstring(
+                '<a href="#narrow/channel/42" title="">اول</a> tail '
+                '<a href="/#narrow/channel/17">second</a>'
+                '<a href="#settings" title="prefs">Settings</a>'
+                "<style>p { background: url(#narrow/channel/2) }</style>",
+                create_parent=True,
+            )
+            relative_to_full_url(fragment, "https://example.test")
+            return fragment
+
+        with patch.object(
+            email_notifications, "_expand_prepared_email_narrow_links", wraps=native
+        ) as invoked:
+            actual = render()
+        invoked.assert_called_once()
+        with patch.object(email_notifications, "_expand_prepared_email_narrow_links", None):
+            self.assertEqual(lxml.html.tostring(actual), lxml.html.tostring(render()))
+
+        first, second, third = actual.cssselect("a")
+        self.assertEqual(first.get("title"), "https://example.test/#narrow/channel/42")
+        self.assertEqual(first.tail, " tail ")
+        self.assertEqual(second.get("href"), "https://example.test/#narrow/channel/17")
+        self.assertIsNone(second.get("title"))
+        self.assertEqual(third.get("title"), "prefs")
+
     def test_spoilers_in_html_emails(self) -> None:
         test_data = '<div class="spoiler-block"><div class="spoiler-header">\n\n<p><a>header</a> text</p>\n</div><div class="spoiler-content" aria-hidden="true">\n\n<p>content</p>\n</div></div>\n\n<p>outside spoiler</p>'
         fragment = lxml.html.fromstring(test_data)

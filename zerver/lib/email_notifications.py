@@ -170,6 +170,14 @@ _replace_prepared_email_image_previews = getattr(
 )
 
 
+_rust_email_narrow_display_links = load_native_contract(
+    "ZULIP_RUST_EMAIL_NARROW_DISPLAY_LINKS", "EMAIL_NARROW_DISPLAY_LINKS_API"
+)
+_expand_prepared_email_narrow_links = getattr(
+    _rust_email_narrow_display_links, "expand_prepared_email_narrow_links", None
+)
+
+
 def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None:
     # We handle narrow URLs separately because of two reasons:
     # 1: 'lxml' seems to be having an issue in dealing with URLs that begin
@@ -177,15 +185,22 @@ def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None
     # the relative URL.
     # 2: We also need to update the title attribute in the narrow links which
     # is not possible with `make_links_absolute()`.
-    for link_info in fragment.iterlinks():
-        elem, attrib, link, _pos = link_info
-        match = re.match(r"/?#narrow/", link)
-        if attrib is not None and match is not None:
-            link = re.sub(r"^/?#narrow/", base_url + "/#narrow/", link)
-            elem.set(attrib, link)
-            # Only manually linked narrow URLs have title attribute set.
-            if elem.get("title") is not None:
-                elem.set("title", link)
+    if _expand_prepared_email_narrow_links is not None:
+        _expand_prepared_email_narrow_links(
+            fragment,
+            lambda link: re.match(r"/?#narrow/", link) is not None,
+            lambda link: re.sub(r"^/?#narrow/", base_url + "/#narrow/", link),
+        )
+    else:
+        for link_info in fragment.iterlinks():
+            elem, attrib, link, _pos = link_info
+            match = re.match(r"/?#narrow/", link)
+            if attrib is not None and match is not None:
+                link = re.sub(r"^/?#narrow/", base_url + "/#narrow/", link)
+                elem.set(attrib, link)
+                # Only manually linked narrow URLs have title attribute set.
+                if elem.get("title") is not None:
+                    elem.set("title", link)
 
     # Because we were parsed with fragment_fromstring, we are
     # guaranteed there is a top-level <div>, and the original

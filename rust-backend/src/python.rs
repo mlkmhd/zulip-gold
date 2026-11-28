@@ -416,6 +416,7 @@ mod _zulip_backend {
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
         module.add("EMAIL_INLINE_IMAGE_LINKS_API", 1)?;
         module.add("EMAIL_IMAGE_PREVIEWS_API", 1)?;
+        module.add("EMAIL_NARROW_DISPLAY_LINKS_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -908,6 +909,32 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn expand_prepared_email_narrow_links(
+        fragment: &Bound<'_, PyAny>,
+        matches_narrow: &Bound<'_, PyAny>,
+        replace_prefix: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for link_info in fragment.call_method0("iterlinks")?.try_iter()? {
+            let (element, attribute, link, _position): (_, _, _, _) = link_info?.extract::<(
+                Bound<'_, PyAny>,
+                Bound<'_, PyAny>,
+                Bound<'_, PyAny>,
+                Bound<'_, PyAny>,
+            )>()?;
+            let matched = matches_narrow.call1((&link,))?;
+            if attribute.is_none() || !matched.is_truthy()? {
+                continue;
+            }
+            let expanded = replace_prefix.call1((link,))?;
+            element.call_method1("set", (attribute, &expanded))?;
+            if !element.call_method1("get", ("title",))?.is_none() {
+                element.call_method1("set", ("title", expanded))?;
+            }
+        }
+        Ok(())
     }
 
     #[pyfunction]
