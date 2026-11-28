@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, TypeGuard, cast
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
@@ -426,6 +426,12 @@ def get_messages_backend(
     return json_success(request, data=ret)
 
 
+def _all_plain_matches_rendered(
+    rows: list[tuple[int, str, str | None]],
+) -> TypeGuard[list[tuple[int, str, str]]]:
+    return all(row[2] is not None for row in rows)
+
+
 @typed_endpoint
 def messages_in_narrow_backend(
     request: HttpRequest,
@@ -471,26 +477,31 @@ def messages_in_narrow_backend(
             ),
         )
         raw_rows = list(plain_query.values_list("id", "escaped_topic_name", "rendered_content"))
-        legacy_ids = [message_id for message_id, _, html in raw_rows if html is None]
-        legacy_rows: dict[int, tuple[str, str]] = {}
-        if legacy_ids:
-            # Use the same visibility-filtered query even for legacy rows.
-            # A matches request should not save a new rendering or fetch previews.
-            for message in plain_query.filter(id__in=legacy_ids).select_related("sender", "realm"):
-                html = message.rendered_content
-                if html is None:
-                    html = render_message_markdown(
-                        message, message.content, no_previews=True
-                    ).rendered_content
-                legacy_rows[message.id] = (message.escaped_topic_name, html)
+        if _all_plain_matches_rendered(raw_rows):
+            selected_rows = raw_rows
+        else:
+            legacy_ids = [message_id for message_id, _, html in raw_rows if html is None]
+            legacy_rows: dict[int, tuple[str, str]] = {}
+            if legacy_ids:
+                # Use the same visibility-filtered query even for legacy rows.
+                # A matches request should not save a new rendering or fetch previews.
+                for message in plain_query.filter(id__in=legacy_ids).select_related(
+                    "sender", "realm"
+                ):
+                    html = message.rendered_content
+                    if html is None:
+                        html = render_message_markdown(
+                            message, message.content, no_previews=True
+                        ).rendered_content
+                    legacy_rows[message.id] = (message.escaped_topic_name, html)
 
-        selected_rows = []
-        for message_id, topic, html in raw_rows:
-            if html is None:
-                if message_id not in legacy_rows:
-                    continue
-                topic, html = legacy_rows[message_id]
-            selected_rows.append((message_id, topic, html))
+            selected_rows = []
+            for message_id, topic, html in raw_rows:
+                if html is None:
+                    if message_id not in legacy_rows:
+                        continue
+                    topic, html = legacy_rows[message_id]
+                selected_rows.append((message_id, topic, html))
         native_fields = native_search_highlights.assemble_unhighlighted(selected_rows)
         if native_fields is None:
             fields_by_id = get_search_fields_batch(
