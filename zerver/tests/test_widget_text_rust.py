@@ -1,6 +1,7 @@
 import json
 import os
 import platform
+import re
 from importlib import import_module
 from typing import SupportsIndex
 from unittest import TestCase
@@ -420,7 +421,7 @@ class WidgetShorthandRustTest(SimpleTestCase):
         with patch.object(
             widget,
             "re",
-            Mock(wraps=widget.re, split=Mock(side_effect=AssertionError("old classifier"))),
+            Mock(wraps=re, split=Mock(side_effect=AssertionError("old classifier"))),
         ):
             self.assertEqual(
                 widget.get_widget_data(Substituted("/poll original")),

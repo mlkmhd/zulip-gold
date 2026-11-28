@@ -44,7 +44,7 @@ class PushRemovePayloadRustTest(ZulipTestCase):
 
     def test_apns_remove_assembly_preserves_order_and_pops_only_legacy_fields(self) -> None:
         backend = native_push_text._apns_message_envelope_backend
-        if not callable(getattr(backend, "assemble_prepared_apns_remove", None)):
+        if backend is None or not callable(getattr(backend, "assemble_prepared_apns_remove", None)):
             self.skipTest("No prepared Rust APNs removal envelope")
         user = self.example_user("hamlet")
         ids = [10, 3, 10]

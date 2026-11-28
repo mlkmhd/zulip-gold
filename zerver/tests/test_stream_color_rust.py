@@ -19,7 +19,7 @@ class ChannelStockColorContractTest(SimpleTestCase):
         reference = stream_color._pick_colors_python(used, explicit, recipient_ids)
         actual = stream_color.pick_colors(used, explicit, recipient_ids)
         backend = stream_color._rust_stock_colors
-        if getattr(backend, "CHANNEL_STOCK_COLORS_API", None) == 1:
+        if backend is not None and getattr(backend, "CHANNEL_STOCK_COLORS_API", None) == 1:
             self.assertEqual(
                 backend.pick_exact_stock_channel_colors(
                     used, explicit, recipient_ids, stream_color.STREAM_ASSIGNMENT_COLORS
@@ -61,4 +61,5 @@ class ChannelStockColorSubscriptionTest(ZulipTestCase):
         used, explicit, ids = choose.call_args.args
         expected = stream_color._pick_colors_python(used, explicit, ids)
         saved = Subscription.objects.get(user_profile=user, recipient=stream.recipient)
+        assert stream.recipient_id is not None
         self.assertEqual(saved.color, expected[stream.recipient_id])

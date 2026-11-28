@@ -9,7 +9,7 @@ from zerver.lib.message import RecentPrivateConversationDict
 class RecentDMResponseContractTest(SimpleTestCase):
     def test_preselected_order_and_ties_keep_existing_output_objects(self) -> None:
         backend = native_recent_conversations._finalize_backend
-        if getattr(backend, "RECENT_DM_RESPONSE_API", None) != 1:
+        if backend is None or getattr(backend, "RECENT_DM_RESPONSE_API", None) != 1:
             self.skipTest("Matching Rust recent DM response contract is not available")
         mod_id = int("1004")
         rows: dict[frozenset[int], RecentPrivateConversationDict] = {

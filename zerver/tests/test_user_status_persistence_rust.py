@@ -6,10 +6,11 @@ from unittest import SkipTest
 from unittest.mock import Mock, patch
 
 import time_machine
-from django.db import connection
+from django.db import connection, router
 from django.db.models.signals import post_save
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now as timezone_now
+from typing_extensions import override
 
 from zerver.actions.user_status import do_update_user_status
 from zerver.lib import native_user_status_persistence
@@ -33,6 +34,7 @@ def extension() -> ModuleType:
 
 
 class UserStatusPersistenceRustTest(ZulipTestCase):
+    @override
     def setUp(self) -> None:
         super().setUp()
         disable_prepared = patch.object(native_user_status_persistence, "_prepared_backend", None)
@@ -214,7 +216,7 @@ class PreparedUserStatusPersistenceRustTest(ZulipTestCase):
         if backend is None:
             raise SkipTest("Rust extension lacks the prepared status contract")
         stamp = timezone_now()
-        changes = (None, None, None, None)
+        changes: native_user_status_persistence.StatusChanges = (None, None, None, None)
 
         def decline() -> bool:
             return native_user_status_persistence.update_existing_status(1, 1, stamp, changes)
@@ -222,7 +224,7 @@ class PreparedUserStatusPersistenceRustTest(ZulipTestCase):
         with patch.object(backend, "update_prepared_user_status") as witness:
             with patch.object(UserStatus._meta, "db_table", "custom_status"):
                 self.assertFalse(decline())
-            with patch.object(native_user_status_persistence.router, "routers", [object()]):
+            with patch.object(router, "routers", [object()]):
                 self.assertFalse(decline())
             changes = (chr(0xD800), None, None, None)
             self.assertFalse(decline())

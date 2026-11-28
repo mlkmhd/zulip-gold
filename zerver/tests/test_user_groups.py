@@ -168,7 +168,7 @@ class UserGroupTestCase(ZulipTestCase):
                 direct_subgroups=sorted([subgroup_a.id, subgroup_b.id]),
             ),
         )
-        self.assert_length(actual_queries, 1)
+        self.assert_length(actual_queries.captured_queries, 1)
         actual_sql = actual_queries[0]["sql"]
         self.assertIn(" UNION ", actual_sql)
         self.assertIn('"zerver_userprofile"."is_active"', actual_sql)
