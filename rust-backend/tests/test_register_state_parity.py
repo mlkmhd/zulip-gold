@@ -12,7 +12,10 @@ from copy import deepcopy
 from importlib import util
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Protocol, TypeAlias, cast
 from unittest.mock import patch
+
+from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[2]
 FALLBACK = "general chat"
@@ -24,28 +27,57 @@ FIELDS = (
 )
 
 
-def load_bridge(*, enabled: bool) -> ModuleType:
+StateRow: TypeAlias = dict[str, object]
+
+
+class RegisterExtension(Protocol):
+    partition_register_users: Callable[..., object]
+    fill_legacy_register_notifications: Callable[..., object]
+    fill_legacy_register_topics: Callable[..., object]
+
+
+class RegisterBridge(Protocol):
+    _backend: RegisterExtension | None
+
+    def partition_users(self, rows: object, /) -> tuple[list[StateRow], list[StateRow]] | None: ...
+
+    def fill_legacy_notifications(
+        self, subscriptions: object, unsubscribed: object, user: object, /
+    ) -> bool: ...
+
+    def fill_legacy_topics(self, topics: object, fallback: str, /) -> bool: ...
+
+
+class RegisterFixture(Protocol):
+    def post_process_state(
+        self, user: object, state: StateRow, capability_null: bool, capability_empty: bool, /
+    ) -> None: ...
+
+
+def load_bridge(*, enabled: bool) -> RegisterBridge:
     path = ROOT / "zerver/lib/native_register_state.py"
     spec = util.spec_from_file_location("native_register_state", path)
     assert spec is not None and spec.loader is not None
     module = util.module_from_spec(spec)
     # This service-free fixture uses a stand-in only for the exact model type sentinel.
     models = ModuleType("zerver.models")
-    models.UserProfile = object
+    vars(models)["UserProfile"] = object
     with (
         patch.dict(os.environ, {"ZULIP_RUST_REGISTER_STATE": str(int(enabled))}),
         patch.dict(sys.modules, {"zerver.models": models}),
     ):
         spec.loader.exec_module(module)
     if not enabled:
-        module._profile_prune_backend = None
-        module._legacy_topics_backend = None
-        module._legacy_notifications_backend = None
-        module._user_partition_backend = None
-    return module
+        vars(module).update(
+            _profile_prune_backend=None,
+            _legacy_topics_backend=None,
+            _legacy_notifications_backend=None,
+            _user_partition_backend=None,
+        )
+    return cast(RegisterBridge, module)
 
 
-def format_state(source: Path, bridge: ModuleType) -> ModuleType:
+def format_state(source: Path, bridge: RegisterBridge) -> RegisterFixture:
     scope = ModuleType("register_formatters")
     vars(scope).update(
         UserProfile=object,
@@ -63,7 +95,7 @@ def format_state(source: Path, bridge: ModuleType) -> ModuleType:
             node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name
         )
         exec(compile(ast.Module([function], []), str(path), "exec"), vars(scope))  # noqa: S102
-    return scope
+    return cast(RegisterFixture, scope)
 
 
 class Profile:
@@ -77,12 +109,20 @@ class Profile:
 
 
 class RegisterStateParityTest(unittest.TestCase):
+    bridge: RegisterBridge
+    extension: RegisterExtension
+    native: RegisterFixture
+    reference: RegisterFixture
+
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         source = ROOT / "zerver/lib"
         baseline = Path(os.environ.get("ZULIP_REGISTER_REFERENCE_DIR", source))
         cls.bridge = load_bridge(enabled=True)
-        assert cls.bridge._backend is not None
+        extension = cls.bridge._backend
+        assert extension is not None
+        cls.extension = extension
         cls.native = format_state(source, cls.bridge)
         cls.reference = format_state(baseline, load_bridge(enabled=False))
 
@@ -92,7 +132,7 @@ class RegisterStateParityTest(unittest.TestCase):
         third = {"full_name": "Third", "user_id": 7, "is_active": True}
         fourth = {"full_name": "Fourth", "user_id": 0, "is_active": False}
         result = self.bridge.partition_users({5: first, 1: second, 2: third, 0: fourth})
-        self.assertIsNotNone(result)
+        assert result is not None
         active, inactive = result
         self.assertEqual(active, [first, third])
         self.assertEqual(inactive, [fourth, second])
@@ -106,7 +146,7 @@ class RegisterStateParityTest(unittest.TestCase):
     def test_seeded_register_snapshots(self) -> None:
         rng = random.Random(492629)
         accepted = [0, 0, 0]
-        backend = self.bridge._backend
+        backend = self.extension
 
         def track(index: int, fn: Callable[..., object]) -> Callable[..., object]:
             def result(*args: object) -> object:
@@ -137,7 +177,7 @@ class RegisterStateParityTest(unittest.TestCase):
                     {key: rng.choice((True, False, None)) for key in FIELDS}
                     for _ in range(rng.randrange(8))
                 ]
-                state = {
+                state: StateRow = {
                     "raw_users": {
                         i: {"user_id": rng.randrange(100), "name": "نمونه", "is_active": i % 2 == 0}
                         for i in range(rng.randrange(12))
