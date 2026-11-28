@@ -13,7 +13,7 @@ from zerver.models import Message
 class ReminderQuoteTextContractTest(SimpleTestCase):
     def test_exact_native_quote_matches_python_boundaries(self) -> None:
         backend = reminders._rust_exact_reminder_quote
-        if getattr(backend, "REMINDER_QUOTE_TEXT_API", None) != 1:
+        if backend is None or getattr(backend, "REMINDER_QUOTE_TEXT_API", None) != 1:
             self.skipTest("Matching Rust reminder text contract is not available")
         for prefix in ("short:\n", "فارسی\ud800:\n"):
             for text in ("", "🙂\n\udfff", "long" * 50, "~~~\n" + chr(96) * 7 + " nested"):
@@ -41,7 +41,7 @@ class ReminderQuoteTextDispatchTest(ZulipTestCase):
         ):
             expected = reminders.get_reminder_formatted_content(message, viewer)
         backend = reminders._rust_exact_reminder_quote
-        if getattr(backend, "REMINDER_QUOTE_TEXT_API", None) == 1:
+        if backend is not None and getattr(backend, "REMINDER_QUOTE_TEXT_API", None) == 1:
             with (
                 patch.object(reminders, "_rust_prepared_reminder_body", None),
                 patch.object(

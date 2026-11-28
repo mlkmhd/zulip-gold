@@ -19,7 +19,7 @@ class ScheduledRecipientShapeContractTest(SimpleTestCase):
 
     def test_natively_classified_shape_calls_existing_recipient_extractor(self) -> None:
         backend = scheduled_messages._rust_scheduled_recipient_shape
-        if getattr(backend, "SCHEDULED_RECIPIENT_SHAPE_API", None) != 1:
+        if backend is None or getattr(backend, "SCHEDULED_RECIPIENT_SHAPE_API", None) != 1:
             self.skipTest("Matching Rust scheduled recipient shape contract is not available")
         original = [88, 7, 88]
         with (

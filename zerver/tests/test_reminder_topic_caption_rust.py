@@ -20,7 +20,7 @@ class ReminderTopicCaptionContractTest(SimpleTestCase):
 
     def test_native_default_preserves_custom_mapping(self) -> None:
         backend = reminders._rust_reminder_topic_caption
-        if getattr(backend, "REMINDER_TOPIC_CAPTION_API", None) != 1:
+        if backend is None or getattr(backend, "REMINDER_TOPIC_CAPTION_API", None) != 1:
             self.skipTest("Matching Rust reminder topic caption contract is not available")
         url = "#narrow/sample"
         with (

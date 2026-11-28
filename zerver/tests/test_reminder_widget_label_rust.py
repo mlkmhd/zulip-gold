@@ -24,7 +24,7 @@ class ReminderWidgetLabelContractTest(SimpleTestCase):
 
     def test_current_wheel_receives_only_the_existing_prefix(self) -> None:
         backend = reminders._rust_reminder_widget_label
-        if getattr(backend, "REMINDER_WIDGET_LABEL_API", None) != 1:
+        if backend is None or getattr(backend, "REMINDER_WIDGET_LABEL_API", None) != 1:
             self.skipTest("Matching Rust reminder widget label contract is not available")
         with patch.object(
             backend, "reminder_widget_label", wraps=backend.reminder_widget_label

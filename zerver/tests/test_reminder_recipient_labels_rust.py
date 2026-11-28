@@ -24,7 +24,7 @@ class ReminderRecipientLabelsContractTest(SimpleTestCase):
 
     def test_matching_wheel_dispatch_and_custom_formatter(self) -> None:
         backend = reminders._rust_reminder_recipient_labels
-        if getattr(backend, "REMINDER_RECIPIENT_LABELS_API", None) != 1:
+        if backend is None or getattr(backend, "REMINDER_RECIPIENT_LABELS_API", None) != 1:
             self.skipTest("Matching Rust reminder recipient labels contract is not available")
         recipients = cast(list[UserDisplayRecipient], [{"id": 4, "full_name": "Nima"}])
         with patch.object(

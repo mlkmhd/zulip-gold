@@ -20,7 +20,7 @@ class ReminderNoteTextContractTest(SimpleTestCase):
 
     def test_native_selector_keeps_identity_and_validates_length(self) -> None:
         backend = reminders._rust_reminder_note_text
-        if getattr(backend, "REMINDER_NOTE_TEXT_API", None) != 1:
+        if backend is None or getattr(backend, "REMINDER_NOTE_TEXT_API", None) != 1:
             self.skipTest("Matching Rust reminder note text contract is not available")
         note = " 📝\ud800"
         with (
