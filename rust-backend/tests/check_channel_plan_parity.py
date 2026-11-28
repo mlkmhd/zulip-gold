@@ -201,7 +201,8 @@ def main() -> None:
                     ):
                         handler = original[name]
                         if excluded and name in names:
-                            handler.ANCESTOR_EXCLUDES = ["code"]
+                            # This fixture overrides only the instance's registry policy.
+                            vars(handler)["ANCESTOR_EXCLUDES"] = ["code"]
                         md.inlinePatterns.register(handler, name, 100 - index)
                     rendering = MessageRenderingResult(
                         "sentinel",
