@@ -43,6 +43,8 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = "zulip.testserver:8880"
 ORIGIN = f"https://{HOST}"
 ATTACHMENTS = "/json/attachments"
+REMINDERS = "/json/reminders"
+CHANNEL_LIST = "/json/streams"
 EMOJI = "/json/realm/emoji"
 BROWSER_CHANNEL_NAME = "Browser lookup Café"
 CHANNEL_LOOKUP = "/json/get_stream_id?" + urlencode({"stream": BROWSER_CHANNEL_NAME})
@@ -59,6 +61,8 @@ ACTIVITY_QUERIES = {
     ARCHIVED_CHANNEL_FOLDERS: "get_channel_folders",
     EMOJI: "list_emoji",
     CHANNEL_LOOKUP: "json_get_stream_id",
+    REMINDERS: "fetch_reminders",
+    CHANNEL_LIST: "get_streams_backend",
 }
 READS = tuple(ACTIVITY_QUERIES)
 MAPS = (
@@ -72,6 +76,8 @@ MAPS = (
     "realm-emoji-map.conf",
     "channel-id-map.conf",
     "user-status-map.conf",
+    "reminders-map.conf",
+    "channel-list-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -87,6 +93,8 @@ ROUTES = (
             "realm-emoji-routes.conf",
             "channel-id-routes.conf",
             "user-status-routes.conf",
+            "reminders-routes.conf",
+            "channel-list-routes.conf",
         ),
     ),
 )
@@ -215,6 +223,7 @@ def errors_last(directory: Path) -> str:
 
 
 def pilot(args: argparse.Namespace, directory: Path) -> None:
+    from check_scheduled_messages_read_proxy import seed_reminder_cards
     from django.utils.timezone import now
 
     from zerver.lib.streams import create_stream_if_needed
@@ -306,6 +315,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 status_text="در حال آزمایش ☀",
             )
             rows.callback(status.delete)
+            reminders = seed_reminder_cards(member, (), rows)
             run_session(
                 args,
                 directory,
@@ -329,6 +339,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                     CHANNEL_LOOKUP: {"stream_id": channel.id},
                     f"/json/users/{member.id}/status": {"status_text": status.status_text},
                 },
+                reminders[member.id],
             )
     finally:
         member.password = previous_password
@@ -347,6 +358,7 @@ def run_session(
     expected_folder_ids: tuple[int, int],
     expected_attachment_ids: tuple[int, int],
     expected_new_reads: dict[str, dict[str, str | int]],
+    expected_reminders: list[dict[str, object]],
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     reads = (*READS, status_path)
@@ -540,6 +552,19 @@ def run_session(
                     if row["id"] in (own_id, other_id)
                 ]
                 assert observed == [(own_id, "پیوست مرورگر.txt")]
+            if path == REMINDERS:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["reminders"] == expected_reminders
+            if path == CHANNEL_LIST:
+                data = result["body"]
+                assert isinstance(data, dict)
+                channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
+                assert [
+                    stream["name"]
+                    for stream in data["streams"]
+                    if stream["stream_id"] == channel_id
+                ] == [BROWSER_CHANNEL_NAME]
             if path in expected_new_reads:
                 data = result["body"]
                 assert isinstance(data, dict)
@@ -563,6 +588,7 @@ def run_session(
                 "ZULIP_RUST_EMOJI_URL_BASE": "/user_avatars/",
                 "ZULIP_RUST_CHANNEL_ID_READ_PILOT": "1",
                 "ZULIP_RUST_USER_STATUS_READ_PILOT": "1",
+                "ZULIP_RUST_CHANNEL_LIST_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:
