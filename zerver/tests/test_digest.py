@@ -1,5 +1,6 @@
 import time
 from datetime import datetime, timedelta, timezone
+from itertools import product
 from unittest import mock
 
 import time_machine
@@ -46,6 +47,27 @@ from zerver.models.streams import get_stream
 
 
 class TestDigestEmailMessages(ZulipTestCase):
+    def test_native_digest_traffic_matches_reference(self) -> None:
+        from zerver.lib import digest
+
+        native = digest._enough_prepared_digest_traffic
+        if native is None:
+            self.skipTest("Rust digest traffic calculation unavailable")
+
+        for hot, streams, messages, show in product(
+            (-1, 0, 1), (-1, 0, 1), (-1, 0, 1), (True, False)
+        ):
+            with self.subTest(hot=hot, streams=streams, messages=messages, show=show):
+                with mock.patch.object(digest, "_enough_prepared_digest_traffic", None):
+                    expected = digest.enough_traffic(hot, streams, messages, show)
+                self.assertIs(native(hot, streams, messages, show), expected)
+                self.assertIs(digest.enough_traffic(hot, streams, messages, show), expected)
+
+        self.assertIsNone(native(2**80, 0, 0, True))
+        self.assertIs(digest.enough_traffic(2**80, 0, 0, True), True)
+        self.assertIs(native(2**80, 1, 0, True), True)
+        self.assertIs(native(2**80, 0, 0, False), False)
+
     @mock.patch("zerver.lib.digest.enough_traffic")
     @mock.patch("zerver.lib.digest.send_future_email")
     def test_multiple_stream_senders(

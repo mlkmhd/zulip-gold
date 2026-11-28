@@ -415,9 +415,21 @@ def get_new_messages_count(user: UserProfile, min_recent_message_id: int | None)
     return count
 
 
+_rust_digest_traffic = load_native_contract("ZULIP_RUST_DIGEST_TRAFFIC", "DIGEST_TRAFFIC_API")
+_enough_prepared_digest_traffic = getattr(
+    _rust_digest_traffic, "enough_prepared_digest_traffic", None
+)
+
+
 def enough_traffic(
     hot_conversations: int, new_streams: int, new_messages: int, show_message_content: bool
 ) -> bool:
+    if _enough_prepared_digest_traffic is not None:
+        native = _enough_prepared_digest_traffic(
+            hot_conversations, new_streams, new_messages, show_message_content
+        )
+        if native is not None:
+            return native
     if new_streams > 0:
         return True
     if not show_message_content:

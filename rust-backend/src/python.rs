@@ -437,6 +437,7 @@ mod _zulip_backend {
         module.add("DIGEST_RECENT_SELECTION_API", 1)?;
         module.add("DIGEST_MUTED_TOPIC_ROWS_API", 1)?;
         module.add("DIGEST_STREAM_ROWS_API", 1)?;
+        module.add("DIGEST_TRAFFIC_API", 1)?;
         module.add("ANALYTICS_CLIENT_SERIES_API", 1)?;
         module.add("ANALYTICS_CHART_ORDER_API", 1)?;
         module.add("ANALYTICS_SUBGROUP_PROJECTION_API", 1)?;
@@ -994,6 +995,33 @@ mod _zulip_backend {
                 .filter(|c| !matches!(c, '\r' | '\n'))
                 .collect(),
         )
+    }
+
+    #[pyfunction]
+    fn enough_prepared_digest_traffic(
+        hot_conversations: &Bound<'_, PyAny>,
+        new_streams: &Bound<'_, PyAny>,
+        new_messages: &Bound<'_, PyAny>,
+        show_message_content: &Bound<'_, PyAny>,
+    ) -> Option<bool> {
+        fn stock_int(value: &Bound<'_, PyAny>) -> Option<i64> {
+            value.cast_exact::<PyInt>().ok()?.extract().ok()
+        }
+
+        if stock_int(new_streams)? > 0 {
+            return Some(true);
+        }
+        let show = show_message_content
+            .cast_exact::<pyo3::types::PyBool>()
+            .ok()?
+            .extract::<bool>()
+            .ok()?;
+        let relevant = if show {
+            hot_conversations
+        } else {
+            new_messages
+        };
+        Some(stock_int(relevant)? > 0)
     }
 
     #[pyfunction]
