@@ -884,6 +884,31 @@ mod _zulip_backend {
     use crate::python_email_emoji_source::{extract_email_emoji_code, format_email_emoji_source};
 
     #[pyfunction]
+    fn build_prepared_email_emoji_image<'py>(
+        span: &Bound<'py, PyAny>,
+        emoji_code: &Bound<'py, PyAny>,
+        image_source: &Bound<'py, PyAny>,
+        make_image: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let code = emoji_code.call1((span.getattr("attrib")?.get_item("class")?,))?;
+        let title = span.getattr("attrib")?.get_item("title")?;
+        let alt = span.getattr("text")?;
+        if alt.is_none() {
+            return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+        }
+        let source = image_source.call1((code,))?;
+        let kwargs = PyDict::new(span.py());
+        kwargs.set_item("alt", alt)?;
+        kwargs.set_item("src", source)?;
+        kwargs.set_item("title", title)?;
+        kwargs.set_item("height", "20")?;
+        kwargs.set_item("width", "20")?;
+        let image = make_image.call((), Some(&kwargs))?;
+        image.setattr("tail", span.getattr("tail")?)?;
+        Ok(image)
+    }
+
+    #[pyfunction]
     fn replace_email_emoji_spans(
         fragment: &Bound<'_, PyAny>,
         make_image: &Bound<'_, PyAny>,

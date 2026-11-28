@@ -236,20 +236,23 @@ def _email_emoji_image_source(static_url: str | None, emojiset: str, emoji_code:
 
 
 def fix_emojis(fragment: lxml.html.HtmlElement, emojiset: str) -> None:
+    build_prepared = getattr(_rust_email_emoji_spans, "build_prepared_email_emoji_image", None)
+
+    def image_source(emoji_code: str) -> str:
+        # Use an unhashed path so references still work after a static cache refresh.
+        return _email_emoji_image_source(settings.STATIC_URL, emojiset, emoji_code)
+
     def make_emoji_img_elem(emoji_span_elem: lxml.html.HtmlElement) -> lxml.html.HtmlElement:
-        # Convert the emoji spans to img tags.
+        if callable(build_prepared):
+            return cast(
+                lxml.html.HtmlElement,
+                build_prepared(emoji_span_elem, _email_emoji_code, image_source, e.IMG),
+            )
         emoji_code = _email_emoji_code(emoji_span_elem.attrib["class"])
         emoji_name = emoji_span_elem.attrib["title"]
         alt_code = emoji_span_elem.text
         assert alt_code is not None
-        # We intentionally do not use staticfiles_storage.url here, so
-        # that we don't get any hashed version -- we want a path which
-        # may give us content which changes over time, but one which
-        # is guaranteed to keep working even if the prod-static
-        # directory is cleaned out (or a new server is rotated in
-        # which does not have historical content with old hashed
-        # filenames).
-        image_url = _email_emoji_image_source(settings.STATIC_URL, emojiset, emoji_code)
+        image_url = image_source(emoji_code)
         img_elem = e.IMG(
             alt=alt_code,
             src=image_url,

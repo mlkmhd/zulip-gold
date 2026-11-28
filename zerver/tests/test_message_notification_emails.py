@@ -1962,10 +1962,34 @@ class TestMessageNotificationEmails(ZulipTestCase):
             mock.patch.object(
                 backend, "size_email_custom_emoji", wraps=backend.size_email_custom_emoji
             ) as custom,
+            mock.patch.object(
+                backend,
+                "build_prepared_email_emoji_image",
+                wraps=backend.build_prepared_email_emoji_image,
+            ) as build,
         ):
             self.assertEqual(render(), expected)
         spans.assert_called_once()
         custom.assert_called_once()
+        build.assert_called_once()
+        span = build.call_args.args[0]
+        self.assertEqual((span.text, span.tail), ("باران", " tail "))
+
+    def test_prepared_email_emoji_keeps_invalid_span_errors(self) -> None:
+        from zerver.lib import email_notifications
+
+        selected = email_notifications._rust_email_emoji_spans
+        for backend in (None, selected):
+            with mock.patch.object(email_notifications, "_rust_email_emoji_spans", backend):
+                for element, error in (
+                    ('<span class="emoji emoji-26c8">باران</span>', KeyError),
+                    ('<span class="emoji emoji-26c8" title="ابر"></span>', AssertionError),
+                ):
+                    fragment = lxml.html.fromstring(f"<p>{element}</p>")
+                    before = lxml.html.tostring(fragment)
+                    with self.assertRaises(error):
+                        fix_emojis(fragment, "google")
+                    self.assertEqual(lxml.html.tostring(fragment), before)
 
     def test_prepared_email_local_time_keeps_dst_and_warning_behavior(self) -> None:
         from zerver.lib import email_notifications
