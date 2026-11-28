@@ -245,6 +245,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
         CustomProfileField,
         RealmEmoji,
         RealmFilter,
+        UserMessage,
         UserProfile,
         UserStatus,
     )
@@ -337,6 +338,20 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
             reminders = seed_reminder_cards(member, (), rows)
             receipt_message = seed_accounting_message(member)
             rows.callback(receipt_message.delete)
+            populated_message = seed_accounting_message(member)
+            rows.callback(populated_message.delete)
+            reader = UserProfile.objects.get(
+                realm_id=member.realm_id,
+                delivery_email="othello@zulip.com",
+                is_active=True,
+                is_bot=False,
+            )
+            assert reader.id != member.id and reader.send_read_receipts
+            UserMessage.objects.create(
+                message=populated_message,
+                user_profile=reader,
+                flags=1 << UserMessage.flags.read.number,
+            )
             run_session(
                 args,
                 directory,
@@ -362,7 +377,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 },
                 reminders[member.id],
                 subscribed_channel.id,
-                receipt_message.id,
+                {receipt_message.id: [], populated_message.id: [reader.id]},
             )
     finally:
         member.password = previous_password
@@ -383,7 +398,7 @@ def run_session(
     expected_new_reads: dict[str, dict[str, str | int]],
     expected_reminders: list[dict[str, object]],
     subscribed_channel_id: int,
-    receipt_message_id: int,
+    expected_receipts: dict[int, list[int]],
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
@@ -391,7 +406,10 @@ def run_session(
     subscribed_path = f"/json/users/{user_id}/subscriptions/{subscribed_channel_id}"
     unsubscribed_path = f"/json/users/{user_id}/subscriptions/{channel_id}"
     members_path = f"/json/streams/{subscribed_channel_id}/members"
-    receipts_path = f"/json/messages/{receipt_message_id}/read_receipts"
+    receipts_by_path = {
+        f"/json/messages/{message_id}/read_receipts": readers
+        for message_id, readers in expected_receipts.items()
+    }
     groups_path = "/json/user_groups"
     reads = (
         *READS,
@@ -400,7 +418,7 @@ def run_session(
         subscribed_path,
         unsubscribed_path,
         members_path,
-        receipts_path,
+        *receipts_by_path,
         groups_path,
     )
     queries = {
@@ -410,7 +428,7 @@ def run_session(
         subscribed_path: "get_subscription_backend",
         unsubscribed_path: "get_subscription_backend",
         members_path: "get_subscribers_backend",
-        receipts_path: "read_receipts",
+        **dict.fromkeys(receipts_by_path, "read_receipts"),
         groups_path: "get_user_groups",
     }
     redis_context = (
@@ -627,10 +645,10 @@ def run_session(
                 data = result["body"]
                 assert isinstance(data, dict)
                 assert user_id in data["subscribers"]
-            if path == receipts_path:
+            if path in receipts_by_path:
                 data = result["body"]
                 assert isinstance(data, dict)
-                assert data["user_ids"] == []
+                assert data["user_ids"] == receipts_by_path[path]
             if path == groups_path:
                 data = result["body"]
                 assert isinstance(data, dict)
