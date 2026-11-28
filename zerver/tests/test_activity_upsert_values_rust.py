@@ -28,7 +28,7 @@ class ActivityUpsertValuesRustTest(ZulipTestCase):
         ]
 
         def run_worker() -> tuple[list[str], list[tuple[str, int, datetime]]]:
-            with transaction.atomic():
+            with transaction.atomic(durable=True):
                 worker = user_activity.UserActivityWorker()
                 with CaptureQueriesContext(connection) as capture:
                     worker.consume_batch(events)
@@ -48,8 +48,8 @@ class ActivityUpsertValuesRustTest(ZulipTestCase):
             actual = run_worker()
         plan.assert_called_once()
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual[0]), 1)
-        self.assertEqual(len(actual[1]), 3)
+        self.assert_length(actual[0], 1)
+        self.assert_length(actual[1], 3)
         placeholders, parameters = backend.plan_prepared_activity_values(
             [(user.id, client.id, "writer's page", 1, 99.0)]
         )

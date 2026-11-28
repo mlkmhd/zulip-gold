@@ -100,9 +100,13 @@ class UserActivityWorker(LoopQueueProcessingWorker):
                 "tuple[str, tuple[int | float | str, ...]] | None", plan_values(activity_rows)
             )
             if plan is not None:
-                values, parameters = plan
+                _, parameters = plan
+                row = SQL("(%s,%s,%s,%s,to_timestamp(%s))")
+                query = SQL(_ACTIVITY_UPSERT).format(
+                    rows=SQL(", ").join([row] * len(activity_rows))
+                )
                 with connection.cursor() as cursor:
-                    cursor.execute(_ACTIVITY_UPSERT.format(rows=values), parameters)
+                    cursor.execute(query, parameters)
                 return
 
         rows = []

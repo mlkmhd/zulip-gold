@@ -41,9 +41,13 @@ class ActivityIntervalRustTest(ZulipTestCase):
         user = self.example_user("hamlet")
 
         def run() -> tuple[list[tuple[datetime, datetime]], list[str]]:
-            with transaction.atomic():
+            with transaction.atomic(durable=True):
                 with CaptureQueriesContext(connection) as queries:
-                    for elapsed in (timedelta(), length, length * 2 + timedelta(microseconds=1)):
+                    for elapsed in (
+                        timedelta(seconds=0),
+                        length,
+                        length * 2 + timedelta(microseconds=1),
+                    ):
                         user_activity.do_update_user_activity_interval(user, start + elapsed)
                 records = list(
                     UserActivityInterval.objects.filter(user_profile=user)
