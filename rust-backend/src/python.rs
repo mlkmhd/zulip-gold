@@ -458,6 +458,7 @@ mod _zulip_backend {
         module.add("PREPARED_GROUP_DM_MEMBER_IDS_API", 1)?;
         module.add("PREPARED_PERSONAL_NARROW_URL_API", 1)?;
         module.add("PREPARED_GROUP_NARROW_URL_API", 1)?;
+        module.add("PREPARED_SMALL_DM_NARROW_URL_API", 1)?;
         module.add("PREPARED_NAMED_STREAM_MESSAGE_URL_API", 1)?;
         module.add("CHANNEL_NARROW_SLUG_API", 1)?;
         module.add("ASCII_USER_NARROW_SLUG_API", 1)?;
@@ -4666,6 +4667,46 @@ mod _zulip_backend {
             .call_method1("format", (realm.getattr("url")?,))?;
         let slug = encode_user.call1((sender_name, sender_id))?;
         base.add(slug)
+    }
+
+    #[pyfunction]
+    fn build_prepared_small_dm_narrow_url<'py>(
+        realm: &Bound<'py, PyAny>,
+        current_user: &Bound<'py, PyAny>,
+        recipients: &Bound<'py, PyList>,
+        personal_url: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        use pyo3::exceptions::{PyRuntimeError, PyStopIteration};
+
+        if recipients.len() == 1 {
+            return personal_url.call1((
+                realm,
+                current_user.getattr("id")?,
+                current_user.getattr("full_name")?,
+            ));
+        }
+        for row in recipients.iter() {
+            let comparison = (|| row.get_item("id")?.ne(current_user.getattr("id")?))();
+            let other = comparison.map_err(|error: PyErr| {
+                let py = realm.py();
+                // Match the Python generator expression passed to next().
+                if error.is_instance_of::<PyStopIteration>(py) {
+                    let raised = PyRuntimeError::new_err("generator raised StopIteration");
+                    raised.set_cause(py, Some(error));
+                    raised
+                } else {
+                    error
+                }
+            })?;
+            if other {
+                return personal_url.call1((
+                    realm,
+                    row.get_item("id")?,
+                    row.get_item("full_name")?,
+                ));
+            }
+        }
+        Err(PyStopIteration::new_err(()))
     }
 
     #[pyfunction]

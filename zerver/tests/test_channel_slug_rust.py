@@ -140,3 +140,48 @@ class ChannelSlugDjangoRustTest(SimpleTestCase):
                 user=user, display_recipient=entries
             )
         self.assertEqual(url, expected)
+
+    def test_small_dm_url_preserves_self_and_other_identity(self) -> None:
+        native = url_encoding._build_prepared_small_dm_narrow_url
+        if native is None:
+            self.skipTest("Rust small DM URLs unavailable")
+        user = cast(
+            UserProfile,
+            SimpleNamespace(
+                id=10, full_name="نام من", realm=SimpleNamespace(url="https://example.invalid")
+            ),
+        )
+        self_row = {"id": user.id, "full_name": "unused copy"}
+        for other_name in ("", "نام آزمایشی", "with / punctuation", "other"):
+            other_row = {"id": 20, "full_name": other_name}
+            for rows in ([self_row], [self_row, other_row], [other_row, self_row]):
+                recipients = cast(list[UserDisplayRecipient], rows)
+                with self.subTest(rows=rows):
+                    with patch.object(url_encoding, "_build_prepared_small_dm_narrow_url", None):
+                        expected = url_encoding.direct_message_group_narrow_url(
+                            user=user, display_recipient=recipients
+                        )
+                    with patch.object(
+                        url_encoding, "_build_prepared_small_dm_narrow_url", wraps=native
+                    ) as build:
+                        self.assertEqual(
+                            url_encoding.direct_message_group_narrow_url(
+                                user=user, display_recipient=recipients
+                            ),
+                            expected,
+                        )
+                        build.assert_called_once()
+
+    def test_small_dm_url_preserves_generator_errors(self) -> None:
+        user = cast(UserProfile, SimpleNamespace(id=10, realm=SimpleNamespace()))
+        repeated = cast(list[UserDisplayRecipient], [{"id": 10}, {"id": 10}])
+        with self.assertRaises(StopIteration):
+            url_encoding.direct_message_group_narrow_url(user=user, display_recipient=repeated)
+
+        class InterruptedRow:
+            def __getitem__(self, key: str) -> int:
+                raise StopIteration
+
+        broken = cast(list[UserDisplayRecipient], [InterruptedRow(), {"id": 20}])
+        with self.assertRaisesRegex(RuntimeError, "generator raised StopIteration"):
+            url_encoding.direct_message_group_narrow_url(user=user, display_recipient=broken)

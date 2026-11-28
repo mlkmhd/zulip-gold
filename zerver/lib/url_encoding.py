@@ -46,6 +46,13 @@ _build_prepared_group_narrow_url = getattr(
     _rust_group_narrow_url, "build_prepared_group_narrow_url", None
 )
 
+_rust_small_dm_narrow_url = load_native_contract(
+    "ZULIP_RUST_PREPARED_SMALL_DM_NARROW_URL", "PREPARED_SMALL_DM_NARROW_URL_API"
+)
+_build_prepared_small_dm_narrow_url = getattr(
+    _rust_small_dm_narrow_url, "build_prepared_small_dm_narrow_url", None
+)
+
 hash_replacements = {
     "%": ".",
     "(": ".28",
@@ -170,6 +177,19 @@ def direct_message_group_narrow_url(
     *, user: UserProfile, display_recipient: list[UserDisplayRecipient]
 ) -> str:
     realm = user.realm
+    if (
+        _build_prepared_small_dm_narrow_url is not None
+        and type(display_recipient) is list
+        and 1 <= len(display_recipient) <= 2
+    ):
+        return _build_prepared_small_dm_narrow_url(
+            realm,
+            user,
+            display_recipient,
+            lambda origin, user_id, name: personal_narrow_url(
+                realm=origin, sender_id=user_id, sender_full_name=name
+            ),
+        )
     if len(display_recipient) == 1:
         # For self-DMs, we use the personal narrow URL format.
         return personal_narrow_url(realm=realm, sender_id=user.id, sender_full_name=user.full_name)
