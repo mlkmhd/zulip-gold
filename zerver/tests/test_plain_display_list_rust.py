@@ -40,7 +40,7 @@ class PlainDisplayListRustTest(TestCase):
             for limit in (-1, 0, 1, 2, 3, 4):
                 self.assertEqual(present(values, limit), templates.display_list(values, limit))
 
-        for values, limit in (
+        for unsupported, limit in (
             ([], 0),
             ([Markup("a")], 99),
             (["a", Markup("b")], 1),
@@ -50,7 +50,7 @@ class PlainDisplayListRustTest(TestCase):
             (["a", "b"], -(2**63)),
             (["a", "b"], True),
         ):
-            self.assertIsNone(present(values, limit))
+            self.assertIsNone(present(unsupported, limit))
 
 
 class PlainDisplayListIntegrationTest(SimpleTestCase):

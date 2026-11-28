@@ -2,6 +2,7 @@ from itertools import product
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from typing_extensions import override
 
 from zerver.lib import markdown
 from zerver.lib.markdown.from_html import convert_html_to_markdown
@@ -23,6 +24,7 @@ class MarkdownAttachmentLinkRustTest(SimpleTestCase):
         class FormattedURL(str):
             __slots__ = ()
 
+            @override
             def __format__(self, spec: str) -> str:
                 return super().__format__(spec).upper()
 

@@ -3,6 +3,7 @@ from itertools import product
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from typing_extensions import override
 
 from zerver.lib import email_notifications as app
 from zerver.models import Recipient
@@ -41,6 +42,7 @@ class EmailThreadIdRustTest(SimpleTestCase):
         class Topic(str):
             __slots__ = ()
 
+            @override
             def lower(self) -> str:
                 return "custom"
 
