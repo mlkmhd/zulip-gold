@@ -12,7 +12,7 @@ def emit_detail_cases(output: Path) -> None:
     from django.test import Client
 
     from zerver.actions.user_groups import check_add_user_group
-    from zerver.models import GroupGroupMembership, UserGroup, UserProfile
+    from zerver.models import GroupGroupMembership, NamedUserGroup, UserGroup, UserProfile
 
     member = UserProfile.objects.get(realm__string_id="zulip", delivery_email="hamlet@zulip.com")
     guest = UserProfile.objects.get(realm=member.realm, delivery_email="polonius@zulip.com")
@@ -32,7 +32,7 @@ def emit_detail_cases(output: Path) -> None:
     ).first()
     assert inactive is not None and other is not None and guest.is_guest and bot.is_bot
 
-    def group(name: str, users: list[UserProfile]) -> UserGroup:
+    def group(name: str, users: list[UserProfile]) -> NamedUserGroup:
         return check_add_user_group(member.realm, f"Detail {name}", users, acting_user=member)
 
     root = group("root", [second, inactive])
@@ -93,17 +93,17 @@ def emit_detail_cases(output: Path) -> None:
             )
             for user, group_id, query, expected in cases:
                 client = Client()
-                headers = {"HTTP_HOST": user.realm.host}
+                headers = {"Host": user.realm.host}
                 if mode == "basic":
                     token = b64encode(f"{user.delivery_email}:{user.api_key}".encode()).decode()
-                    headers["HTTP_AUTHORIZATION"] = f"Basic {token}"
+                    headers["Authorization"] = f"Basic {token}"
                     path = f"/api/v1/user_groups/{group_id}/{kind}"
                 else:
                     client.force_login(user)
                     path = f"/json/user_groups/{group_id}/{kind}"
                 if query is not None:
                     path = f"{path}?{query}"
-                response = client.get(path, **headers)
+                response = client.get(path, headers=headers)
                 body = response.json()
                 if isinstance(expected, list):
                     assert response.status_code == 200, (mode, kind, query, body)

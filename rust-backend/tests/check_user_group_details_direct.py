@@ -245,7 +245,7 @@ http {{
     )
     subprocess.run([*command, "-t"], check=True, timeout=8)
 
-    def marker(case: DetailCase, method: str) -> str | None:
+    def marker(case: ReadCase, method: str) -> str | None:
         with closing(HTTPConnection("127.0.0.1", listen, timeout=5)) as client:
             client.request(method, case.path, headers={"Host": case.host})
             reply = client.getresponse()
