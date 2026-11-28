@@ -146,16 +146,23 @@ def check_emoji_request(realm: Realm, emoji_name: str, emoji_code: str, emoji_ty
             and (realm_emoji is None or type(realm_emoji) is dict)
         ):
             error = _validate_prepared_realm_emoji(realm_emoji, emoji_name)
-            if error is not None:
-                raise JsonableError(_(error))
-            return
+            if error is None:
+                return
+            if error == "Invalid custom emoji.":
+                raise JsonableError(_("Invalid custom emoji."))
+            if error == "Invalid custom emoji name.":
+                raise JsonableError(_("Invalid custom emoji name."))
+            if error == "This custom emoji has been deactivated.":
+                raise JsonableError(_("This custom emoji has been deactivated."))
         if realm_emoji is None:
             raise JsonableError(_("Invalid custom emoji."))
         if realm_emoji["name"] != emoji_name:
             raise JsonableError(_("Invalid custom emoji name."))
         if realm_emoji["deactivated"]:
             raise JsonableError(_("This custom emoji has been deactivated."))
-    elif (
+        return
+
+    if (
         _validate_prepared_builtin_emoji is not None
         and type(emoji_name) is str
         and type(emoji_code) is str
@@ -164,9 +171,16 @@ def check_emoji_request(realm: Realm, emoji_name: str, emoji_code: str, emoji_ty
         error = _validate_prepared_builtin_emoji(
             emoji_name, emoji_code, emoji_type, codepoint_to_name, name_to_codepoint
         )
-        if error is not None:
-            raise JsonableError(_(error))
-    elif emoji_type == "zulip_extra_emoji":
+        if error is None:
+            return
+        if error == "Invalid emoji code.":
+            raise JsonableError(_("Invalid emoji code."))
+        if error == "Invalid emoji name.":
+            raise JsonableError(_("Invalid emoji name."))
+        if error == "Invalid emoji type.":
+            raise JsonableError(_("Invalid emoji type."))
+
+    if emoji_type == "zulip_extra_emoji":
         if emoji_code != "zulip":
             raise JsonableError(_("Invalid emoji code."))
         if emoji_name != emoji_code:
