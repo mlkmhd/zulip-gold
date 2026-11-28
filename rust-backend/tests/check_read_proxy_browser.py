@@ -79,6 +79,8 @@ MAPS = (
     "reminders-map.conf",
     "channel-list-map.conf",
     "channel-details-map.conf",
+    "subscription-status-map.conf",
+    "channel-members-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -97,6 +99,8 @@ ROUTES = (
             "reminders-routes.conf",
             "channel-list-routes.conf",
             "channel-details-routes.conf",
+            "subscription-status-routes.conf",
+            "channel-members-routes.conf",
         ),
     ),
 )
@@ -228,6 +232,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
     from check_scheduled_messages_read_proxy import seed_reminder_cards
     from django.utils.timezone import now
 
+    from zerver.lib.stream_subscription import get_user_subscribed_streams
     from zerver.lib.streams import create_stream_if_needed
     from zerver.models import (
         Attachment,
@@ -309,6 +314,13 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
             channel, created = create_stream_if_needed(member.realm, BROWSER_CHANNEL_NAME)
             if created:
                 rows.callback(channel.delete)
+            subscribed_channel = (
+                get_user_subscribed_streams(member)
+                .filter(invite_only=False, deactivated=False)
+                .order_by("id")
+                .first()
+            )
+            assert subscribed_channel is not None and subscribed_channel != channel
             client = get_client("website")
             status = UserStatus.objects.create(
                 user_profile=member,
@@ -342,6 +354,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                     f"/json/users/{member.id}/status": {"status_text": status.status_text},
                 },
                 reminders[member.id],
+                subscribed_channel.id,
             )
     finally:
         member.password = previous_password
@@ -361,15 +374,22 @@ def run_session(
     expected_attachment_ids: tuple[int, int],
     expected_new_reads: dict[str, dict[str, str | int]],
     expected_reminders: list[dict[str, object]],
+    subscribed_channel_id: int,
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
     details_path = f"/json/streams/{channel_id}"
-    reads = (*READS, status_path, details_path)
+    subscribed_path = f"/json/users/{user_id}/subscriptions/{subscribed_channel_id}"
+    unsubscribed_path = f"/json/users/{user_id}/subscriptions/{channel_id}"
+    members_path = f"/json/streams/{subscribed_channel_id}/members"
+    reads = (*READS, status_path, details_path, subscribed_path, unsubscribed_path, members_path)
     queries = {
         **ACTIVITY_QUERIES,
         status_path: "get_status_backend",
         details_path: "get_stream_backend",
+        subscribed_path: "get_subscription_backend",
+        unsubscribed_path: "get_subscription_backend",
+        members_path: "get_subscribers_backend",
     }
     redis_context = (
         private_redis(directory, args.redis_server)
@@ -577,6 +597,14 @@ def run_session(
                 assert isinstance(data, dict)
                 assert data["stream"]["stream_id"] == channel_id
                 assert data["stream"]["name"] == BROWSER_CHANNEL_NAME
+            if path in (subscribed_path, unsubscribed_path):
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["is_subscribed"] is (path == subscribed_path)
+            if path == members_path:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert user_id in data["subscribers"]
             if path in expected_new_reads:
                 data = result["body"]
                 assert isinstance(data, dict)
@@ -602,6 +630,8 @@ def run_session(
                 "ZULIP_RUST_USER_STATUS_READ_PILOT": "1",
                 "ZULIP_RUST_CHANNEL_LIST_READ_PILOT": "1",
                 "ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT": "1",
+                "ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT": "1",
+                "ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:
