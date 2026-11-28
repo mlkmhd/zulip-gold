@@ -65,19 +65,19 @@ def emit_cases(output: Path) -> None:
 
     def headers(user: UserProfile) -> dict[str, str]:
         token = b64encode(f"{user.delivery_email}:{user.api_key}".encode()).decode()
-        return {"HTTP_HOST": user.realm.host, "HTTP_AUTHORIZATION": f"Basic {token}"}
+        return {"Host": user.realm.host, "Authorization": f"Basic {token}"}
 
     path = "/api/v1/user_groups"
-    denied = client.get(path, **headers(guest))
+    denied = client.get(path, headers=headers(guest))
     assert denied.status_code == 400
     assert denied.json()["msg"] == "Not allowed for guest users"
-    assert client.get(path, HTTP_HOST=realm.host).status_code == 401
+    assert client.get(path, headers={"Host": realm.host}).status_code == 401
 
     cases = []
     for user in (member, other):
         for include in (False, True):
             response = client.get(
-                path, {"include_deactivated_groups": json.dumps(include)}, **headers(user)
+                path, {"include_deactivated_groups": json.dumps(include)}, headers=headers(user)
             )
             assert response.status_code == 200
             result = response.json()["user_groups"]
@@ -148,17 +148,17 @@ def emit_request_cases(output: Path) -> None:
     for mode in ("basic", "session"):
         for user, query, status in cases:
             client = Client()
-            headers = {"HTTP_HOST": user.realm.host}
+            headers = {"Host": user.realm.host}
             if mode == "basic":
                 token = b64encode(f"{user.delivery_email}:{user.api_key}".encode()).decode()
-                headers["HTTP_AUTHORIZATION"] = f"Basic {token}"
+                headers["Authorization"] = f"Basic {token}"
                 url = "/api/v1/user_groups"
             else:
                 client.force_login(user)
                 url = "/json/user_groups"
             if query is not None:
                 url = f"{url}?{query}"
-            response = client.get(url, **headers)
+            response = client.get(url, headers=headers)
             payload = response.json()
             assert response.status_code == status, (mode, query, payload)
             if status == 200:
