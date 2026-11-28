@@ -1818,6 +1818,48 @@ class TestMessageNotificationEmails(ZulipTestCase):
         expected_output = expected_output.format(realm_id=zulip_realm.id)
         self.assertEqual(actual_output, expected_output)
 
+    def test_prepared_email_inline_image_links_preserve_text_and_order(self) -> None:
+        from zerver.lib import email_notifications
+
+        native = email_notifications._replace_prepared_email_inline_images
+        if native is None:
+            self.skipTest("Rust inline image link formatter is not available")
+
+        def render(body: str) -> bytes:
+            fragment = lxml.html.fragment_fromstring(body, create_parent=True)
+            relative_to_full_url(fragment, "https://example.test")
+            return lxml.html.tostring(fragment)
+
+        with patch.object(
+            email_notifications, "_replace_prepared_email_inline_images", wraps=native
+        ) as invoked:
+            body = (
+                '<p>قبل <img class="inline-image" alt="&lt;chart&gt;" '
+                'data-original-src="/user_uploads/b.png"> middle '
+                '<img class="inline-image" data-original-src="/user_uploads/A%20B.png">'
+                ' after<img class="emoji" src="/static/emoji.png"></p>'
+            )
+            actual = render(body)
+            invoked.assert_called_once()
+        with patch.object(email_notifications, "_replace_prepared_email_inline_images", None):
+            self.assertEqual(actual, render(body))
+        self.assertIn(b"&lt;chart&gt;</a> middle <a ", actual)
+        self.assertIn(b'A B.png</a> after<img class="emoji"', actual)
+
+        for replace in (native, None):
+            with patch.object(
+                email_notifications, "_replace_prepared_email_inline_images", replace
+            ):
+                fragment = lxml.html.fragment_fromstring(
+                    '<p><img class="inline-image" data-original-src="/first.png">'
+                    '<img class="inline-image" alt="missing"> tail</p>',
+                    create_parent=True,
+                )
+                with self.assertRaises(AssertionError):
+                    relative_to_full_url(fragment, "https://example.test")
+                self.assertEqual(fragment.cssselect("a")[0].get("href"), "/first.png")
+                self.assertEqual(fragment.cssselect("img")[0].tail, " tail")
+
     def test_spoilers_in_html_emails(self) -> None:
         test_data = '<div class="spoiler-block"><div class="spoiler-header">\n\n<p><a>header</a> text</p>\n</div><div class="spoiler-content" aria-hidden="true">\n\n<p>content</p>\n</div></div>\n\n<p>outside spoiler</p>'
         fragment = lxml.html.fromstring(test_data)

@@ -154,6 +154,14 @@ _rust_onboarding_email_delay = load_native_contract(
 )
 
 
+_rust_email_inline_image_links = load_native_contract(
+    "ZULIP_RUST_EMAIL_INLINE_IMAGE_LINKS", "EMAIL_INLINE_IMAGE_LINKS_API"
+)
+_replace_prepared_email_inline_images = getattr(
+    _rust_email_inline_image_links, "replace_prepared_email_inline_images", None
+)
+
+
 def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None:
     # We handle narrow URLs separately because of two reasons:
     # 1: 'lxml' seems to be having an issue in dealing with URLs that begin
@@ -202,15 +210,22 @@ def relative_to_full_url(fragment: lxml.html.HtmlElement, base_url: str) -> None
     # These images can't be displayed in the emails as the request
     # from the mail server can't be authenticated.
     # We replace each <img> with a link to the original upload.
-    for img in fragment.cssselect("img.inline-image"):
-        original_src = img.get("data-original-src")
-        assert original_src is not None
-        link_text = img.get("alt") or urllib.parse.unquote(os.path.basename(original_src))
-        new_a = e.A(link_text, href=original_src, target="_blank")
-        new_a.tail = img.tail
-        parent = img.getparent()
-        assert parent is not None
-        parent.replace(img, new_a)
+    if _replace_prepared_email_inline_images is not None:
+        _replace_prepared_email_inline_images(
+            fragment,
+            lambda src: urllib.parse.unquote(os.path.basename(src)),
+            lambda text, src: e.A(text, href=src, target="_blank"),
+        )
+    else:
+        for img in fragment.cssselect("img.inline-image"):
+            original_src = img.get("data-original-src")
+            assert original_src is not None
+            link_text = img.get("alt") or urllib.parse.unquote(os.path.basename(original_src))
+            new_a = e.A(link_text, href=original_src, target="_blank")
+            new_a.tail = img.tail
+            parent = img.getparent()
+            assert parent is not None
+            parent.replace(img, new_a)
 
     fragment.make_links_absolute(base_url)
 

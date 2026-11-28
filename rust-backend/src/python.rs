@@ -414,6 +414,7 @@ mod _zulip_backend {
         module.add("PREPARED_MIRRORED_ASSEMBLY_API", 1)?;
         module.add("PREPARED_NOTIFICATION_DATE_ORDER_API", 1)?;
         module.add("EMAIL_EMOJI_SPANS_API", 1)?;
+        module.add("EMAIL_INLINE_IMAGE_LINKS_API", 1)?;
         module.add("EMAIL_EMOJI_SOURCE_API", 1)?;
         module.add("EMAIL_PLAINTEXT_URLS_API", 1)?;
         module.add("ONBOARDING_TEXT_API", 1)?;
@@ -906,6 +907,38 @@ mod _zulip_backend {
         let image = make_image.call((), Some(&kwargs))?;
         image.setattr("tail", span.getattr("tail")?)?;
         Ok(image)
+    }
+
+    #[pyfunction]
+    fn replace_prepared_email_inline_images(
+        fragment: &Bound<'_, PyAny>,
+        fallback_text: &Bound<'_, PyAny>,
+        make_link: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for image in fragment
+            .call_method1("cssselect", ("img.inline-image",))?
+            .try_iter()?
+        {
+            let image = image?;
+            let original = image.call_method1("get", ("data-original-src",))?;
+            if original.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            let alt = image.call_method1("get", ("alt",))?;
+            let text = if alt.is_truthy()? {
+                alt
+            } else {
+                fallback_text.call1((&original,))?
+            };
+            let link = make_link.call1((text, original))?;
+            link.setattr("tail", image.getattr("tail")?)?;
+            let parent = image.call_method0("getparent")?;
+            if parent.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            parent.call_method1("replace", (image, link))?;
+        }
+        Ok(())
     }
 
     #[pyfunction]
