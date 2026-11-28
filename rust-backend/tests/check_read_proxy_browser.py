@@ -78,6 +78,7 @@ MAPS = (
     "user-status-map.conf",
     "reminders-map.conf",
     "channel-list-map.conf",
+    "channel-details-map.conf",
 )
 ROUTES = (
     (1, ("saved-snippets-web-routes.conf",)),
@@ -95,6 +96,7 @@ ROUTES = (
             "user-status-routes.conf",
             "reminders-routes.conf",
             "channel-list-routes.conf",
+            "channel-details-routes.conf",
         ),
     ),
 )
@@ -361,8 +363,14 @@ def run_session(
     expected_reminders: list[dict[str, object]],
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
-    reads = (*READS, status_path)
-    queries = {**ACTIVITY_QUERIES, status_path: "get_status_backend"}
+    channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
+    details_path = f"/json/streams/{channel_id}"
+    reads = (*READS, status_path, details_path)
+    queries = {
+        **ACTIVITY_QUERIES,
+        status_path: "get_status_backend",
+        details_path: "get_stream_backend",
+    }
     redis_context = (
         private_redis(directory, args.redis_server)
         if args.redis_server is not None
@@ -559,12 +567,16 @@ def run_session(
             if path == CHANNEL_LIST:
                 data = result["body"]
                 assert isinstance(data, dict)
-                channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
                 assert [
                     stream["name"]
                     for stream in data["streams"]
                     if stream["stream_id"] == channel_id
                 ] == [BROWSER_CHANNEL_NAME]
+            if path == details_path:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["stream"]["stream_id"] == channel_id
+                assert data["stream"]["name"] == BROWSER_CHANNEL_NAME
             if path in expected_new_reads:
                 data = result["body"]
                 assert isinstance(data, dict)
@@ -589,6 +601,7 @@ def run_session(
                 "ZULIP_RUST_CHANNEL_ID_READ_PILOT": "1",
                 "ZULIP_RUST_USER_STATUS_READ_PILOT": "1",
                 "ZULIP_RUST_CHANNEL_LIST_READ_PILOT": "1",
+                "ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT": "1",
                 **service_environment,
             }
         ) as rust_port:
