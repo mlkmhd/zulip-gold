@@ -673,7 +673,11 @@ def process_slack_block_and_attachment(message: WildValue) -> str:
             # the message["text"] field instead if rich_text is used.
             pieces.append(raw_text)
 
-    if set(pieces) in ({""}, set()):
+    need_raw = getattr(_rust_slack_field_display, "prepared_slack_blocks_need_raw", None)
+    decision = cast("bool | None", need_raw(pieces)) if callable(need_raw) else None
+    if decision is None:
+        decision = set(pieces) in ({""}, set())
+    if decision:
         pieces.append(raw_text)
 
     # The attachments typically don't have a corresponding raw value in

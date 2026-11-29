@@ -317,3 +317,16 @@ pub(crate) fn format_prepared_slack_thread_topic<'py>(
     output.extend_from_slice(suffix.as_bytes());
     python_string_from_bytes(py, &output)
 }
+
+#[pyfunction]
+pub(crate) fn prepared_slack_blocks_need_raw(pieces: &Bound<'_, PyAny>) -> Option<bool> {
+    let pieces = pieces.cast_exact::<PyList>().ok()?;
+    let mut need_raw = true;
+    for piece in pieces.iter() {
+        // Check every entry, including those after a nonempty piece. Python
+        // would otherwise still call any later noncanonical entry's hash.
+        let piece = piece.cast_exact::<PyString>().ok()?;
+        need_raw &= piece.len().ok()? == 0;
+    }
+    Some(need_raw)
+}

@@ -414,3 +414,84 @@ class SlackThreadDisplayRustTest(TestCase):
             self.assertEqual(converter.finish_slack_thread_topic(value, limit, collision), expected)
         self.assertIsNone(converter.finish_slack_thread_topic("topic", 60, 2**63 - 1))
         self.assertIsNone(converter.finish_slack_thread_topic("topic", 60, 2**100))
+
+
+class SlackBlockFallbackRustTest(TestCase):
+    def test_exact_prepared_parts_keep_original_raw_text_choice(self) -> None:
+        backend = converter._rust_slack_field_display
+        if backend is None or not hasattr(backend, "prepared_slack_blocks_need_raw"):
+            self.skipTest("No Rust Slack prepared-block fallback ABI")
+        native = backend.prepared_slack_blocks_need_raw
+        candidates = ("", " ", "\u3000", "\n", "\ud800", "فارسی🌱")
+        for length in range(4):
+            for parts in product(candidates, repeat=length):
+                self.assertEqual(native(list(parts)), set(parts) in ({""}, set()))
+        self.assertIsNone(native(("not a list",)))
+
+        class CustomText(str):
+            __slots__ = ()
+
+        self.assertIsNone(native(["nonempty", CustomText("")]))
+
+    def test_import_retains_supported_blocks_partial_rich_text_and_attachments(self) -> None:
+        backend = converter._rust_slack_field_display
+        if backend is None or not hasattr(backend, "prepared_slack_blocks_need_raw"):
+            self.skipTest("No Rust Slack prepared-block fallback ABI")
+        native = backend.prepared_slack_blocks_need_raw
+        snapshots: list[list[str]] = []
+
+        def check_parts(parts: list[str]) -> bool | None:
+            snapshots.append(parts.copy())
+            result: bool | None = native(parts)
+            return result
+
+        for blocks, expected in (
+            ([], "متن اصلی\nپیوست"),
+            ([{"type": "actions"}], "متن اصلی\nپیوست"),
+            ([{"type": "divider"}], "----\nپیوست"),
+            ([{"type": "divider"}, {"type": "rich_text"}], "----\nمتن اصلی\nپیوست"),
+            (
+                [{"type": "section", "text": {"type": "plain_text", "text": "بدنه"}}],
+                "بدنه\nپیوست",
+            ),
+        ):
+            message = wrap_wild_value(
+                "message",
+                {"text": "متن اصلی", "blocks": blocks, "attachments": [{"text": "پیوست"}]},
+            )
+            with patch.object(converter, "_rust_slack_field_display", None):
+                self.assertEqual(converter.process_slack_block_and_attachment(message), expected)
+            snapshots.clear()
+            with patch.object(
+                backend, "prepared_slack_blocks_need_raw", side_effect=check_parts
+            ) as check:
+                self.assertEqual(converter.process_slack_block_and_attachment(message), expected)
+                check.assert_called_once()
+                self.assertNotIn("پیوست", snapshots[0])
+
+    def test_noncanonical_piece_keeps_python_hash_order_before_attachment(self) -> None:
+        events: list[str] = []
+
+        class CustomText(str):
+            __slots__ = ()
+
+            @override
+            def __hash__(self) -> int:
+                events.append("hash")
+                return super().__hash__()
+
+        message = wrap_wild_value(
+            "message",
+            {"text": "raw", "blocks": [{"type": "divider"}], "attachments": [{"text": "tail"}]},
+        )
+
+        def render_attachment(attachment: object) -> str:
+            events.append("attachment")
+            return "tail"
+
+        with (
+            patch.object(converter, "render_block", return_value=CustomText("body")),
+            patch.object(converter, "render_attachment", side_effect=render_attachment),
+        ):
+            self.assertEqual(converter.process_slack_block_and_attachment(message), "body\ntail")
+        self.assertEqual(events, ["hash", "attachment"])
