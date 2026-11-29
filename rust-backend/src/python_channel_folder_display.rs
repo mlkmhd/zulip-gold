@@ -61,3 +61,34 @@ pub(crate) fn assemble_channel_folder_payloads<'py>(
     }
     Ok(Some(payloads))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_channel_folder_update_fields<'py>(
+    name: &Bound<'py, PyAny>,
+    description: &Bound<'py, PyAny>,
+    rendered_description: &Bound<'py, PyAny>,
+    archived: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let text = [
+        ("name", name),
+        ("description", description),
+        ("rendered_description", rendered_description),
+    ];
+    if text
+        .iter()
+        .any(|(_, item)| !item.is_none() && item.cast_exact::<PyString>().is_err())
+        || (!archived.is_none() && archived.cast_exact::<PyBool>().is_err())
+    {
+        return Ok(None);
+    }
+    let output = PyDict::new(name.py());
+    for (key, item) in text {
+        if !item.is_none() {
+            output.set_item(key, item)?;
+        }
+    }
+    if !archived.is_none() {
+        output.set_item("is_archived", archived)?;
+    }
+    Ok(Some(output))
+}

@@ -13,6 +13,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.test import LiveServerTestCase
 from typing_extensions import override
 
+from zerver.actions import channel_folders as actions
 from zerver.actions.channel_folders import (
     check_add_channel_folder,
     do_archive_channel_folder,
@@ -362,6 +363,19 @@ class GetChannelFoldersTest(ChannelFoldersTestCase):
 
 
 class UpdateChannelFoldersTest(ChannelFoldersTestCase):
+    def test_prepared_update_fields_preserve_empty_false_and_omitted_values(self) -> None:
+        native = actions._render_prepared_channel_folder_update_fields
+        if not callable(native):
+            self.skipTest("Native channel-folder update renderer is unavailable")
+        self.assertEqual(native("نمونه 🧩", None, None, None), {"name": "نمونه 🧩"})
+        self.assertEqual(
+            native(None, "", "<p></p>", None),
+            {"description": "", "rendered_description": "<p></p>"},
+        )
+        self.assertEqual(native(None, None, None, False), {"is_archived": False})
+        self.assertEqual(native(None, None, None, None), {})
+        self.assertIsNone(native(None, None, None, 0))
+
     def test_updating_channel_folder_name(self) -> None:
         realm = get_realm("zulip")
         channel_folder = ChannelFolder.objects.get(name="Frontend", realm=realm)

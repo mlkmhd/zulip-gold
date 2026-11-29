@@ -1503,6 +1503,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_channel_folder_display::{
         assemble_channel_folder_payloads, plan_channel_folder_display_order,
+        render_prepared_channel_folder_update_fields,
     };
 
     #[pymodule_export]

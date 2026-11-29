@@ -1,3 +1,5 @@
+from typing import TypedDict, cast
+
 from django.db import transaction
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
@@ -16,6 +18,7 @@ from zerver.lib.event_types import (
     ChannelFolderUpdateEvent,
 )
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.models import ChannelFolder, Realm, RealmAuditLog, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.users import active_user_ids
@@ -73,6 +76,45 @@ def try_reorder_realm_channel_folders(realm: Realm, order: list[int]) -> None:
     send_event_on_commit(realm, event, active_user_ids(realm.id))
 
 
+_channel_folder_update_display = load_native_contract(
+    "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_RESPONSE_API"
+)
+_render_prepared_channel_folder_update_fields = getattr(
+    _channel_folder_update_display, "render_prepared_channel_folder_update_fields", None
+)
+
+
+class ChannelFolderUpdateFields(TypedDict, total=False):
+    name: str
+    description: str
+    rendered_description: str
+    is_archived: bool
+
+
+def _channel_folder_update_data(
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    rendered_description: str | None = None,
+    is_archived: bool | None = None,
+) -> ChannelFolderDataForUpdate:
+    native = _render_prepared_channel_folder_update_fields
+    if callable(native):
+        rendered = native(name, description, rendered_description, is_archived)
+        if rendered is not None:
+            return ChannelFolderDataForUpdate(**cast("ChannelFolderUpdateFields", rendered))
+    values: ChannelFolderUpdateFields = {}
+    if name is not None:
+        values["name"] = name
+    if description is not None:
+        values["description"] = description
+    if rendered_description is not None:
+        values["rendered_description"] = rendered_description
+    if is_archived is not None:
+        values["is_archived"] = is_archived
+    return ChannelFolderDataForUpdate(**values)
+
+
 def do_send_channel_folder_update_event(
     channel_folder: ChannelFolder, data: ChannelFolderDataForUpdate
 ) -> None:
@@ -101,7 +143,7 @@ def do_change_channel_folder_name(
         },
     )
 
-    do_send_channel_folder_update_event(channel_folder, ChannelFolderDataForUpdate(name=name))
+    do_send_channel_folder_update_event(channel_folder, _channel_folder_update_data(name=name))
 
 
 @transaction.atomic(durable=True)
@@ -130,7 +172,7 @@ def do_change_channel_folder_description(
 
     do_send_channel_folder_update_event(
         channel_folder,
-        ChannelFolderDataForUpdate(
+        _channel_folder_update_data(
             description=description, rendered_description=rendered_description
         ),
     )
@@ -150,7 +192,7 @@ def do_archive_channel_folder(channel_folder: ChannelFolder, *, acting_user: Use
     )
 
     do_send_channel_folder_update_event(
-        channel_folder, ChannelFolderDataForUpdate(is_archived=True)
+        channel_folder, _channel_folder_update_data(is_archived=True)
     )
 
 
@@ -168,5 +210,5 @@ def do_unarchive_channel_folder(channel_folder: ChannelFolder, *, acting_user: U
     )
 
     do_send_channel_folder_update_event(
-        channel_folder, ChannelFolderDataForUpdate(is_archived=False)
+        channel_folder, _channel_folder_update_data(is_archived=False)
     )
