@@ -180,6 +180,41 @@ pub(crate) fn assemble_realm_group_payload<'py>(
     )))
 }
 
+#[pyfunction]
+pub(crate) fn materialize_prepared_anonymous_group_models<'py>(
+    py: Python<'py>,
+    selected: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Ok(selected) = selected.cast_exact::<PyDict>() else {
+        return Ok(None);
+    };
+    let mut rows = Vec::with_capacity(selected.len());
+    for (key, row) in selected.iter() {
+        if !key.is_exact_instance_of::<PyInt>() {
+            return Ok(None);
+        }
+        let Some(row) = crate::python_schedule_replay::fields(&row) else {
+            return Ok(None);
+        };
+        let (Some(members), Some(subgroups)) = (
+            row.get_item("direct_members")?,
+            row.get_item("direct_subgroups")?,
+        ) else {
+            return Ok(None);
+        };
+        rows.push((key, members, subgroups));
+    }
+    let output = PyDict::new(py);
+    for (key, members, subgroups) in rows {
+        let fields = PyDict::new(py);
+        fields.set_item("direct_members", members)?;
+        fields.set_item("direct_subgroups", subgroups)?;
+        output.set_item(key, model.call((), Some(&fields))?)?;
+    }
+    Ok(Some(output))
+}
+
 /// Replay an already-selected register card's member/subgroup ID append.
 #[pyfunction]
 pub(crate) fn append_and_sort_register_group_ids<'py>(

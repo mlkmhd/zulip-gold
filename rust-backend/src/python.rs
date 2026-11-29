@@ -610,6 +610,7 @@ mod _zulip_backend {
         module.add("GROUP_ROSTER_REPLAY_API", 1)?;
         module.add("PREPARED_GROUP_MEMBERSHIP_API", 1)?;
         module.add("PREPARED_REALM_GROUP_PAYLOAD_API", 1)?;
+        module.add("PREPARED_ANONYMOUS_GROUP_MODELS_API", 1)?;
         module.add("REGISTER_PROFILE_PRUNE_API", 1)?;
         module.add("REGISTER_USER_PARTITION_API", 1)?;
         module.add("UNREAD_AGGREGATE_API", 1)?;
@@ -721,8 +722,8 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_group_payload::{
         append_and_sort_register_group_ids, assemble_group_membership,
-        assemble_realm_group_payload, realm_group_payload_permission_fields,
-        subtract_register_group_ids,
+        assemble_realm_group_payload, materialize_prepared_anonymous_group_models,
+        realm_group_payload_permission_fields, subtract_register_group_ids,
     };
 
     #[pymodule_export]

@@ -34,6 +34,12 @@ _membership_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_GROUP_MEMBERSHIP", "PREPARED_GROUP_MEMBERSHIP_API"
 )
 
+_anonymous_model_backend = (
+    load_native_contract("ZULIP_RUST_GROUP_PAYLOAD", "PREPARED_ANONYMOUS_GROUP_MODELS_API")
+    if os.environ.get("ZULIP_RUST_GROUP_PAYLOAD") != "0"
+    else None
+)
+
 _payload_backend = (
     load_native_contract("ZULIP_RUST_GROUP_PAYLOAD", "PREPARED_REALM_GROUP_PAYLOAD_API")
     if os.environ.get("ZULIP_RUST_GROUP_PAYLOAD") != "0"
@@ -104,3 +110,14 @@ def assemble_group_payload(
         "tuple[list[UserGroupDict], dict[int, str], dict[int, UserGroupMembersDict]] | None",
         native(selected, named_ids, by_id, anonymous_ids, timestamp),
     )
+
+
+def materialize_anonymous_models(
+    selected: dict[int, UserGroupMembersDict], model: type[UserGroupMembersData]
+) -> dict[int, UserGroupMembersData] | None:
+    from zerver.lib.types import UserGroupMembersData
+
+    native = getattr(_anonymous_model_backend, "materialize_prepared_anonymous_group_models", None)
+    if model is not UserGroupMembersData or not callable(native):
+        return None
+    return cast("dict[int, UserGroupMembersData] | None", native(selected, model))

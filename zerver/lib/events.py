@@ -306,12 +306,18 @@ def fetch_initial_state_data(
             include_deactivated_groups=include_deactivated_groups,
             fetch_anonymous_group_membership=True,
         )
-        anonymous_group_membership_data_dict: dict[int, UserGroupMembersData] = {}
-        for key, value in realm_groups_data.anonymous_group_membership.items():
-            anonymous_group_membership_data_dict[key] = UserGroupMembersData(
-                direct_members=value["direct_members"],
-                direct_subgroups=value["direct_subgroups"],
-            )
+        anonymous_models = native_group_payload.materialize_anonymous_models(
+            realm_groups_data.anonymous_group_membership, UserGroupMembersData
+        )
+        if anonymous_models is None:
+            anonymous_models = {
+                key: UserGroupMembersData(
+                    direct_members=value["direct_members"],
+                    direct_subgroups=value["direct_subgroups"],
+                )
+                for key, value in realm_groups_data.anonymous_group_membership.items()
+            }
+        anonymous_group_membership_data_dict = anonymous_models
 
     if want("alert_words"):
         state["alert_words"] = [] if user_profile is None else user_alert_words(user_profile)
