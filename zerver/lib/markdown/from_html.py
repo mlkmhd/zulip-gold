@@ -95,8 +95,13 @@ class ZulipMarkdownConverter(markdownify.MarkdownConverter):
 
 
 def convert_html_to_markdown(
-    html: str, *, converter_class: type[ZulipMarkdownConverter] = ZulipMarkdownConverter
+    html: str,
+    *,
+    converter_class: type[ZulipMarkdownConverter] = ZulipMarkdownConverter,
+    use_prepared_document: bool = False,
 ) -> str:
+    # In-tree converters can opt in after testing their overrides with the
+    # prepared bridge. Arbitrary subclasses still use the Python dispatcher.
     # A bare URL is expected input here (the text/html part of an incoming
     # email), but BeautifulSoup warns about it ("looks like a URL, not markup").
     # Suppress the warning so that expected input doesn't spam our logs.
@@ -104,7 +109,7 @@ def convert_html_to_markdown(
         warnings.simplefilter("ignore", MarkupResemblesLocatorWarning)
         if (
             _convert_prepared_html_markdown_document is not None
-            and converter_class is ZulipMarkdownConverter
+            and (converter_class is ZulipMarkdownConverter or use_prepared_document)
             and type(html) is str
         ):
             return cast(

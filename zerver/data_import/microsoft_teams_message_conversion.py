@@ -38,4 +38,8 @@ class MicrosoftTeamsToZulipMarkdownConverter(ZulipMarkdownConverter):
 
 
 def convert_microsoft_teams_html_to_markdown(html: str) -> str:
-    return convert_html_to_markdown(html, converter_class=MicrosoftTeamsToZulipMarkdownConverter)
+    return convert_html_to_markdown(
+        html,
+        converter_class=MicrosoftTeamsToZulipMarkdownConverter,
+        use_prepared_document=True,
+    )

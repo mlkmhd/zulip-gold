@@ -1,8 +1,13 @@
+import sys
 from unittest import TestCase, mock
 from unittest.mock import patch
 
 from typing_extensions import override
 
+from zerver.data_import.microsoft_teams_message_conversion import (
+    MicrosoftTeamsToZulipMarkdownConverter,
+    convert_microsoft_teams_html_to_markdown,
+)
 from zerver.lib.markdown import from_html as app
 
 
@@ -39,5 +44,23 @@ class HtmlDocumentBridgeTest(TestCase):
             bridge.reset_mock()
             self.assertEqual(
                 app.convert_html_to_markdown("text", converter_class=CustomConverter), "text"
+            )
+            bridge.assert_not_called()
+
+    def test_teams_document_opts_in_without_changing_subclass_inputs(self) -> None:
+        with mock.patch.object(
+            app, "_convert_prepared_html_markdown_document", return_value="native"
+        ) as bridge:
+            self.assertEqual(convert_microsoft_teams_html_to_markdown("<p>text</p>"), "native")
+            bridge.assert_called_once_with(
+                "<p>text</p>", MicrosoftTeamsToZulipMarkdownConverter, sys.maxsize
+            )
+            bridge.reset_mock()
+
+            class HtmlText(str):
+                __slots__ = ()
+
+            self.assertEqual(
+                convert_microsoft_teams_html_to_markdown(HtmlText("<p>text</p>")), "text"
             )
             bridge.assert_not_called()
