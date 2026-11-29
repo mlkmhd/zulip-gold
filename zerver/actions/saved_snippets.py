@@ -40,7 +40,7 @@ def do_create_saved_snippet(
     )
 
     event = SavedSnippetsAddEvent(
-        saved_snippet=SavedSnippetFields(**saved_snippet.to_api_dict()),
+        saved_snippet=_saved_snippet_event_fields(saved_snippet),
     )
     send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
@@ -70,7 +70,7 @@ def do_edit_saved_snippet(
         saved_snippet.save(update_fields=update_fields)
 
         event = SavedSnippetsUpdateEvent(
-            saved_snippet=SavedSnippetFields(**saved_snippet.to_api_dict()),
+            saved_snippet=_saved_snippet_event_fields(saved_snippet),
         )
         send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
@@ -90,6 +90,22 @@ _render_saved_snippet_display_rows = getattr(
 _render_prepared_saved_snippet_get_rows = getattr(
     _rust_saved_snippet_display, "render_prepared_saved_snippet_get_rows", None
 )
+
+
+_render_prepared_saved_snippet_event_row = getattr(
+    _rust_saved_snippet_display, "render_prepared_saved_snippet_event_row", None
+)
+
+
+def _saved_snippet_event_fields(snippet: SavedSnippet) -> SavedSnippetFields:
+    if callable(_render_prepared_saved_snippet_event_row) and type(snippet) is SavedSnippet:
+        row = (snippet.id, snippet.title, snippet.content, int(snippet.date_created.timestamp()))
+        rendered = _render_prepared_saved_snippet_event_row(row)
+        if rendered is not None:
+            return SavedSnippetFields(**rendered)
+        # Reuse the values already read when a string has custom behavior.
+        return SavedSnippetFields(id=row[0], title=row[1], content=row[2], date_created=row[3])
+    return SavedSnippetFields(**snippet.to_api_dict())
 
 
 def do_get_saved_snippets(

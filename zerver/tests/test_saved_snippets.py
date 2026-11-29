@@ -22,6 +22,7 @@ from django.middleware.csrf import _get_new_csrf_string, get_token
 from django.test import LiveServerTestCase
 from django.utils.timezone import now as timezone_now
 
+from zerver.actions import saved_snippets
 from zerver.actions.saved_snippets import do_create_saved_snippet
 from zerver.lib.test_classes import ZulipTestCase, ZulipTransactionTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
@@ -35,6 +36,64 @@ class SavedSnippetTests(ZulipTestCase):
             "Welcome message", "**Welcome** to the organization.", user
         )
         return saved_snippet.id
+
+    def test_events_match_saved_snippet_display_after_create_and_edit(self) -> None:
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        with self.capture_send_event_calls(expected_num_events=1) as created_events:
+            result = self.client_post(
+                "/json/saved_snippets", {"title": "  سلام ☃ ", "content": "**یادداشت**"}
+            )
+            snippet_id = self.assert_json_success(result)["saved_snippet_id"]
+            self.assertEqual(created_events, [])
+        snippet = SavedSnippet.objects.get(id=snippet_id)
+        self.assertEqual(
+            created_events,
+            [
+                {
+                    "event": {
+                        "type": "saved_snippets",
+                        "op": "add",
+                        "saved_snippet": snippet.to_api_dict(),
+                    },
+                    "users": [user.id],
+                }
+            ],
+        )
+        self.assertEqual(snippet.title, "سلام ☃")
+        with self.capture_send_event_calls(expected_num_events=1) as updated_events:
+            self.assert_json_success(
+                self.client_patch(f"/json/saved_snippets/{snippet_id}", {"content": "edited 🧩"})
+            )
+            self.assertEqual(updated_events, [])
+        snippet.refresh_from_db()
+        fields = snippet.to_api_dict()
+        self.assertEqual(
+            updated_events,
+            [
+                {
+                    "event": {"type": "saved_snippets", "op": "update", "saved_snippet": fields},
+                    "users": [user.id],
+                }
+            ],
+        )
+        self.assertEqual(fields["content"], "edited 🧩")
+        self.assertEqual(
+            self.assert_json_success(self.client_get("/json/saved_snippets"))["saved_snippets"],
+            [fields],
+        )
+
+    def test_native_saved_snippet_event_row_keeps_scalar_values(self) -> None:
+        render = saved_snippets._render_prepared_saved_snippet_event_row
+        if not callable(render):
+            self.skipTest("Native saved-snippet event renderer is unavailable")
+        row = (2**85, "یادداشت", "\ud800 **body**", -1)
+        rendered = render(row)
+        self.assertEqual(
+            rendered, {"id": row[0], "title": row[1], "content": row[2], "date_created": row[3]}
+        )
+        self.assertEqual(list(rendered), ["id", "title", "content", "date_created"])
+        self.assertIsNone(render((True, "a", "b", 0)))
 
     def test_create_saved_snippet(self) -> None:
         """Tests creation of saved snippets."""

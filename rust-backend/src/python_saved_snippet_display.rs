@@ -51,3 +51,11 @@ pub(crate) fn render_saved_snippet_display_rows<'py>(
     }
     Ok(Some(output))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_saved_snippet_event_row<'py>(
+    py: Python<'py>,
+    row: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    Row::parse(row).map(|row| row.render(py)).transpose()
+}

@@ -1484,7 +1484,9 @@ mod _zulip_backend {
     use crate::python_chart_timestamp_display::truncate_chart_timestamp_display;
 
     #[pymodule_export]
-    use crate::python_saved_snippet_display::render_saved_snippet_display_rows;
+    use crate::python_saved_snippet_display::{
+        render_prepared_saved_snippet_event_row, render_saved_snippet_display_rows,
+    };
 
     #[pymodule_export]
     use crate::python_navigation_view_display::render_navigation_view_display_rows;
