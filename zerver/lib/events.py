@@ -34,6 +34,7 @@ from zerver.lib import (
     native_registration_bot_catalog,
     native_schedule_replay,
     native_settings_payload,
+    native_starred_message_replay,
     native_unread_replay,
     native_user_status_replay,
 )
@@ -1943,6 +1944,8 @@ def apply_event(
                     message_details,
                 )
         if event["flag"] == "starred" and "starred_messages" in state:
+            if native_starred_message_replay.apply(state, event):
+                return
             if event["op"] == "add":
                 state["starred_messages"] += event["messages"]
             if event["op"] == "remove":
