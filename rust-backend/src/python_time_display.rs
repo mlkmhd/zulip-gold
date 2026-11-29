@@ -2,7 +2,7 @@
 
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyString};
+use pyo3::types::{PyInt, PyString, PyTuple};
 
 #[pyfunction]
 pub(crate) fn wrap_global_time_display<'py>(
@@ -30,4 +30,40 @@ pub(crate) fn format_gmt_display_name(
         return None;
     }
     Some(format!("GMT{sign}{hours:02}:{minutes:02}"))
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_utc_global_time(components: &Bound<'_, PyAny>) -> Option<String> {
+    let components = components.cast_exact::<PyTuple>().ok()?;
+    let mut fields = [0_u32; 6];
+    if components.len() != fields.len() {
+        return None;
+    }
+    for (field, value) in fields.iter_mut().zip(components.iter()) {
+        *field = value.cast_exact::<PyInt>().ok()?.extract().ok()?;
+    }
+    let [year, month, day, hour, minute, second] = fields;
+    if !(1..=9999).contains(&year) {
+        return None;
+    }
+    let leap_year =
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap_year {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return None,
+    };
+    if !(1..=days).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(format!(
+        "<time:{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}+00:00>"
+    ))
 }

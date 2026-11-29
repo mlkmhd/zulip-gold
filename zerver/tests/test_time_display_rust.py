@@ -136,3 +136,39 @@ class TimeDisplayRustTest(TestCase):
         wrap.assert_called_once_with("2001-02-03T04:05:06+07:08")
         gmt.assert_called_once_with("+", 7, 8)
         get_zone.assert_called_once_with("GMT+07:08")
+
+    def test_stock_utc_display_uses_rust_and_keeps_python_seconds_precision(self) -> None:
+        native = timestamp._rust_format_utc_global_time
+        if native is None:
+            self.skipTest("No prepared UTC display ABI")
+        cases = (
+            datetime(1, 1, 1, tzinfo=timezone.utc),
+            datetime(1600, 2, 29, 0, 0, 0, 999999, tzinfo=timezone.utc),
+            datetime(1970, 1, 1, 23, 59, 59, 500000, tzinfo=timezone.utc, fold=1),
+            datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc),
+        )
+        for value in cases:
+            expected = f"<time:{value.isoformat(timespec='seconds')}>"
+            with patch.object(timestamp, "_rust_format_utc_global_time", None):
+                self.assertEqual(timestamp.datetime_to_global_time(value), expected)
+            with patch.object(timestamp, "_rust_format_utc_global_time", wraps=native) as dispatch:
+                self.assertEqual(timestamp.datetime_to_global_time(value), expected)
+                dispatch.assert_called_once_with(
+                    (value.year, value.month, value.day, value.hour, value.minute, value.second)
+                )
+        for invalid in (
+            (0, 1, 1, 0, 0, 0),
+            (1900, 2, 29, 1, 2, 3),
+            (2000, 1, 1, 1, 2, 60),
+            (True, 1, 1, 0, 0, 0),
+            (2000, 1, 1, 0, 0),
+        ):
+            self.assertIsNone(native(invalid))
+        named = cases[2].replace(tzinfo=ZoneInfo("UTC"))
+        fractional = cases[2].replace(tzinfo=timezone(timedelta(microseconds=1)))
+        with patch.object(timestamp, "_rust_format_utc_global_time", side_effect=AssertionError):
+            for value in (named, fractional):
+                self.assertEqual(
+                    timestamp.datetime_to_global_time(value),
+                    f"<time:{value.isoformat(timespec='seconds')}>",
+                )
