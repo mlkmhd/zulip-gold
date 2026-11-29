@@ -138,13 +138,12 @@ def do_set_realm_property(
             ),
         )
     if name == "description":
+        from zerver.lib.realm_description import get_realm_description_event_data
+
         assert realm.rendered_description is not None
         event = RealmUpdateDictEvent(
             property="default",
-            data=RealmUpdateDictData(
-                description=realm.description,
-                rendered_description=realm.rendered_description,
-            ),
+            data=get_realm_description_event_data(realm.description, realm.rendered_description),
         )
 
     send_event_on_commit(realm, event, active_user_ids(realm.id))

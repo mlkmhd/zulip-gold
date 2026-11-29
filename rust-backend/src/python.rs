@@ -619,6 +619,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
+        module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4408,6 +4409,30 @@ mod _zulip_backend {
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn display_prepared_realm_description<'py>(
+        rendered: &Bound<'py, PyString>,
+        default: &Bound<'py, PyString>,
+    ) -> PyResult<Bound<'py, PyString>> {
+        if rendered.as_any().is_truthy()? {
+            Ok(rendered.clone())
+        } else {
+            Ok(default.clone())
+        }
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_description_event<'py>(
+        description: &Bound<'py, PyAny>,
+        rendered: &Bound<'py, PyAny>,
+        event_data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(event_data.py());
+        fields.set_item("description", description)?;
+        fields.set_item("rendered_description", rendered)?;
+        event_data.call((), Some(&fields))
     }
 
     #[pyfunction]
