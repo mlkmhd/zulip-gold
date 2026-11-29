@@ -386,6 +386,7 @@ mod _zulip_backend {
         module.add("PREPARED_DURATION_TEXT_API", 1)?;
         module.add("USER_STATUS_REPLAY_API", 1)?;
         module.add("PREPARED_USER_STATUS_EVENT_API", 1)?;
+        module.add("PREPARED_USER_TOPIC_EVENT_API", 1)?;
         module.add("TOPIC_TITLE_API", 1)?;
         module.add("PREPARED_MESSAGE_TOPIC_FIELD_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_TIMESTAMPS_API", 1)?;
@@ -5894,6 +5895,22 @@ mod _zulip_backend {
             fields.set_item("emoji_code", emoji_code)?;
             fields.set_item("reaction_type", reaction_type)?;
         }
+        event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_user_topic_event<'py>(
+        stream_id: &Bound<'py, PyAny>,
+        topic_name: &Bound<'py, PyAny>,
+        updated_timestamp: &Bound<'py, PyAny>,
+        visibility_policy: &Bound<'py, PyAny>,
+        event_model: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(event_model.py());
+        fields.set_item("stream_id", stream_id)?;
+        fields.set_item("topic_name", topic_name)?;
+        fields.set_item("last_updated", updated_timestamp)?;
+        fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
     }
 

@@ -1,9 +1,11 @@
 from datetime import datetime
+from typing import cast
 
 from django.db import transaction
 from django.utils.timezone import now as timezone_now
 
 from zerver.lib.event_types import MutedTopicsEvent, UserTopicEvent
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.topic import maybe_rename_general_chat_to_empty_topic
 from zerver.lib.user_topics import (
@@ -12,6 +14,31 @@ from zerver.lib.user_topics import (
 )
 from zerver.models import Stream, UserProfile
 from zerver.tornado.django_api import send_event_on_commit
+
+_user_topic_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_USER_TOPIC_EVENT", "PREPARED_USER_TOPIC_EVENT_API"
+)
+_build_prepared_user_topic_event = getattr(
+    _user_topic_event_backend, "build_prepared_user_topic_event", None
+)
+
+
+def build_user_topic_event(
+    stream_id: int, topic_name: str, last_updated: int, visibility_policy: int
+) -> UserTopicEvent:
+    if callable(_build_prepared_user_topic_event):
+        return cast(
+            UserTopicEvent,
+            _build_prepared_user_topic_event(
+                stream_id, topic_name, last_updated, visibility_policy, UserTopicEvent
+            ),
+        )
+    return UserTopicEvent(
+        stream_id=stream_id,
+        topic_name=topic_name,
+        last_updated=last_updated,
+        visibility_policy=visibility_policy,
+    )
 
 
 @transaction.atomic(savepoint=False)
@@ -52,7 +79,7 @@ def bulk_do_set_user_topic_visibility_policy(
             muted_topics_event = MutedTopicsEvent(muted_topics=get_topic_mutes(user_profile))
             send_event_on_commit(user_profile.realm, muted_topics_event, [user_profile.id])
 
-        user_topic_event = UserTopicEvent(
+        user_topic_event = build_user_topic_event(
             stream_id=stream.id,
             topic_name=topic_name,
             last_updated=datetime_to_timestamp(last_updated),
