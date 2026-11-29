@@ -1,9 +1,24 @@
-//! Format prepared avatar addresses after Django selects the image source.
+//! Plan and format prepared avatar sources without storage access.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyInt, PyString};
 
+use crate::avatar_source_plan::{AvatarSourcePlan, select};
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
+
+#[pyfunction]
+pub(crate) fn select_prepared_avatar_source(
+    source: &Bound<'_, PyAny>,
+    client_gravatar: &Bound<'_, PyAny>,
+) -> Option<&'static str> {
+    let source = source.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let client_gravatar = client_gravatar.cast_exact::<PyBool>().ok()?.is_true();
+    Some(match select(source, client_gravatar) {
+        AvatarSourcePlan::ClientGravatar => "client",
+        AvatarSourcePlan::Stored => "stored",
+        AvatarSourcePlan::ServerDefault => "server",
+    })
+}
 
 #[pyfunction]
 pub(crate) fn format_prepared_static_avatar_file<'py>(

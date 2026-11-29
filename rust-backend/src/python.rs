@@ -860,6 +860,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_avatar_source_format::{
         format_prepared_gravatar_url, format_prepared_static_avatar_file,
+        select_prepared_avatar_source,
     };
 
     #[pymodule_export]

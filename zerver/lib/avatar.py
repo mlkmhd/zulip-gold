@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 _rust_avatar_source_format = load_native_contract(
     "ZULIP_RUST_AVATAR_SOURCE_FORMAT", "PREPARED_AVATAR_SOURCE_FORMAT_API"
 )
+_select_prepared_avatar_source = getattr(
+    _rust_avatar_source_format, "select_prepared_avatar_source", None
+)
 
 
 def avatar_url(
@@ -118,9 +121,15 @@ def get_avatar_field(
     will return None and let the client compute the gravatar
     url.
     """
-    if (
-        client_gravatar
-        and settings.ENABLE_GRAVATAR
+    client_gravatar_enabled = settings.ENABLE_GRAVATAR if client_gravatar else False
+    route = (
+        _select_prepared_avatar_source(avatar_source, client_gravatar_enabled)
+        if callable(_select_prepared_avatar_source)
+        else None
+    )
+    if route == "client" or (
+        route is None
+        and client_gravatar_enabled
         and avatar_source == UserProfile.AVATAR_FROM_GRAVATAR
     ):
         return None
@@ -130,7 +139,10 @@ def get_avatar_field(
     avatar source, and then we'll add version info to try to avoid
     stale caches.
     """
-    if avatar_source in [UserProfile.AVATAR_FROM_USER, UserProfile.AVATAR_FROM_JDENTICON]:
+    if route == "stored" or (
+        route is None
+        and avatar_source in [UserProfile.AVATAR_FROM_USER, UserProfile.AVATAR_FROM_JDENTICON]
+    ):
         hash_key = user_avatar_base_path_from_ids(user_id, avatar_version, realm_id)
         return get_avatar_url(hash_key, medium=medium)
 

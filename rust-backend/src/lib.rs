@@ -256,6 +256,9 @@ mod python_notification_dates;
 #[cfg(feature = "python")]
 mod python_attachment_display;
 
+#[cfg(any(feature = "python", feature = "http"))]
+mod avatar_source_plan;
+
 #[cfg(feature = "python")]
 mod python_avatar_source_format;
 

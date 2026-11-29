@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::avatar_source_plan::{AvatarSourcePlan, select};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AvatarKind {
@@ -41,7 +43,7 @@ pub fn avatar_kind(
 ) -> AvatarKind {
     if system_bot(delivery_email, registered) {
         AvatarKind::SystemBot
-    } else if matches!(source, "U" | "J") {
+    } else if select(source, false) == AvatarSourcePlan::Stored {
         AvatarKind::Stored
     } else {
         AvatarKind::Default
