@@ -424,6 +424,9 @@ mod python_user_topic_replay;
 mod python_realm_domain_replay;
 
 #[cfg(feature = "python")]
+mod python_realm_emoji_replay;
+
+#[cfg(feature = "python")]
 mod python_channel_folder_order;
 #[cfg(feature = "python")]
 mod python_dm_pin;

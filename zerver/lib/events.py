@@ -26,6 +26,7 @@ from zerver.lib import (
     native_group_payload,
     native_personal_replay,
     native_realm_domain_replay,
+    native_realm_emoji_replay,
     native_recent_conversation_replay,
     native_recent_conversations,
     native_register_state,
@@ -1948,6 +1949,8 @@ def apply_event(
         else:
             raise AssertionError("Unexpected event type {type}/{op}".format(**event))
     elif event["type"] == "realm_emoji":
+        if native_realm_emoji_replay.apply(state, event, RealmEmojiUpdateData.model_fields):
+            return
         if event["op"] == "update":
             # Legacy whole-list event for clients without
             # the individual_emoji_changes capability.
