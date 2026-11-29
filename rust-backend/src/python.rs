@@ -615,6 +615,7 @@ mod _zulip_backend {
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
+        module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4477,6 +4478,42 @@ mod _zulip_backend {
             output.append(row?.call_method0("as_dict")?)?;
         }
         prepared_get_envelope(output.as_any(), "custom_fields")
+    }
+
+    #[pyfunction]
+    fn render_prepared_realm_emoji_row<'py>(
+        id: &Bound<'py, PyAny>,
+        name: &Bound<'py, PyAny>,
+        source_url: &Bound<'py, PyAny>,
+        deactivated: &Bound<'py, PyAny>,
+        author_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let row = PyDict::new(id.py());
+        for (key, value) in [
+            ("id", id),
+            ("name", name),
+            ("source_url", source_url),
+            ("deactivated", deactivated),
+            ("author_id", author_id),
+        ] {
+            row.set_item(key, value)?;
+        }
+        row.set_item("still_url", id.py().None())?;
+        Ok(row)
+    }
+
+    #[pyfunction]
+    fn index_prepared_realm_emoji_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        render_row: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let output = PyDict::new(rows.py());
+        for item in rows.try_iter()? {
+            let item = item?;
+            let rendered = render_row.call1((&item,))?;
+            output.set_item(item.getattr("id")?.str()?, rendered)?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]

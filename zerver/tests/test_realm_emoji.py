@@ -4,6 +4,7 @@ from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import orjson
@@ -170,6 +171,55 @@ class RealmEmojiTest(ZulipTestCase):
                 content_type="image/png",
             )
         return realm_emoji
+
+    def test_native_emoji_rows_keep_still_url_and_finished_uploads(self) -> None:
+        from zerver.models import realm_emoji as emoji_model
+
+        render = emoji_model._render_prepared_realm_emoji_row
+        index = emoji_model._index_prepared_realm_emoji_rows
+        if not callable(render) or not callable(index):
+            self.skipTest("Rust realm emoji payload renderer is unavailable")
+        author = self.example_user("iago")
+        animated = RealmEmoji.objects.create(
+            realm=author.realm,
+            author=author,
+            name="animated_demo",
+            file_name="demo.gif",
+            is_animated=True,
+            deactivated=True,
+        )
+        pending = RealmEmoji.objects.create(realm=author.realm, author=author, name="pending_demo")
+
+        def fixture_url(filename: str, realm_id: int, *, still: bool = False) -> str:
+            kind = "still" if still else "image"
+            return f"/fixture/{realm_id}/{kind}/{filename}"
+
+        realm_id = author.realm_id
+        with patch("zerver.lib.upload.get_emoji_url", side_effect=fixture_url):
+            with (
+                patch.object(emoji_model, "_render_prepared_realm_emoji_row", None),
+                patch.object(emoji_model, "_index_prepared_realm_emoji_rows", None),
+            ):
+                expected = emoji_model.get_all_custom_emoji_for_realm_uncached(realm_id)
+            with (
+                patch.object(
+                    emoji_model, "_render_prepared_realm_emoji_row", wraps=render
+                ) as render_call,
+                patch.object(
+                    emoji_model, "_index_prepared_realm_emoji_rows", wraps=index
+                ) as index_call,
+            ):
+                actual = emoji_model.get_all_custom_emoji_for_realm_uncached(realm_id)
+            index_call.assert_called_once()
+            self.assertEqual(render_call.call_count, len(expected))
+
+        self.assertEqual(actual, expected)
+        self.assertEqual(list(actual), list(expected))
+        self.assertNotIn(str(pending.id), actual)
+        self.assertEqual(
+            actual[str(animated.id)]["still_url"], f"/fixture/{realm_id}/still/demo.gif"
+        )
+        self.assertTrue(actual[str(animated.id)]["deactivated"])
 
     def test_list(self) -> None:
         emoji_author = self.example_user("iago")

@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from django.core.validators import MinLengthValidator, RegexValidator
 from django.db import models
@@ -8,7 +8,18 @@ from django.utils.translation import gettext_lazy
 from typing_extensions import override
 
 from zerver.lib.cache import cache_delete, cache_with_key
+from zerver.lib.native_backend import load_native_contract
 from zerver.models.realms import Realm
+
+_emoji_display_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_EMOJI_DISPLAY", "PREPARED_REALM_EMOJI_DISPLAY_API"
+)
+_render_prepared_realm_emoji_row = getattr(
+    _emoji_display_backend, "render_prepared_realm_emoji_row", None
+)
+_index_prepared_realm_emoji_rows = getattr(
+    _emoji_display_backend, "index_prepared_realm_emoji_rows", None
+)
 
 
 class EmojiInfo(TypedDict):
@@ -74,14 +85,22 @@ def emoji_as_emojiinfo(realm_emoji: RealmEmoji) -> EmojiInfo:
     assert realm_emoji.file_name is not None
     emoji_url = get_emoji_url(realm_emoji.file_name, realm_emoji.realm_id)
 
-    emoji_dict: EmojiInfo = dict(
-        id=str(realm_emoji.id),
-        name=realm_emoji.name,
-        source_url=emoji_url,
-        deactivated=realm_emoji.deactivated,
-        author_id=author_id,
-        still_url=None,
-    )
+    if callable(_render_prepared_realm_emoji_row):
+        emoji_dict = cast(
+            "EmojiInfo",
+            _render_prepared_realm_emoji_row(
+                str(realm_emoji.id), realm_emoji.name, emoji_url, realm_emoji.deactivated, author_id
+            ),
+        )
+    else:
+        emoji_dict = EmojiInfo(
+            id=str(realm_emoji.id),
+            name=realm_emoji.name,
+            source_url=emoji_url,
+            deactivated=realm_emoji.deactivated,
+            author_id=author_id,
+            still_url=None,
+        )
 
     if realm_emoji.is_animated:
         # For animated emoji, we include still_url with a static
@@ -102,8 +121,14 @@ def get_all_custom_emoji_for_realm_uncached(realm_id: int) -> dict[str, EmojiInf
     # exclude them.
     query = RealmEmoji.objects.filter(realm_id=realm_id).exclude(file_name=None)
 
+    rows = query.iterator()
+    if callable(_index_prepared_realm_emoji_rows):
+        return cast(
+            "dict[str, EmojiInfo]", _index_prepared_realm_emoji_rows(rows, emoji_as_emojiinfo)
+        )
+
     d = {}
-    for realm_emoji in query.iterator():
+    for realm_emoji in rows:
         d[str(realm_emoji.id)] = emoji_as_emojiinfo(realm_emoji)
 
     return d
