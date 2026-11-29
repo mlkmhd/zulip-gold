@@ -11,7 +11,9 @@ from typing_extensions import override
 from zerver.actions import saved_snippets as actions
 from zerver.lib.native_backend import supports_default_rust_backend
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.test_helpers import stub_event_queue_user_events
 from zerver.models import SavedSnippet, UserProfile
+from zerver.tornado.django_api import EventQueueData
 from zerver.views.saved_snippets import get_saved_snippets
 
 
@@ -133,6 +135,36 @@ class SavedSnippetDisplayRustTest(TestCase):
 
 
 class SavedSnippetNativeGetIsolationTest(ZulipTestCase):
+    def test_register_renders_same_saved_snippet_rows_before_event_replay(self) -> None:
+        render = actions._render_saved_snippet_display_rows
+        if not callable(render):
+            self.skipTest("Native saved-snippet rendering is unavailable")
+        owner = self.example_user("hamlet")
+        other = self.example_user("cordelia")
+        date = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        SavedSnippet.objects.create(
+            realm=other.realm, user_profile=other, title="different owner", content="no"
+        )
+        own = SavedSnippet.objects.create(
+            realm=owner.realm,
+            user_profile=owner,
+            title="یادداشت",
+            content="عادی 🧩",
+            date_created=date,
+        )
+        queue = EventQueueData(queue_id="15:11", idle_queue_timeout_secs=600)
+        with (
+            stub_event_queue_user_events(queue, []),
+            patch.object(actions, "_render_saved_snippet_display_rows", wraps=render) as native,
+        ):
+            result = self.api_post(
+                owner,
+                "/api/v1/register",
+                {"fetch_event_types": json.dumps(["saved_snippets"])},
+            )
+        self.assertEqual(self.assert_json_success(result)["saved_snippets"], [own.to_api_dict()])
+        native.assert_called_once_with([(own.id, own.title, own.content, int(date.timestamp()))])
+
     def test_matching_wheel_renders_only_the_current_users_snippets(self) -> None:
         if not supports_default_rust_backend() or os.environ.get(
             "ZULIP_RUST_SAVED_SNIPPET_DISPLAY"
