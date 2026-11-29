@@ -44,6 +44,7 @@ from zerver.models import (
     Subscription,
     UserProfile,
 )
+from zerver.models import drafts as draft_models
 from zerver.models.constants import MAX_TOPIC_NAME_LENGTH
 from zerver.models.groups import SystemGroups
 from zerver.models.realms import get_realm
@@ -1221,6 +1222,37 @@ class DraftRegisterTests(ZulipTestCase):
                 dict(fetch_event_types=orjson.dumps(["drafts"]).decode()),
             )
         return self.assert_json_success(resp)["drafts"]
+
+    def test_register_prepared_rows_match_selected_order_and_limit(self) -> None:
+        native = draft_models._render_prepared_draft
+        if not callable(native) or draft_models._rust_draft_serialization is not None:
+            self.skipTest("Current default draft display path is not available")
+        owner = self.example_user("hamlet")
+        other = self.example_user("othello")
+        before = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        Draft.objects.create(user_profile=owner, content="older", topic="", last_edit_time=before)
+        Draft.objects.create(
+            user_profile=other,
+            content="different owner",
+            topic="",
+            last_edit_time=before + timedelta(days=2),
+        )
+        newest = Draft.objects.create(
+            user_profile=owner,
+            content="پیش‌نویس جدید 🧩",
+            topic="",
+            last_edit_time=before + timedelta(days=1),
+        )
+        expected = newest.to_dict()
+        with (
+            self.settings(MAX_DRAFTS_IN_REGISTER_RESPONSE=1),
+            patch.object(draft_models, "_render_prepared_draft", wraps=native) as render,
+        ):
+            rows = self.register_with_queued_events(owner, [])
+        self.assertEqual(rows, [expected])
+        render.assert_called_once_with(
+            (newest.id, "", [], "", newest.content, int(newest.last_edit_time.timestamp()))
+        )
 
     def test_remove_event_for_draft_missing_from_state(self) -> None:
         hamlet = self.example_user("hamlet")
