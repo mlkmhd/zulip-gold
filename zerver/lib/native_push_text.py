@@ -232,16 +232,23 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
     if not callable(native):
         return None
     quote_native = getattr(_plain_preview_tree_backend, "render_mobile_preview_quote_tree", None)
+    ordered_native = getattr(
+        _plain_preview_tree_backend, "render_mobile_preview_ordered_tree", None
+    )
     rows: list[tuple[int, str, str]] = []
     quote_flags: list[bool] = []
+    list_starts: dict[int, int] = {}
     pending = [(0, element)]
     while pending:
         depth, node = pending.pop()
         if type(node) is not lxml.html.HtmlElement:
             return None
         quote = node.tag == "blockquote"
-        if (quote and not callable(quote_native)) or (
-            not quote and node.tag not in _PLAIN_PREVIEW_TAGS
+        ordered = node.tag == "ol"
+        if (
+            (quote and not callable(quote_native))
+            or (ordered and not callable(ordered_native))
+            or (not quote and not ordered and node.tag not in _PLAIN_PREVIEW_TAGS)
         ):
             return None
         classes = node.get("class", "")
@@ -251,9 +258,30 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
             return None
         # A preview includes only the image's alternate text, never its URL.
         text = node.get("alt", "") if node.tag == "img" else node.text or ""
+        if ordered:
+            # Retain Python's int parsing (Unicode digits, signs and underscores).
+            # An invalid or very large start is handled by the existing renderer.
+            try:
+                start = int(node.get("start", "1"))
+            except ValueError:
+                return None
+            if start < -(1 << 63) or start + max(0, len(node) - 1) >= 1 << 63:
+                return None
+            list_starts[len(rows)] = start
         rows.append((depth, text, node.tail or ""))
         quote_flags.append(quote)
         pending.extend((depth + 1, child) for child in reversed(node))
+    if list_starts:
+        assert callable(ordered_native)
+        return cast(
+            "str | None",
+            ordered_native(
+                [
+                    (*row, quote, list_starts.get(index))
+                    for index, (row, quote) in enumerate(zip(rows, quote_flags, strict=True))
+                ],
+            ),
+        )
     if any(quote_flags):
         assert callable(quote_native)
         return cast(

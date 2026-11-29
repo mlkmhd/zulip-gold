@@ -268,6 +268,21 @@ pub(crate) fn plan_mobile_quote_collapse(statuses: &Bound<'_, PyAny>) -> Option<
 struct PreviewFrame<'py> {
     tail: Bound<'py, PyString>,
     quote_start: Option<usize>,
+    list: Option<PreviewList>,
+    list_item: Option<PreviewListItem>,
+}
+
+struct PreviewList {
+    next_number: Option<i64>,
+    depth: usize,
+    has_items: bool,
+}
+
+struct PreviewListItem {
+    start: usize,
+    number: i64,
+    depth: usize,
+    separate: bool,
 }
 
 impl PreviewFrame<'_> {
@@ -276,7 +291,21 @@ impl PreviewFrame<'_> {
             let quoted = output.split_off(start);
             append_quoted_text(output, &quoted);
         }
-        output.extend_from_slice(&python_string_bytes(&self.tail)?);
+        if self.list.is_none() {
+            output.extend_from_slice(&python_string_bytes(&self.tail)?);
+        }
+        if let Some(item) = self.list_item {
+            let body = output.split_off(item.start);
+            if item.separate {
+                output.push(b'\n');
+            }
+            if item.depth != 0 {
+                output.push(b'\n');
+                output.resize(output.len() + 2 * item.depth, b' ');
+            }
+            write!(output, "{}. ", item.number).ok()?;
+            output.extend_from_slice(trim_python_text(&body));
+        }
         Some(())
     }
 }
@@ -284,6 +313,7 @@ impl PreviewFrame<'_> {
 fn mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
     allow_quotes: bool,
+    allow_lists: bool,
 ) -> Option<Bound<'py, PyString>> {
     let rows = rows.cast_exact::<PyList>().ok()?;
     if rows.is_empty() || rows.len() > 512 {
@@ -291,9 +321,18 @@ fn mobile_preview_tree<'py>(
     }
     let mut output = Vec::new();
     let mut stack: Vec<PreviewFrame<'py>> = Vec::new();
+    let mut list_depth = 0;
     for (index, row) in rows.iter().enumerate() {
         let row = row.cast_exact::<PyTuple>().ok()?;
-        if row.len() != if allow_quotes { 4 } else { 3 } {
+        if row.len()
+            != if allow_lists {
+                5
+            } else if allow_quotes {
+                4
+            } else {
+                3
+            }
+        {
             return None;
         }
         let depth: usize = row
@@ -311,7 +350,9 @@ fn mobile_preview_tree<'py>(
             return None;
         }
         while stack.len() > depth {
-            stack.pop()?.close(&mut output)?;
+            let frame = stack.pop()?;
+            list_depth -= usize::from(frame.list.is_some());
+            frame.close(&mut output)?;
         }
         let text = row.get_item(1).ok()?.cast_into_exact::<PyString>().ok()?;
         let tail = row.get_item(2).ok()?.cast_into_exact::<PyString>().ok()?;
@@ -323,11 +364,50 @@ fn mobile_preview_tree<'py>(
                 .ok()?
                 .extract()
                 .ok()?;
+        let list_item = if let Some(parent) = stack.last_mut().and_then(|frame| frame.list.as_mut())
+        {
+            let number = parent.next_number?;
+            parent.next_number = number.checked_add(1);
+            let separate = std::mem::replace(&mut parent.has_items, true);
+            Some(PreviewListItem {
+                start: output.len(),
+                number,
+                depth: parent.depth,
+                separate,
+            })
+        } else {
+            None
+        };
+        let list = if allow_lists {
+            let start = row.get_item(4).ok()?;
+            if start.is_none() {
+                None
+            } else {
+                if quote {
+                    return None;
+                }
+                let number = start.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
+                let list = PreviewList {
+                    next_number: Some(number),
+                    depth: list_depth,
+                    has_items: false,
+                };
+                list_depth += 1;
+                Some(list)
+            }
+        } else {
+            None
+        };
         let quote_start = quote.then_some(output.len());
-        if !quote {
+        if !quote && list.is_none() {
             output.extend_from_slice(&python_string_bytes(&text)?);
         }
-        stack.push(PreviewFrame { tail, quote_start });
+        stack.push(PreviewFrame {
+            tail,
+            quote_start,
+            list,
+            list_item,
+        });
     }
     while let Some(frame) = stack.pop() {
         frame.close(&mut output)?;
@@ -339,14 +419,21 @@ fn mobile_preview_tree<'py>(
 pub(crate) fn render_plain_mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, false)
+    mobile_preview_tree(rows, false, false)
 }
 
 #[pyfunction]
 pub(crate) fn render_mobile_preview_quote_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, true)
+    mobile_preview_tree(rows, true, false)
+}
+
+#[pyfunction]
+pub(crate) fn render_mobile_preview_ordered_tree<'py>(
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    mobile_preview_tree(rows, true, true)
 }
 
 #[pyfunction]

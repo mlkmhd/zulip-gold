@@ -115,3 +115,52 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
             rows = witness.call_args.args[0]
             self.assertNotIn("secret.png", repr(rows))
             self.assertNotIn("hidden.png", repr(rows))
+
+    def test_ordered_tree_preserves_numbers_nested_indentation_and_ignored_tails(self) -> None:
+        backend = native_push_text._plain_preview_tree_backend
+        if backend is None or not hasattr(backend, "render_mobile_preview_ordered_tree"):
+            self.skipTest("No mobile preview ordered tree ABI")
+        cases = (
+            ("<ol>ignore<li> one </li> tail <li>two</li></ol>ignore", "1. one  tail\n2. two"),
+            ("<ol start='-۲'><li> متن </li><li> 🌿 </li></ol>", "-2. متن\n-1. 🌿"),
+            (
+                "<ol><li>outer<ol start='1_0'><li>x</li><li>y</li></ol>ignored</li></ol>",
+                "1. outer\n  10. x\n\n  11. y",
+            ),
+            ("<ol><li><blockquote><p>quoted</p></blockquote>after</li></ol>", "1. > quoted\nafter"),
+            ("<p>before</p><ol>ignored</ol>ignored<p>after</p>", "beforeafter"),
+            ("<ol start='9223372036854775807'><li>max</li></ol>", "9223372036854775807. max"),
+        )
+        for html, expected in cases:
+            with (
+                patch.object(native_push_text, "_plain_preview_tree_backend", None),
+                patch.object(native_push_text, "_ordered_list_backend", None),
+            ):
+                self.assertEqual(get_mobile_push_content(html), expected, html)
+            with patch.object(
+                backend,
+                "render_mobile_preview_ordered_tree",
+                wraps=backend.render_mobile_preview_ordered_tree,
+            ) as witness:
+                self.assertEqual(get_mobile_push_content(html), expected, html)
+                witness.assert_called_once()
+
+        with patch.object(
+            backend, "render_mobile_preview_ordered_tree", side_effect=AssertionError
+        ) as witness:
+            self.assertEqual(
+                get_mobile_push_content(
+                    "<ol start='9223372036854775807'><li>x</li><li>y</li></ol>"
+                ),
+                "9223372036854775807. x\n9223372036854775808. y",
+            )
+            with self.assertRaisesRegex(ValueError, "invalid literal"):
+                get_mobile_push_content("<ol start='invalid'><li>x</li></ol>")
+            self.assertIn(
+                "(…)",
+                get_mobile_push_content(
+                    "<ol><li><div class='spoiler-block'><div class='spoiler-header'>title</div>"
+                    "<div class='spoiler-content'>not visible</div></div></li></ol>"
+                ),
+            )
+            witness.assert_not_called()
