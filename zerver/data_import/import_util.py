@@ -22,11 +22,12 @@ from urllib3.util import Retry
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.lib.avatar_hash import user_avatar_base_path_from_ids
 from zerver.lib.email_validation import validate_email_is_valid
-from zerver.lib.emoji import get_emoji_file_name
+from zerver.lib.emoji import get_emoji_file_name, name_to_codepoint
 from zerver.lib.exceptions import InvalidEmailsInImportError
 from zerver.lib.markdown import get_markdown_link_for_url
 from zerver.lib.message import normalize_body_for_import
 from zerver.lib.mime_types import INLINE_MIME_TYPES, bare_content_type, guess_type
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.outgoing_http import OutgoingSession
 from zerver.lib.parallel import run_parallel
 from zerver.lib.partial import partial
@@ -37,6 +38,7 @@ from zerver.models import (
     Attachment,
     DirectMessageGroup,
     Message,
+    Reaction,
     Realm,
     RealmEmoji,
     Recipient,
@@ -48,6 +50,40 @@ from zproject.backends import all_default_backend_names
 
 # stubs
 ZerverFieldsT: TypeAlias = dict[str, Any]
+
+
+_import_reaction_emoji = load_native_contract(
+    "ZULIP_RUST_IMPORT_REACTION_EMOJI", "IMPORT_REACTION_EMOJI_API"
+)
+_classify_imported_reaction_emoji = getattr(
+    _import_reaction_emoji, "classify_imported_reaction_emoji", None
+)
+
+
+def classify_imported_reaction_emoji(
+    name: str, realm_emoji: dict[str, int], *, prefer_realm: bool
+) -> tuple[str | int, str] | None:
+    if (
+        callable(_classify_imported_reaction_emoji)
+        and type(realm_emoji) is dict
+        and type(name_to_codepoint) is dict
+    ):
+        result = _classify_imported_reaction_emoji(
+            name, realm_emoji, name_to_codepoint, prefer_realm
+        )
+        if result is not None:
+            code, is_realm = result
+            if is_realm is None:
+                return None
+            return code, Reaction.REALM_EMOJI if is_realm else Reaction.UNICODE_EMOJI
+
+    if prefer_realm and name in realm_emoji:
+        return realm_emoji[name], Reaction.REALM_EMOJI
+    if name in name_to_codepoint:
+        return name_to_codepoint[name], Reaction.UNICODE_EMOJI
+    if not prefer_realm and name in realm_emoji:
+        return realm_emoji[name], Reaction.REALM_EMOJI
+    return None
 
 
 @dataclass

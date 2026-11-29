@@ -1065,6 +1065,27 @@ class MatterMostImporter(MattermostImportTestBase):
         # left the team
         self.assertTrue(username_to_user["snape"]["is_mirror_dummy"])
 
+    def test_import_reaction_emoji_priority(self) -> None:
+        total: list[dict[str, Any]] = []
+        user_id_mapper = IdMapper[str]()
+        user_id = user_id_mapper.get("harry")
+        build_reactions(
+            realm_id=3,
+            total_reactions=total,
+            reactions=[
+                {"emoji_name": "smile", "user": "harry"},
+                {"emoji_name": "smile", "user": "unmapped"},
+                {"emoji_name": "unrecognized_import_emoji", "user": "harry"},
+            ],
+            message_id=9,
+            user_id_mapper=user_id_mapper,
+            zerver_realmemoji=[{"name": "smile", "id": 10001}],
+        )
+        self.assert_length(total, 1)
+        self.assertEqual(total[0]["emoji_code"], name_to_codepoint["smile"])
+        self.assertEqual(total[0]["reaction_type"], Reaction.UNICODE_EMOJI)
+        self.assertEqual(total[0]["user_profile"], user_id)
+
     def test_build_reactions(self) -> None:
         fixture_file_name = self.fixture_file_name("export.json", "mattermost_fixtures")
         mattermost_data = mattermost_data_file_to_dict(fixture_file_name)

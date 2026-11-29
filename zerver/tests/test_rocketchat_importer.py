@@ -780,6 +780,22 @@ class RocketChatImporter(ZulipTestCase):
             zerver_recipient[6]["id"],
         )
 
+    def test_import_reaction_emoji_priority(self) -> None:
+        total: list[ZerverFieldsT] = []
+        build_reactions(
+            total_reactions=total,
+            reactions=[
+                {"name": "grinning", "user_id": 3},
+                {"name": "unrecognized_import_emoji", "user_id": 4},
+            ],
+            message_id=9,
+            zerver_realmemoji=[{"name": "grinning", "id": 10001}],
+        )
+        self.assert_length(total, 1)
+        self.assertEqual(total[0]["emoji_code"], 10001)
+        self.assertEqual(total[0]["reaction_type"], Reaction.REALM_EMOJI)
+        self.assertEqual(total[0]["user_profile"], 3)
+
     def test_build_reactions(self) -> None:
         fixture_dir_name = self.fixture_file_name("", "rocketchat_fixtures")
         rocketchat_data = rocketchat_data_to_dict(fixture_dir_name)

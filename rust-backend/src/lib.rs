@@ -209,6 +209,9 @@ mod python_emoji_codepoints;
 mod python_import_body;
 
 #[cfg(feature = "python")]
+mod python_import_reactions;
+
+#[cfg(feature = "python")]
 mod python_digest_rank;
 
 #[cfg(feature = "python")]

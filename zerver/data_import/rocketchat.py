@@ -5,7 +5,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
-from typing import IO, Any
+from typing import IO, Any, cast
 
 import bson
 from bson.errors import InvalidBSON
@@ -30,6 +30,7 @@ from zerver.data_import.import_util import (
     build_stream_subscriptions,
     build_user_profile,
     build_zerver_realm,
+    classify_imported_reaction_emoji,
     create_converted_data_files,
     get_attachment_path_and_content,
     make_subscriber_map,
@@ -37,7 +38,6 @@ from zerver.data_import.import_util import (
 )
 from zerver.data_import.sequencer import NEXT_ID, IdMapper
 from zerver.data_import.user_handler import UserHandler
-from zerver.lib.emoji import name_to_codepoint
 from zerver.lib.export import batched, do_common_export_processes
 from zerver.lib.markdown import IMAGE_EXTENSIONS
 from zerver.lib.native_backend import load_native_contract
@@ -522,26 +522,18 @@ def build_reactions(
     for emoji in zerver_realmemoji:
         realmemoji[emoji["name"]] = emoji["id"]
 
-    # For the Unicode emoji codes, we use equivalent of
-    # function 'emoji_name_to_emoji_code' in 'zerver/lib/emoji' here
     for reaction_dict in reactions:
         emoji_name = reaction_dict["name"]
         user_id = reaction_dict["user_id"]
-        # Check in realm emoji
-        if emoji_name in realmemoji:
-            emoji_code = realmemoji[emoji_name]
-            reaction_type = Reaction.REALM_EMOJI
-        # Check in Unicode emoji
-        elif emoji_name in name_to_codepoint:
-            emoji_code = name_to_codepoint[emoji_name]
-            reaction_type = Reaction.UNICODE_EMOJI
-        else:  # nocoverage
+        classification = classify_imported_reaction_emoji(emoji_name, realmemoji, prefer_realm=True)
+        if classification is None:
             continue
+        emoji_code, reaction_type = classification
 
         reaction_id = NEXT_ID("reaction")
         reaction = Reaction(
             id=reaction_id,
-            emoji_code=emoji_code,
+            emoji_code=cast("str", emoji_code),
             emoji_name=emoji_name,
             reaction_type=reaction_type,
         )

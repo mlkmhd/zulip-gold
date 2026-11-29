@@ -9,7 +9,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, cast
 
 import orjson
 from django.conf import settings
@@ -34,6 +34,7 @@ from zerver.data_import.import_util import (
     build_stream_subscriptions,
     build_user_profile,
     build_zerver_realm,
+    classify_imported_reaction_emoji,
     create_converted_data_files,
     get_attachment_path_and_content,
     get_domain_name_for_import,
@@ -42,7 +43,6 @@ from zerver.data_import.import_util import (
 )
 from zerver.data_import.sequencer import NEXT_ID, IdMapper
 from zerver.data_import.user_handler import UserHandler
-from zerver.lib.emoji import name_to_codepoint
 from zerver.lib.export import do_common_export_processes
 from zerver.lib.import_realm import validate_and_resolve_relative_path
 from zerver.lib.markdown import IMAGE_EXTENSIONS
@@ -428,21 +428,15 @@ def build_reactions(
     for realm_emoji in zerver_realmemoji:
         realmemoji[realm_emoji["name"]] = realm_emoji["id"]
 
-    # For the Unicode emoji codes, we use equivalent of
-    # function 'get_emoji_data' in 'zerver/lib/emoji' here
     for mattermost_reaction in reactions:
         emoji_name = mattermost_reaction["emoji_name"]
         username = mattermost_reaction["user"]
-        # Check in Unicode emoji
-        if emoji_name in name_to_codepoint:
-            emoji_code = name_to_codepoint[emoji_name]
-            reaction_type = Reaction.UNICODE_EMOJI
-        # Check in realm emoji
-        elif emoji_name in realmemoji:
-            emoji_code = realmemoji[emoji_name]
-            reaction_type = Reaction.REALM_EMOJI
-        else:  # nocoverage
+        classification = classify_imported_reaction_emoji(
+            emoji_name, realmemoji, prefer_realm=False
+        )
+        if classification is None:
             continue
+        emoji_code, reaction_type = classification
 
         if not user_id_mapper.has(username):
             continue
@@ -450,7 +444,7 @@ def build_reactions(
         reaction_id = NEXT_ID("reaction")
         reaction = Reaction(
             id=reaction_id,
-            emoji_code=emoji_code,
+            emoji_code=cast("str", emoji_code),
             emoji_name=emoji_name,
             reaction_type=reaction_type,
         )
