@@ -619,6 +619,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
+        module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
         module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
         module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
@@ -4535,6 +4536,21 @@ mod _zulip_backend {
             ordered.insert(id, data);
         }
         PyList::new(rows.py(), ordered.into_values()).map(Some)
+    }
+
+    #[pyfunction]
+    fn render_prepared_realm_domain_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let result = PyList::empty(rows.py());
+        for row in rows.try_iter()? {
+            let row = row?.cast_into::<PyTuple>()?;
+            let body = PyDict::new(rows.py());
+            body.set_item("domain", row.get_item(0)?)?;
+            body.set_item("allow_subdomains", row.get_item(1)?)?;
+            result.append(body)?;
+        }
+        Ok(result)
     }
 
     #[pyfunction]

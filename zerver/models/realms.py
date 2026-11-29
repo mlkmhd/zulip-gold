@@ -1,7 +1,7 @@
 from email.headerregistry import Address
 from enum import Enum, IntEnum
 from types import UnionType
-from typing import TYPE_CHECKING, Literal, Optional, TypedDict
+from typing import TYPE_CHECKING, Literal, Optional, TypedDict, cast
 from uuid import uuid4
 
 import django.contrib.auth
@@ -17,6 +17,7 @@ from typing_extensions import override
 
 from zerver.lib.cache import cache_with_key, flush_realm, get_realm_used_upload_space_cache_key
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.pysa import mark_sanitized
 from zerver.lib.types import GroupPermissionSetting
 from zerver.lib.utils import generate_api_key
@@ -1453,8 +1454,22 @@ class RealmDomainDict(TypedDict):
     allow_subdomains: bool
 
 
+_realm_domain_rows_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_DOMAIN_ROWS", "PREPARED_REALM_DOMAIN_ROWS_API"
+)
+_render_prepared_realm_domain_rows = getattr(
+    _realm_domain_rows_backend, "render_prepared_realm_domain_rows", None
+)
+
+
 def get_realm_domains(realm: Realm) -> list[RealmDomainDict]:
-    return list(realm.realmdomain_set.values("domain", "allow_subdomains"))
+    query = realm.realmdomain_set
+    if callable(_render_prepared_realm_domain_rows):
+        return cast(
+            list[RealmDomainDict],
+            _render_prepared_realm_domain_rows(query.values_list("domain", "allow_subdomains")),
+        )
+    return list(query.values("domain", "allow_subdomains"))
 
 
 class InvalidFakeEmailDomainError(Exception):
