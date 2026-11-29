@@ -22,9 +22,9 @@ class APIDocPropertyRustTest(TestCase):
             self.assertRaises(TypeError) as reference,
         ):
             api._render_api_property_detail(runner, malformed, "x", "string")
-        with self.assertRaises(TypeError) as result:
+        with self.assertRaises(TypeError) as native_error:
             api._render_api_property_detail(runner, malformed, "x", "string")
-        self.assertEqual(str(result.exception), str(reference.exception))
+        self.assertEqual(str(native_error.exception), str(reference.exception))
 
     def test_current_extension_uses_original_callback_in_actual_renderer(self) -> None:
         native = api._rust_choose_prepared_api_property_detail
