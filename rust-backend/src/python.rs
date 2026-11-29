@@ -602,6 +602,7 @@ mod _zulip_backend {
         module.add("SETTINGS_CATALOGS_API", 1)?;
         module.add("SETTINGS_SNAPSHOT_API", 1)?;
         module.add("PREPARED_REGISTRATION_SETTINGS_API", 1)?;
+        module.add("PREPARED_REGISTRATION_BOT_CATALOG_API", 1)?;
         module.add("PUBLIC_SERVER_SETTINGS_RESPONSE_API", 1)?;
         module.add("USER_AGENT_PARSE_API", 1)?;
         module.add("CLIENT_NUMERIC_VERSION_API", 1)?;
@@ -1621,6 +1622,11 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_presence_replay::apply_prepared_presence_event;
+
+    #[pymodule_export]
+    use crate::python_registration_bot_catalog::{
+        build_prepared_embedded_bot_catalog, build_prepared_webhook_bot_catalog,
+    };
 
     #[pymodule_export]
     use crate::python_realm_domain_replay::replay_realm_domain_event;

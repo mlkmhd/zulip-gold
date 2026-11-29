@@ -424,6 +424,9 @@ mod python_user_topic_replay;
 mod python_presence_replay;
 
 #[cfg(feature = "python")]
+mod python_registration_bot_catalog;
+
+#[cfg(feature = "python")]
 mod python_realm_domain_replay;
 
 #[cfg(feature = "python")]

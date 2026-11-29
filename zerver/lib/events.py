@@ -31,6 +31,7 @@ from zerver.lib import (
     native_recent_conversation_replay,
     native_recent_conversations,
     native_register_state,
+    native_registration_bot_catalog,
     native_schedule_replay,
     native_settings_payload,
     native_unread_replay,
@@ -809,45 +810,59 @@ def fetch_initial_state_data(
     # This does not yet have an apply_event counterpart, since currently,
     # new entries for EMBEDDED_BOTS can only be added directly in the codebase.
     if want("realm_embedded_bots"):
-        state["realm_embedded_bots"] = [
-            {"name": bot.name, "config": load_bot_config_template(bot.name)}
-            for bot in EMBEDDED_BOTS
-        ]
+        embedded_catalog = native_registration_bot_catalog.embedded(
+            EMBEDDED_BOTS, load_bot_config_template
+        )
+        state["realm_embedded_bots"] = (
+            embedded_catalog
+            if embedded_catalog is not None
+            else [
+                {"name": bot.name, "config": load_bot_config_template(bot.name)}
+                for bot in EMBEDDED_BOTS
+            ]
+        )
 
     # This does not have an apply_events counterpart either since this
     # data is mostly static. This excludes the legacy webhook
     # integrations as those do not follow the same URL construction
     # patterns as other integrations.
     if want("realm_incoming_webhook_bots"):
-        state["realm_incoming_webhook_bots"] = [
-            {
-                "name": integration.name,
-                "display_name": integration.display_name,
-                "all_event_types": get_all_event_types_for_integration(integration),
-                "config_options": [
-                    {
-                        "key": c.name,
-                        "label": c.label,
-                        "validator": c.validator.__name__,
-                    }
-                    for c in integration.config_options
-                ]
-                if integration.config_options
-                else [],
-                "url_options": [
-                    {
-                        "key": c.name,
-                        "label": c.label,
-                        "input_type": c.input_type,
-                    }
-                    for c in integration.url_options
-                ]
-                if integration.url_options
-                else [],
-            }
-            for integration in INCOMING_WEBHOOK_INTEGRATIONS
-            if integration.legacy is False
-        ]
+        incoming_catalog = native_registration_bot_catalog.incoming(
+            INCOMING_WEBHOOK_INTEGRATIONS, get_all_event_types_for_integration
+        )
+        state["realm_incoming_webhook_bots"] = (
+            incoming_catalog
+            if incoming_catalog is not None
+            else [
+                {
+                    "name": integration.name,
+                    "display_name": integration.display_name,
+                    "all_event_types": get_all_event_types_for_integration(integration),
+                    "config_options": [
+                        {
+                            "key": c.name,
+                            "label": c.label,
+                            "validator": c.validator.__name__,
+                        }
+                        for c in integration.config_options
+                    ]
+                    if integration.config_options
+                    else [],
+                    "url_options": [
+                        {
+                            "key": c.name,
+                            "label": c.label,
+                            "input_type": c.input_type,
+                        }
+                        for c in integration.url_options
+                    ]
+                    if integration.url_options
+                    else [],
+                }
+                for integration in INCOMING_WEBHOOK_INTEGRATIONS
+                if integration.legacy is False
+            ]
+        )
 
     if want("recent_private_conversations"):
         # A data structure containing records of this form:
