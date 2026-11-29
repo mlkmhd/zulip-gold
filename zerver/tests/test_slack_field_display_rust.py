@@ -495,3 +495,55 @@ class SlackBlockFallbackRustTest(TestCase):
         ):
             self.assertEqual(converter.process_slack_block_and_attachment(message), "body\ntail")
         self.assertEqual(events, ["hash", "attachment"])
+
+
+class SlackLinkDisplayRustTest(TestCase):
+    def test_stock_link_and_email_rendering_matches_original_sequence(self) -> None:
+        backend = converter._rust_slack_field_display
+        if backend is None or not hasattr(backend, "render_prepared_slack_link_text"):
+            self.skipTest("No Rust Slack prepared-link ABI")
+        native = backend.render_prepared_slack_link_text
+        pieces = (
+            "",
+            "متن 🌱",
+            "<https://docs.example.test/files|راهنما>",
+            "<http://example.test>",
+            "<https://example.test/path|label|secondary>",
+            "<mailto:person@example.test|other@example.test>",
+            "<someone@example.test>",
+        )
+        for converter_function in (converter.convert_link_format, converter.convert_mailto_format):
+            for a, b in product(pieces, repeat=2):
+                text = f"{a} {b} {a}"
+                with patch.object(converter, "_rust_slack_field_display", None):
+                    reference = converter_function(text)
+                with patch.object(backend, "render_prepared_slack_link_text", wraps=native) as run:
+                    self.assertEqual(converter_function(text), reference)
+                    run.assert_called_once()
+        self.assertEqual(
+            converter.convert_link_format("<https://example.test|عنوان>"),
+            ("[عنوان](https://example.test)", True),
+        )
+        self.assertEqual(
+            converter.convert_mailto_format("<mailto:person@example.test|person@example.test>"),
+            ("mailto:person@example.test", True),
+        )
+        self.assertIsNone(native("text", [("not bracketed", None)]))
+        self.assertIsNone(
+            native("\ud800 <https://example.test>", [("<https://example.test>", None)])
+        )
+
+    def test_noncanonical_text_keeps_original_replace_method(self) -> None:
+        dropins: list[tuple[str, str]] = []
+
+        class CustomText(str):
+            __slots__ = ()
+
+            @override
+            def replace(self, old: str, new: str, count: SupportsIndex = -1, /) -> str:
+                dropins.append((old, new))
+                return super().replace(old, new, count)
+
+        text = CustomText("<https://example.test>")
+        self.assertEqual(converter.convert_link_format(text), ("https://example.test", True))
+        self.assertEqual(dropins, [("<https://example.test>", "https://example.test")])

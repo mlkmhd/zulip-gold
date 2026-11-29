@@ -301,11 +301,36 @@ def get_user_mentions(
     return token, None
 
 
+_reference_slack_link_finditer = re.finditer
+
+
+def _render_prepared_slack_links(
+    text: str, pattern: str, *, mailto: bool
+) -> tuple[str, bool] | None:
+    native = getattr(_rust_slack_field_display, "render_prepared_slack_link_text", None)
+    if (
+        not callable(native)
+        or type(text) is not str
+        or re.finditer is not _reference_slack_link_finditer
+    ):
+        return None
+    # Link recognition stays with the original Python regex. Rust assembles
+    # only the display text; this does not validate or request any URL.
+    matches = [
+        (match.group(0), match.group(1) if mailto else None)
+        for match in _reference_slack_link_finditer(pattern, text, re.VERBOSE)
+    ]
+    return cast("tuple[str, bool] | None", native(text, matches))
+
+
 def convert_link_format(text: str) -> tuple[str, bool]:
     """
     1. Converts '<https://foo.com>' to 'https://foo.com'
     2. Converts '<https://foo.com|foo>' to '[foo](https://foo.com)'
     """
+    result = _render_prepared_slack_links(text, LINK_REGEX, mailto=False)
+    if result is not None:
+        return result
     has_link = False
     for match in re.finditer(LINK_REGEX, text, re.VERBOSE):
         slack_url = match.group(0)
@@ -326,6 +351,9 @@ def convert_mailto_format(text: str) -> tuple[str, bool]:
     1. Converts '<mailto:foo@foo.com>' to 'mailto:foo@foo.com'
     2. Converts '<mailto:foo@foo.com|foo@foo.com>' to 'mailto:foo@foo.com'
     """
+    result = _render_prepared_slack_links(text, SLACK_MAILTO_REGEX, mailto=True)
+    if result is not None:
+        return result
     has_link = False
     for match in re.finditer(SLACK_MAILTO_REGEX, text, re.VERBOSE):
         has_link = True

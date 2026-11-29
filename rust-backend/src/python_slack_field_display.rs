@@ -330,3 +330,49 @@ pub(crate) fn prepared_slack_blocks_need_raw(pieces: &Bound<'_, PyAny>) -> Optio
     }
     Some(need_raw)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_slack_link_text<'py>(
+    text: &Bound<'py, PyAny>,
+    matches: &Bound<'_, PyAny>,
+) -> Option<(Bound<'py, PyString>, bool)> {
+    let text = text.cast_exact::<PyString>().ok()?;
+    let matches = matches.cast_exact::<PyList>().ok()?;
+    if matches.is_empty() {
+        return Some((text.clone(), false));
+    }
+    if matches.len() > 256 {
+        return None;
+    }
+    let mut output = text.to_str().ok()?.to_owned();
+    for row in matches.iter() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 2 {
+            return None;
+        }
+        let source = row.get_item(0).ok()?.cast_into_exact::<PyString>().ok()?;
+        let source = source.to_str().ok()?;
+        let body = source.strip_prefix('<')?.strip_suffix('>')?;
+        if body.is_empty() {
+            return None;
+        }
+        let prepared = row.get_item(1).ok()?;
+        let replacement = if prepared.is_none() {
+            body.split_once('|').map_or_else(
+                || body.to_owned(),
+                |(address, label)| format!("[{label}]({address})"),
+            )
+        } else {
+            prepared
+                .cast_exact::<PyString>()
+                .ok()?
+                .to_str()
+                .ok()?
+                .to_owned()
+        };
+        // Replace every exact occurrence in original match order, not just
+        // the occurrence at the original match offset (legacy behavior).
+        output = output.replace(source, &replacement);
+    }
+    Some((PyString::new(text.py(), &output), true))
+}
