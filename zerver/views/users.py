@@ -1,4 +1,3 @@
-import os
 from collections.abc import Mapping
 from typing import Annotated, Any, TypeAlias
 
@@ -963,10 +962,9 @@ def create_user_backend(
 
 
 def get_profile_backend(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
-    if os.environ.get("ZULIP_RUST_OWN_PROFILE_PAYLOAD") == "1":
-        native_result = get_own_profile_with_rust(user_profile)
-        if native_result is not None:
-            return json_success(request, data=native_result)
+    native_result = get_own_profile_with_rust(user_profile)
+    if native_result is not None:
+        return json_success(request, data=native_result)
 
     raw_user_data = get_users_for_api(
         user_profile.realm,

@@ -621,6 +621,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
         module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
         module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
+        module.add("OWN_PROFILE_PAYLOAD_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;

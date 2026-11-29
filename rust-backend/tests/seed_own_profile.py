@@ -336,7 +336,8 @@ def main() -> None:
     validate_fixture(root)
     django.setup()
     verify_private_database()
-    emit_reference(root / "own-profile.json")
+    with patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "0"}):
+        emit_reference(root / "own-profile.json")
     emit_presentation_reference(root)
     emit_avatar_handoff_reference(root)
 

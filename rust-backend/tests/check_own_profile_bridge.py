@@ -33,6 +33,7 @@ def main() -> None:
     from zerver.views import users as views
 
     native = import_module("_zulip_backend")
+    assert native.OWN_PROFILE_PAYLOAD_API == 1
     reference = json.loads((root / "own-profile.json").read_text())
     assert len(reference) == 11
     for case in reference:
@@ -48,9 +49,21 @@ def main() -> None:
             url = "/json/users/me"
 
         expected = {"result": "success", "msg": "", **case["payload"]}
-        with patch.object(views, "get_own_profile_with_rust", side_effect=AssertionError):
+        with patch.object(views, "get_users_for_api", side_effect=AssertionError):
             default = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert default.status_code == 200 and default.json() == expected
+        with (
+            patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "0"}),
+            patch.object(native, "assemble_own_profile", side_effect=AssertionError),
+        ):
+            disabled = client.get(url, {"ignored_example": "1"}, headers=headers)
+            assert disabled.status_code == 200 and disabled.json() == expected
+        with (
+            patch.object(native, "OWN_PROFILE_PAYLOAD_API", None),
+            patch.object(native, "assemble_own_profile", side_effect=AssertionError),
+        ):
+            older = client.get(url, {"ignored_example": "1"}, headers=headers)
+            assert older.status_code == 200 and older.json() == expected
         with (
             patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "1"}),
             patch.object(views, "get_users_for_api", side_effect=AssertionError),
@@ -58,13 +71,12 @@ def main() -> None:
             enabled = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert enabled.status_code == 200 and enabled.json() == expected
         with (
-            patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "1"}),
             patch.object(native, "assemble_own_profile", return_value=None),
         ):
             fallback = client.get(url, {"ignored_example": "1"}, headers=headers)
             assert fallback.status_code == 200 and fallback.json() == expected
 
-    print("Matched 11 Django own-profile responses in default, native and fallback modes.")
+    print("Matched 11 Django own-profile responses in each of five selection modes.")
 
 
 if __name__ == "__main__":

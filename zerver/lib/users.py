@@ -1,4 +1,5 @@
 import itertools
+import os
 import re
 import unicodedata
 from collections import defaultdict
@@ -24,6 +25,7 @@ from zerver.lib.avatar import avatar_url, get_avatar_field, get_avatar_for_inacc
 from zerver.lib.cache import cache_with_key, get_cross_realm_dicts_key
 from zerver.lib.create_user import get_dummy_email_address_for_display_regex
 from zerver.lib.exceptions import JsonableError, OrganizationOwnerRequiredError
+from zerver.lib.native_backend import supports_default_rust_backend
 from zerver.lib.native_user_directory import UserRowPresentation
 from zerver.lib.string_validation import check_string_is_printable
 from zerver.lib.timestamp import timestamp_to_datetime
@@ -1232,9 +1234,18 @@ def get_users_for_api(
 def get_own_profile_with_rust(user_profile: UserProfile) -> APIUserDict | None:
     # The caller just authenticated this exact user. Keep identity, storage and
     # configuration in Django; the native helper only formats this snapshot.
+    configured = os.environ.get("ZULIP_RUST_OWN_PROFILE_PAYLOAD")
+    forced = configured == "1"
+    if configured == "0" or (not forced and not supports_default_rust_backend()):
+        return None
     try:
-        assemble_own_profile = import_module("_zulip_backend").assemble_own_profile
-    except (ImportError, AttributeError):
+        backend = import_module("_zulip_backend")
+    except ImportError:
+        return None
+    if not forced and getattr(backend, "OWN_PROFILE_PAYLOAD_API", None) != 1:
+        return None
+    assemble_own_profile = getattr(backend, "assemble_own_profile", None)
+    if not callable(assemble_own_profile):
         return None
 
     row = user_profile_to_user_row(user_profile)

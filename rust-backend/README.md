@@ -5408,10 +5408,13 @@ and must remain the trusted avatar URL provider before an adapter can opt in.
 
 ### Format authenticated self-profile responses through Rust
 
-With a locally built Python extension, `ZULIP_RUST_OWN_PROFILE_PAYLOAD=1`
-selects the same Rust response composer inside Django for `GET /users/me`.
-It is off by default. Authentication, the account snapshot, database
-connection, time zone lookup and avatar URL stay in Django; Rust does not
+On Ubuntu 24.04 x86-64, a compatible Python extension advertising
+`OWN_PROFILE_PAYLOAD_API = 1` selects the Rust response composer inside
+Django for `GET /users/me` and the web alias. Set
+`ZULIP_RUST_OWN_PROFILE_PAYLOAD=0` to keep the Python formatter. The existing
+explicit opt-in `ZULIP_RUST_OWN_PROFILE_PAYLOAD=1` remains available.
+Authentication, the account snapshot, database connection, time zone
+lookup and avatar URL stay in Django; Rust does not
 obtain an avatar salt or call storage. The existing Django formatter is
 used if the extension or function is unavailable or the helper does not
 support the supplied values. No Rust listener or proxy route is added.
@@ -5424,9 +5427,10 @@ PYTHONPATH="$native_extension_dir:$PWD" "$venv/bin/python" \
   "$checkout/rust-backend/tests/check_own_profile_bridge.py" --fixture-root "$fixture_root"
 ```
 
-This compares 11 real Django Basic/session GETs with the flag off, with the
-native formatter selected, and with a forced fallback to Django. It asserts
-that enabled requests cannot silently pass by using the old formatter.
+This compares 11 synthetic authenticated Django Basic/session GET cases in
+each of five modes: compatible default, explicit opt-in, explicit rollback,
+older extension, and native decline. The compatible default and enabled
+requests cannot silently pass by using the old formatter.
 
 ### Rehearse one user's group membership read and rollback
 
