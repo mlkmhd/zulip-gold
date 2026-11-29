@@ -1567,7 +1567,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_import_attachment_text::join_prepared_import_attachment_text;
+    use crate::python_import_attachment_text::{
+        append_prepared_import_attachment_text, join_prepared_import_attachment_text,
+    };
 
     #[pymodule_export]
     use crate::python_import_reactions::classify_imported_reaction_emoji;

@@ -23,6 +23,7 @@ from zerver.data_import.import_util import (
     SubscriberHandler,
     UploadRecordData,
     ZerverFieldsT,
+    append_import_attachment_text,
     build_attachment,
     build_direct_message_group,
     build_direct_message_group_subscriptions,
@@ -664,9 +665,13 @@ def process_raw_message_batch(
             if attachment_markdown:
                 has_attachment = True
                 has_link = True
-                if content:
-                    content += "\n\n"
-                content += attachment_markdown
+                assembled = append_import_attachment_text(content, attachment_markdown, "\n\n")
+                if assembled is None:
+                    if content:
+                        content += "\n\n"
+                    content += attachment_markdown
+                else:
+                    content = assembled
 
         topic_name = "imported from mattermost"
 

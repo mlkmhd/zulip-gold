@@ -981,6 +981,19 @@ def join_import_attachment_text(parts: list[str], separator: str) -> str:
     return separator.join(parts)
 
 
+_append_prepared_import_attachment_text = getattr(
+    _import_attachment_text, "append_prepared_import_attachment_text", None
+)
+
+
+def append_import_attachment_text(body: str, attachment: str, separator: str) -> str | None:
+    if callable(_append_prepared_import_attachment_text):
+        return cast(
+            "str | None", _append_prepared_import_attachment_text(body, attachment, separator)
+        )
+    return None
+
+
 def get_attachment_path_and_content(
     link_name: str, filename: str, realm_id: int
 ) -> AttachmentLinkResult:

@@ -19,6 +19,7 @@ from zerver.data_import.import_util import (
     SubscriberHandler,
     UploadRecordData,
     ZerverFieldsT,
+    append_import_attachment_text,
     build_attachment,
     build_direct_message_group,
     build_direct_message_group_subscriptions,
@@ -714,7 +715,11 @@ def process_raw_message_batch(
                 output_dir=output_dir,
             )
 
-            content += attachment_content
+            assembled = append_import_attachment_text(content, attachment_content, "")
+            if assembled is None:
+                content += attachment_content
+            else:
+                content = assembled
 
         topic_name = raw_message["topic_name"]
 

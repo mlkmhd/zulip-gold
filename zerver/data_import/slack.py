@@ -25,6 +25,7 @@ from zerver.data_import.import_util import (
     UploadFileRequest,
     UploadRecordData,
     ZerverFieldsT,
+    append_import_attachment_text,
     build_attachment,
     build_avatar,
     build_defaultstream,
@@ -1342,7 +1343,13 @@ def channel_message_to_zerver_message(
         # raw content before we add attachment URLs to reduce the likelihood of
         # generating topic names with URLs.
         unannotated_content = content
-        content = "\n".join([part for part in [content, file_info["content"]] if part != ""])
+        attachment_text = file_info["content"]
+        assembled = append_import_attachment_text(content, attachment_text, "\n")
+        content = (
+            "\n".join([part for part in [content, attachment_text] if part != ""])
+            if assembled is None
+            else assembled
+        )
 
         topic_name = create_topic_name_for_message(
             added_channels=added_channels,

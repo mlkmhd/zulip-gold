@@ -41,6 +41,25 @@ from zerver.models.users import get_user
 
 
 class RocketChatImporter(ZulipTestCase):
+    def test_native_attachment_body_assembly_preserves_provider_spacing(self) -> None:
+        append = import_util._append_prepared_import_attachment_text
+        if not callable(append):
+            self.skipTest("Native attachment body assembly is unavailable")
+        values = ("", " ", "شرح 🧩", "\n\n", "[x](/user_uploads/x)")
+        for separator in ("", "\n", "\n\n"):
+            for body in values:
+                for attachment in values:
+                    self.assertEqual(
+                        append(body, attachment, separator),
+                        separator.join(part for part in (body, attachment) if part != ""),
+                    )
+        self.assertIsNone(append("\ud800", "file", "\n"))
+
+        class CustomText(str):
+            __slots__ = ()
+
+        self.assertIsNone(append(CustomText("body"), "file", "\n"))
+
     def test_native_attachment_text_preserves_order_and_empty_parts(self) -> None:
         native = import_util._join_prepared_import_attachment_text
         if not callable(native):
