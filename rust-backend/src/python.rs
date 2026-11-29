@@ -1431,7 +1431,8 @@ mod _zulip_backend {
     use crate::python_slack_field_display::{
         assemble_prepared_slack_section_table, assemble_raw_slack_section_table,
         convert_ascii_slack_formatting, convert_utf8_slack_formatting,
-        join_prepared_slack_attachment_fields, render_prepared_slack_attachment_fields,
+        format_prepared_slack_block_label, join_prepared_slack_attachment_fields,
+        render_prepared_slack_attachment_fields,
     };
 
     #[pymodule_export]

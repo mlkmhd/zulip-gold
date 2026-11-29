@@ -275,3 +275,52 @@ class SlackFieldDisplayRustTest(TestCase):
         singleton = {"type": "section", "fields": [{"type": "plain_text", "text": raw}]}
         self.assertEqual(converter.render_block(wrap_wild_value("synthetic", singleton)), raw)
         self.assertEqual(seen, [("\n", " ")])
+
+    def test_prepared_labels_preserve_block_headings_links_and_input_checks(self) -> None:
+        native = converter._rust_format_prepared_slack_block_label
+        if native is None:
+            self.skipTest("Rust Slack block label formatter is unavailable")
+        url = "https://example.org/p?x=1&y=2"
+        inputs = (
+            (
+                converter.render_block,
+                {"type": "header", "text": {"type": "plain_text", "text": "عنوان"}},
+                "## عنوان",
+            ),
+            (
+                converter.render_block,
+                {"type": "image", "alt_text": "[عکس]", "image_url": url},
+                f"[[عکس]]({url})",
+            ),
+            (
+                converter.render_block_element,
+                {"type": "image", "alt_text": "ignored", "image_url": "not a URL"},
+                "",
+            ),
+            (converter.render_attachment, {"title": "[س]", "title_link": url}, f"## [[س]]({url})"),
+            (converter.render_attachment, {"title": "س", "title_link": "not a URL"}, "## س"),
+        )
+        for render, data, expected in inputs:
+            value = wrap_wild_value("synthetic", data)
+            with patch.object(converter, "_rust_format_prepared_slack_block_label", None):
+                self.assertEqual(render(value), expected)
+            self.assertEqual(render(value), expected)
+        self.assertEqual(native("\ud800[\u2028]", "\udfff", True), "## [\ud800[\u2028]](\udfff)")
+
+    def test_rare_label_subclasses_preserve_addition_and_formatting(self) -> None:
+        class Label(str):
+            __slots__ = ()
+
+            def __radd__(self, other: str) -> str:
+                return other + "custom addition"
+
+            @override
+            def __format__(self, spec: str) -> str:
+                return "custom formatting"
+
+        label = Label("label")
+        self.assertEqual(converter._render_slack_heading(label), "## custom addition")
+        self.assertEqual(
+            converter._render_slack_heading(label, legacy=True), "## custom formatting"
+        )
+        self.assertEqual(converter._render_slack_link(label, "/test"), "[custom formatting](/test)")

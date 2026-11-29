@@ -226,3 +226,28 @@ pub(crate) fn convert_utf8_slack_formatting<'py>(
     })
     .map(Some)
 }
+
+/// Format display text only. Callers own URL validation and legacy fallback.
+#[pyfunction]
+pub(crate) fn format_prepared_slack_block_label<'py>(
+    label: &Bound<'py, PyAny>,
+    url: &Bound<'py, PyAny>,
+    heading: bool,
+) -> Option<Bound<'py, PyString>> {
+    let label = python_string_bytes(label.cast_exact::<PyString>().ok()?)?;
+    let mut output = Vec::new();
+    if heading {
+        output.extend_from_slice(b"## ");
+    }
+    if url.is_none() {
+        output.extend_from_slice(&label);
+    } else {
+        let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+        output.push(b'[');
+        output.extend_from_slice(&label);
+        output.extend_from_slice(b"](");
+        output.extend_from_slice(&url);
+        output.push(b')');
+    }
+    python_string_from_bytes(url.py(), &output)
+}

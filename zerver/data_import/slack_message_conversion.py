@@ -58,6 +58,31 @@ _rust_join_prepared_slack_attachment_fields = getattr(
 )
 
 
+_rust_format_prepared_slack_block_label = getattr(
+    _rust_slack_field_display, "format_prepared_slack_block_label", None
+)
+
+
+def _render_slack_heading(title: str, url: str | None = None, *, legacy: bool = False) -> str:
+    if _rust_format_prepared_slack_block_label is not None:
+        native = cast("str | None", _rust_format_prepared_slack_block_label(title, url, True))
+        if native is not None:
+            return native
+    if url is not None:
+        return f"## [{title}]({url})"
+    if legacy:
+        return f"## {title}"
+    return "## " + title
+
+
+def _render_slack_link(label: str, url: str) -> str:
+    if _rust_format_prepared_slack_block_label is not None:
+        native = cast("str | None", _rust_format_prepared_slack_block_label(label, url, False))
+        if native is not None:
+            return native
+    return f"[{label}]({url})"
+
+
 def _assemble_section_table(field_text: list[str]) -> str:
     if _rust_assemble_prepared_slack_section_table is not None:
         native = _rust_assemble_prepared_slack_section_table(field_text)
@@ -463,13 +488,15 @@ def render_block(block: WildValue) -> str:
     elif block_type == "divider":
         return "----"
     elif block_type == "header":
-        return "## " + block["text"].tame(check_text_block(plain_text_only=True))["text"]
+        return _render_slack_heading(
+            block["text"].tame(check_text_block(plain_text_only=True))["text"]
+        )
     elif block_type == "image":
         image_url = block["image_url"].tame(check_url)
         alt_text = block["alt_text"].tame(check_string)
         if "title" in block:
             alt_text = block["title"].tame(check_text_block(plain_text_only=True))["text"]
-        return f"[{alt_text}]({image_url})"
+        return _render_slack_link(alt_text, image_url)
     elif block_type == "section":
         pieces = []
         if "text" in block:
@@ -526,7 +553,7 @@ def render_block_element(element: WildValue) -> str:
         try:
             image_url = element["image_url"].tame(check_url)
             alt_text = element["alt_text"].tame(check_string)
-            return f"[{alt_text}]({image_url})"
+            return _render_slack_link(alt_text, image_url)
         except ValidationError:
             # Just drop invalid image URLs, rather than drop the whole message.
             return ""
@@ -546,12 +573,12 @@ def render_attachment(attachment: WildValue) -> str:
         if attachment.get("title_link"):
             try:
                 title_link = attachment["title_link"].tame(check_url)
-                title_text = f"## [{title}]({title_link})"
+                title_text = _render_slack_heading(title, title_link, legacy=True)
             except ValidationError:
-                title_text = f"## {title}"
+                title_text = _render_slack_heading(title, legacy=True)
             pieces.append(title_text)
         else:
-            pieces.append(f"## {title}")
+            pieces.append(_render_slack_heading(title, legacy=True))
     if attachment.get("pretext"):
         pieces.append(attachment["pretext"].tame(check_string))
     if attachment.get("text"):
@@ -585,7 +612,7 @@ def render_attachment(attachment: WildValue) -> str:
         except ValidationError:  # nocoverage
             image_url = image_url_wv.tame(check_string)
             image_url = requote_uri(image_url)
-        pieces.append(f"[]({image_url})")
+        pieces.append(_render_slack_link("", image_url))
     if attachment.get("footer"):
         pieces.append(attachment["footer"].tame(check_string))
     if attachment.get("ts"):
