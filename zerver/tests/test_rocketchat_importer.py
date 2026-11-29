@@ -41,6 +41,36 @@ from zerver.models.users import get_user
 
 
 class RocketChatImporter(ZulipTestCase):
+    def test_native_mention_replacement_preserves_alias_and_channel_order(self) -> None:
+        native = rocketchat._replace_prepared_rocketchat_mentions
+        if not callable(native):
+            self.skipTest("Native Rocket.Chat mention rendering is unavailable")
+        mentions = [
+            {"rc_mention": "#general", "zulip_mention": "#team"},
+            {"rc_mention": "#team", "zulip_mention": "#**تیم**"},
+            {"rc_mention": "@**all**", "zulip_mention": "[everyone]"},
+        ]
+        self.assertEqual(native("@here #general #team", mentions), "[everyone] #**تیم** #**تیم**")
+        texts = ("", "☺", "@all @here! @allied", "@HERE @ALL @channel", "#general ☃ #team")
+        groups: tuple[list[dict[str, str]], ...] = (
+            [],
+            mentions,
+            mentions[::-1],
+            [{"rc_mention": "", "zulip_mention": "x"}],
+        )
+        with mock.patch.object(rocketchat, "_replace_prepared_rocketchat_mentions", None):
+            for text in texts:
+                for rows in groups:
+                    self.assertEqual(
+                        native(text, rows), rocketchat.replace_rocketchat_mentions(text, rows)
+                    )
+        self.assertIsNone(native("\ud800 @here", mentions))
+        self.assertEqual(
+            rocketchat.replace_rocketchat_mentions("\ud800 @here", []), "\ud800 @**all**"
+        )
+        with self.assertRaisesRegex(KeyError, "zulip_mention"):
+            rocketchat.replace_rocketchat_mentions("#general", [{"rc_mention": "#general"}])
+
     def test_bson_import_time_preserves_timestamp_and_native_dispatch(self) -> None:
         rust_epoch = rocketchat._rust_rocketchat_utc_epoch
         if rust_epoch is None:

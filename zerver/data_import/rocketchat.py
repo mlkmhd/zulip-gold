@@ -625,6 +625,28 @@ def process_message_attachment(
     return attachment_content, has_image
 
 
+_rocketchat_mentions = load_native_contract(
+    "ZULIP_RUST_ROCKETCHAT_MENTIONS", "ROCKETCHAT_MENTIONS_API"
+)
+_replace_prepared_rocketchat_mentions = getattr(
+    _rocketchat_mentions, "replace_prepared_rocketchat_mentions", None
+)
+
+
+def replace_rocketchat_mentions(content: str, channel_mentions: list[dict[str, str]]) -> str:
+    if callable(_replace_prepared_rocketchat_mentions):
+        replaced = _replace_prepared_rocketchat_mentions(content, channel_mentions)
+        if replaced is not None:
+            return cast("str", replaced)
+    # Zulip has no separate mention for only the active users in a channel.
+    content = content.replace("@all", "@**all**").replace("@here", "@**all**")
+    for mention_data in channel_mentions:
+        rc_mention = mention_data["rc_mention"]
+        zulip_mention = mention_data["zulip_mention"]
+        content = content.replace(rc_mention, zulip_mention)
+    return content
+
+
 def process_raw_message_batch(
     realm_id: int,
     raw_messages: tuple[dict[str, Any], ...],
@@ -647,18 +669,7 @@ def process_raw_message_batch(
             zulip_mention = "@**{full_name}**".format(**user)
             content = content.replace(rc_mention, zulip_mention)
 
-        content = content.replace("@all", "@**all**")
-        # We don't have an equivalent for Rocket.Chat's @here mention
-        # which mentions all users active in the channel.
-        content = content.replace("@here", "@**all**")
-
-        # Fix channel mentions
-        for mention_data in rc_channel_mention_data:
-            rc_mention = mention_data["rc_mention"]
-            zulip_mention = mention_data["zulip_mention"]
-            content = content.replace(rc_mention, zulip_mention)
-
-        return content
+        return replace_rocketchat_mentions(content, rc_channel_mention_data)
 
     user_mention_map: dict[int, set[int]] = {}
     wildcard_mention_map: dict[int, bool] = {}

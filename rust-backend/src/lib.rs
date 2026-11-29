@@ -215,6 +215,9 @@ mod python_import_reactions;
 mod python_mattermost_mentions;
 
 #[cfg(feature = "python")]
+mod python_rocketchat_mentions;
+
+#[cfg(feature = "python")]
 mod python_digest_rank;
 
 #[cfg(feature = "python")]
