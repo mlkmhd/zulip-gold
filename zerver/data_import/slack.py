@@ -54,7 +54,9 @@ from zerver.data_import.import_util import (
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
     convert_to_zulip_markdown,
+    format_slack_thread_reply,
     get_user_full_name,
+    prepare_slack_thread_topic,
     process_slack_block_and_attachment,
 )
 from zerver.lib.emoji import codepoint_to_name
@@ -988,8 +990,10 @@ def get_zulip_thread_topic_name(
     # Topic names must be a single line, so collapse each run of whitespace
     # before truncating; otherwise blank lines in the middle of the message
     # would consume most of the snippet.
-    content_for_topic_name = " ".join(message_content.split())
-    topic_name_without_counter = f"{thread_date} {content_for_topic_name}".strip()
+    topic_name_without_counter = prepare_slack_thread_topic(thread_date, message_content)
+    if topic_name_without_counter is None:
+        content_for_topic_name = " ".join(message_content.split())
+        topic_name_without_counter = f"{thread_date} {content_for_topic_name}".strip()
 
     # Truncate
     truncated_zulip_topic_name = truncate_content(
@@ -1122,8 +1126,13 @@ def get_thread_reply_notification(
         # exported, or if the thread's replies were deleted.
         return ""
 
-    reply_string = "replies" if number_of_replies > 1 else "reply"
     # e.g "\n\n*3 replies in #**channel>2023-05-23 foobar***"
+    if type(number_of_replies) is int:
+        return format_slack_thread_reply(
+            number_of_replies, thread_map[thread_key].topic_link_syntax
+        )
+    # For custom number objects, preserve formatting before the metadata lookup.
+    reply_string = "replies" if number_of_replies > 1 else "reply"
     return f"\n\n*{number_of_replies} {reply_string} in {thread_map[thread_key].topic_link_syntax}*"
 
 

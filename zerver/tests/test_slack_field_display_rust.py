@@ -1,3 +1,5 @@
+from collections import defaultdict
+from datetime import datetime, timezone
 from importlib import import_module
 from itertools import product
 from random import Random
@@ -9,6 +11,12 @@ from django.core.exceptions import ValidationError
 from typing_extensions import override
 
 from zerver.data_import import slack_message_conversion as converter
+from zerver.data_import.slack import (
+    ThreadMetadata,
+    get_thread_key,
+    get_thread_reply_notification,
+    get_zulip_thread_topic_name,
+)
 from zerver.lib.validator import wrap_wild_value
 
 
@@ -324,3 +332,69 @@ class SlackFieldDisplayRustTest(TestCase):
             converter._render_slack_heading(label, legacy=True), "## custom formatting"
         )
         self.assertEqual(converter._render_slack_link(label, "/test"), "[custom formatting](/test)")
+
+
+class SlackThreadDisplayRustTest(TestCase):
+    def test_prepared_topic_and_reply_preserve_original_values(self) -> None:
+        backend = converter._rust_slack_field_display
+        if backend is None or not hasattr(backend, "prepare_slack_thread_topic"):
+            self.skipTest("No Rust Slack thread display ABI")
+        day = "2025-03-20"
+        for space, left, right in product(
+            ("\r\n\t", "\x1c\x1f", "\xa0", "\u3000", "\u200b", "\u0085"),
+            ("", " فارسی🌱 ", "a"),
+            ("", "é e\u0301"),
+        ):
+            message = space + left + space + right + space
+            expected = f"{day} {' '.join(message.split())}".strip()
+            self.assertEqual(converter.prepare_slack_thread_topic(day, message), expected)
+        self.assertIsNone(converter.prepare_slack_thread_topic(day, "\ud800"))
+        self.assertEqual(converter.prepare_slack_thread_topic("  date \t", " a "), "date \t a")
+        self.assertEqual(converter.prepare_slack_thread_topic("  date \t", "   "), "date")
+        self.assertEqual(
+            converter.format_slack_thread_reply(1, "#**room>موضوع**"),
+            "\n\n*1 reply in #**room>موضوع***",
+        )
+        self.assertEqual(
+            converter.format_slack_thread_reply(2, "#**room>🌱\ud800**"),
+            "\n\n*2 replies in #**room>🌱\ud800***",
+        )
+        self.assertIsNone(backend.format_prepared_slack_thread_reply(0, "topic"))
+        self.assertIsNone(backend.format_prepared_slack_thread_reply(True, "topic"))
+
+    def test_import_uses_native_topic_and_reply_with_legacy_parity(self) -> None:
+        backend = converter._rust_slack_field_display
+        if backend is None or not hasattr(backend, "prepare_slack_thread_topic"):
+            self.skipTest("No Rust Slack thread display ABI")
+        date = datetime(2025, 3, 20, tzinfo=timezone.utc)
+        messages = ["\tفارسی " + "🌱" * 80, "فارسی\n" + "🌱" * 80, "\ud800", "   "]
+        parent = {"ts": "1.000", "thread_ts": "1.000", "user": "U1"}
+        key = get_thread_key(parent)
+        metadata = {key: ThreadMetadata("#**room>موضوع**", "موضوع")}
+
+        def snapshot() -> tuple[list[str], dict[str, int], list[str]]:
+            counter: dict[str, int] = defaultdict(int)
+            names = [get_zulip_thread_topic_name(message, date, counter) for message in messages]
+            notes = [
+                get_thread_reply_notification(True, parent, metadata, {key: count})
+                for count in (0, 1, 2, 2**70)
+            ]
+            return names, dict(counter), notes
+
+        with patch.object(converter, "_rust_slack_field_display", None):
+            expected = snapshot()
+        with (
+            patch.object(
+                backend, "prepare_slack_thread_topic", wraps=backend.prepare_slack_thread_topic
+            ) as topics,
+            patch.object(
+                backend,
+                "format_prepared_slack_thread_reply",
+                wraps=backend.format_prepared_slack_thread_reply,
+            ) as replies,
+        ):
+            self.assertEqual(snapshot(), expected)
+            self.assertEqual(topics.call_count, len(messages))
+            self.assertEqual(replies.call_count, 3)
+        self.assertTrue(expected[0][1].endswith("… (2)"))
+        self.assertEqual(expected[2][1], "\n\n*1 reply in #**room>موضوع***")

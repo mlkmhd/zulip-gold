@@ -63,6 +63,21 @@ _rust_format_prepared_slack_block_label = getattr(
 )
 
 
+def prepare_slack_thread_topic(date: str, content: str) -> str | None:
+    native = getattr(_rust_slack_field_display, "prepare_slack_thread_topic", None)
+    return cast("str | None", native(date, content)) if callable(native) else None
+
+
+def format_slack_thread_reply(count: int, link: str) -> str:
+    native = getattr(_rust_slack_field_display, "format_prepared_slack_thread_reply", None)
+    if callable(native):
+        formatted = cast("str | None", native(count, link))
+        if formatted is not None:
+            return formatted
+    word = "replies" if count > 1 else "reply"
+    return f"\n\n*{count} {word} in {link}*"
+
+
 def _render_slack_heading(title: str, url: str | None = None, *, legacy: bool = False) -> str:
     if _rust_format_prepared_slack_block_label is not None:
         native = cast("str | None", _rust_format_prepared_slack_block_label(title, url, True))

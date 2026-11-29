@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 
 use crate::python_text_bytes::{
-    join_exact_python_strings, python_string_bytes, python_string_from_bytes,
+    is_python_space, join_exact_python_strings, python_string_bytes, python_string_from_bytes,
 };
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyInt, PyList, PyString, PyTuple};
 
 fn push_slack_table_cell(output: &mut Vec<u8>, cell: &Bound<'_, PyAny>, clean: bool) -> Option<()> {
     let text = python_string_bytes(cell.cast_exact::<PyString>().ok()?)?;
@@ -250,4 +250,43 @@ pub(crate) fn format_prepared_slack_block_label<'py>(
         output.push(b')');
     }
     python_string_from_bytes(url.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn prepare_slack_thread_topic<'py>(
+    date: &Bound<'py, PyAny>,
+    content: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let date = date.cast_exact::<PyString>().ok()?;
+    let date_text = date.to_str().ok()?;
+    let message = content.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let mut topic = String::from(date_text);
+    for word in message
+        .split(is_python_space)
+        .filter(|word| !word.is_empty())
+    {
+        topic.push(' ');
+        topic.push_str(word);
+    }
+    Some(PyString::new(
+        date.py(),
+        topic.trim_matches(is_python_space),
+    ))
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_slack_thread_reply<'py>(
+    count: &Bound<'py, PyAny>,
+    link: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let number: i64 = count.cast_exact::<PyInt>().ok()?.extract().ok()?;
+    if number < 1 {
+        return None;
+    }
+    let link = python_string_bytes(link.cast_exact::<PyString>().ok()?)?;
+    let word = if number == 1 { "reply" } else { "replies" };
+    let mut output = format!("\n\n*{number} {word} in ").into_bytes();
+    output.extend_from_slice(&link);
+    output.push(b'*');
+    python_string_from_bytes(count.py(), &output)
 }
