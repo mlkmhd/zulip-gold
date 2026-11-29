@@ -235,7 +235,11 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
     ordered_native = getattr(
         _plain_preview_tree_backend, "render_mobile_preview_ordered_tree", None
     )
+    spoiler_native = getattr(
+        _plain_preview_tree_backend, "render_mobile_preview_spoiler_tree", None
+    )
     rows: list[tuple[int, str, str]] = []
+    spoiler_rows: set[int] = set()
     quote_flags: list[bool] = []
     list_starts: dict[int, int] = {}
     pending = [(0, element)]
@@ -252,7 +256,28 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
         ):
             return None
         classes = node.get("class", "")
-        if "emoji" in classes or "spoiler-block" in classes:
+        if "spoiler-block" in classes:
+            if (
+                not callable(spoiler_native)
+                or node.tag != "div"
+                or classes != "spoiler-block"
+                or len(node) != 2
+                or node[0].tag != "div"
+                or node[0].get("class") != "spoiler-header"
+                or node[1].tag != "div"
+                or node[1].get("class") != "spoiler-content"
+                or node[1].get("aria-hidden") != "true"
+                or depth >= 128
+                or len(rows) + len(pending) + 1 >= _MAX_PREVIEW_NODES
+            ):
+                return None
+            spoiler_rows.add(len(rows))
+            rows.append((depth, "", ""))
+            quote_flags.append(False)
+            # The hidden subtree is not traversed or passed to the renderer.
+            pending.append((depth + 1, node[0]))
+            continue
+        if "emoji" in classes:
             return None
         if depth > 128 or len(rows) + len(pending) + len(node) >= _MAX_PREVIEW_NODES:
             return None
@@ -271,6 +296,17 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
         rows.append((depth, text, node.tail or ""))
         quote_flags.append(quote)
         pending.extend((depth + 1, child) for child in reversed(node))
+    if spoiler_rows:
+        assert callable(spoiler_native)
+        return cast(
+            "str | None",
+            spoiler_native(
+                [
+                    (*row, quote, list_starts.get(index), index in spoiler_rows)
+                    for index, (row, quote) in enumerate(zip(rows, quote_flags, strict=True))
+                ],
+            ),
+        )
     if list_starts:
         assert callable(ordered_native)
         return cast(

@@ -36,3 +36,48 @@ class MobileSpoilerHeaderRustTest(SimpleTestCase):
             trimmed = text.strip()
             expected = f"{trimmed} (…)\n" if trimmed else "(…)\n"
             self.assertEqual(backend.format_mobile_spoiler_header(text), expected)
+
+    def test_stock_spoiler_tree_only_receives_visible_header(self) -> None:
+        backend = native_push_text._plain_preview_tree_backend
+        if backend is None or not hasattr(backend, "render_mobile_preview_spoiler_tree"):
+            self.skipTest("No mobile preview spoiler tree ABI")
+        template = (
+            '<div class="spoiler-block">ignored wrapper'
+            '<div class="spoiler-header">{header}</div>'
+            '<div class="spoiler-content" aria-hidden="true">'
+            "<p>synthetic body <strong>not visible</strong></p></div></div>"
+        )
+        for prefix, suffix, header, expected in (
+            (
+                "<p>before</p>",
+                "discarded<p>after</p>",
+                "<strong>عنوان</strong>",
+                "beforeعنوان (…)\nafter",
+            ),
+            ("<ol start='2'><li>", "</li></ol>", " &#x3000; ", "2. (…)"),
+            ("<blockquote>", "</blockquote>tail", "first<br>second", "> firstsecond (…)\ntail"),
+        ):
+            markup = prefix + template.format(header=header) + suffix
+            with (
+                patch.object(native_push_text, "_plain_preview_tree_backend", None),
+                patch.object(native_push_text, "_spoiler_header_backend", None),
+            ):
+                self.assertEqual(get_mobile_push_content(markup), expected)
+            with patch.object(
+                backend,
+                "render_mobile_preview_spoiler_tree",
+                wraps=backend.render_mobile_preview_spoiler_tree,
+            ) as render:
+                self.assertEqual(get_mobile_push_content(markup), expected)
+                render.assert_called_once()
+                self.assertNotIn("synthetic body", repr(render.call_args.args))
+                self.assertNotIn("not visible", repr(render.call_args.args))
+                self.assertNotIn("ignored wrapper", repr(render.call_args.args))
+                self.assertNotIn("discarded", repr(render.call_args.args))
+
+        nonstock = template.format(header="header").replace('aria-hidden="true"', "")
+        with patch.object(
+            backend, "render_mobile_preview_spoiler_tree", side_effect=AssertionError
+        ) as render:
+            self.assertEqual(get_mobile_push_content(nonstock), "header (…)\n")
+            render.assert_not_called()

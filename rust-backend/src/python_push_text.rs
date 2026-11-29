@@ -186,14 +186,18 @@ pub(crate) fn format_mobile_spoiler_header<'py>(
 ) -> Option<Bound<'py, PyString>> {
     let header = header.cast_exact::<PyString>().ok()?;
     let text = python_string_bytes(header)?;
-    let text = trim_python_text(&text);
     let mut preview = Vec::with_capacity(text.len().saturating_add(7));
-    if !text.is_empty() {
-        preview.extend_from_slice(text);
-        preview.push(b' ');
-    }
-    preview.extend_from_slice("(…)\n".as_bytes());
+    append_spoiler_header(&mut preview, &text);
     python_string_from_bytes(header.py(), &preview)
+}
+
+fn append_spoiler_header(output: &mut Vec<u8>, text: &[u8]) {
+    let text = trim_python_text(text);
+    if !text.is_empty() {
+        output.extend_from_slice(text);
+        output.push(b' ');
+    }
+    output.extend_from_slice("(…)\n".as_bytes());
 }
 
 #[pyfunction]
@@ -268,6 +272,7 @@ pub(crate) fn plan_mobile_quote_collapse(statuses: &Bound<'_, PyAny>) -> Option<
 struct PreviewFrame<'py> {
     tail: Bound<'py, PyString>,
     quote_start: Option<usize>,
+    spoiler_start: Option<usize>,
     list: Option<PreviewList>,
     list_item: Option<PreviewListItem>,
 }
@@ -291,7 +296,10 @@ impl PreviewFrame<'_> {
             let quoted = output.split_off(start);
             append_quoted_text(output, &quoted);
         }
-        if self.list.is_none() {
+        if let Some(start) = self.spoiler_start {
+            let header = output.split_off(start);
+            append_spoiler_header(output, &header);
+        } else if self.list.is_none() {
             output.extend_from_slice(&python_string_bytes(&self.tail)?);
         }
         if let Some(item) = self.list_item {
@@ -314,6 +322,7 @@ fn mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
     allow_quotes: bool,
     allow_lists: bool,
+    allow_spoilers: bool,
 ) -> Option<Bound<'py, PyString>> {
     let rows = rows.cast_exact::<PyList>().ok()?;
     if rows.is_empty() || rows.len() > 512 {
@@ -325,7 +334,9 @@ fn mobile_preview_tree<'py>(
     for (index, row) in rows.iter().enumerate() {
         let row = row.cast_exact::<PyTuple>().ok()?;
         if row.len()
-            != if allow_lists {
+            != if allow_spoilers {
+                6
+            } else if allow_lists {
                 5
             } else if allow_quotes {
                 4
@@ -398,13 +409,26 @@ fn mobile_preview_tree<'py>(
         } else {
             None
         };
+        let spoiler = allow_spoilers
+            && row
+                .get_item(5)
+                .ok()?
+                .cast_exact::<PyBool>()
+                .ok()?
+                .extract()
+                .ok()?;
+        if spoiler && (quote || list.is_some()) {
+            return None;
+        }
         let quote_start = quote.then_some(output.len());
-        if !quote && list.is_none() {
+        let spoiler_start = spoiler.then_some(output.len());
+        if !quote && !spoiler && list.is_none() {
             output.extend_from_slice(&python_string_bytes(&text)?);
         }
         stack.push(PreviewFrame {
             tail,
             quote_start,
+            spoiler_start,
             list,
             list_item,
         });
@@ -419,21 +443,28 @@ fn mobile_preview_tree<'py>(
 pub(crate) fn render_plain_mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, false, false)
+    mobile_preview_tree(rows, false, false, false)
 }
 
 #[pyfunction]
 pub(crate) fn render_mobile_preview_quote_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, true, false)
+    mobile_preview_tree(rows, true, false, false)
 }
 
 #[pyfunction]
 pub(crate) fn render_mobile_preview_ordered_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, true, true)
+    mobile_preview_tree(rows, true, true, false)
+}
+
+#[pyfunction]
+pub(crate) fn render_mobile_preview_spoiler_tree<'py>(
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    mobile_preview_tree(rows, true, true, true)
 }
 
 #[pyfunction]
