@@ -1,6 +1,9 @@
 //! Literal Slack-import display assembly over Python-prepared fields.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use aho_corasick::AhoCorasick;
 
 use crate::python_content_truncation::truncate_prepared_content;
 use crate::python_text_bytes::{
@@ -99,6 +102,26 @@ pub(crate) fn render_prepared_slack_attachment_fields<'py>(
         }
     }
     python_string_from_bytes(fields.py(), &output)
+}
+
+static SLACK_WORKSPACE_MENTIONS: LazyLock<AhoCorasick> = LazyLock::new(|| {
+    AhoCorasick::new(["<!everyone>", "<!channel>", "<!here>"])
+        .expect("the fixed Slack mention patterns are valid")
+});
+
+#[pyfunction]
+pub(crate) fn replace_prepared_slack_workspace_mentions<'py>(
+    text: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let text = text.cast_exact::<PyString>().ok()?;
+    let bytes = python_string_bytes(text)?;
+    if !SLACK_WORKSPACE_MENTIONS.is_match(&bytes) {
+        return Some(text.clone());
+    }
+    // The disjoint tokens cannot overlap, and the replacement cannot
+    // create a new token, so a single pass has the original semantics.
+    let result = SLACK_WORKSPACE_MENTIONS.replace_all_bytes(&bytes, &[b"@**all**"; 3]);
+    python_string_from_bytes(text.py(), &result)
 }
 
 fn ascii_slack_boundary(ch: u8, marker: u8, excluded_brackets: &[u8]) -> bool {

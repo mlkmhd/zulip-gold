@@ -664,3 +664,61 @@ class SlackLinkDisplayRustTest(TestCase):
         text = CustomText("<https://example.test>")
         self.assertEqual(converter.convert_link_format(text), ("https://example.test", True))
         self.assertEqual(dropins, [("<https://example.test>", "https://example.test")])
+
+
+class SlackWorkspaceMentionsRustTest(TestCase):
+    def test_real_import_formats_only_known_workspace_aliases(self) -> None:
+        sample = "سلام <!here><!channel> <!everyone> / <!Here> <!channel|display>"
+        expected = "سلام @**all**@**all** @**all** / <!Here> <!channel|display>"
+        native = converter._replace_prepared_slack_workspace_mentions
+        if native is None:
+            self.assertEqual(
+                converter.convert_to_zulip_markdown(sample, [], {}, {}), (expected, [], False)
+            )
+            return
+        with patch.object(
+            converter, "_replace_prepared_slack_workspace_mentions", wraps=native
+        ) as witness:
+            self.assertEqual(
+                converter.convert_to_zulip_markdown(sample, [], {}, {}), (expected, [], False)
+            )
+        witness.assert_called_once()
+
+    def test_literals_preserve_boundaries_surrogates_and_replace_subclasses(self) -> None:
+        convert = converter.convert_slack_workspace_mentions
+        native = converter._replace_prepared_slack_workspace_mentions
+        rng = Random(477)
+        tokens = [
+            "<!everyone>",
+            "<!channel>",
+            "<!here>",
+            " < ",
+            ">",
+            " > معنی",
+            chr(0xD800),
+            chr(0),
+            "🌿",
+            "",
+        ]
+        for _ in range(256):
+            raw = "".join(rng.choices(tokens, k=rng.randrange(16)))
+            with patch.object(converter, "_replace_prepared_slack_workspace_mentions", None):
+                expected = convert(raw)
+            self.assertEqual(convert(raw), expected)
+        calls: list[str] = []
+
+        class Custom(str):
+            __slots__ = ()
+
+            @override
+            def replace(self, old: str, new: str, count: SupportsIndex = -1, /) -> str:
+                calls.append(old)
+                return Custom(super().replace(old, new, count))
+
+        unusual = Custom("<!here>")
+        self.assertEqual(convert(unusual), "@**all**")
+        self.assertEqual(calls, ["<!everyone>", "<!channel>", "<!here>"])
+        if native is not None:
+            self.assertIsNone(native(unusual))
+            unchanged = "فارسی 🌿"
+            self.assertIs(native(unchanged), unchanged)

@@ -375,7 +375,17 @@ def convert_markdown_syntax(text: str, pattern: str, zulip_keyword: str) -> str:
     return regex.sub(pattern, replace_slack_format, text, flags=re.VERBOSE | re.MULTILINE)
 
 
+_replace_prepared_slack_workspace_mentions = getattr(
+    _rust_slack_field_display, "replace_prepared_slack_workspace_mentions", None
+)
+
+
 def convert_slack_workspace_mentions(text: str) -> str:
+    native = _replace_prepared_slack_workspace_mentions
+    if native is not None:
+        result: str | None = native(text)
+        if result is not None:
+            return result
     # Map Slack's '<!everyone>', '<!channel>' and '<!here>'
     # mentions to Zulip's '@**all**' wildcard mention.
     # No regex for these as they can be present anywhere

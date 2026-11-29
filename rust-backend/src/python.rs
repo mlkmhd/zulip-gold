@@ -1442,6 +1442,7 @@ mod _zulip_backend {
         format_prepared_slack_thread_topic, join_prepared_slack_attachment_fields,
         prepare_slack_thread_topic, prepared_slack_blocks_need_raw,
         render_prepared_slack_attachment_fields, render_prepared_slack_link_text,
+        replace_prepared_slack_workspace_mentions,
     };
 
     #[pymodule_export]
