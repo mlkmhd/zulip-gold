@@ -5,10 +5,18 @@ from typing_extensions import Required, TypedDict
 
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.lib.event_types import ReactionType, UserStatusEvent
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.user_status import update_user_status
 from zerver.lib.users import get_user_ids_who_can_access_user
 from zerver.models import UserProfile
 from zerver.tornado.django_api import send_event_on_commit
+
+_user_status_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_USER_STATUS_EVENT", "PREPARED_USER_STATUS_EVENT_API"
+)
+_build_prepared_user_status_event = getattr(
+    _user_status_event_backend, "build_prepared_user_status_event", None
+)
 
 
 class UserStatusEventDict(TypedDict, total=False):
@@ -18,6 +26,41 @@ class UserStatusEventDict(TypedDict, total=False):
     emoji_name: str
     emoji_code: str | None
     reaction_type: ReactionType | None
+
+
+def build_user_status_event(
+    user_id: int,
+    away: bool | None,
+    status_text: str | None,
+    emoji_name: str | None,
+    emoji_code: str | None,
+    reaction_type: str | None,
+) -> UserStatusEvent:
+    if callable(_build_prepared_user_status_event):
+        return cast(
+            UserStatusEvent,
+            _build_prepared_user_status_event(
+                user_id, away, status_text, emoji_name, emoji_code, reaction_type, UserStatusEvent
+            ),
+        )
+
+    # Only fields the caller explicitly opted into go on the event, so
+    # that the serialized event omits keys that weren't requested.
+    event: UserStatusEventDict = {"user_id": user_id}
+
+    if away is not None:
+        event["away"] = away
+
+    if status_text is not None:
+        event["status_text"] = status_text
+
+    if emoji_name is not None:
+        event["emoji_name"] = emoji_name
+        event["emoji_code"] = emoji_code
+        # The Reaction.reaction_type column is restricted to these values via
+        # CharField choices, so the cast is safe.
+        event["reaction_type"] = cast(ReactionType | None, reaction_type)
+    return UserStatusEvent(**event)
 
 
 @transaction.atomic(durable=True)
@@ -50,22 +93,7 @@ def do_update_user_status(
         reaction_type=reaction_type,
     )
 
-    # Only fields the caller explicitly opted into go on the event, so
-    # that the serialized event omits keys that weren't requested.
-    event: UserStatusEventDict = {"user_id": user_profile.id}
-
-    if away is not None:
-        event["away"] = away
-
-    if status_text is not None:
-        event["status_text"] = status_text
-
-    if emoji_name is not None:
-        event["emoji_name"] = emoji_name
-        event["emoji_code"] = emoji_code
-        # The Reaction.reaction_type column is restricted to these values via
-        # CharField choices, so the cast is safe.
-        event["reaction_type"] = cast(ReactionType | None, reaction_type)
-    send_event_on_commit(
-        realm, UserStatusEvent(**event), get_user_ids_who_can_access_user(user_profile)
+    event = build_user_status_event(
+        user_profile.id, away, status_text, emoji_name, emoji_code, reaction_type
     )
+    send_event_on_commit(realm, event, get_user_ids_who_can_access_user(user_profile))

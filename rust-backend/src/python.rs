@@ -385,6 +385,7 @@ mod _zulip_backend {
         module.add("PREPARED_MATTERMOST_NAME_API", 1)?;
         module.add("PREPARED_DURATION_TEXT_API", 1)?;
         module.add("USER_STATUS_REPLAY_API", 1)?;
+        module.add("PREPARED_USER_STATUS_EVENT_API", 1)?;
         module.add("TOPIC_TITLE_API", 1)?;
         module.add("PREPARED_MESSAGE_TOPIC_FIELD_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_TIMESTAMPS_API", 1)?;
@@ -5868,6 +5869,32 @@ mod _zulip_backend {
             ),
         )?;
         Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn build_prepared_user_status_event<'py>(
+        user_id: &Bound<'py, PyAny>,
+        away: &Bound<'py, PyAny>,
+        status_text: &Bound<'py, PyAny>,
+        emoji_name: &Bound<'py, PyAny>,
+        emoji_code: &Bound<'py, PyAny>,
+        reaction_type: &Bound<'py, PyAny>,
+        event_model: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(event_model.py());
+        fields.set_item("user_id", user_id)?;
+        if !away.is_none() {
+            fields.set_item("away", away)?;
+        }
+        if !status_text.is_none() {
+            fields.set_item("status_text", status_text)?;
+        }
+        if !emoji_name.is_none() {
+            fields.set_item("emoji_name", emoji_name)?;
+            fields.set_item("emoji_code", emoji_code)?;
+            fields.set_item("reaction_type", reaction_type)?;
+        }
+        event_model.call((), Some(&fields))
     }
 
     #[pyfunction]
