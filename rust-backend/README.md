@@ -5756,13 +5756,18 @@ validation, dataclass serialization where needed, persistence, and delivery.
 The native parser preserves Unicode surrogates and Python string subclass
 callbacks.
 
-Use a wheel bundled into the matching release archive or explicitly staged
-for the same Git commit. Standard builds or Git upgrades without a verified
-wheel do not acquire it automatically. An absent or older wheel does not
-enable the default. On Ubuntu 24.04 x86-64, upgrades check a bundled wheel
-before system package updates; fresh installs check it before repository
-updates when system Python is already available. Normal verification still
-runs when the production environment is prepared. The
+On a supported builder with the Rust packaging tools available,
+`tools/build-release-tarball` attempts to build and bundle the matching wheel
+without an extra flag. Use `--build-rust-wheel` to require that build, or
+`--rust-wheel-dir` to supply an already staged wheel for the archived commit.
+Archive installs and upgrades use the verified bundled wheel. Git upgrades
+do not build or fetch one; use `upgrade-zulip-from-git --rust-wheel-dir` with
+a verified wheel for the exact target commit. A missing or older wheel
+does not enable the default.
+On Ubuntu 24.04 x86-64, upgrades check a bundled wheel before system
+package updates; fresh installs check it before repository updates when
+system Python is already available. Normal verification still runs when
+the production environment is prepared. The
 `ZULIP_RUST_WIDGET_TEXT` and `ZULIP_RUST_WIDGET_SHORTHAND` switches still
 support the earlier explicit opt-ins on installations without the default.
 
