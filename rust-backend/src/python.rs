@@ -4616,6 +4616,34 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_default_stream_group_row<'py>(
+        name: &Bound<'py, PyAny>,
+        id: &Bound<'py, PyAny>,
+        description: &Bound<'py, PyAny>,
+        streams: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let output = PyDict::new(name.py());
+        output.set_item("name", name)?;
+        output.set_item("id", id)?;
+        output.set_item("description", description)?;
+        output.set_item("streams", streams)?;
+        Ok(output)
+    }
+
+    #[pyfunction]
+    fn build_prepared_default_stream_group_events<'py>(
+        rows: &Bound<'py, PyList>,
+        event_data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let events = PyList::empty(rows.py());
+        for row in rows.iter() {
+            let row = row.cast_into::<PyDict>()?;
+            events.append(event_data.call((), Some(&row))?)?;
+        }
+        Ok(events)
+    }
+
+    #[pyfunction]
     fn sort_prepared_default_stream_group_rows<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {

@@ -1,6 +1,6 @@
 import secrets
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 from django.db import models
 from django.db.models import CASCADE, Q, QuerySet
@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy
 from typing_extensions import override
 
 from zerver.lib.cache import flush_stream
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import GroupPermissionSetting
 from zerver.models.channel_folders import ChannelFolder
 from zerver.models.groups import SystemGroups, UserGroup
@@ -457,6 +458,14 @@ class DefaultStream(models.Model):
         unique_together = ("realm", "stream")
 
 
+_default_stream_group_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_DEFAULT_STREAM_GROUP_DISPLAY", "PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API"
+)
+_render_prepared_default_stream_group_row = getattr(
+    _default_stream_group_backend, "render_prepared_default_stream_group_row", None
+)
+
+
 class DefaultStreamGroup(models.Model):
     MAX_NAME_LENGTH = 60
 
@@ -469,6 +478,16 @@ class DefaultStreamGroup(models.Model):
         unique_together = ("realm", "name")
 
     def to_dict(self) -> dict[str, Any]:
+        if callable(_render_prepared_default_stream_group_row):
+            return cast(
+                "dict[str, Any]",
+                _render_prepared_default_stream_group_row(
+                    self.name,
+                    self.id,
+                    self.description,
+                    [stream.id for stream in self.streams.all().order_by("name")],
+                ),
+            )
         return dict(
             name=self.name,
             id=self.id,

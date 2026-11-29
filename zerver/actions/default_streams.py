@@ -63,14 +63,13 @@ def notify_default_streams(realm: Realm) -> None:
 
 
 def notify_default_stream_groups(realm: Realm) -> None:
-    event = DefaultStreamGroupsEvent(
-        default_stream_groups=[
-            StreamGroup(**group_dict)
-            for group_dict in default_stream_groups_to_dicts_sorted(
-                get_default_stream_groups(realm)
-            )
-        ],
-    )
+    rows = default_stream_groups_to_dicts_sorted(get_default_stream_groups(realm))
+    native = _build_prepared_default_stream_group_events
+    if callable(native):
+        groups = cast(list[StreamGroup], native(rows, StreamGroup))
+    else:
+        groups = [StreamGroup(**row) for row in rows]
+    event = DefaultStreamGroupsEvent(default_stream_groups=groups)
     send_event_on_commit(realm, event, active_non_guest_user_ids(realm.id))
 
 
@@ -198,6 +197,9 @@ _default_stream_group_display_backend = load_native_contract(
 )
 _sort_prepared_default_stream_group_rows = getattr(
     _default_stream_group_display_backend, "sort_prepared_default_stream_group_rows", None
+)
+_build_prepared_default_stream_group_events = getattr(
+    _default_stream_group_display_backend, "build_prepared_default_stream_group_events", None
 )
 
 
