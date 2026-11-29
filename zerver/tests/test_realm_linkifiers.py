@@ -4,6 +4,7 @@ from base64 import b64encode
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import orjson
@@ -16,7 +17,8 @@ from typing_extensions import override
 from zerver.lib.test_classes import ZulipTestCase, ZulipTransactionTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.models import RealmAuditLog, RealmFilter
-from zerver.models.linkifiers import url_template_validator
+from zerver.models import linkifiers as linkifier_model
+from zerver.models.linkifiers import flush_linkifiers, url_template_validator
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_realm
 
@@ -42,6 +44,48 @@ class RealmFilterTest(ZulipTestCase):
         self.assert_length(linkifiers, 1)
         self.assertEqual(linkifiers[0]["pattern"], "#(?P<id>[123])")
         self.assertEqual(linkifiers[0]["url_template"], "https://realm.com/my_realm_filter/{id}")
+
+    def test_native_linkifier_list_preserves_order_and_optional_values(self) -> None:
+        native = linkifier_model._render_prepared_realm_linkifier_rows
+        if not callable(native):
+            self.skipTest("Rust realm linkifier renderer is unavailable")
+        user = self.example_user("iago")
+        self.login_user(user)
+        later = RealmFilter.objects.create(
+            realm=user.realm,
+            order=20,
+            pattern="ZUL-(?P<id>[0-9]+)",
+            url_template="https://issues.example.test/{id}",
+            example_input="ZUL-5",
+            reverse_template="ZUL-{id}",
+            alternative_url_templates=["https://archive.example.test/{id}"],
+        )
+        earlier = RealmFilter.objects.create(
+            realm=user.realm,
+            order=10,
+            pattern="BUG-(?P<id>[0-9]+)",
+            url_template="https://bugs.example.test/{id}",
+        )
+        with patch.object(linkifier_model, "_render_prepared_realm_linkifier_rows", None):
+            expected = self.assert_json_success(self.client_get("/json/realm/linkifiers"))[
+                "linkifiers"
+            ]
+        flush_linkifiers(instance=earlier)
+        with patch.object(
+            linkifier_model, "_render_prepared_realm_linkifier_rows", wraps=native
+        ) as render:
+            actual = self.assert_json_success(self.client_get("/json/realm/linkifiers"))[
+                "linkifiers"
+            ]
+            render.assert_called_once()
+        self.assertEqual(actual, expected)
+        self.assertEqual([row["id"] for row in actual], [earlier.id, later.id])
+        self.assertIsNone(actual[0]["reverse_template"])
+        self.assertEqual(actual[0]["alternative_url_templates"], [])
+        self.assertEqual(actual[1]["example_input"], "ZUL-5")
+        self.assertEqual(
+            actual[1]["alternative_url_templates"], ["https://archive.example.test/{id}"]
+        )
 
     def test_create(self) -> None:
         self.login("iago")

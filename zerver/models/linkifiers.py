@@ -1,3 +1,5 @@
+from typing import cast
+
 import re2
 import uri_template
 from django.core.exceptions import ValidationError
@@ -10,6 +12,7 @@ from typing_extensions import override
 from zerver.lib import cache
 from zerver.lib.cache import cache_delete, cache_with_key
 from zerver.lib.exceptions import MissingDependentParameterError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.per_request_cache import cache_for_current_request, flush_per_request_cache
 from zerver.lib.types import LinkifierDict
 from zerver.models.realms import Realm
@@ -206,6 +209,14 @@ class RealmFilter(models.Model):
                 )
 
 
+_linkifier_display_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_LINKIFIER_DISPLAY", "PREPARED_REALM_LINKIFIER_DISPLAY_API"
+)
+_render_prepared_realm_linkifier_rows = getattr(
+    _linkifier_display_backend, "render_prepared_realm_linkifier_rows", None
+)
+
+
 def get_linkifiers_cache_key(realm_id: int) -> str:
     return f"{cache.KEY_PREFIX}:all_linkifiers_for_realm:{realm_id}"
 
@@ -213,6 +224,9 @@ def get_linkifiers_cache_key(realm_id: int) -> str:
 @cache_for_current_request
 @cache_with_key(get_linkifiers_cache_key, timeout=3600 * 24 * 7)
 def linkifiers_for_realm(realm_id: int) -> list[LinkifierDict]:
+    rows = RealmFilter.objects.filter(realm_id=realm_id).order_by("order")
+    if callable(_render_prepared_realm_linkifier_rows):
+        return cast("list[LinkifierDict]", _render_prepared_realm_linkifier_rows(rows))
     return [
         LinkifierDict(
             pattern=linkifier.pattern,
@@ -222,7 +236,7 @@ def linkifiers_for_realm(realm_id: int) -> list[LinkifierDict]:
             reverse_template=linkifier.reverse_template,
             alternative_url_templates=linkifier.alternative_url_templates,
         )
-        for linkifier in RealmFilter.objects.filter(realm_id=realm_id).order_by("order")
+        for linkifier in rows
     ]
 
 
