@@ -80,3 +80,83 @@ pub(crate) fn render_prepared_slack_attachment_fields<'py>(
     }
     python_string_from_bytes(fields.py(), &output)
 }
+
+fn ascii_slack_boundary(ch: u8, marker: u8, excluded_brackets: &[u8]) -> bool {
+    ch == b' '
+        || (ch.is_ascii_punctuation()
+            && ch != marker
+            && !b"`@\\".contains(&ch)
+            && !excluded_brackets.contains(&ch))
+}
+
+/// Match the ASCII subset of Slack's multiline formatting expressions. Keep
+/// the consumed left delimiter and do not consume the right lookahead.
+fn render_ascii_slack_markup_pass(text: &str, marker: u8, replacement: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut cursor = 0;
+    let mut retained = 0;
+    let mut rendered = None;
+    while cursor < bytes.len() {
+        let ch = bytes[cursor];
+        let open = if ch == marker && (cursor == 0 || bytes[cursor - 1] == b'\n') {
+            cursor
+        } else if ascii_slack_boundary(ch, marker, b")]}") && bytes.get(cursor + 1) == Some(&marker)
+        {
+            cursor + 1
+        } else {
+            cursor += 1;
+            continue;
+        };
+        let Some(close) = bytes[open + 1..]
+            .iter()
+            .position(|&ch| ch == marker)
+            .map(|offset| open + 1 + offset)
+        else {
+            break;
+        };
+        if close == open + 1
+            || bytes
+                .get(close + 1)
+                .is_some_and(|&next| next != b'\n' && !ascii_slack_boundary(next, marker, b"([{"))
+        {
+            cursor = open + 1;
+            continue;
+        }
+        let output = rendered.get_or_insert_with(|| String::with_capacity(text.len()));
+        output.push_str(&text[retained..open]);
+        output.push_str(replacement);
+        output.push_str(&text[open + 1..close]);
+        output.push_str(replacement);
+        cursor = close + 1;
+        retained = cursor;
+    }
+    rendered.map(|mut output| {
+        output.push_str(&text[retained..]);
+        output
+    })
+}
+
+#[pyfunction]
+pub(crate) fn convert_ascii_slack_formatting<'py>(
+    text: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let exact = text.cast_exact::<PyString>().ok()?;
+    let source = exact.to_str().ok()?;
+    if !source.is_ascii() {
+        return None;
+    }
+    let mut rendered = None;
+    for (marker, replacement) in [(b'*', "**"), (b'~', "~~"), (b'_', "*")] {
+        if let Some(output) = render_ascii_slack_markup_pass(
+            rendered.as_deref().unwrap_or(source),
+            marker,
+            replacement,
+        ) {
+            rendered = Some(output);
+        }
+    }
+    Some(match rendered {
+        Some(result) => PyString::new(text.py(), &result),
+        None => exact.clone(),
+    })
+}

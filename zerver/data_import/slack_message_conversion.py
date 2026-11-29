@@ -300,7 +300,29 @@ def convert_slack_workspace_mentions(text: str) -> str:
     return text
 
 
+_rust_convert_ascii_slack_formatting = getattr(
+    _rust_slack_field_display, "convert_ascii_slack_formatting", None
+)
+_slack_replacement_signature = (
+    SLACK_BOLD_REGEX,
+    SLACK_STRIKETHROUGH_REGEX,
+    SLACK_ITALIC_REGEX,
+    convert_markdown_syntax,
+    regex.sub,
+)
+
+
 def convert_slack_formatting(text: str) -> str:
+    if _rust_convert_ascii_slack_formatting is not None and _slack_replacement_signature == (
+        SLACK_BOLD_REGEX,
+        SLACK_STRIKETHROUGH_REGEX,
+        SLACK_ITALIC_REGEX,
+        convert_markdown_syntax,
+        regex.sub,
+    ):
+        result = cast("str | None", _rust_convert_ascii_slack_formatting(text))
+        if result is not None:
+            return result
     text = convert_markdown_syntax(text, SLACK_BOLD_REGEX, "**")
     text = convert_markdown_syntax(text, SLACK_STRIKETHROUGH_REGEX, "~~")
     text = convert_markdown_syntax(text, SLACK_ITALIC_REGEX, "*")

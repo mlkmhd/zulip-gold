@@ -1,4 +1,6 @@
 from importlib import import_module
+from itertools import product
+from random import Random
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -152,3 +154,34 @@ class SlackFieldDisplayRustTest(TestCase):
             "*display*",
         )
         self.assertEqual(order, ["first title was formatted"] * 2)
+
+    def test_ascii_slack_markup_matches_existing_regex(self) -> None:
+        native = converter._rust_convert_ascii_slack_formatting
+        if native is None:
+            self.skipTest("Rust Slack ASCII markup is unavailable")
+        samples = [
+            f"{left}{marker}{body}{marker}{right}"
+            for marker, left, right, body in product(
+                "*~_",
+                ("", "a", " ", "\t", "\n", "(", ")", "@", "`", "\\", "*", ".", "$"),
+                ("", "z", " ", "\t", "\n", "(", ")", "@", "`", "\\", "*", ".", "$"),
+                ("ab", "", " a ", "a\nb", "*c*", "~d~", "_e_"),
+            )
+        ]
+        random = Random(727)
+        samples.extend(
+            "".join(random.choices("ABC _~*?!()[{}]@.\\`\n\r\t", k=random.randrange(0, 72)))
+            for _ in range(6000)
+        )
+        with patch.object(converter, "_rust_convert_ascii_slack_formatting", None):
+            expected = [converter.convert_slack_formatting(text) for text in samples]
+        for text, baseline in zip(samples, expected, strict=True):
+            self.assertEqual(native(text), baseline, repr(text))
+        with patch.object(
+            converter, "_rust_convert_ascii_slack_formatting", wraps=native
+        ) as render:
+            self.assertEqual(converter.convert_slack_formatting("*test*"), "**test**")
+            self.assertEqual(converter.convert_slack_formatting("*متن*"), "**متن**")
+            self.assertEqual(render.call_count, 2)
+        self.assertIsNone(native("*متن*"))
+        self.assertIsNone(native(chr(0xD800)))
