@@ -18,6 +18,8 @@ READ_CONFIGS = (
     "alert-words-routes.conf",
     "attachments-map.conf",
     "attachments-routes.conf",
+    "bot-storage-map.conf",
+    "bot-storage-routes.conf",
     "channel-folders-map.conf",
     "channel-folders-routes.conf",
     "channel-details-map.conf",
