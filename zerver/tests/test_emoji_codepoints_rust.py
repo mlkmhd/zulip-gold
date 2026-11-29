@@ -10,7 +10,7 @@ from django.test import SimpleTestCase
 from typing_extensions import override
 
 from tools.setup.emoji.emoji_setup_utils import get_emoji_code
-from zerver.lib import emoji_utils
+from zerver.lib import emoji_utils, native_push_text
 from zerver.lib.markdown import inline_stash, markdown_convert
 from zerver.lib.push_notifications import get_mobile_push_content
 from zerver.lib.test_classes import ZulipTestCase
@@ -118,14 +118,18 @@ class EmojiCodepointDjangoDispatchRustTest(ZulipTestCase):
         actor = self.example_user("hamlet")
         message = Message(sender=actor, realm=actor.realm)
 
-        def render() -> tuple[str, str]:
+        def render(*, use_preview_tree: bool = False) -> tuple[str, str]:
             # Keep the Python Markdown inline processor active to witness
             # its normal emoji helper calls independently of its own flag.
             with patch.object(inline_stash, "_rust_native_inline", None):
                 markup = markdown_convert(
                     "☕\ufe0f", message_realm=actor.realm, message=message
                 ).rendered_content
-            return markup, get_mobile_push_content(markup)
+            if use_preview_tree:
+                return markup, get_mobile_push_content(markup)
+            # The per-element decoder is a separate compatibility path.
+            with patch.object(native_push_text, "_plain_preview_tree_backend", None):
+                return markup, get_mobile_push_content(markup)
 
         with (
             patch.object(emoji_utils, "_backend", None),
@@ -136,6 +140,14 @@ class EmojiCodepointDjangoDispatchRustTest(ZulipTestCase):
             expected = render()
         self.assertIn('class="emoji emoji-2615"', expected[0])
         self.assertEqual(expected[1], "☕")
+        preview_backend = native_push_text._plain_preview_tree_backend
+        preview = getattr(preview_backend, "render_mobile_preview_emoji_tree", None)
+        if callable(preview):
+            with patch.object(
+                preview_backend, "render_mobile_preview_emoji_tree", wraps=preview
+            ) as render_preview:
+                self.assertEqual(render(use_preview_tree=True), expected)
+                render_preview.assert_called_once()
 
         accepted: list[str] = []
 
