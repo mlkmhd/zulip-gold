@@ -1383,7 +1383,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_time_display::{
-        format_gmt_display_name, format_prepared_utc_global_time, wrap_global_time_display,
+        format_gmt_display_name, format_prepared_fixed_offset_global_time,
+        format_prepared_utc_global_time, wrap_global_time_display,
     };
 
     #[pymodule_export]

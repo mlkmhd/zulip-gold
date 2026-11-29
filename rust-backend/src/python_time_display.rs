@@ -1,5 +1,7 @@
 //! Fixed display strings over components already prepared by Python.
 
+use std::fmt::Write;
+
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyString, PyTuple};
@@ -32,8 +34,7 @@ pub(crate) fn format_gmt_display_name(
     Some(format!("GMT{sign}{hours:02}:{minutes:02}"))
 }
 
-#[pyfunction]
-pub(crate) fn format_prepared_utc_global_time(components: &Bound<'_, PyAny>) -> Option<String> {
+fn format_local_global_time(components: &Bound<'_, PyAny>) -> Option<String> {
     let components = components.cast_exact::<PyTuple>().ok()?;
     let mut fields = [0_u32; 6];
     if components.len() != fields.len() {
@@ -64,6 +65,41 @@ pub(crate) fn format_prepared_utc_global_time(components: &Bound<'_, PyAny>) -> 
         return None;
     }
     Some(format!(
-        "<time:{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}+00:00>"
+        "<time:{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}"
     ))
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_utc_global_time(components: &Bound<'_, PyAny>) -> Option<String> {
+    let mut text = format_local_global_time(components)?;
+    text.push_str("+00:00>");
+    Some(text)
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_fixed_offset_global_time(
+    components: &Bound<'_, PyAny>,
+    offset: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let offset = offset.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
+    let absolute = offset.unsigned_abs();
+    if absolute >= 86_400_000_000 {
+        return None;
+    }
+    let mut text = format_local_global_time(components)?;
+    let sign = if offset < 0 { '-' } else { '+' };
+    let seconds = absolute / 1_000_000;
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    let whole_seconds = seconds % 60;
+    let micros = absolute % 1_000_000;
+    write!(text, "{sign}{hours:02}:{minutes:02}").ok()?;
+    if whole_seconds != 0 || micros != 0 {
+        write!(text, ":{whole_seconds:02}").ok()?;
+        if micros != 0 {
+            write!(text, ".{micros:06}").ok()?;
+        }
+    }
+    text.push('>');
+    Some(text)
 }

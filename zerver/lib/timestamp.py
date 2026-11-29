@@ -14,6 +14,9 @@ except ImportError:
 _rust_wrap_global_time_display = getattr(_rust_time_display, "wrap_global_time_display", None)
 _rust_format_gmt_display_name = getattr(_rust_time_display, "format_gmt_display_name", None)
 _rust_format_utc_global_time = getattr(_rust_time_display, "format_prepared_utc_global_time", None)
+_rust_format_fixed_offset_global_time = getattr(
+    _rust_time_display, "format_prepared_fixed_offset_global_time", None
+)
 
 try:
     _rust_utc_floor = load_native_contract(
@@ -36,6 +39,7 @@ _rust_epoch_to_datetime = load_native_contract(
 _prepared_epoch_to_datetime = getattr(_rust_epoch_to_datetime, "prepared_epoch_to_datetime", None)
 _REFERENCE_FLOAT = float
 _REFERENCE_DATETIME_CLASS = datetime
+_REFERENCE_TIMEZONE_CLASS = timezone
 _REFERENCE_INT = int
 
 
@@ -117,18 +121,30 @@ def datetime_to_timestamp(dt: datetime) -> int:
 
 
 def datetime_to_global_time(dt: datetime) -> str:
-    if dt.tzinfo is None:
+    zone = dt.tzinfo
+    if zone is None:
         raise TimeZoneMissingError(f"Datetime {dt} does not have a time zone.")
-    if (
-        _rust_format_utc_global_time is not None
-        and type(dt) is _REFERENCE_DATETIME_CLASS
-        and dt.tzinfo is timezone.utc
-    ):
-        result = _rust_format_utc_global_time(
-            (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
-        )
-        if result is not None:
-            return result
+    if type(dt) is _REFERENCE_DATETIME_CLASS:
+        if _rust_format_utc_global_time is not None and zone is _REFERENCE_TIMEZONE_CLASS.utc:
+            result = _rust_format_utc_global_time(
+                (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
+            )
+            if result is not None:
+                return result
+        elif (
+            _rust_format_fixed_offset_global_time is not None
+            and type(zone) is _REFERENCE_TIMEZONE_CLASS
+            and zone is not _REFERENCE_TIMEZONE_CLASS.utc
+        ):
+            offset = zone.utcoffset(dt)
+            offset_micros = (
+                offset.days * 86_400 + offset.seconds
+            ) * 1_000_000 + offset.microseconds
+            result = _rust_format_fixed_offset_global_time(
+                (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second), offset_micros
+            )
+            if result is not None:
+                return result
     iso_text = dt.isoformat(timespec="seconds")
     if _rust_wrap_global_time_display is not None:
         result = _rust_wrap_global_time_display(iso_text)

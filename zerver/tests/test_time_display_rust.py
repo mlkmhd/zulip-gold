@@ -70,7 +70,10 @@ class TimeDisplayRustTest(TestCase):
 
         dt = datetime(2001, 2, 3, 4, 5, 6, 987654, tzinfo=timezone(timedelta(seconds=1)))
         derived = ExampleDatetime(2001, 2, 3, tzinfo=timezone.utc)
-        with patch.object(timestamp, "_rust_wrap_global_time_display", spy):
+        with (
+            patch.object(timestamp, "_rust_format_fixed_offset_global_time", None),
+            patch.object(timestamp, "_rust_wrap_global_time_display", spy),
+        ):
             self.assertEqual(
                 timestamp.datetime_to_global_time(dt), "<time:2001-02-03T04:05:06+00:00:01>"
             )
@@ -121,6 +124,7 @@ class TimeDisplayRustTest(TestCase):
     def test_each_decline_uses_the_original_f_strings(self) -> None:
         dt = datetime(2001, 2, 3, 4, 5, 6, tzinfo=timezone(timedelta(hours=7, minutes=8)))
         with (
+            patch.object(timestamp, "_rust_format_fixed_offset_global_time", None),
             patch.object(timestamp, "_rust_wrap_global_time_display", return_value=None) as wrap,
             patch.object(timestamp, "_rust_format_gmt_display_name", return_value=None) as gmt,
             patch.object(
@@ -166,9 +170,49 @@ class TimeDisplayRustTest(TestCase):
             self.assertIsNone(native(invalid))
         named = cases[2].replace(tzinfo=ZoneInfo("UTC"))
         fractional = cases[2].replace(tzinfo=timezone(timedelta(microseconds=1)))
-        with patch.object(timestamp, "_rust_format_utc_global_time", side_effect=AssertionError):
+        with (
+            patch.object(timestamp, "_rust_format_fixed_offset_global_time", None),
+            patch.object(timestamp, "_rust_format_utc_global_time", side_effect=AssertionError),
+        ):
             for value in (named, fractional):
                 self.assertEqual(
                     timestamp.datetime_to_global_time(value),
                     f"<time:{value.isoformat(timespec='seconds')}>",
                 )
+
+    def test_fixed_offset_display_preserves_seconds_and_microseconds(self) -> None:
+        native = timestamp._rust_format_fixed_offset_global_time
+        if native is None:
+            self.skipTest("No prepared fixed-offset display ABI")
+        for signed_micros in (
+            -86_399_999_999,
+            -25_680_000_000,
+            -60_000_001,
+            -1_000_000,
+            -1,
+            0,
+            1,
+            1_000_000,
+            60_000_001,
+            25_680_000_000,
+            86_399_999_999,
+        ):
+            zone = timezone(timedelta(microseconds=signed_micros), "test-fixed")
+            dt = datetime(2000, 2, 29, 4, 5, 6, 999999, tzinfo=zone)
+            expected = f"<time:{dt.isoformat(timespec='seconds')}>"
+            with patch.object(timestamp, "_rust_format_fixed_offset_global_time", None):
+                self.assertEqual(timestamp.datetime_to_global_time(dt), expected)
+            with patch.object(
+                timestamp, "_rust_format_fixed_offset_global_time", wraps=native
+            ) as render:
+                self.assertEqual(timestamp.datetime_to_global_time(dt), expected)
+                render.assert_called_once_with((2000, 2, 29, 4, 5, 6), signed_micros)
+        for invalid in (-86_400_000_000, 86_400_000_000, True, 2**70):
+            self.assertIsNone(native((2000, 2, 29, 4, 5, 6), invalid))
+        with patch.object(
+            timestamp, "_rust_format_fixed_offset_global_time", side_effect=AssertionError
+        ):
+            named = datetime(2001, 2, 3, tzinfo=ZoneInfo("America/Los_Angeles"))
+            self.assertEqual(
+                timestamp.datetime_to_global_time(named), "<time:2001-02-03T00:00:00-08:00>"
+            )
