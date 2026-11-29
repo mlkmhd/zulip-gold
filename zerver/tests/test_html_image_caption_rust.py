@@ -1,5 +1,5 @@
 import sys
-from unittest import TestCase, mock
+from unittest import TestCase, mock, skipIf
 from unittest.mock import patch
 
 from typing_extensions import override
@@ -64,3 +64,39 @@ class HtmlDocumentBridgeTest(TestCase):
                 convert_microsoft_teams_html_to_markdown(HtmlText("<p>text</p>")), "text"
             )
             bridge.assert_not_called()
+
+    @skipIf(app._convert_prepared_html_markdown_document is None, "No prepared document ABI")
+    def test_prepared_document_strips_exact_python_whitespace(self) -> None:
+        bridge = app._convert_prepared_html_markdown_document
+        assert bridge is not None
+        spaces = "".join(chr(cp) for cp in range(sys.maxunicode + 1) if chr(cp).isspace())
+        for rendered in (
+            "",
+            "unchanged ☀",
+            spaces,
+            f"{spaces}فارسی{spaces}",
+            f"{spaces}{chr(0xD800)}{chr(0xDFFF)}{spaces}",
+            f"{spaces}a{spaces}b{spaces}",
+            f"{spaces}{chr(0x200B)}{spaces}",
+        ):
+            wrapped = mock.Mock()
+            wrapped.convert.return_value = rendered
+            factory = mock.Mock(return_value=wrapped)
+            actual = bridge("source", factory, sys.maxsize)
+            self.assertEqual(actual, rendered.strip())
+            if rendered == rendered.strip():
+                self.assertIs(actual, rendered)
+            wrapped.convert.assert_called_once_with("source")
+
+        class CustomResult(str):
+            __slots__ = ()
+
+            @override
+            def strip(self, chars: str | None = None, /) -> str:
+                return "custom trim"
+
+        wrapped = mock.Mock()
+        wrapped.convert.return_value = CustomResult(" keep callback ")
+        self.assertEqual(
+            bridge("source", mock.Mock(return_value=wrapped), sys.maxsize), "custom trim"
+        )

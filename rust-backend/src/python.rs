@@ -4379,10 +4379,22 @@ mod _zulip_backend {
         options.set_item("escape_underscores", false)?;
         options.set_item("wrap", true)?;
         options.set_item("wrap_width", wrap_width)?;
-        converter
+        let rendered = converter
             .call((), Some(&options))?
-            .call_method1("convert", (document,))?
-            .call_method0("strip")
+            .call_method1("convert", (document,))?;
+        if let Ok(exact) = rendered.cast_exact::<PyString>()
+            && let Some(text) = python_string_bytes(exact)
+        {
+            let trimmed = trim_python_text(&text);
+            // An already stripped exact string retains its original identity.
+            if trimmed.len() == text.len() {
+                return Ok(rendered);
+            }
+            if let Some(output) = python_string_from_bytes(document.py(), trimmed) {
+                return Ok(output.into_any());
+            }
+        }
+        rendered.call_method0("strip")
     }
 
     #[pyfunction]
