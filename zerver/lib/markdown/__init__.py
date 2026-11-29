@@ -3590,7 +3590,18 @@ def get_markdown_link_for_url(filename: str, url: str) -> str:
     return f"[{filename}]({url})"
 
 
+_original_markdown_link_for_url = get_markdown_link_for_url
+
+
 def get_markdown_image_for_url(filename: str, url: str) -> str:
+    if get_markdown_link_for_url is _original_markdown_link_for_url:
+        native = getattr(
+            _attachment_link_backend, "format_prepared_markdown_attachment_image", None
+        )
+        if callable(native):
+            rendered = cast("str | None", native(filename, url))
+            if rendered is not None:
+                return rendered
     return f"!{get_markdown_link_for_url(filename, url)}"
 
 

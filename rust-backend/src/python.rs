@@ -5105,9 +5105,30 @@ mod _zulip_backend {
         label: &Bound<'_, PyAny>,
         url: &Bound<'_, PyAny>,
     ) -> Option<Bound<'py, PyString>> {
+        format_markdown_attachment(py, label, url, false)
+    }
+
+    #[pyfunction]
+    fn format_prepared_markdown_attachment_image<'py>(
+        py: Python<'py>,
+        label: &Bound<'_, PyAny>,
+        url: &Bound<'_, PyAny>,
+    ) -> Option<Bound<'py, PyString>> {
+        format_markdown_attachment(py, label, url, true)
+    }
+
+    fn format_markdown_attachment<'py>(
+        py: Python<'py>,
+        label: &Bound<'_, PyAny>,
+        url: &Bound<'_, PyAny>,
+        image: bool,
+    ) -> Option<Bound<'py, PyString>> {
         let label = python_string_bytes(label.cast_exact::<PyString>().ok()?)?;
         let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
         let mut output = Vec::new();
+        if image {
+            output.push(b'!');
+        }
         output.push(b'[');
         output.extend(
             label
