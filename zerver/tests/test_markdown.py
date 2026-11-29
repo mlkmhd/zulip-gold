@@ -901,6 +901,8 @@ class MarkdownFixtureTest(ZulipTestCase):
             "ignore",
         }
 
+        zoe_fixture_mention = "@_**Zoe|7**"
+        zoe = self.example_user("ZOE")
         for name, test in format_tests.items():
             with self.subTest(markdown_test_case=name):
                 # Check that there aren't any unexpected keys as those are often typos
@@ -908,6 +910,17 @@ class MarkdownFixtureTest(ZulipTestCase):
                 # Ignore tests if specified
                 if test.get("ignore", False):
                     continue  # nocoverage
+
+                content = test["input"]
+                expected_output = test["expected_output"]
+                if zoe_fixture_mention in content:
+                    # Frontend fixtures use a fixed user ID. The Django
+                    # fixture user can have a different primary key.
+                    self.assertIn('data-user-id="7"', expected_output)
+                    content = content.replace(zoe_fixture_mention, f"@_**Zoe|{zoe.id}**")
+                    expected_output = expected_output.replace(
+                        'data-user-id="7"', f'data-user-id="{zoe.id}"'
+                    )
 
                 if test.get("translate_emoticons", False):
                     # Create a userprofile and send message with it.
@@ -920,12 +933,12 @@ class MarkdownFixtureTest(ZulipTestCase):
                         sending_client=get_client("test"),
                         realm=user_profile.realm,
                     )
-                    rendering_result = render_message_markdown(msg, test["input"])
+                    rendering_result = render_message_markdown(msg, content)
                     converted = rendering_result.rendered_content
                 else:
-                    converted = markdown_convert_wrapper(test["input"])
+                    converted = markdown_convert_wrapper(content)
 
-                self.assertEqual(converted, test["expected_output"])
+                self.assertEqual(converted, expected_output)
 
         def replaced(payload: str, url: str, phrase: str = "") -> str:
             if url[:4] == "http":
