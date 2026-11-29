@@ -67,7 +67,10 @@ from zerver.lib.muted_users import get_user_mutes, render_muted_user_bootstrap
 from zerver.lib.narrow_helpers import NeverNegatedNarrowTerm, read_stop_words
 from zerver.lib.narrow_predicate import check_narrow_for_events
 from zerver.lib.navigation_views import get_navigation_views_for_user
-from zerver.lib.onboarding_steps import get_next_onboarding_steps
+from zerver.lib.onboarding_steps import (
+    get_next_onboarding_steps,
+    render_native_onboarding_step_rows,
+)
 from zerver.lib.presence import get_presence_for_user, get_presences_for_realm
 from zerver.lib.realm_icon import realm_icon_url
 from zerver.lib.realm_logo import get_realm_logo_source, get_realm_logo_url
@@ -314,11 +317,14 @@ def fetch_initial_state_data(
         # Even if we offered special onboarding steps for guests without an
         # account, we'd maybe need to store their state using cookies
         # or local storage, rather than in the database.
-        state["onboarding_steps"] = (
-            []
-            if user_profile is None
-            else [asdict(step) for step in get_next_onboarding_steps(user_profile)]
-        )
+        if user_profile is None:
+            state["onboarding_steps"] = []
+        else:
+            steps = get_next_onboarding_steps(user_profile)
+            rows = render_native_onboarding_step_rows(steps)
+            state["onboarding_steps"] = (
+                rows if rows is not None else [asdict(step) for step in steps]
+            )
         state["navigation_tour_video_url"] = settings.NAVIGATION_TOUR_VIDEO_URL
 
     if want("message"):

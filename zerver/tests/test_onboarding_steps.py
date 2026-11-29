@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -9,7 +10,12 @@ from typing_extensions import override
 from zerver.actions.create_user import do_create_user
 from zerver.actions.onboarding_steps import do_mark_onboarding_step_as_read
 from zerver.lib import onboarding_steps as onboarding_steps_module
-from zerver.lib.onboarding_steps import ALL_ONBOARDING_STEPS, get_next_onboarding_steps
+from zerver.lib.onboarding_steps import (
+    ALL_ONBOARDING_STEPS,
+    APIOnboardingStep,
+    get_next_onboarding_steps,
+    render_native_onboarding_step_rows,
+)
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import OnboardingStep, ScheduledMessage
 from zerver.models.realms import get_realm
@@ -47,6 +53,33 @@ class TestGetNextOnboardingSteps(ZulipTestCase):
         for seen in ([], ["ظاهر"], ["", "\\ud800"], ["view"], names):
             self.assertEqual(native(names, seen), [i for i, n in enumerate(names) if n not in seen])
         self.assertIsNone(native(names, [None]))
+
+    def test_native_rows_match_next_steps_and_exact_text(self) -> None:
+        if onboarding_steps_module._render_prepared_onboarding_step_rows is None:
+            self.skipTest("Rust onboarding step renderer is not available")
+        do_mark_onboarding_step_as_read(self.user, "intro_inbox_view_modal")
+        steps = get_next_onboarding_steps(self.user)
+        self.assertEqual(
+            render_native_onboarding_step_rows(steps), [asdict(step) for step in steps]
+        )
+        self.assertEqual(render_native_onboarding_step_rows([]), [])
+        unusual = [
+            APIOnboardingStep(type="one_time_notice", name="راهنما 🧭"),
+            APIOnboardingStep(type="one_time_action", name=""),
+            APIOnboardingStep(type="one_time_action", name=chr(0xD800)),
+        ]
+        self.assertEqual(
+            render_native_onboarding_step_rows(unusual), [asdict(step) for step in unusual]
+        )
+
+        class StepName(str):
+            __slots__ = ()
+
+        self.assertIsNone(
+            render_native_onboarding_step_rows(
+                [APIOnboardingStep(type="one_time_notice", name=StepName("custom"))]
+            )
+        )
 
     def test_some_done_some_not(self) -> None:
         # "visibility_policy_banner" is already marked as read for a new user.

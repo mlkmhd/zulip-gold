@@ -1,7 +1,7 @@
 //! Format prepared onboarding text and calculate welcome email offsets.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple, PyType};
 
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 
@@ -193,4 +193,30 @@ pub(crate) fn select_unseen_onboarding_steps(
         }
     }
     Some(remaining)
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_onboarding_step_rows<'py>(
+    steps: &Bound<'py, PyAny>,
+    step_type: &Bound<'py, PyType>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let Ok(steps) = steps.cast_exact::<PyList>() else {
+        return Ok(None);
+    };
+    let rows = PyList::empty(steps.py());
+    for step in steps.iter() {
+        if !step.get_type().is(step_type) {
+            return Ok(None);
+        }
+        let kind = step.getattr("type")?;
+        let name = step.getattr("name")?;
+        if kind.cast_exact::<PyString>().is_err() || name.cast_exact::<PyString>().is_err() {
+            return Ok(None);
+        }
+        let row = PyDict::new(steps.py());
+        row.set_item("type", kind)?;
+        row.set_item("name", name)?;
+        rows.append(row)?;
+    }
+    Ok(Some(rows))
 }

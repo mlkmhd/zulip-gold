@@ -1,6 +1,7 @@
 # See https://zulip.readthedocs.io/en/latest/subsystems/onboarding-steps.html
 # for documentation on this subsystem.
 from dataclasses import dataclass
+from typing import TypedDict, cast
 
 from django.conf import settings
 
@@ -74,11 +75,33 @@ ONE_TIME_ACTIONS = [OneTimeAction(name="narrow_to_dm_with_welcome_bot_new_user")
 ALL_ONBOARDING_STEPS: list[OneTimeNotice | OneTimeAction] = ONE_TIME_NOTICES + ONE_TIME_ACTIONS
 
 
+_onboarding_backend = load_native_contract("ZULIP_RUST_ONBOARDING_TEXT", "ONBOARDING_TEXT_API")
 _rust_select_unseen_onboarding_steps = getattr(
-    load_native_contract("ZULIP_RUST_ONBOARDING_TEXT", "ONBOARDING_TEXT_API"),
+    _onboarding_backend,
     "select_unseen_onboarding_steps",
     None,
 )
+_render_prepared_onboarding_step_rows = getattr(
+    _onboarding_backend, "render_prepared_onboarding_step_rows", None
+)
+
+
+class OnboardingStepRow(TypedDict):
+    type: str
+    name: str
+
+
+def render_native_onboarding_step_rows(
+    steps: list[APIOnboardingStep],
+) -> list[OnboardingStepRow] | None:
+    if _render_prepared_onboarding_step_rows is None:
+        return None
+    return cast(
+        "list[OnboardingStepRow] | None",
+        _render_prepared_onboarding_step_rows(steps, APIOnboardingStep),
+    )
+
+
 _NOTICE_TO_DICT = OneTimeNotice.to_dict
 _ACTION_TO_DICT = OneTimeAction.to_dict
 
