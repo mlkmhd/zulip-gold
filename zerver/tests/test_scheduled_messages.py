@@ -4,7 +4,7 @@ import time
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1943,6 +1943,51 @@ class ScheduledMessageTest(ZulipTestCase):
             [scheduled_message.id],
         )
         self.assertEqual(scheduled_message.has_attachment, True)
+
+
+class ScheduledFailureTextRustTest(ZulipTestCase):
+    def test_prepared_failure_text_keeps_format_directives_values_and_errors(self) -> None:
+        render = scheduled_messages.format_scheduled_failure_notification
+        self.assertEqual(
+            render("زمان {{A}}: {delivery_datetime}", "پیوند", "UTC", "متن {error_message}"),
+            "زمان {A}: UTC\n\n> متن {error_message}\n\nپیوند\n\n",
+        )
+        self.assertEqual(
+            render("زمان {delivery_datetime:>4}", "[پیوند]", "UTC", None),
+            "زمان  UTC\n\n> None\n\n[پیوند]\n\n",
+        )
+        with self.assertRaises(KeyError):
+            render("زمان {missing}", "پیوند", "UTC", "متن")
+
+    def test_actual_notice_preserves_recipient_and_signed_time_text(self) -> None:
+        native = scheduled_messages._format_prepared_scheduled_failure_text
+        if native is None:
+            self.skipTest("Native failed-schedule text formatter is unavailable")
+        actor = self.example_user("hamlet")
+        failure = ScheduledMessage(
+            scheduled_timestamp=datetime(2026, 2, 3, 4, 5, 6, tzinfo=timezone.utc),
+            failure_message="متن نمونه",
+        )
+        with (
+            mock.patch.object(
+                scheduled_messages, "access_scheduled_message", return_value=failure
+            ) as access,
+            mock.patch.object(scheduled_messages, "get_system_bot") as get_bot,
+            mock.patch.object(scheduled_messages, "internal_send_private_message") as send,
+            mock.patch.object(
+                scheduled_messages, "_format_prepared_scheduled_failure_text", wraps=native
+            ) as witness,
+        ):
+            scheduled_messages.send_failed_scheduled_message_notification(actor, 42)
+        access.assert_called_once_with(actor, 42)
+        send.assert_called_once_with(
+            get_bot.return_value,
+            actor,
+            "The message you scheduled for <time:2026-02-03T04:05:06+00:00> was not sent "
+            "because of the following error:\n\n> متن نمونه\n\n"
+            "[View scheduled messages](#scheduled)\n\n",
+        )
+        witness.assert_called_once()
 
 
 @skipUnless(os.environ.get("ZULIP_RUST_ACTIVITY_TEST_VHOST"), "RabbitMQ test vhost is unavailable")

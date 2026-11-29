@@ -1,4 +1,4 @@
-//! Assemble prepared moderation report text, without routing or sending it.
+//! Assemble prepared reports and delivery notices, without sending them.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
@@ -98,6 +98,30 @@ pub(crate) fn format_prepared_report_heading(
     format_literal_fields(template, |name, result| {
         let value = fields.get_item(name).ok()??;
         result.push_str(exact_text(&value)?);
+        Some(())
+    })
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_scheduled_failure_text(
+    lead: &Bound<'_, PyAny>,
+    link: &Bound<'_, PyAny>,
+    delivery: &Bound<'_, PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (lead, link, delivery, error) = (
+        exact_text(lead)?,
+        exact_text(link)?,
+        exact_text(delivery)?,
+        exact_text(error)?,
+    );
+    let template = format!("{lead}\n\n> {{error_message}}\n\n{link}\n\n");
+    format_literal_fields(&template, |name, result| {
+        result.push_str(match name {
+            "delivery_datetime" => delivery,
+            "error_message" => error,
+            _ => return None,
+        });
         Some(())
     })
 }

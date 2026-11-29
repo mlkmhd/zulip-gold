@@ -1,6 +1,6 @@
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from importlib import import_module
 from typing import cast
@@ -536,6 +536,28 @@ def send_scheduled_message(scheduled_message: ScheduledMessage) -> None:
     notify_remove_scheduled_message(scheduled_message.sender, scheduled_message.id)
 
 
+_scheduled_failure_text_backend = load_native_contract(
+    "ZULIP_RUST_SCHEDULED_FAILURE_TEXT", "SCHEDULED_FAILURE_TEXT_API"
+)
+_format_prepared_scheduled_failure_text = cast(
+    "Callable[[str, str, str, str | None], str | None] | None",
+    getattr(_scheduled_failure_text_backend, "format_prepared_scheduled_failure_text", None),
+)
+
+
+def format_scheduled_failure_notification(
+    lead: str, link: str, delivery_time_markdown: str, error_string: str | None
+) -> str:
+    native = _format_prepared_scheduled_failure_text
+    if native is not None:
+        result = native(lead, link, delivery_time_markdown, error_string)
+        if result is not None:
+            return result
+    parts = [lead, "\n\n", "> {error_message}", "\n\n", link, "\n\n"]
+    template = "".join(parts)
+    return template.format(delivery_datetime=delivery_time_markdown, error_message=error_string)
+
+
 def send_failed_scheduled_message_notification(
     user_profile: UserProfile, scheduled_message_id: int
 ) -> None:
@@ -545,22 +567,13 @@ def send_failed_scheduled_message_notification(
         error_string = scheduled_message.failure_message
         delivery_time_markdown = datetime_to_global_time(scheduled_message.scheduled_timestamp)
 
-        content = "".join(
-            [
-                _(
-                    "The message you scheduled for {delivery_datetime} was not sent because of the following error:"
-                ),
-                "\n\n",
-                "> {error_message}",
-                "\n\n",
-                _("[View scheduled messages](#scheduled)"),
-                "\n\n",
-            ]
+        lead = _(
+            "The message you scheduled for {delivery_datetime} was not sent because of the following error:"
         )
+        link = _("[View scheduled messages](#scheduled)")
 
-    content = content.format(
-        delivery_datetime=delivery_time_markdown,
-        error_message=error_string,
+    content = format_scheduled_failure_notification(
+        lead, link, delivery_time_markdown, error_string
     )
 
     internal_send_private_message(

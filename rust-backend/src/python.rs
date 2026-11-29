@@ -546,6 +546,7 @@ mod _zulip_backend {
         module.add("PREPARED_CONTENT_TRUNCATION_API", 1)?;
         module.add("REPORT_CONFIRMATION_API", 1)?;
         module.add("REPORT_HEADING_API", 1)?;
+        module.add("SCHEDULED_FAILURE_TEXT_API", 1)?;
         module.add("PREPARED_NOTIFICATION_GROUP_RANK_API", 1)?;
         module.add("PREPARED_REMINDER_BODY_API", 1)?;
         module.add("PREPARED_REMINDER_CONTEXT_API", 1)?;
@@ -821,7 +822,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_report_preview::{
         format_prepared_report_confirmation, format_prepared_report_heading,
-        format_prepared_report_preview,
+        format_prepared_report_preview, format_prepared_scheduled_failure_text,
     };
 
     #[pymodule_export]
