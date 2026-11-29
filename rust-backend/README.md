@@ -63,11 +63,14 @@ ZULIP_RUST_ALERT_WORDS=1 ./tools/test-backend zerver.tests.test_alert_words zerv
 `ZULIP_RUST_USER_STATUS=1` selects Rust for status response fields and the
 rules for missing values and clearing an emoji in the user status API.
 Django still handles permissions, emoji lookup, and database writes.
-On Ubuntu 24.04 x86-64 a compatible wheel also enables formatting on
-reads without opting into native write preparation.
+On Ubuntu 24.04 x86-64 the matching wheel also enables read formatting and
+the compatible status input preparation routine without setting that flag.
+Without the newer entry point, write preparation keeps the previous
+implementation; Django remains responsible for permissions, emoji
+validation and the write.
 
 ```sh
-ZULIP_RUST_USER_STATUS=0 ./tools/test-backend zerver.tests.test_user_status
+./tools/test-backend zerver.tests.test_user_status zerver.tests.test_user_status_input_rust
 ZULIP_RUST_USER_STATUS=1 ./tools/test-backend zerver.tests.test_user_status
 ```
 
@@ -5988,9 +5991,9 @@ On Ubuntu 24.04 x86-64, a wheel advertising `USER_STATUS_READ_API = 1`
 uses Rust for the single-user GET and for batching status fields during
 registration. Django still applies the same organization, active-account,
 and audience filters first. Rust receives only selected user IDs,
-presence-enabled flags, and status fields. Writes and write validation
-are unchanged unless the earlier explicit `ZULIP_RUST_USER_STATUS=1`
-option is used.
+presence-enabled flags, and status fields. A compatible wheel also uses
+native preparation for optional status input on the scoped platform;
+Django still validates emoji and stores the update.
 
 Without the compatible wheel, the unset flag leaves the old path.
 A declined batch formats the same rows one at a time without rerunning

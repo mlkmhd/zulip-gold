@@ -34,6 +34,12 @@ def _load_status_formatter() -> ModuleType | None:
 
 
 _rust_user_status = _load_status_formatter()
+_native_prepare_status_update = getattr(
+    _rust_user_status, "prepare_compatible_user_status_update", None
+)
+PreparedStatusUpdate = tuple[
+    str | None, str | None, Literal["no_values", "missing_emoji_name"] | None
+]
 
 
 class UserInfoDict(TypedDict, total=False):
@@ -212,7 +218,14 @@ def _prepare_status_update(
     emoji_name: str | None,
     emoji_code: str | None,
     emoji_type: str | None,
-) -> tuple[str | None, str | None, Literal["no_values", "missing_emoji_name"] | None]:
+) -> PreparedStatusUpdate:
+    if callable(_native_prepare_status_update):
+        native = _native_prepare_status_update(
+            away, status_text, emoji_name, emoji_code, emoji_type
+        )
+        if native is not None:
+            return cast(PreparedStatusUpdate, native)
+
     if away is None and status_text is None and emoji_name is None:
         return None, None, "no_values"
     if emoji_name == "":

@@ -174,6 +174,7 @@ type PrettifyNode = (String, Option<String>, Option<String>, bool, usize);
 type PrettifyChange = (usize, bool, bool, String);
 
 type DraftParseResult<T> = (Option<T>, Option<(&'static str, Vec<Location>)>);
+type CompatibleStatusUpdate<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>, Option<&'static str>);
 
 type MentionSpanFields = (
     Option<Vec<(&'static str, String)>>,
@@ -364,6 +365,7 @@ mod _zulip_backend {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
         module.add("USER_STATUS_READ_API", 1)?;
+        module.add("PREPARED_USER_STATUS_UPDATE_API", 1)?;
         module.add("PREPARED_USER_STATUS_PERSISTENCE_API", 1)?;
         module.add("PREPARED_EVENT_CLASSIFICATION_API", 1)?;
         module.add("PREPARED_EVENT_FOLD_API", 1)?;
@@ -5967,6 +5969,60 @@ mod _zulip_backend {
                 (None, None, Some("missing_emoji_name"))
             }
         }
+    }
+
+    #[pyfunction]
+    fn prepare_compatible_user_status_update<'py>(
+        py: Python<'py>,
+        away: &Bound<'py, PyAny>,
+        status_text: &Bound<'py, PyAny>,
+        emoji_name: &Bound<'py, PyAny>,
+        emoji_code: &Bound<'py, PyAny>,
+        emoji_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<CompatibleStatusUpdate<'py>>> {
+        if (!away.is_none() && !away.is_exact_instance_of::<pyo3::types::PyBool>())
+            || [status_text, emoji_name, emoji_code, emoji_type]
+                .iter()
+                .any(|value| !value.is_none() && !value.is_exact_instance_of::<PyString>())
+        {
+            // A subclass may implement its own equality or truthiness.
+            return Ok(None);
+        }
+
+        // Test exact Python strings without UTF-8 conversion and keep the original object.
+        let emoji_name_empty = if emoji_name.is_none() {
+            None
+        } else {
+            Some(!emoji_name.is_truthy()?)
+        };
+        let action = user_status::classify_status_update(
+            !away.is_none(),
+            !status_text.is_none(),
+            emoji_name_empty,
+            emoji_type.is_truthy()? || emoji_code.is_truthy()?,
+        );
+        let result = match action {
+            Ok(user_status::StatusUpdateAction::ClearEmoji) => (
+                PyString::new(py, "").into_any(),
+                PyString::new(py, "unicode_emoji").into_any(),
+                None,
+            ),
+            Ok(user_status::StatusUpdateAction::KeepValues) => {
+                (emoji_code.clone(), emoji_type.clone(), None)
+            }
+            Err(error) => {
+                let label = match error {
+                    user_status::StatusUpdateError::NoValues => "no_values",
+                    user_status::StatusUpdateError::MissingEmojiName => "missing_emoji_name",
+                };
+                (
+                    py.None().into_bound(py),
+                    py.None().into_bound(py),
+                    Some(label),
+                )
+            }
+        };
+        Ok(Some(result))
     }
 
     #[pyfunction]
