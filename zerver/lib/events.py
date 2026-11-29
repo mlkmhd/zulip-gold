@@ -37,6 +37,7 @@ from zerver.lib import (
     native_starred_message_replay,
     native_subscription_replay,
     native_unread_replay,
+    native_user_group_replay,
     native_user_status_replay,
 )
 from zerver.lib.alert_words import user_alert_words
@@ -2035,6 +2036,8 @@ def apply_event(
     elif event["type"] == "invites_changed":
         pass
     elif event["type"] == "user_group":
+        if native_user_group_replay.apply(state, event):
+            return
         if event["op"] == "add":
             state["realm_user_groups"].append(event["group"])
             state["realm_user_groups"].sort(key=lambda group: group["id"])
