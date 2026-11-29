@@ -2,6 +2,7 @@ from importlib import import_module
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from django.core.exceptions import ValidationError
 from typing_extensions import override
 
 from zerver.data_import import slack_message_conversion as converter
@@ -60,7 +61,10 @@ class SlackFieldDisplayRustTest(TestCase):
     def test_attachment_only_joins_original_preformatted_rows(self) -> None:
         native = converter._rust_join_prepared_slack_attachment_fields
         spy = Mock(wraps=native) if native is not None else None
-        with patch.object(converter, "_rust_join_prepared_slack_attachment_fields", spy):
+        with (
+            patch.object(converter, "_rust_render_prepared_slack_attachment_fields", None),
+            patch.object(converter, "_rust_join_prepared_slack_attachment_fields", spy),
+        ):
             actual = converter.render_attachment(
                 wrap_wild_value(
                     "synthetic",
@@ -100,3 +104,51 @@ class SlackFieldDisplayRustTest(TestCase):
             self.assertEqual(converter._join_attachment_fields([raw, "\ud800"]), "original\n\ud800")
         table.assert_called_once_with([raw])
         join.assert_called_once_with([raw, "\ud800"])
+
+    def test_attachment_renders_validated_pairs_without_changing_text(self) -> None:
+        native = converter._rust_render_prepared_slack_attachment_fields
+        if native is None:
+            self.skipTest("Rust Slack attachment row rendering is unavailable")
+        attachment = {
+            "fields": [
+                {"title": "عنوان", "value": "a\n\t☀"},
+                {"value": chr(0xDFFF)},
+                {"title": "only", "value": ""},
+                {"title": "", "value": ""},
+            ]
+        }
+        wrapped = wrap_wild_value("synthetic", attachment)
+        with patch.object(converter, "_rust_render_prepared_slack_attachment_fields", None):
+            expected = converter.render_attachment(wrapped)
+        with patch.object(
+            converter, "_rust_render_prepared_slack_attachment_fields", wraps=native
+        ) as render:
+            self.assertEqual(converter.render_attachment(wrapped), expected)
+            render.assert_called_once_with(
+                [("عنوان", "a\n\t☀"), (None, chr(0xDFFF)), ("only", None)]
+            )
+        self.assertEqual(expected, "*عنوان*: a\n\t☀\n" + chr(0xDFFF) + "\n*only*")
+        self.assertEqual(native([]), "")
+        self.assertIsNone(native([(None, None)]))
+
+    def test_format_override_runs_before_next_row_validation(self) -> None:
+        class RecordingTitle(str):
+            __slots__ = ()
+
+            @override
+            def __format__(self, spec: str) -> str:
+                order.append("first title was formatted")
+                return "display"
+
+        order: list[str] = []
+        first = {"title": RecordingTitle("first")}
+        with self.assertRaises(ValidationError):
+            converter.render_attachment(
+                wrap_wild_value("synthetic", {"fields": [first, {"title": 23}]})
+            )
+        self.assertEqual(order, ["first title was formatted"])
+        self.assertEqual(
+            converter.render_attachment(wrap_wild_value("synthetic", {"fields": [first]})),
+            "*display*",
+        )
+        self.assertEqual(order, ["first title was formatted"] * 2)

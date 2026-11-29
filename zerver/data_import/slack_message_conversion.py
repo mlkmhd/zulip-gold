@@ -8,7 +8,7 @@ import regex
 from django.core.exceptions import ValidationError
 from requests.utils import requote_uri
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.types import Validator
 from zerver.lib.validator import (
@@ -73,6 +73,39 @@ def _join_attachment_fields(fields: list[str]) -> str:
         if native is not None:
             return native
     return "\n".join(fields)
+
+
+_rust_render_prepared_slack_attachment_fields = getattr(
+    _rust_slack_field_display, "render_prepared_slack_attachment_fields", None
+)
+
+
+def _render_attachment_fields(fields: list[tuple[str | None, str | None]]) -> str:
+    if _rust_render_prepared_slack_attachment_fields is not None:
+        native = _rust_render_prepared_slack_attachment_fields(fields)
+        if native is not None:
+            return native
+    return _join_attachment_fields([_format_attachment_field(*field) for field in fields])
+
+
+def _format_attachment_field(title: str | None, value: str | None) -> str:
+    if title is None:
+        return f"{value}"
+    if value is None:
+        return f"*{title}*"
+    return f"*{title}*: {value}"
+
+
+def _prepare_attachment_field(
+    title: str | None, value: str | None
+) -> tuple[str | None, str | None]:
+    # A subclass can run user-defined formatting. Preserve its original
+    # position before the next row is validated instead of deferring it.
+    if (title is not None and not is_exact_runtime_type(title, str)) or (
+        value is not None and not is_exact_runtime_type(value, str)
+    ):
+        return None, str.__str__(_format_attachment_field(title, value))
+    return title, value
 
 
 def _join_prepared_pieces(pieces: list[str], separator: str) -> str:
@@ -479,19 +512,19 @@ def render_attachment(attachment: WildValue) -> str:
     if attachment.get("text"):
         pieces.append(attachment["text"].tame(check_string))
     if "fields" in attachment:
-        fields = []
+        fields: list[tuple[str | None, str | None]] = []
         for field in attachment["fields"]:
             if "title" in field and "value" in field and field["title"] and field["value"]:
                 title = field["title"].tame(check_string)
                 value = field["value"].tame(check_string)
-                fields.append(f"*{title}*: {value}")
+                fields.append(_prepare_attachment_field(title, value))
             elif field.get("title"):
                 title = field["title"].tame(check_string)
-                fields.append(f"*{title}*")
+                fields.append(_prepare_attachment_field(title, None))
             elif field.get("value"):
                 value = field["value"].tame(check_string)
-                fields.append(f"{value}")
-        pieces.append(_join_attachment_fields(fields))
+                fields.append(_prepare_attachment_field(None, value))
+        pieces.append(_render_attachment_fields(fields))
     if attachment.get("blocks"):
         for block in attachment["blocks"]:
             # rich_text blocks in "attachments" elements don't have a
