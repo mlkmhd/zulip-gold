@@ -43,7 +43,7 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
             ),
             "<blockquote><span class='emoji emoji-1f642'></span></blockquote>",
             "<ol><li>one</li></ol>",
-            "<p><img alt='image fallback'></p>",
+            "<p><img class='emoji emoji-1f642' alt='keep legacy emoji'></p>",
         ):
             with patch.object(native_push_text, "_plain_preview_tree_backend", None):
                 expected = get_mobile_push_content(html)
@@ -79,3 +79,39 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
             ),
             "> \ud800\ntail",
         )
+
+    def test_images_and_tables_keep_only_the_original_preview_text(self) -> None:
+        backend = native_push_text._plain_preview_tree_backend
+        if backend is None or not hasattr(backend, "render_plain_mobile_preview_tree"):
+            self.skipTest("No mobile plaintext preview tree ABI")
+        cases = (
+            (
+                "<p>before<img src='https://example.test/secret.png' alt='عکس &amp; ☀'>tail<img src='/hidden.png'>end</p>",
+                "beforeعکس & ☀tailend",
+            ),
+            (
+                (
+                    "<table><caption>عنوان</caption><thead><tr><th>first</th><th>دوم</th></tr></thead>"
+                    "<tbody><tr><td>A <b>bold</b> tail</td><td>B</td></tr></tbody>"
+                    "<tfoot><tr><td>last</td></tr></tfoot></table>after"
+                ),
+                "عنوانfirstدومA bold tailBlastafter",
+            ),
+            (
+                "<table><tr><td><img alt='عکس'> caption</td></tr></table>",
+                "عکس caption",
+            ),
+        )
+        for html, expected in cases:
+            with patch.object(native_push_text, "_plain_preview_tree_backend", None):
+                self.assertEqual(get_mobile_push_content(html), expected)
+            with patch.object(
+                backend,
+                "render_plain_mobile_preview_tree",
+                wraps=backend.render_plain_mobile_preview_tree,
+            ) as witness:
+                self.assertEqual(get_mobile_push_content(html), expected)
+            witness.assert_called_once()
+            rows = witness.call_args.args[0]
+            self.assertNotIn("secret.png", repr(rows))
+            self.assertNotIn("hidden.png", repr(rows))

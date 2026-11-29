@@ -47,6 +47,17 @@ _PLAIN_PREVIEW_TAGS = frozenset(
         "pre",
         "li",
         "ul",
+        "img",
+        "table",
+        "caption",
+        "thead",
+        "tbody",
+        "tfoot",
+        "tr",
+        "th",
+        "td",
+        "colgroup",
+        "col",
         "h1",
         "h2",
         "h3",
@@ -238,7 +249,9 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
             return None
         if depth > 128 or len(rows) + len(pending) + len(node) >= _MAX_PREVIEW_NODES:
             return None
-        rows.append((depth, node.text or "", node.tail or ""))
+        # A preview includes only the image's alternate text, never its URL.
+        text = node.get("alt", "") if node.tag == "img" else node.text or ""
+        rows.append((depth, text, node.tail or ""))
         quote_flags.append(quote)
         pending.extend((depth + 1, child) for child in reversed(node))
     if any(quote_flags):
