@@ -18,3 +18,31 @@ pub(crate) fn select_prepared_notification_group<'py>(
     }
     Ok(smallest)
 }
+
+#[pyfunction]
+pub(crate) fn select_prepared_notification_member_groups<'py>(
+    personally_mentioned: &Bound<'py, PyAny>,
+    ordered_groups: &Bound<'py, PyAny>,
+    get_group_members: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let selected = pyo3::types::PyDict::new(ordered_groups.py());
+    for group in ordered_groups.try_iter()? {
+        let group = group?;
+        let members = get_group_members.call1((&group,))?;
+        for member in members.try_iter()? {
+            let member = member?;
+            if personally_mentioned.contains(&member)? {
+                continue;
+            }
+            if selected.contains(&member)? {
+                let previous = selected.as_any().get_item(&member)?;
+                let previous_members = get_group_members.call1((previous,))?;
+                if previous_members.len()? <= members.len()? {
+                    continue;
+                }
+            }
+            selected.set_item(member, &group)?;
+        }
+    }
+    Ok(selected)
+}

@@ -1,5 +1,8 @@
+from unittest.mock import Mock, patch
+
 from zerver.actions.user_groups import check_add_user_group
 from zerver.actions.users import do_deactivate_user
+from zerver.lib import notification_data
 from zerver.lib.mention import MentionBackend, MentionData
 from zerver.lib.notification_data import UserMessageNotificationsData, get_user_group_mentions_data
 from zerver.lib.test_classes import ZulipTestCase
@@ -11,6 +14,27 @@ class TestNotificationData(ZulipTestCase):
     Because the `UserMessageNotificationsData` does not do any database queries, all user IDs
     used in the following tests are arbitrary, and do not represent real users.
     """
+
+    def test_prepared_group_selection_preserves_priority_and_order(self) -> None:
+        backend = notification_data._rust_notification_group_rank
+        native = getattr(backend, "select_prepared_notification_member_groups", None)
+        if native is None:
+            self.skipTest("Rust member group selector is not available")
+        members = {10: {1, 2, 3}, 11: {2}, 12: {2}, 13: {3}}
+        mention_data = Mock(spec=MentionData)
+        mention_data.get_group_members.side_effect = members.__getitem__
+        for mentioned in (set(), {1}, {2, 3}):
+            for order in ([10, 11, 12, 13], [12, 11, 10, 13, 12], []):
+                with patch.object(notification_data, "_rust_notification_group_rank", None):
+                    expected = get_user_group_mentions_data(mentioned, order, mention_data)
+                    calls = mention_data.get_group_members.call_args_list[:]
+                mention_data.get_group_members.reset_mock()
+                self.assertEqual(
+                    list(get_user_group_mentions_data(mentioned, order, mention_data).items()),
+                    list(expected.items()),
+                )
+                self.assertEqual(mention_data.get_group_members.call_args_list, calls)
+                mention_data.get_group_members.reset_mock()
 
     def test_is_push_notifiable(self) -> None:
         user_id = self.example_user("hamlet").id

@@ -326,6 +326,21 @@ def user_allows_notifications_in_StreamTopic(
 def get_user_group_mentions_data(
     mentioned_user_ids: set[int], mentioned_user_group_ids: list[int], mention_data: MentionData
 ) -> dict[int, int]:
+    select_groups = getattr(
+        _rust_notification_group_rank, "select_prepared_notification_member_groups", None
+    )
+    if (
+        callable(select_groups)
+        and type(mentioned_user_ids) is set
+        and type(mentioned_user_group_ids) is list
+    ):
+        return cast(
+            "dict[int, int]",
+            select_groups(
+                mentioned_user_ids, mentioned_user_group_ids, mention_data.get_group_members
+            ),
+        )
+
     # Maps user_id -> mentioned user_group_id
     mentioned_user_groups_map: dict[int, int] = dict()
 
