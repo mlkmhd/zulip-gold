@@ -34,6 +34,7 @@ _PLAIN_PREVIEW_TAGS = frozenset(
         "div",
         "p",
         "br",
+        "hr",
         "span",
         "a",
         "b",

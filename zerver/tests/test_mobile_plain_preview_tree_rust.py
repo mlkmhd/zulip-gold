@@ -3,7 +3,10 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from zerver.lib import native_push_text
+from zerver.lib.markdown import markdown_convert
 from zerver.lib.push_notifications import get_mobile_push_content
+from zerver.lib.test_classes import ZulipTestCase
+from zerver.models import Message
 
 
 class MobilePlainPreviewTreeRustTest(SimpleTestCase):
@@ -194,3 +197,39 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
             decode.assert_called_once_with("1f469-200d-1f4bb")
         with self.assertRaises(ValueError):
             get_mobile_push_content('<span class="emoji emoji-110000" role="img">too high</span>')
+
+
+class MarkdownRulePreviewRustTest(ZulipTestCase):
+    def test_real_markdown_rules_keep_preview_text_and_tails(self) -> None:
+        sender = self.example_user("hamlet")
+        message = Message(sender=sender, realm=sender.realm)
+        backend = native_push_text._plain_preview_tree_backend
+        cases = (
+            ("پیش **درشت**\n\n***\n\nپس", "render_plain_mobile_preview_tree"),
+            ("> پیش\n>\n> ***\n>\n> پس", "render_mobile_preview_quote_tree"),
+            (
+                "پیش ☕\n\n***\n\nپس",
+                "render_mobile_preview_emoji_tree",
+            ),
+        )
+        for content, method in cases:
+            with self.subTest(method=method):
+                rendered = markdown_convert(
+                    content, message_realm=sender.realm, message=message
+                ).rendered_content
+                self.assertRegex(rendered, r"<hr ?/?>")
+                with patch.object(native_push_text, "_plain_preview_tree_backend", None):
+                    expected = get_mobile_push_content(rendered)
+                self.assertIn("پیش", expected)
+                self.assertIn("پس", expected)
+                self.assertNotIn("***", expected)
+                if not callable(native := getattr(backend, method, None)):
+                    self.assertEqual(get_mobile_push_content(rendered), expected)
+                else:
+                    with patch.object(backend, method, wraps=native) as witness:
+                        self.assertEqual(get_mobile_push_content(rendered), expected)
+                    witness.assert_called_once()
+
+    def test_void_rule_preserves_adjacent_text_even_without_line_breaks(self) -> None:
+        markup = "<p>before</p><hr>after<p>next <em>inline</em> end</p>"
+        self.assertEqual(get_mobile_push_content(markup), "beforeafternext inline end")
