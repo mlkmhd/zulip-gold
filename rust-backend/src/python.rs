@@ -613,6 +613,7 @@ mod _zulip_backend {
         module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
+        module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4475,6 +4476,22 @@ mod _zulip_backend {
             output.append(row?.call_method0("as_dict")?)?;
         }
         prepared_get_envelope(output.as_any(), "custom_fields")
+    }
+
+    #[pyfunction]
+    fn render_prepared_realm_playground_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let output = PyList::empty(rows.py());
+        for row in rows.try_iter()? {
+            let row = row?;
+            let output_row = PyDict::new(rows.py());
+            for key in ["id", "name", "pygments_language", "url_template"] {
+                output_row.set_item(key, row.getattr(key)?)?;
+            }
+            output.append(output_row)?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]

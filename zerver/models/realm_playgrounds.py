@@ -1,3 +1,5 @@
+from typing import cast
+
 import uri_template
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
@@ -6,11 +8,19 @@ from django.db.models import CASCADE
 from django.utils.translation import gettext as _
 from typing_extensions import override
 
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import RealmPlaygroundDict
 from zerver.models.linkifiers import url_template_validator
 from zerver.models.realms import Realm
 
 PLAYGROUND_LANGUAGE_REGEX = r"[a-zA-Z0-9_+-./#]+"
+
+_playground_display_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_PLAYGROUND_DISPLAY", "PREPARED_REALM_PLAYGROUND_DISPLAY_API"
+)
+_render_prepared_realm_playground_rows = getattr(
+    _playground_display_backend, "render_prepared_realm_playground_rows", None
+)
 
 
 class RealmPlayground(models.Model):
@@ -80,6 +90,9 @@ class RealmPlayground(models.Model):
 
 
 def get_realm_playgrounds(realm: Realm) -> list[RealmPlaygroundDict]:
+    rows = RealmPlayground.objects.filter(realm=realm).all()
+    if callable(_render_prepared_realm_playground_rows):
+        return cast("list[RealmPlaygroundDict]", _render_prepared_realm_playground_rows(rows))
     return [
         RealmPlaygroundDict(
             id=playground.id,
@@ -87,5 +100,5 @@ def get_realm_playgrounds(realm: Realm) -> list[RealmPlaygroundDict]:
             pygments_language=playground.pygments_language,
             url_template=playground.url_template,
         )
-        for playground in RealmPlayground.objects.filter(realm=realm).all()
+        for playground in rows
     ]

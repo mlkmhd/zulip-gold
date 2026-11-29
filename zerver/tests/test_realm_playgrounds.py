@@ -1,11 +1,47 @@
+from unittest.mock import patch
+
 from zerver.actions.realm_playgrounds import check_add_realm_playground
 from zerver.actions.realm_settings import do_set_realm_property
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import RealmPlayground
+from zerver.models import realm_playgrounds as playground_model
+from zerver.models.realm_playgrounds import get_realm_playgrounds
 from zerver.models.realms import get_realm
 
 
 class RealmPlaygroundTests(ZulipTestCase):
+    def test_native_playground_rows_preserve_selected_storage(self) -> None:
+        native = playground_model._render_prepared_realm_playground_rows
+        if not callable(native):
+            self.skipTest("Rust code-playground row renderer is unavailable")
+        iago = self.example_user("iago")
+        realm = iago.realm
+        for name, language in (("نمونه 🧪", "Python"), ("Rust sample", "Rust")):
+            result = self.api_post(
+                iago,
+                "/api/v1/realm/playgrounds",
+                {
+                    "name": name,
+                    "pygments_language": language,
+                    "url_template": "https://code.example.test/{code}",
+                },
+            )
+            self.assert_json_success(result)
+        with patch.object(playground_model, "_render_prepared_realm_playground_rows", None):
+            expected = get_realm_playgrounds(realm)
+        with patch.object(
+            playground_model, "_render_prepared_realm_playground_rows", wraps=native
+        ) as render:
+            actual = get_realm_playgrounds(realm)
+            render.assert_called_once()
+        self.assertEqual(actual, expected)
+        self.assertIn("نمونه 🧪", [row["name"] for row in actual])
+        self.assertEqual(
+            next(row["url_template"] for row in actual if row["name"] == "Rust sample"),
+            "https://code.example.test/{code}",
+        )
+        self.assertEqual(native(iter(())), [])
+
     def test_create_one_playground_entry(self) -> None:
         iago = self.example_user("iago")
 
