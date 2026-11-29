@@ -45,6 +45,8 @@ HOST = "zulip.testserver:8880"
 ORIGIN = f"https://{HOST}"
 ATTACHMENTS = "/json/attachments"
 REMINDERS = "/json/reminders"
+NAVIGATION_VIEWS = "/json/navigation_views"
+DRAFTS = "/json/drafts"
 CHANNEL_LIST = "/json/streams"
 EMOJI = "/json/realm/emoji"
 BROWSER_CHANNEL_NAME = "Browser lookup Café"
@@ -63,6 +65,8 @@ ACTIVITY_QUERIES = {
     EMOJI: "list_emoji",
     CHANNEL_LOOKUP: "json_get_stream_id",
     REMINDERS: "fetch_reminders",
+    NAVIGATION_VIEWS: "get_navigation_views",
+    DRAFTS: "fetch_drafts",
     CHANNEL_LIST: "get_streams_backend",
 }
 READS = tuple(ACTIVITY_QUERIES)
@@ -78,6 +82,8 @@ MAPS = (
     "channel-id-map.conf",
     "user-status-map.conf",
     "reminders-map.conf",
+    "navigation-views-map.conf",
+    "drafts-map.conf",
     "channel-list-map.conf",
     "channel-details-map.conf",
     "subscription-status-map.conf",
@@ -103,6 +109,8 @@ ROUTES = (
             "channel-id-routes.conf",
             "user-status-routes.conf",
             "reminders-routes.conf",
+            "navigation-views-routes.conf",
+            "drafts-routes.conf",
             "channel-list-routes.conf",
             "channel-details-routes.conf",
             "subscription-status-routes.conf",
@@ -252,7 +260,9 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
         Attachment,
         ChannelFolder,
         CustomProfileField,
+        Draft,
         GroupGroupMembership,
+        NavigationView,
         RealmEmoji,
         RealmFilter,
         UserMessage,
@@ -357,6 +367,36 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 is_bot=False,
             )
             assert reader.id != member.id and reader.send_read_receipts
+            assert member.enable_drafts_synchronization
+            personal_view = NavigationView.objects.create(
+                user=member,
+                fragment="inbox",
+                is_pinned=True,
+                name="نمای مرورگر",
+            )
+            other_view = NavigationView.objects.create(
+                user=reader,
+                fragment="narrow/is/alerted",
+                is_pinned=False,
+                name="Other view",
+            )
+            rows.callback(personal_view.delete)
+            rows.callback(other_view.delete)
+            draft = Draft.objects.create(
+                user_profile=member,
+                recipient=channel.recipient,
+                topic="موضوع آزمایشی",
+                content="پیش‌نویس مرورگر ☀",
+                last_edit_time=now(),
+            )
+            other_draft = Draft.objects.create(
+                user_profile=reader,
+                topic="",
+                content="Other draft",
+                last_edit_time=now(),
+            )
+            rows.callback(draft.delete)
+            rows.callback(other_draft.delete)
             group = check_add_user_group(
                 member.realm, "Browser read pilot group", [member], acting_user=member
             )
@@ -401,6 +441,12 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                 group.id,
                 [member.id, reader.id],
                 subgroup.id,
+                {
+                    "fragment": personal_view.fragment,
+                    "name": personal_view.name,
+                    "is_pinned": personal_view.is_pinned,
+                },
+                draft.to_dict(),
             )
     finally:
         member.password = previous_password
@@ -425,6 +471,8 @@ def run_session(
     group_id: int,
     expected_group_members: list[int],
     expected_subgroup_id: int,
+    expected_navigation_view: dict[str, object],
+    expected_draft: dict[str, object],
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
@@ -730,6 +778,14 @@ def run_session(
                 elif path == status_path:
                     data = data["status"]
                 assert {key: data[key] for key in expected_fields} == expected_fields, path
+            if path == NAVIGATION_VIEWS:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["navigation_views"] == [expected_navigation_view]
+            if path == DRAFTS:
+                data = result["body"]
+                assert isinstance(data, dict)
+                assert data["count"] == 1 and data["drafts"] == [expected_draft]
             original[path] = result
         secret = directory / "synthetic-secret"
         secret.write_text(settings.SECRET_KEY)
