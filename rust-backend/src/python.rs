@@ -618,6 +618,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
+        module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4407,6 +4408,45 @@ mod _zulip_backend {
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn render_prepared_realm_export_rows<'py>(
+        rows: &Bound<'py, PyList>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        const KEYS: [&str; 9] = [
+            "id",
+            "export_time",
+            "acting_user_id",
+            "export_url",
+            "deleted_timestamp",
+            "failed_timestamp",
+            "pending",
+            "export_from_prior_server",
+            "export_type",
+        ];
+        let mut ordered = std::collections::BTreeMap::new();
+        for row in rows.iter() {
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != KEYS.len() {
+                return Ok(None);
+            }
+            let id = row.get_item(0)?;
+            let Ok(id) = id.cast_exact::<PyInt>() else {
+                return Ok(None);
+            };
+            let Ok(id) = id.extract::<i64>() else {
+                return Ok(None);
+            };
+            let data = PyDict::new(rows.py());
+            for (key, value) in KEYS.into_iter().zip(row.iter()) {
+                data.set_item(key, value)?;
+            }
+            ordered.insert(id, data);
+        }
+        PyList::new(rows.py(), ordered.into_values()).map(Some)
     }
 
     #[pyfunction]

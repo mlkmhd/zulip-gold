@@ -3283,6 +3283,26 @@ def get_export_type_slug(export_type: int) -> str:
     return result
 
 
+_realm_export_rows_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_EXPORT_ROWS", "PREPARED_REALM_EXPORT_ROWS_API"
+)
+_render_prepared_realm_export_rows = getattr(
+    _realm_export_rows_backend, "render_prepared_realm_export_rows", None
+)
+
+_REALM_EXPORT_ROW_KEYS = (
+    "id",
+    "export_time",
+    "acting_user_id",
+    "export_url",
+    "deleted_timestamp",
+    "failed_timestamp",
+    "pending",
+    "export_from_prior_server",
+    "export_type",
+)
+
+
 def get_realm_exports_serialized(realm: Realm) -> list[dict[str, Any]]:
     # Exclude exports made via shell. 'acting_user=None', since they
     # aren't supported in the current API format.
@@ -3291,7 +3311,7 @@ def get_realm_exports_serialized(realm: Realm) -> list[dict[str, Any]]:
     # appropriate way to express for who issued them; this requires an
     # API change.
     all_exports = RealmExport.objects.filter(realm=realm).exclude(acting_user=None)
-    exports_dict = {}
+    rows = []
     for export in all_exports:
         export_url = None
         export_path = export.export_path
@@ -3307,18 +3327,25 @@ def get_realm_exports_serialized(realm: Realm) -> list[dict[str, Any]]:
         failed_timestamp = datetime_to_timestamp(export.date_failed) if export.date_failed else None
         acting_user = export.acting_user
         assert acting_user is not None
-        exports_dict[export.id] = dict(
-            id=export.id,
-            export_time=datetime_to_timestamp(export.date_requested),
-            acting_user_id=acting_user.id,
-            export_url=export_url,
-            deleted_timestamp=deleted_timestamp,
-            failed_timestamp=failed_timestamp,
-            pending=pending,
-            export_from_prior_server=export.status == RealmExport.EXPORT_FROM_PRIOR_SERVER,
-            export_type=get_export_type_slug(export.type),
+        rows.append(
+            (
+                export.id,
+                datetime_to_timestamp(export.date_requested),
+                acting_user.id,
+                export_url,
+                deleted_timestamp,
+                failed_timestamp,
+                pending,
+                export.status == RealmExport.EXPORT_FROM_PRIOR_SERVER,
+                get_export_type_slug(export.type),
+            )
         )
-    return sorted(exports_dict.values(), key=lambda export_dict: export_dict["id"])
+    if callable(_render_prepared_realm_export_rows):
+        rendered = _render_prepared_realm_export_rows(rows)
+        if rendered is not None:
+            return cast(list[dict[str, Any]], rendered)
+    exports_dict = {row[0]: dict(zip(_REALM_EXPORT_ROW_KEYS, row, strict=True)) for row in rows}
+    return [exports_dict[export_id] for export_id in sorted(exports_dict)]
 
 
 def export_migration_status(output_dir: str) -> None:
