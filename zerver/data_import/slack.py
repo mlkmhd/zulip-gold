@@ -65,6 +65,7 @@ from zerver.lib.exceptions import SlackImportInvalidFileError
 from zerver.lib.export import MESSAGE_BATCH_CHUNK_SIZE, do_common_export_processes
 from zerver.lib.message import truncate_content
 from zerver.lib.mime_types import guess_type
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.parallel import run_parallel_queue
 from zerver.lib.partial import partial
 from zerver.lib.storage import static_path
@@ -1035,6 +1036,12 @@ class ThreadMetadata:
 
 MAIN_SLACK_IMPORT_TOPIC = "imported from Slack"
 
+_rust_time_display = load_native_contract("ZULIP_RUST_TIME_DISPLAY", "TIME_DISPLAY_API")
+_format_prepared_missing_parent_topic = getattr(
+    _rust_time_display, "format_prepared_slack_missing_parent_topic", None
+)
+_REFERENCE_SLACK_DATETIME = datetime
+
 
 def is_message_skipped_during_conversion(message: ZerverFieldsT) -> bool:
     if not get_message_sending_user(message):
@@ -1164,7 +1171,13 @@ def create_topic_name_for_message(
 
     thread_ts = message["thread_ts"]
     thread_ts_datetime = datetime.fromtimestamp(float(thread_ts), tz=timezone.utc)
-    thread_ts_str = thread_ts_datetime.strftime(r"%Y/%m/%d %H:%M:%S")
+    format_native = _format_prepared_missing_parent_topic
+    if type(thread_ts_datetime) is not _REFERENCE_SLACK_DATETIME or thread_ts_datetime.year < 1000:
+        format_native = None
+    if format_native is None:
+        thread_ts_str = thread_ts_datetime.strftime(r"%Y/%m/%d %H:%M:%S")
+    else:
+        thread_ts_str = None
     thread_key = get_thread_key(message)
 
     if is_thread_parent_message(message):
@@ -1192,6 +1205,20 @@ def create_topic_name_for_message(
     else:
         # This can occur when the original thread message isn't imported,
         # such as when only a slice of the chat history is imported.
+        if format_native is not None:
+            result: str | None = format_native(
+                (
+                    thread_ts_datetime.year,
+                    thread_ts_datetime.month,
+                    thread_ts_datetime.day,
+                    thread_ts_datetime.hour,
+                    thread_ts_datetime.minute,
+                    thread_ts_datetime.second,
+                )
+            )
+            if result is not None:
+                return result
+            thread_ts_str = thread_ts_datetime.strftime(r"%Y/%m/%d %H:%M:%S")
         return f"{thread_ts_str} No channel message"
 
 

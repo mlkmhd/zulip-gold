@@ -46,7 +46,7 @@ fn extract_components(components: &Bound<'_, PyAny>) -> Option<[u32; 6]> {
     Some(fields)
 }
 
-fn format_local_global_time(fields: [u32; 6]) -> Option<String> {
+fn validate_components(fields: [u32; 6]) -> Option<[u32; 6]> {
     let [year, month, day, hour, minute, second] = fields;
     if !(1..=9999).contains(&year) {
         return None;
@@ -68,8 +68,28 @@ fn format_local_global_time(fields: [u32; 6]) -> Option<String> {
     if !(1..=days).contains(&day) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
+    Some(fields)
+}
+
+fn format_local_global_time(fields: [u32; 6]) -> Option<String> {
+    let [year, month, day, hour, minute, second] = validate_components(fields)?;
     Some(format!(
         "<time:{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}"
+    ))
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_slack_missing_parent_topic(
+    components: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let [year, month, day, hour, minute, second] =
+        validate_components(extract_components(components)?)?;
+    // strftime's %Y width for years before 1000 depends on the platform.
+    if year < 1000 {
+        return None;
+    }
+    Some(format!(
+        "{year:04}/{month:02}/{day:02} {hour:02}:{minute:02}:{second:02} No channel message"
     ))
 }
 

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from django.core.exceptions import ValidationError
 from typing_extensions import override
 
+from zerver.data_import import slack
 from zerver.data_import import slack_message_conversion as converter
 from zerver.data_import.slack import (
     ThreadMetadata,
@@ -406,6 +407,48 @@ class SlackAttachmentTimeRustTest(TestCase):
                 "<time:1969-12-31T23:59:59+00:00>",
             )
             witness.assert_called_once_with(-1)
+
+
+class SlackMissingThreadParentRustTest(TestCase):
+    def test_partial_import_preserves_topic_timestamp_and_existing_mapping(self) -> None:
+        for raw in ("-0.1", "0.9999999", "951782400.3", "-62135596800"):
+            with self.subTest(raw=raw):
+                value = datetime.fromtimestamp(float(raw), timezone.utc)
+                message = {"thread_ts": raw, "ts": "987656123.3", "parent_user_id": "parent"}
+                self.assertEqual(
+                    slack.create_topic_name_for_message(
+                        {}, "general", "", True, False, message, {}, {}
+                    ),
+                    value.strftime("%Y/%m/%d %H:%M:%S") + " No channel message",
+                )
+                linked = {f"{raw}-parent": ThreadMetadata("link", "existing topic")}
+                self.assertEqual(
+                    slack.create_topic_name_for_message(
+                        {}, "general", "", True, False, message, {}, linked
+                    ),
+                    "existing topic",
+                )
+
+    def test_only_missing_parent_selects_native_display(self) -> None:
+        native = slack._format_prepared_missing_parent_topic
+        if native is None:
+            self.skipTest("No Rust orphan reply display")
+        data = {"thread_ts": "0.9999999", "ts": "1.5", "parent_user_id": "parent"}
+        with patch.object(slack, "_format_prepared_missing_parent_topic", wraps=native) as witness:
+            self.assertEqual(
+                slack.create_topic_name_for_message({}, "general", "", True, False, data, {}, {}),
+                "1970/01/01 00:00:01 No channel message",
+            )
+            linked = {"0.9999999-parent": ThreadMetadata("link", "existing topic")}
+            self.assertEqual(
+                slack.create_topic_name_for_message(
+                    {}, "general", "", True, False, data, {}, linked
+                ),
+                "existing topic",
+            )
+        witness.assert_called_once_with((1970, 1, 1, 0, 0, 1))
+        self.assertIsNone(native((999, 1, 1, 0, 0, 0)))
+        self.assertIsNone(native((2100, 2, 29, 0, 0, 0)))
 
 
 class SlackThreadDisplayRustTest(TestCase):
