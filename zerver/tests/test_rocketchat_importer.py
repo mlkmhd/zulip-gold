@@ -1,10 +1,12 @@
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
 
+import bson
 import orjson
 
+from zerver.data_import import rocketchat
 from zerver.data_import.import_util import (
     AttachmentRecordData,
     SubscriberHandler,
@@ -39,6 +41,45 @@ from zerver.models.users import get_user
 
 
 class RocketChatImporter(ZulipTestCase):
+    def test_bson_import_time_preserves_timestamp_and_native_dispatch(self) -> None:
+        rust_epoch = rocketchat._rust_rocketchat_utc_epoch
+        if rust_epoch is None:
+            self.skipTest("Rust Rocket.Chat timestamp converter is not available")
+        for year in (1800, 1900, 1969, 1970, 2000, 2100, 2200):
+            for micros in (0, 1, 647000, 999999):
+                stamp = datetime(year, 3, 1, 23, 11, 59, micros, tzinfo=timezone.utc)
+                from_bson = bson.decode(bson.encode({"ts": stamp}), rocketchat.bson_codec_options)[
+                    "ts"
+                ]
+                with mock.patch.object(
+                    rocketchat, "_rust_rocketchat_utc_epoch", wraps=rust_epoch
+                ) as convert:
+                    for value in (stamp, from_bson):
+                        expected = value.timestamp()
+                        self.assertEqual(
+                            rocketchat._rocketchat_timestamp(value).hex(), expected.hex()
+                        )
+                    self.assertEqual(convert.call_count, 2)
+
+    def test_bson_import_time_preserves_other_timestamp_protocols(self) -> None:
+        class TimestampLike:
+            def timestamp(self) -> str:
+                return "1.25"
+
+        times = (
+            datetime.fromisoformat("2025-02-02T03:00:00"),
+            datetime(2025, 2, 2, 3, tzinfo=timezone(timedelta(hours=3, minutes=30))),
+            TimestampLike(),
+        )
+        with mock.patch.object(rocketchat, "_rust_rocketchat_utc_epoch") as convert:
+            for value in times:
+                self.assertEqual(rocketchat._rocketchat_timestamp(value), value.timestamp())
+            convert.assert_not_called()
+        self.assertEqual(
+            rocketchat._rocketchat_timestamp(datetime(2300, 1, 1, tzinfo=timezone.utc)),
+            datetime(2300, 1, 1, tzinfo=timezone.utc).timestamp(),
+        )
+
     def test_rocketchat_data_to_dict(self) -> None:
         fixture_dir_name = self.fixture_file_name("", "rocketchat_fixtures")
         rocketchat_data = rocketchat_data_to_dict(fixture_dir_name)

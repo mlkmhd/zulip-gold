@@ -194,18 +194,14 @@ fn parse_teams_utc_timestamp(text: &str) -> Option<f64> {
                 .then(|| acc * 10 + u32::from(*digit - b'0'))
         })
     };
-    let [year, month, day, hour, minute, second] = validate_components([
+    let fields = [
         number(&value[0..4])?,
         number(&value[5..7])?,
         number(&value[8..10])?,
         number(&value[11..13])?,
         number(&value[14..16])?,
         number(&value[17..19])?,
-    ])?;
-    // Keep total microseconds exactly representable before the f64 division.
-    if !(1800..=2200).contains(&year) {
-        return None;
-    }
+    ];
     let micros = if value.len() == 19 {
         0
     } else if (21..=26).contains(&value.len()) && value[19] == b'.' {
@@ -213,6 +209,15 @@ fn parse_teams_utc_timestamp(text: &str) -> Option<f64> {
     } else {
         return None;
     };
+    utc_epoch_from_components(fields, micros)
+}
+
+fn utc_epoch_from_components(fields: [u32; 6], micros: u32) -> Option<f64> {
+    let [year, month, day, hour, minute, second] = validate_components(fields)?;
+    // Keep total microseconds exactly representable before the f64 division.
+    if !(1800..=2200).contains(&year) || micros > 999_999 {
+        return None;
+    }
     let ordinal = |year: u32| {
         let y = i64::from(year) - 1;
         365 * y + y / 4 - y / 100 + y / 400
@@ -243,4 +248,13 @@ pub(crate) fn mattermost_epoch_millis_to_seconds(value: &Bound<'_, PyAny>) -> Op
     // Match CPython's true division first, including rounding at large values,
     // and truncate toward zero only after the division.
     Some((millis as f64 / 1000.0).trunc() as i64)
+}
+
+#[pyfunction]
+pub(crate) fn epoch_seconds_from_prepared_utc(
+    fields: &Bound<'_, PyAny>,
+    micros: &Bound<'_, PyAny>,
+) -> Option<f64> {
+    let micros = micros.cast_exact::<PyInt>().ok()?.extract::<u32>().ok()?;
+    utc_epoch_from_components(extract_components(fields)?, micros)
 }

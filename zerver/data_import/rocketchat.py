@@ -4,10 +4,12 @@ import struct
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
 from typing import IO, Any
 
 import bson
 from bson.errors import InvalidBSON
+from bson.tz_util import utc as bson_utc
 from bsonstream import KeyValueBSONInput
 from django.conf import settings
 from django.forms.models import model_to_dict
@@ -43,6 +45,32 @@ from zerver.lib.upload import sanitize_name
 from zerver.models import Reaction, RealmEmoji, Recipient, UserProfile
 
 bson_codec_options = bson.DEFAULT_CODEC_OPTIONS.with_options(tz_aware=True)
+_reference_rocketchat_datetime = datetime
+_zero_utc_offset = timedelta(0)
+_rust_rocketchat_utc_epoch = getattr(
+    load_native_contract("ZULIP_RUST_TIME_DISPLAY", "TIME_DISPLAY_API"),
+    "epoch_seconds_from_prepared_utc",
+    None,
+)
+
+
+def _rocketchat_timestamp(value: Any) -> Any:
+    if (
+        callable(_rust_rocketchat_utc_epoch)
+        and type(value) is _reference_rocketchat_datetime
+        and (
+            value.tzinfo is timezone.utc
+            or (value.tzinfo is bson_utc and value.utcoffset() == _zero_utc_offset)
+        )
+    ):
+        result = _rust_rocketchat_utc_epoch(
+            (value.year, value.month, value.day, value.hour, value.minute, value.second),
+            value.microsecond,
+        )
+        if type(result) is float:
+            return result
+    return value.timestamp()
+
 
 MESSAGE_BATCH_SIZE = 1000
 
@@ -160,7 +188,7 @@ def _build_chunk_index(chunks_fh: IO[bytes]) -> dict[str, list[tuple[int, int]]]
 def make_realm(
     realm_id: int, realm_subdomain: str, domain_name: str, rc_instance: dict[str, Any]
 ) -> ZerverFieldsT:
-    created_at = float(rc_instance["_createdAt"].timestamp())
+    created_at = float(_rocketchat_timestamp(rc_instance["_createdAt"]))
 
     zerver_realm = build_zerver_realm(realm_id, realm_subdomain, created_at, "Rocket.Chat")
     realm = build_realm(zerver_realm, realm_id, domain_name, import_source="rocketchat")
@@ -214,7 +242,7 @@ def process_users(
         delivery_email = user_dict["emails"][0]["address"]
         email = user_dict["emails"][0]["address"]
         short_name = user_dict["username"]
-        date_joined = float(user_dict["createdAt"].timestamp())
+        date_joined = float(_rocketchat_timestamp(user_dict["createdAt"]))
         timezone = "UTC"
 
         role = UserProfile.ROLE_MEMBER
@@ -318,7 +346,7 @@ def convert_channel_data(
     streams = []
 
     for rc_room_id, channel_dict in room_id_to_room_map.items():
-        date_created = float(channel_dict["ts"].timestamp())
+        date_created = float(_rocketchat_timestamp(channel_dict["ts"]))
         stream_id = stream_id_mapper.get(rc_room_id)
         invite_only = channel_dict["t"] == "p"
 
@@ -910,7 +938,7 @@ def process_messages(
             message_dict = dict(
                 sender_id=sender_id,
                 content=content,
-                date_sent=int(message["ts"].timestamp()),
+                date_sent=int(_rocketchat_timestamp(message["ts"])),
                 reactions=list_reactions(message.get("reactions", [])),
                 has_link=bool(message.get("urls")),
             )
