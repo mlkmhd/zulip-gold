@@ -14,6 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 READ_CONFIGS = (
+    "alert-words-map.conf",
+    "alert-words-routes.conf",
     "attachments-map.conf",
     "attachments-routes.conf",
     "channel-folders-map.conf",
