@@ -389,6 +389,7 @@ mod _zulip_backend {
         module.add("USER_STATUS_REPLAY_API", 1)?;
         module.add("PREPARED_USER_STATUS_EVENT_API", 1)?;
         module.add("PREPARED_USER_TOPIC_EVENT_API", 1)?;
+        module.add("USER_TOPIC_REPLAY_API", 1)?;
         module.add("TOPIC_TITLE_API", 1)?;
         module.add("PREPARED_MESSAGE_TOPIC_FIELD_API", 1)?;
         module.add("PREPARED_MESSAGE_EDIT_TIMESTAMPS_API", 1)?;
@@ -1609,6 +1610,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_topic_history::format_visible_topic_history;
+
+    #[pymodule_export]
+    use crate::python_user_topic_replay::apply_user_topic_event;
 
     #[pymodule_export]
     use crate::python_user_status_batch::{

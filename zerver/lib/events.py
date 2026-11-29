@@ -2096,6 +2096,13 @@ def apply_event(
 
         state["user_status"] = user_status
     elif event["type"] == "user_topic":
+        if native_personal_replay.apply_user_topic(
+            state,
+            event,
+            UserTopic.VisibilityPolicy.INHERIT,
+            maybe_rename_general_chat_to_empty_topic,
+        ):
+            return
         if event["visibility_policy"] == UserTopic.VisibilityPolicy.INHERIT:
             user_topics_state = state["user_topics"]
             for i in range(len(user_topics_state)):
