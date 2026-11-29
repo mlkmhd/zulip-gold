@@ -223,7 +223,23 @@ def bot_commands(no_help_command: bool = False) -> str:
     ]
     if not no_help_command:
         commands.append("help")
+    native = getattr(_rust_welcome_bot_reply, "format_prepared_welcome_bot_commands", None)
+    if callable(native):
+        rendered = cast("str | None", native(commands))
+        if rendered is not None:
+            return rendered
     return ", ".join("`" + command + "`" for command in commands) + "."
+
+
+def _format_welcome_bot_help(template: str, *, no_help_command: bool) -> str:
+    formatter = template.format
+    commands = bot_commands(no_help_command=True) if no_help_command else bot_commands()
+    native = getattr(_rust_welcome_bot_reply, "format_prepared_report_heading", None)
+    if callable(native):
+        rendered = cast("str | None", native(template, {"bot_commands": commands}))
+        if rendered is not None:
+            return rendered
+    return formatter(bot_commands=commands)
 
 
 def _classify_welcome_bot_reply(value: str) -> str:
@@ -307,17 +323,19 @@ Check out the [cheat sheet](#message-formatting) to learn about spoilers, global
 times, and more.
 """)
     elif reply == "help":
-        return _("""
+        help_text = _("""
 Here are a few messages I understand: {bot_commands}
 
 Check out our [Getting started guide](/help/getting-started-with-zulip),
 or browse the [help center](/help/) to learn more!
-""").format(bot_commands=bot_commands(no_help_command=True))
+""")
+        return _format_welcome_bot_help(help_text, no_help_command=True)
     else:
-        return _("""
+        help_text = _("""
 You can chat with me as much as you like! To
 get help, try one of the following messages: {bot_commands}
-""").format(bot_commands=bot_commands())
+""")
+        return _format_welcome_bot_help(help_text, no_help_command=False)
 
 
 def send_welcome_bot_response(send_request: SendMessageRequest) -> None:

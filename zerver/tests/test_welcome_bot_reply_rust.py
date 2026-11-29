@@ -57,3 +57,37 @@ class WelcomeBotReplyRustTest(SimpleTestCase):
             response = select_welcome_bot_response(" Help ")
         classifier.assert_called_once_with(" Help ")
         self.assertEqual(response, select_welcome_bot_response(""))
+
+    def test_help_uses_prepared_command_display_and_translated_template(self) -> None:
+        native = onboarding._rust_welcome_bot_reply
+        if native is None or not hasattr(native, "format_prepared_welcome_bot_commands"):
+            self.skipTest("requires native welcome bot command rendering")
+        for language in ("en", "fr", "fa"):
+            with override_language(language):
+                with patch.object(onboarding, "_rust_welcome_bot_reply", ModuleType("old")):
+                    expected = [select_welcome_bot_response(value) for value in ("help", "other")]
+                with patch.object(
+                    native,
+                    "format_prepared_welcome_bot_commands",
+                    wraps=native.format_prepared_welcome_bot_commands,
+                ) as render:
+                    self.assertEqual(
+                        [select_welcome_bot_response(value) for value in ("help", "other")],
+                        expected,
+                    )
+                self.assertEqual(
+                    ["help" in call.args[0] for call in render.call_args_list], [False, True]
+                )
+        self.assertEqual(native.format_prepared_welcome_bot_commands([]), ".")
+        self.assertEqual(
+            native.format_prepared_welcome_bot_commands(["فارسی", chr(0xDFFF)]),
+            "\x60فارسی\x60, \x60" + chr(0xDFFF) + "\x60.",
+        )
+        self.assertIsNone(native.format_prepared_welcome_bot_commands(("one",)))
+
+    def test_non_simple_help_template_keeps_python_format(self) -> None:
+        template = "Selected: {bot_commands!r}"
+        self.assertEqual(
+            onboarding._format_welcome_bot_help(template, no_help_command=True),
+            template.format(bot_commands=onboarding.bot_commands(no_help_command=True)),
+        )

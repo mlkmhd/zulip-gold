@@ -1,7 +1,7 @@
 //! Format prepared onboarding text and calculate welcome email offsets.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple};
+use pyo3::types::{PyList, PyString, PyTuple};
 
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 
@@ -152,4 +152,24 @@ pub(crate) fn select_prepared_welcome_sender<'py>(
         [name, address]
     };
     PyTuple::new(py, fields)
+}
+
+/// Render the already selected command names in the welcome bot's help text.
+#[pyfunction]
+pub(crate) fn format_prepared_welcome_bot_commands<'py>(
+    commands: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let commands = commands.cast_exact::<PyList>().ok()?;
+    let mut rendered = Vec::new();
+    for (index, command) in commands.iter().enumerate() {
+        let command = python_string_bytes(command.cast_exact::<PyString>().ok()?)?;
+        if index > 0 {
+            rendered.extend_from_slice(b", ");
+        }
+        rendered.push(0x60);
+        rendered.extend_from_slice(&command);
+        rendered.push(0x60);
+    }
+    rendered.push(b'.');
+    python_string_from_bytes(commands.py(), &rendered)
 }
