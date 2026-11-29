@@ -46,3 +46,31 @@ pub(crate) fn select_prepared_notification_member_groups<'py>(
     }
     Ok(selected)
 }
+
+#[pyfunction]
+pub(crate) fn prepare_notification_group_ids<'py>(
+    messages: &Bound<'py, pyo3::types::PyList>,
+    mention_trigger: &Bound<'py, PyAny>,
+) -> PyResult<Option<Vec<Bound<'py, PyAny>>>> {
+    let group_key = "mentioned_user_group_id";
+    // As in the existing function, personal mentions take precedence before
+    // any group IDs are read for deduplication or queried for display.
+    for message in messages.iter() {
+        if message.call_method1("get", (group_key,))?.is_none()
+            && message.get_item("trigger")?.eq(mention_trigger)?
+        {
+            return Ok(None);
+        }
+    }
+    let mut group_ids = Vec::new();
+    for message in messages.iter() {
+        if !message.call_method1("get", (group_key,))?.is_none() {
+            group_ids.push(message.get_item(group_key)?);
+        }
+    }
+    let ordered = pyo3::types::PyDict::new(messages.py());
+    for group in group_ids {
+        ordered.set_item(group, messages.py().None())?;
+    }
+    Ok(Some(ordered.keys().iter().collect()))
+}

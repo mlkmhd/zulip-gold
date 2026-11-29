@@ -1,3 +1,4 @@
+from typing import Any
 from unittest.mock import Mock, patch
 
 from zerver.actions.user_groups import check_add_user_group
@@ -14,6 +15,31 @@ class TestNotificationData(ZulipTestCase):
     Because the `UserMessageNotificationsData` does not do any database queries, all user IDs
     used in the following tests are arbitrary, and do not represent real users.
     """
+
+    def test_group_display_input_matches_python_without_querying(self) -> None:
+        if not hasattr(
+            notification_data._rust_notification_group_rank, "prepare_notification_group_ids"
+        ):
+            self.skipTest("Rust notification display input selector is not available")
+        mention = NotificationTriggers.MENTION
+        rows: list[dict[str, Any]] = [
+            {"mentioned_user_group_id": 72},
+            {"mentioned_user_group_id": 14},
+            {"mentioned_user_group_id": 72},
+            {"mentioned_user_group_id": 91},
+        ]
+        self.assertEqual(notification_data._get_ordered_notification_group_ids(rows), [72, 14, 91])
+        for messages in ([], rows, [*rows, {"trigger": mention}], [{"trigger": mention}, *rows]):
+            with patch.object(notification_data, "_rust_notification_group_rank", None):
+                expected = notification_data._get_ordered_notification_group_ids(messages)
+            self.assertEqual(
+                notification_data._get_ordered_notification_group_ids(messages), expected
+            )
+        with self.assertRaises(KeyError):
+            notification_data._get_ordered_notification_group_ids([{}])
+        self.assertIsNone(
+            notification_data._get_ordered_notification_group_ids([{"trigger": mention}, {}])
+        )
 
     def test_prepared_group_selection_preserves_priority_and_order(self) -> None:
         backend = notification_data._rust_notification_group_rank

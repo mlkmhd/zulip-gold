@@ -375,16 +375,11 @@ class MentionedUserGroup:
     members_count: int
 
 
-def get_mentioned_user_group(
-    messages: list[dict[str, Any]], user_profile: UserProfile
-) -> MentionedUserGroup | None:
-    """Returns the user group name to display in the email notification
-    if user group(s) are mentioned.
+def _get_ordered_notification_group_ids(messages: list[dict[str, Any]]) -> list[int] | None:
+    select = getattr(_rust_notification_group_rank, "prepare_notification_group_ids", None)
+    if callable(select) and type(messages) is list:
+        return cast("list[int] | None", select(messages, NotificationTriggers.MENTION))
 
-    This implements the same algorithm as get_user_group_mentions_data
-    in zerver/lib/notification_data.py, but we're passed a list of
-    messages instead.
-    """
     for message in messages:
         if (
             message.get("mentioned_user_group_id") is None
@@ -400,13 +395,23 @@ def get_mentioned_user_group(
         if message.get("mentioned_user_group_id") is not None
     ]
 
-    if len(mentioned_user_group_ids) == 0:
+    return list(dict.fromkeys(mentioned_user_group_ids))
+
+
+def get_mentioned_user_group(
+    messages: list[dict[str, Any]], user_profile: UserProfile
+) -> MentionedUserGroup | None:
+    """Returns the user group name to display in the email notification
+    if user group(s) are mentioned.
+
+    This implements the same algorithm as get_user_group_mentions_data
+    in zerver/lib/notification_data.py, but we're passed a list of
+    messages instead.
+    """
+    unique_user_group_ids = _get_ordered_notification_group_ids(messages)
+    if not unique_user_group_ids:
         return None
 
-    # We now want to calculate the name of the smallest user group mentioned among
-    # all these messages.
-    # Deduplicate IDs while preserving message order.
-    unique_user_group_ids = list(dict.fromkeys(mentioned_user_group_ids))
     user_groups_by_id = {
         user_group.id: user_group
         for user_group in NamedUserGroup.objects.filter(

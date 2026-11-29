@@ -816,7 +816,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_notification_group::{
-        select_prepared_notification_group, select_prepared_notification_member_groups,
+        prepare_notification_group_ids, select_prepared_notification_group,
+        select_prepared_notification_member_groups,
     };
 
     #[pymodule_export]
