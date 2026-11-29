@@ -25,6 +25,7 @@ from zerver.lib import (
     native_channel_folder_replay,
     native_group_payload,
     native_personal_replay,
+    native_realm_domain_replay,
     native_recent_conversation_replay,
     native_recent_conversations,
     native_register_state,
@@ -1930,6 +1931,8 @@ def apply_event(
                     if message not in event["messages"]
                 ]
     elif event["type"] == "realm_domains":
+        if native_realm_domain_replay.apply(state, event):
+            return
         if event["op"] == "add":
             state["realm_domains"].append(event["realm_domain"])
         elif event["op"] == "change":

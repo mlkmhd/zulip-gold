@@ -625,6 +625,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
+        module.add("REALM_DOMAIN_REPLAY_API", 1)?;
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
         module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
         module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
@@ -1613,6 +1614,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_user_topic_replay::apply_user_topic_event;
+
+    #[pymodule_export]
+    use crate::python_realm_domain_replay::replay_realm_domain_event;
 
     #[pymodule_export]
     use crate::python_user_status_batch::{
