@@ -227,7 +227,9 @@ def format_remove_fields(
     return cast(bool, native(payload, message_ids, for_legacy_clients))
 
 
-def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
+def render_plain_preview_tree(
+    element: lxml.html.HtmlElement, *, use_stock_emoji: bool = True
+) -> str | None:
     native = getattr(_plain_preview_tree_backend, "render_plain_mobile_preview_tree", None)
     if not callable(native):
         return None
@@ -238,7 +240,9 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
     spoiler_native = getattr(
         _plain_preview_tree_backend, "render_mobile_preview_spoiler_tree", None
     )
+    emoji_native = getattr(_plain_preview_tree_backend, "render_mobile_preview_emoji_tree", None)
     rows: list[tuple[int, str, str]] = []
+    emoji_rows: set[int] = set()
     spoiler_rows: set[int] = set()
     quote_flags: list[bool] = []
     list_starts: dict[int, int] = {}
@@ -277,8 +281,20 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
             # The hidden subtree is not traversed or passed to the renderer.
             pending.append((depth + 1, node[0]))
             continue
-        if "emoji" in classes:
-            return None
+        emoji_code: str | None = None
+        if "emoji" in classes and not (node.tag == "img" and classes == "emoji"):
+            prefix = "emoji emoji-"
+            if (
+                not use_stock_emoji
+                or not callable(emoji_native)
+                or node.tag != "span"
+                or node.get("role") != "img"
+                or not classes.startswith(prefix)
+            ):
+                return None
+            emoji_code = classes[len(prefix) :]
+            if not emoji_code or not all(char in "0123456789abcdefABCDEF-" for char in emoji_code):
+                return None
         if depth > 128 or len(rows) + len(pending) + len(node) >= _MAX_PREVIEW_NODES:
             return None
         # A preview includes only the image's alternate text, never its URL.
@@ -293,9 +309,29 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
             if start < -(1 << 63) or start + max(0, len(node) - 1) >= 1 << 63:
                 return None
             list_starts[len(rows)] = start
+        if emoji_code is not None:
+            emoji_rows.add(len(rows))
+            text = emoji_code
         rows.append((depth, text, node.tail or ""))
         quote_flags.append(quote)
         pending.extend((depth + 1, child) for child in reversed(node))
+    if emoji_rows:
+        assert callable(emoji_native)
+        return cast(
+            "str | None",
+            emoji_native(
+                [
+                    (
+                        *row,
+                        quote,
+                        list_starts.get(index),
+                        index in spoiler_rows,
+                        index in emoji_rows,
+                    )
+                    for index, (row, quote) in enumerate(zip(rows, quote_flags, strict=True))
+                ],
+            ),
+        )
     if spoiler_rows:
         assert callable(spoiler_native)
         return cast(

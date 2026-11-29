@@ -164,3 +164,33 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
                 ),
             )
             witness.assert_not_called()
+
+    def test_stock_emoji_preview_decodes_unicode_and_preserves_realm_alt(self) -> None:
+        backend = native_push_text._plain_preview_tree_backend
+        if backend is None or not hasattr(backend, "render_mobile_preview_emoji_tree"):
+            self.skipTest("No mobile preview emoji tree ABI")
+        html = (
+            '<ol><li>before<span class="emoji emoji-1f469-200d-1f4bb" role="img">ignored</span>'
+            '<img class="emoji" alt=":گل:" src="/synthetic-realm.png">after</li></ol>'
+        )
+        with patch.object(native_push_text, "_plain_preview_tree_backend", None):
+            self.assertEqual(get_mobile_push_content(html), "1. before👩‍💻:گل:after")
+        with patch.object(
+            backend,
+            "render_mobile_preview_emoji_tree",
+            wraps=backend.render_mobile_preview_emoji_tree,
+        ) as witness:
+            self.assertEqual(get_mobile_push_content(html), "1. before👩‍💻:گل:after")
+            witness.assert_called_once()
+            self.assertNotIn("synthetic-realm.png", repr(witness.call_args.args))
+            self.assertNotIn("ignored", repr(witness.call_args.args))
+        with (
+            patch.object(backend, "render_mobile_preview_emoji_tree", side_effect=AssertionError),
+            patch(
+                "zerver.lib.push_notifications.hex_codepoint_to_emoji", return_value="override"
+            ) as decode,
+        ):
+            self.assertEqual(get_mobile_push_content(html), "1. beforeoverride:گل:after")
+            decode.assert_called_once_with("1f469-200d-1f4bb")
+        with self.assertRaises(ValueError):
+            get_mobile_push_content('<span class="emoji emoji-110000" role="img">too high</span>')

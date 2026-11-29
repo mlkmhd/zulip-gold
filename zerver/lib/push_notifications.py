@@ -886,6 +886,9 @@ def initialize_push_notifications() -> None:
         do_set_push_notifications_enabled_end_timestamp(realm, None, acting_user=None)
 
 
+_stock_hex_codepoint_to_emoji = hex_codepoint_to_emoji
+
+
 def get_mobile_push_content(rendered_content: str) -> str:
     render_element_text = native_push_text.get_element_text_renderer()
 
@@ -1052,7 +1055,9 @@ def get_mobile_push_content(rendered_content: str) -> str:
     )
     change_katex_to_raw_latex(elem)
     potentially_collapse_quotes(elem)
-    prepared = native_push_text.render_plain_preview_tree(elem)
+    prepared = native_push_text.render_plain_preview_tree(
+        elem, use_stock_emoji=hex_codepoint_to_emoji is _stock_hex_codepoint_to_emoji
+    )
     if prepared is not None:
         return prepared
     return process(elem)

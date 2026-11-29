@@ -6,6 +6,7 @@ use std::io::Write;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 
+use crate::python_emoji_codepoints::decode_exact_emoji_codepoints;
 use crate::python_text_bytes::{
     is_python_space, python_string_bytes, python_string_from_bytes, trim_python_text,
 };
@@ -320,9 +321,7 @@ impl PreviewFrame<'_> {
 
 fn mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
-    allow_quotes: bool,
-    allow_lists: bool,
-    allow_spoilers: bool,
+    row_fields: usize,
 ) -> Option<Bound<'py, PyString>> {
     let rows = rows.cast_exact::<PyList>().ok()?;
     if rows.is_empty() || rows.len() > 512 {
@@ -333,17 +332,7 @@ fn mobile_preview_tree<'py>(
     let mut list_depth = 0;
     for (index, row) in rows.iter().enumerate() {
         let row = row.cast_exact::<PyTuple>().ok()?;
-        if row.len()
-            != if allow_spoilers {
-                6
-            } else if allow_lists {
-                5
-            } else if allow_quotes {
-                4
-            } else {
-                3
-            }
-        {
+        if row.len() != row_fields {
             return None;
         }
         let depth: usize = row
@@ -367,7 +356,7 @@ fn mobile_preview_tree<'py>(
         }
         let text = row.get_item(1).ok()?.cast_into_exact::<PyString>().ok()?;
         let tail = row.get_item(2).ok()?.cast_into_exact::<PyString>().ok()?;
-        let quote = allow_quotes
+        let quote = row_fields >= 4
             && row
                 .get_item(3)
                 .ok()?
@@ -389,7 +378,7 @@ fn mobile_preview_tree<'py>(
         } else {
             None
         };
-        let list = if allow_lists {
+        let list = if row_fields >= 5 {
             let start = row.get_item(4).ok()?;
             if start.is_none() {
                 None
@@ -409,7 +398,7 @@ fn mobile_preview_tree<'py>(
         } else {
             None
         };
-        let spoiler = allow_spoilers
+        let spoiler = row_fields >= 6
             && row
                 .get_item(5)
                 .ok()?
@@ -422,7 +411,21 @@ fn mobile_preview_tree<'py>(
         }
         let quote_start = quote.then_some(output.len());
         let spoiler_start = spoiler.then_some(output.len());
-        if !quote && !spoiler && list.is_none() {
+        let emoji = row_fields >= 7
+            && row
+                .get_item(6)
+                .ok()?
+                .cast_exact::<PyBool>()
+                .ok()?
+                .extract()
+                .ok()?;
+        if emoji {
+            if quote || spoiler || list.is_some() {
+                return None;
+            }
+            let decoded = decode_exact_emoji_codepoints(text.as_any())?;
+            output.extend_from_slice(&python_string_bytes(&decoded)?);
+        } else if !quote && !spoiler && list.is_none() {
             output.extend_from_slice(&python_string_bytes(&text)?);
         }
         stack.push(PreviewFrame {
@@ -443,28 +446,35 @@ fn mobile_preview_tree<'py>(
 pub(crate) fn render_plain_mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, false, false, false)
+    mobile_preview_tree(rows, 3)
 }
 
 #[pyfunction]
 pub(crate) fn render_mobile_preview_quote_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, true, false, false)
+    mobile_preview_tree(rows, 4)
 }
 
 #[pyfunction]
 pub(crate) fn render_mobile_preview_ordered_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, true, true, false)
+    mobile_preview_tree(rows, 5)
 }
 
 #[pyfunction]
 pub(crate) fn render_mobile_preview_spoiler_tree<'py>(
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    mobile_preview_tree(rows, true, true, true)
+    mobile_preview_tree(rows, 6)
+}
+
+#[pyfunction]
+pub(crate) fn render_mobile_preview_emoji_tree<'py>(
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    mobile_preview_tree(rows, 7)
 }
 
 #[pyfunction]
