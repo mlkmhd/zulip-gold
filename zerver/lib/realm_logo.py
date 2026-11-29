@@ -14,6 +14,9 @@ _realm_logo_backend = load_native_contract(
 _build_prepared_realm_logo_event = getattr(
     _realm_logo_backend, "build_prepared_realm_logo_event", None
 )
+populate_prepared_realm_logo_snapshot = getattr(
+    _realm_logo_backend, "populate_prepared_realm_logo_snapshot", None
+)
 
 
 def get_realm_logo_source(realm: Realm, night: bool) -> str:

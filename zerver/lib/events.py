@@ -73,7 +73,11 @@ from zerver.lib.onboarding_steps import (
 )
 from zerver.lib.presence import get_presence_for_user, get_presences_for_realm
 from zerver.lib.realm_icon import realm_icon_url
-from zerver.lib.realm_logo import get_realm_logo_source, get_realm_logo_url
+from zerver.lib.realm_logo import (
+    get_realm_logo_source,
+    get_realm_logo_url,
+    populate_prepared_realm_logo_snapshot,
+)
 from zerver.lib.scheduled_messages import (
     get_undelivered_reminders,
     get_undelivered_scheduled_messages,
@@ -148,6 +152,15 @@ from zproject.backends import email_auth_enabled, password_auth_enabled
 
 
 def add_realm_logo_fields(state: dict[str, Any], realm: Realm) -> None:
+    if callable(populate_prepared_realm_logo_snapshot) and type(state) is dict:
+        populate_prepared_realm_logo_snapshot(
+            state,
+            realm,
+            get_realm_logo_url,
+            get_realm_logo_source,
+            lambda: settings.MAX_LOGO_FILE_SIZE_MIB,
+        )
+        return
     state["realm_logo_url"] = get_realm_logo_url(realm, night=False)
     state["realm_logo_source"] = get_realm_logo_source(realm, night=False)
     state["realm_night_logo_url"] = get_realm_logo_url(realm, night=True)

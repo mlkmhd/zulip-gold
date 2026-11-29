@@ -4537,6 +4537,27 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn populate_prepared_realm_logo_snapshot(
+        state: &Bound<'_, PyDict>,
+        realm: &Bound<'_, PyAny>,
+        logo_url: &Bound<'_, PyAny>,
+        logo_source: &Bound<'_, PyAny>,
+        size_limit: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let kwargs = PyDict::new(state.py());
+        for (night, url_key, source_key) in [
+            (false, "realm_logo_url", "realm_logo_source"),
+            (true, "realm_night_logo_url", "realm_night_logo_source"),
+        ] {
+            kwargs.set_item("night", night)?;
+            state.set_item(url_key, logo_url.call((realm,), Some(&kwargs))?)?;
+            state.set_item(source_key, logo_source.call((realm,), Some(&kwargs))?)?;
+        }
+        state.set_item("max_logo_file_size_mib", size_limit.call0()?)?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn build_prepared_realm_logo_event<'py>(
         night: bool,
         url: &Bound<'py, PyAny>,
