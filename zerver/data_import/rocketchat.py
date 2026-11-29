@@ -726,6 +726,26 @@ def process_raw_message_batch(
     create_converted_data_files(message_json, output_dir, message_file)
 
 
+_rust_format_rocketchat_import_topic = getattr(
+    _rust_rocketchat_display_name, "format_rocketchat_import_topic", None
+)
+
+
+def _format_imported_topic(label: object, *, is_thread: bool) -> str:
+    if callable(_rust_format_rocketchat_import_topic):
+        if type(label) is int and is_thread:
+            rendered = _rust_format_rocketchat_import_topic(str(label), is_thread)
+        elif type(label) is str:
+            rendered = _rust_format_rocketchat_import_topic(label, is_thread)
+        else:
+            rendered = None
+        if type(rendered) is str:
+            return rendered
+    if is_thread:
+        return f"Thread {label} (Imported from Rocket.Chat)"
+    return f"{label} (Imported from Rocket.Chat)"
+
+
 def get_topic_name(
     message: dict[str, Any],
     dsc_id_to_dsc_map: dict[str, dict[str, Any]],
@@ -736,15 +756,17 @@ def get_topic_name(
         return ""
     elif message["rid"] in dsc_id_to_dsc_map:
         dsc_channel_name = dsc_id_to_dsc_map[message["rid"]]["fname"]
-        return truncate_name(f"{dsc_channel_name} (Imported from Rocket.Chat)", message["rid"])
+        return truncate_name(
+            _format_imported_topic(dsc_channel_name, is_thread=False), message["rid"]
+        )
     elif message.get("replies"):
         # Message is the start of a thread
         thread_id = thread_id_mapper.get(message["_id"])
-        return truncate_name(f"Thread {thread_id} (Imported from Rocket.Chat)", message["_id"])
+        return truncate_name(_format_imported_topic(thread_id, is_thread=True), message["_id"])
     elif message.get("tmid"):
         # Message is a part of a thread
         thread_id = thread_id_mapper.get(message["tmid"])
-        return truncate_name(f"Thread {thread_id} (Imported from Rocket.Chat)", message["tmid"])
+        return truncate_name(_format_imported_topic(thread_id, is_thread=True), message["tmid"])
     else:
         # Normal channel message
         return "Imported from Rocket.Chat"

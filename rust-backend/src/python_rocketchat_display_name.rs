@@ -59,3 +59,20 @@ pub(crate) fn prefix_rocketchat_team_display_name<'py>(
     output.extend_from_slice(&text);
     python_string_from_bytes(name.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn format_rocketchat_import_topic<'py>(
+    label: &Bound<'py, PyAny>,
+    is_thread: bool,
+) -> Option<Bound<'py, PyString>> {
+    let label = label.cast_exact::<PyString>().ok()?;
+    let text = python_string_bytes(label)?;
+    let prefix: &[u8] = if is_thread { b"Thread " } else { b"" };
+    let suffix = b" (Imported from Rocket.Chat)";
+    let extra = prefix.len() + suffix.len();
+    let mut output = Vec::with_capacity(text.len().checked_add(extra)?);
+    output.extend_from_slice(prefix);
+    output.extend_from_slice(&text);
+    output.extend_from_slice(suffix);
+    python_string_from_bytes(label.py(), &output)
+}

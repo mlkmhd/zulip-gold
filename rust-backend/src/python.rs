@@ -1496,7 +1496,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_rocketchat_display_name::{
-        prefix_rocketchat_team_display_name, truncate_rocketchat_display_name,
+        format_rocketchat_import_topic, prefix_rocketchat_team_display_name,
+        truncate_rocketchat_display_name,
     };
 
     #[pymodule_export]

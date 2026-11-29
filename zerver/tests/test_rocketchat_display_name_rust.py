@@ -1,10 +1,12 @@
 from importlib import import_module
+from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
 from typing_extensions import override
 
 from zerver.data_import import rocketchat
+from zerver.data_import.sequencer import IdMapper
 
 
 class RocketChatDisplayNameRustTest(TestCase):
@@ -130,3 +132,61 @@ class RocketChatDisplayNameRustTest(TestCase):
             rocketchat.get_stream_name({"teamMain": True, "name": "\ud800", "_id": 9}),
             "[TEAM] \ud800",
         )
+
+    def test_imported_topic_output_and_branch_dispatch(self) -> None:
+        native = rocketchat._rust_format_rocketchat_import_topic
+        if native is None:
+            self.skipTest("Rust Rocket.Chat topic labels are not available")
+
+        suffix = " (Imported from Rocket.Chat)"
+        for label in ("", "Discussion", "فارسی🌐", "\\ud800", "😀" * 66):
+            self.assertEqual(native(label, False), label + suffix)
+            self.assertEqual(native(label, True), f"Thread {label}{suffix}")
+        self.assertIsNone(native(37, True))
+
+        for label in ("", "Discussion", "فارسی🌐", "\\ud800", "😀" * 66):
+            cases: list[tuple[dict[str, Any], dict[str, dict[str, Any]]]] = [
+                (
+                    {"rid": "discussion", "_id": "parent", "replies": ["x"]},
+                    {"discussion": {"fname": label}},
+                ),
+                ({"rid": "normal", "_id": "parent", "replies": ["x"]}, {}),
+                ({"rid": "normal", "_id": "child", "tmid": "parent"}, {}),
+                ({"rid": "normal", "_id": "standalone"}, {}),
+            ]
+            for message, discussions in cases:
+                for is_pm in (False, True):
+                    with patch.object(rocketchat, "_rust_format_rocketchat_import_topic", None):
+                        expected = rocketchat.get_topic_name(
+                            message, discussions, IdMapper[str](), is_pm
+                        )
+                    with patch.object(
+                        rocketchat, "_rust_format_rocketchat_import_topic", wraps=native
+                    ) as format_topic:
+                        result = rocketchat.get_topic_name(
+                            message, discussions, IdMapper[str](), is_pm
+                        )
+                    self.assertEqual(result, expected)
+                    if is_pm or message["_id"] == "standalone":
+                        format_topic.assert_not_called()
+                    else:
+                        format_topic.assert_called_once()
+
+    def test_imported_topic_preserves_custom_formatting(self) -> None:
+        calls: list[str] = []
+
+        class CustomName(str):
+            __slots__ = ()
+
+            @override
+            def __format__(self, spec: str) -> str:
+                calls.append(spec)
+                return "سفارشی"
+
+        with patch.object(rocketchat, "_rust_format_rocketchat_import_topic") as formatter:
+            self.assertEqual(
+                rocketchat._format_imported_topic(CustomName("label"), is_thread=False),
+                "سفارشی (Imported from Rocket.Chat)",
+            )
+            formatter.assert_not_called()
+        self.assertEqual(calls, [""])
