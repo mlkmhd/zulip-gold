@@ -89,6 +89,11 @@ const PERMISSION_FIELDS: [&str; 6] = [
     "can_remove_members_group",
 ];
 
+#[pyfunction]
+pub(crate) fn realm_group_payload_permission_fields() -> Vec<&'static str> {
+    PERMISSION_FIELDS.to_vec()
+}
+
 type RealmGroups<'py> = (Bound<'py, PyList>, Bound<'py, PyDict>, Bound<'py, PyDict>);
 
 #[pyfunction]

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from importlib import import_module
 from typing import TYPE_CHECKING, cast
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -32,6 +32,12 @@ _roster_replay_backend = load_native_contract(
 )
 _membership_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_GROUP_MEMBERSHIP", "PREPARED_GROUP_MEMBERSHIP_API"
+)
+
+_payload_backend = (
+    load_native_contract("ZULIP_RUST_GROUP_PAYLOAD", "PREPARED_REALM_GROUP_PAYLOAD_API")
+    if os.environ.get("ZULIP_RUST_GROUP_PAYLOAD") != "0"
+    else None
 )
 
 
@@ -75,7 +81,23 @@ def assemble_group_payload(
     anonymous_ids: set[int],
     timestamp: Callable[[datetime], int],
 ) -> tuple[list[UserGroupDict], dict[int, str], dict[int, UserGroupMembersDict]] | None:
-    native = getattr(_backend, "assemble_realm_group_payload", None)
+    backend = _backend
+    if backend is None and _payload_backend is not None:
+        from zerver.lib.types import UserGroupMembersData
+        from zerver.models import NamedUserGroup
+
+        fields = getattr(_payload_backend, "realm_group_payload_permission_fields", None)
+        if (
+            callable(fields)
+            and tuple(fields()) == tuple(NamedUserGroup.GROUP_PERMISSION_SETTINGS)
+            and all(is_exact_runtime_type(group, NamedUserGroup) for group in selected)
+            and all(
+                is_exact_runtime_type(members, UserGroupMembersData) for members in by_id.values()
+            )
+        ):
+            backend = _payload_backend
+
+    native = getattr(backend, "assemble_realm_group_payload", None)
     if native is None:
         return None
     return cast(
