@@ -28,6 +28,8 @@ READ_CONFIGS = (
     "channel-members-routes.conf",
     "channel-topics-map.conf",
     "channel-topics-routes.conf",
+    "drafts-map.conf",
+    "drafts-routes.conf",
     "linkifiers-map.conf",
     "linkifiers-routes.conf",
     "navigation-views-map.conf",

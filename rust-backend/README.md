@@ -1452,13 +1452,13 @@ python3 rust-backend/tools/build_standalone_bundle.py \
 ```
 
 The archive contains the executable and existing read-only nginx examples
-for twenty-two families: saved snippets, scheduled messages, reminders, realm
+for twenty-three families: saved snippets, scheduled messages, reminders, realm
 domains, realm linkifiers, custom profile field definitions, channel folders,
 attachments, custom emoji, channel lookups by name, channel details, channel
 listing, channel members, subscribed channel IDs, channel subscription status,
 user-group listing, user-group members and subgroups, one user's group membership,
 user status, message read receipts, authenticated API channel topic history, and
-read-only navigation views.
+read-only navigation views and draft lists.
 It contains an exact commit and SHA-256 manifest, but no settings, credentials,
 service installation, or route activation. The executable still expects the matching Zulip environment and,
 where needed, its compiled locale data.
@@ -1478,8 +1478,8 @@ change between revisions.
 
 This is a separate local artifact, not a change to the standard release
 or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
-covers twenty families in one synthetic session. The separate navigation view
-rehearsal covers both API and web routes without enabling writes.
+covers twenty families in one synthetic session. Separate navigation view and draft
+rehearsals cover both API and web routes without enabling writes.
 [Channel topic history](#rehearse-authenticated-api-topic-history-and-rollback) is API-only;
 its web route stays in Django. Generate its lowercase table from the matching
 Django Python interpreter as described below; the archive does not include it.
