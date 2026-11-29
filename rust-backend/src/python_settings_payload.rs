@@ -26,6 +26,29 @@ pub(crate) fn snapshot_settings_properties<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn append_prepared_registration_settings(
+    selected: &Bound<'_, PyAny>,
+    emoji_choices: &Bound<'_, PyAny>,
+    timezone: &Bound<'_, PyAny>,
+    sounds: &Bound<'_, PyAny>,
+    read_policy: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let Ok(payload) = selected.cast_exact::<PyDict>() else {
+        return Ok(false);
+    };
+    payload.set_item("emojiset_choices", emoji_choices.call0()?)?;
+    if !timezone.is_none() {
+        payload.set_item("timezone", timezone.call0()?)?;
+    }
+    payload.set_item("available_notification_sounds", sounds.call0()?)?;
+    payload.set_item(
+        "resolved_topic_notice_auto_read_policy",
+        read_policy.call0()?,
+    )?;
+    Ok(true)
+}
+
+#[pyfunction]
 pub(crate) fn format_settings_emoji_choices<'py>(
     py: Python<'py>,
     choices: &Bound<'py, PyAny>,

@@ -699,16 +699,15 @@ def fetch_initial_state_data(
             realm_user_default, RealmUserDefault.property_types
         )
 
-        state["realm_user_settings_defaults"]["emojiset_choices"] = (
-            RealmUserDefault.emojiset_choices()
-        )
-        state["realm_user_settings_defaults"]["available_notification_sounds"] = (
-            get_available_notification_sounds()
-        )
-        state["realm_user_settings_defaults"]["resolved_topic_notice_auto_read_policy"] = (
-            ResolvedTopicNoticeAutoReadPolicyEnum(
-                realm_user_default.resolved_topic_notice_auto_read_policy
-            ).name
+        native_settings_payload.append_registration_settings(
+            state["realm_user_settings_defaults"],
+            emoji_choices=RealmUserDefault.emojiset_choices,
+            sounds=get_available_notification_sounds,
+            read_policy=lambda: (
+                ResolvedTopicNoticeAutoReadPolicyEnum(
+                    realm_user_default.resolved_topic_notice_auto_read_policy
+                ).name
+            ),
         )
 
     if want("realm_domains"):
@@ -955,15 +954,16 @@ def fetch_initial_state_data(
             settings_user, UserProfile.property_types
         )
 
-        state["user_settings"]["emojiset_choices"] = UserProfile.emojiset_choices()
-        state["user_settings"]["timezone"] = canonicalize_timezone(settings_user.timezone)
-        state["user_settings"]["available_notification_sounds"] = (
-            get_available_notification_sounds()
-        )
-        state["user_settings"]["resolved_topic_notice_auto_read_policy"] = (
-            ResolvedTopicNoticeAutoReadPolicyEnum(
-                settings_user.resolved_topic_notice_auto_read_policy
-            ).name
+        native_settings_payload.append_registration_settings(
+            state["user_settings"],
+            emoji_choices=UserProfile.emojiset_choices,
+            timezone=lambda: canonicalize_timezone(settings_user.timezone),
+            sounds=get_available_notification_sounds,
+            read_policy=lambda: (
+                ResolvedTopicNoticeAutoReadPolicyEnum(
+                    settings_user.resolved_topic_notice_auto_read_policy
+                ).name
+            ),
         )
 
     if want("user_status"):

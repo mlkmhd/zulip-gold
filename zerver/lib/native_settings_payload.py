@@ -1,7 +1,7 @@
 """Native shaping of settings and catalogs provided by Django."""
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from importlib import import_module
 from typing import cast
 
@@ -24,6 +24,10 @@ _catalog_backend = load_native_contract("ZULIP_RUST_SETTINGS_CATALOGS", "SETTING
 
 _snapshot_backend = load_native_contract("ZULIP_RUST_SETTINGS_SNAPSHOT", "SETTINGS_SNAPSHOT_API")
 
+_registration_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REGISTRATION_SETTINGS", "PREPARED_REGISTRATION_SETTINGS_API"
+)
+
 
 def snapshot_properties(source: object, schema: Mapping[str, object]) -> dict[str, object]:
     backend = _backend
@@ -41,6 +45,24 @@ def snapshot_properties(source: object, schema: Mapping[str, object]) -> dict[st
         if result is not None:
             return result
     return {name: getattr(source, name) for name in schema}
+
+
+def append_registration_settings(
+    payload: dict[str, object],
+    *,
+    emoji_choices: Callable[[], object],
+    sounds: Callable[[], object],
+    read_policy: Callable[[], object],
+    timezone: Callable[[], str] | None = None,
+) -> None:
+    native = getattr(_registration_backend, "append_prepared_registration_settings", None)
+    if callable(native) and native(payload, emoji_choices, timezone, sounds, read_policy):
+        return
+    payload["emojiset_choices"] = emoji_choices()
+    if timezone is not None:
+        payload["timezone"] = timezone()
+    payload["available_notification_sounds"] = sounds()
+    payload["resolved_topic_notice_auto_read_policy"] = read_policy()
 
 
 def format_emoji_choices(choices: object) -> list[dict[str, str]] | None:
