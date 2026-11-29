@@ -1489,7 +1489,10 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_navigation_view_display::render_navigation_view_display_rows;
+    use crate::python_navigation_view_display::{
+        render_navigation_view_display_rows, render_prepared_navigation_add_row,
+        render_prepared_navigation_update_fields,
+    };
 
     #[pymodule_export]
     use crate::python_draft_display::render_prepared_draft;

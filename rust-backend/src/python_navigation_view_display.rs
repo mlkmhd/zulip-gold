@@ -52,3 +52,31 @@ pub(crate) fn render_navigation_view_display_rows<'py>(
     }
     Ok(Some(output))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_navigation_add_row<'py>(
+    py: Python<'py>,
+    row: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    Row::parse(row).map(|row| row.render(py)).transpose()
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_navigation_update_fields<'py>(
+    name: &Bound<'py, PyAny>,
+    pinned: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if (!name.is_none() && name.cast_exact::<PyString>().is_err())
+        || (!pinned.is_none() && pinned.cast_exact::<PyBool>().is_err())
+    {
+        return Ok(None);
+    }
+    let output = PyDict::new(name.py());
+    if !name.is_none() {
+        output.set_item("name", name)?;
+    }
+    if !pinned.is_none() {
+        output.set_item("is_pinned", pinned)?;
+    }
+    Ok(Some(output))
+}

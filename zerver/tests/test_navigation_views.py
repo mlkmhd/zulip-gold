@@ -624,6 +624,53 @@ class NavigationViewTests(ZulipTestCase):
         )
         return fragment
 
+    def test_add_and_partial_update_events_keep_exact_fields(self) -> None:
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        fragment = "narrow/is/alerted"
+        add = {"fragment": fragment, "name": "خواندنی 🧩", "is_pinned": "true"}
+        with self.capture_send_event_calls(expected_num_events=1) as events:
+            self.assert_json_success(self.client_post("/json/navigation_views", add))
+        self.assertEqual(
+            events,
+            [
+                {
+                    "event": {
+                        "type": "navigation_view",
+                        "op": "add",
+                        "navigation_view": {
+                            "fragment": fragment,
+                            "name": add["name"],
+                            "is_pinned": True,
+                        },
+                    },
+                    "users": [user.id],
+                }
+            ],
+        )
+        for params, payload in (
+            ({"name": "نام تازه"}, {"name": "نام تازه"}),
+            ({"is_pinned": "false"}, {"is_pinned": False}),
+        ):
+            with self.capture_send_event_calls(expected_num_events=1) as events:
+                self.assert_json_success(
+                    self.client_patch(f"/json/navigation_views/{fragment}", params)
+                )
+            self.assertEqual(
+                events,
+                [
+                    {
+                        "event": {
+                            "type": "navigation_view",
+                            "op": "update",
+                            "fragment": fragment,
+                            "data": payload,
+                        },
+                        "users": [user.id],
+                    }
+                ],
+            )
+
     def test_get_navigation_views(self) -> None:
         """Tests fetching navigation views."""
         user = self.example_user("hamlet")

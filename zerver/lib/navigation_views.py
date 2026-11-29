@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from django.utils.translation import gettext as _
 
@@ -42,6 +42,44 @@ _render_navigation_view_display_rows = getattr(
 _render_prepared_navigation_get_rows = getattr(
     _rust_navigation_view_display, "render_prepared_navigation_get_rows", None
 )
+
+
+_render_prepared_navigation_add_row = getattr(
+    _rust_navigation_view_display, "render_prepared_navigation_add_row", None
+)
+_render_prepared_navigation_update_fields = getattr(
+    _rust_navigation_view_display, "render_prepared_navigation_update_fields", None
+)
+
+
+class NavigationViewUpdateDict(TypedDict, total=False):
+    name: str
+    is_pinned: bool
+
+
+def get_navigation_add_event_dict(view: NavigationView) -> NavigationViewDict:
+    if callable(_render_prepared_navigation_add_row) and type(view) is NavigationView:
+        row = (view.fragment, view.is_pinned, view.name)
+        rendered = _render_prepared_navigation_add_row(row)
+        if rendered is not None:
+            return cast("NavigationViewDict", rendered)
+        return NavigationViewDict(fragment=row[0], is_pinned=row[1], name=row[2])
+    return get_navigation_view_dict(view)
+
+
+def get_navigation_update_event_dict(
+    name: str | None, is_pinned: bool | None
+) -> NavigationViewUpdateDict:
+    if callable(_render_prepared_navigation_update_fields):
+        rendered = _render_prepared_navigation_update_fields(name, is_pinned)
+        if rendered is not None:
+            return cast("NavigationViewUpdateDict", rendered)
+    update: NavigationViewUpdateDict = {}
+    if name is not None:
+        update["name"] = name
+    if is_pinned is not None:
+        update["is_pinned"] = is_pinned
+    return update
 
 
 def get_navigation_views_for_user(
