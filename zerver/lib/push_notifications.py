@@ -2128,8 +2128,9 @@ def handle_reaction_push_notification(user_profile_id: int, reaction_id: int) ->
             time=datetime_to_timestamp(timezone_now()),
         )
         if for_legacy_clients:
-            payload["event"] = "message"
-            payload["zulip_message_id"] = message.id
+            if not native_push_text.format_message_identity(payload, message.id, "legacy"):
+                payload["event"] = "message"
+                payload["zulip_message_id"] = message.id
             payload["sender_email"] = (
                 reactor.email
                 if can_access_reactor
@@ -2138,7 +2139,7 @@ def handle_reaction_push_notification(user_profile_id: int, reaction_id: int) ->
                     domain=get_fake_email_domain(user_profile.realm.host),
                 ).addr_spec
             )
-        else:
+        elif not native_push_text.format_message_identity(payload, message.id, "modern"):
             payload["type"] = "message"
             payload["message_id"] = message.id
         return payload
@@ -2149,13 +2150,25 @@ def handle_reaction_push_notification(user_profile_id: int, reaction_id: int) ->
         payload = get_payload(for_legacy_clients=True)
         apns_payload: dict[str, Any] = {}
         if apple_device_exists:
-            apns_message_payload = dict(payload, message_ids=[message.id])
+            apns_message_payload = dict(payload)
+            if not native_push_text.format_message_identity(
+                apns_message_payload, message.id, "apns"
+            ):
+                apns_message_payload["message_ids"] = [message.id]
             remove_obsolete_fields_apns(apns_message_payload)
-            apns_payload = {
-                "alert": {"title": user_profile.realm.name, "body": content},
-                "sound": "default",
-                "custom": {"zulip": apns_message_payload},
-            }
+            realm_name = user_profile.realm.name
+            prepared = native_push_text.assemble_apns_reaction(
+                realm_name, content, apns_message_payload
+            )
+            apns_payload = (
+                {
+                    "alert": {"title": realm_name, "body": content},
+                    "sound": "default",
+                    "custom": {"zulip": apns_message_payload},
+                }
+                if prepared is None
+                else prepared
+            )
         return apns_payload, payload if android_device_exists else {}, {"priority": "high"}
 
     prepare_payload_and_send_push_notifications(

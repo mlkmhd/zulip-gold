@@ -206,6 +206,13 @@ def assemble_apns_message(
     )
 
 
+def assemble_apns_reaction(
+    title: str, body: str, payload: dict[str, object]
+) -> dict[str, object] | None:
+    native = getattr(_apns_message_envelope_backend, "assemble_prepared_apns_reaction", None)
+    return cast("dict[str, object]", native(title, body, payload)) if callable(native) else None
+
+
 MobileBaseFormatter = Callable[[tuple[str, int, str] | None, str, str, int], dict[str, object]]
 
 
