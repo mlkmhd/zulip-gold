@@ -25,6 +25,7 @@ from zerver.lib import (
     native_channel_folder_replay,
     native_group_payload,
     native_personal_replay,
+    native_presence,
     native_realm_domain_replay,
     native_realm_emoji_replay,
     native_recent_conversation_replay,
@@ -1822,6 +1823,10 @@ def apply_event(
         # This means that the state resulting from fetch_initial_state + apply_events will not
         # match the state of a hypothetical fetch_initial_state fetch that included the fully
         # updated data. This is intended and not a bug.
+        if native_presence.replay_presence_event(
+            state, event, slim_presence, simplified_presence_events, get_presence_for_user
+        ):
+            return
         if simplified_presence_events:
             user_key = next(iter(event["presences"].keys()))
             user_id = user_key

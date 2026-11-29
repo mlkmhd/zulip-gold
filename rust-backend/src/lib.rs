@@ -421,6 +421,9 @@ mod python_user_status_batch;
 mod python_user_topic_replay;
 
 #[cfg(feature = "python")]
+mod python_presence_replay;
+
+#[cfg(feature = "python")]
 mod python_realm_domain_replay;
 
 #[cfg(feature = "python")]

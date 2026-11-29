@@ -1,11 +1,12 @@
 """Native formatting for presence data already selected by Django."""
 
 import os
+from collections.abc import Callable
 from datetime import datetime, timezone
 from importlib import import_module
 from typing import TypeAlias, cast
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 _modern_backend = load_native_contract(
     "ZULIP_RUST_MODERN_PRESENCE_TIMESTAMPS", "PRESENCE_MODERN_TIMESTAMPS_API"
@@ -18,6 +19,9 @@ _single_response_backend = load_native_contract(
 )
 _rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_PRESENCE_ROWS", "PREPARED_PRESENCE_ROWS_API"
+)
+_replay_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_PRESENCE_REPLAY", "PREPARED_PRESENCE_REPLAY_API"
 )
 
 LegacySpec: TypeAlias = tuple[int, str, str]
@@ -101,3 +105,18 @@ def finish_single_user(
     if native is None:
         return None
     return cast(dict[str, object] | None, native(modern, legacy, duration, offline_threshold))
+
+
+def replay_presence_event(
+    state: dict[str, object],
+    event: dict[str, object],
+    slim: bool,
+    simplified: bool,
+    lookup: Callable[..., object],
+) -> bool:
+    native = getattr(_replay_backend, "apply_prepared_presence_event", None)
+    if not callable(native) or not (
+        is_exact_runtime_type(slim, bool) and is_exact_runtime_type(simplified, bool)
+    ):
+        return False
+    return cast(bool, native(state, event, slim, simplified, lookup))

@@ -564,6 +564,7 @@ mod _zulip_backend {
         module.add("PRESENCE_LEGACY_DISPLAY_API", 1)?;
         module.add("PRESENCE_SINGLE_USER_RESPONSE_API", 1)?;
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
+        module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
         module.add("PREPARED_PRESENCE_CURSOR_API", 1)?;
         module.add("PREPARED_PRESENCE_RESPONSE_API", 1)?;
         module.add("REMINDER_NOTE_TEXT_API", 1)?;
@@ -1617,6 +1618,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_user_topic_replay::apply_user_topic_event;
+
+    #[pymodule_export]
+    use crate::python_presence_replay::apply_prepared_presence_event;
 
     #[pymodule_export]
     use crate::python_realm_domain_replay::replay_realm_domain_event;
