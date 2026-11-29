@@ -27,6 +27,7 @@ from django.urls import get_resolver
 from django.utils.timezone import now as timezone_now
 
 from zerver.actions.alert_words import do_add_alert_words, do_remove_alert_words
+from zerver.lib import alert_words as alert_words_module
 from zerver.lib import cache as zulip_cache
 from zerver.lib import redis_utils
 from zerver.lib.alert_words import alert_words_in_realm, get_alert_word_automaton, user_alert_words
@@ -116,6 +117,18 @@ class AlertWordTests(ZulipTestCase):
             expected_remaining_alerts.remove(alert_word)
             actual_remaining_alerts = user_alert_words(user)
             self.assertEqual(set(actual_remaining_alerts), expected_remaining_alerts)
+
+    def test_prepared_removal_keys_keep_exact_case_and_unicode(self) -> None:
+        native = alert_words_module._prepare_alert_word_removal_keys
+        if native is None:
+            self.skipTest("Rust alert-word removal key preparation is not available")
+        words = ["HELLO", "ΟΣ", "ΟΣΑ", "İ", "A\\ud800Z", "فارسی", "CAFÉ", "", "HELLO"]
+        expected = [word.lower() for word in words]
+        self.assertEqual(native(words), expected)
+        self.assertEqual(native(tuple(words)), expected)
+        self.assertEqual(alert_words_module._alert_word_removal_keys(words), expected)
+        self.assertIsNone(native(iter(words)))
+        self.assertIsNone(native([None]))
 
     def test_remove_words_bulk_case_insensitive(self) -> None:
         """

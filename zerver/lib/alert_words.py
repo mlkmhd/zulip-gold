@@ -2,7 +2,7 @@ import os
 from collections.abc import Iterable
 from functools import lru_cache
 from importlib import import_module
-from typing import Protocol, TypeAlias
+from typing import Protocol, TypeAlias, cast
 
 import ahocorasick
 from django.db import connection, transaction
@@ -29,6 +29,14 @@ _rust_markdown_alerts = (
 
 _rust_prepared_alert_word_additions = load_native_contract(
     "ZULIP_RUST_PREPARED_ALERT_WORD_ADDITIONS", "PREPARED_ALERT_WORD_ADDITIONS_API"
+)
+
+
+_rust_prepared_alert_word_removals = load_native_contract(
+    "ZULIP_RUST_PREPARED_ALERT_WORD_REMOVALS", "PREPARED_ALERT_WORD_REMOVALS_API"
+)
+_prepare_alert_word_removal_keys = getattr(
+    _rust_prepared_alert_word_removals, "prepare_alert_word_removal_keys", None
 )
 
 
@@ -138,9 +146,17 @@ def add_user_alert_words(user_profile: UserProfile, new_words: Iterable[str]) ->
     return user_alert_words(user_profile)
 
 
+def _alert_word_removal_keys(delete_words: Iterable[str]) -> list[str]:
+    if callable(_prepare_alert_word_removal_keys) and type(delete_words) in (list, tuple):
+        result = _prepare_alert_word_removal_keys(delete_words)
+        if result is not None:
+            return cast("list[str]", result)
+    return [word.lower() for word in delete_words]
+
+
 @transaction.atomic(savepoint=False)
 def remove_user_alert_words(user_profile: UserProfile, delete_words: Iterable[str]) -> list[str]:
-    delete_words_lower = [word.lower() for word in delete_words]
+    delete_words_lower = _alert_word_removal_keys(delete_words)
     if _rust_alert_words is None:
         AlertWord.objects.annotate(word_lower=Lower("word")).filter(
             user_profile=user_profile,

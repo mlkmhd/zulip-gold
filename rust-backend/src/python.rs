@@ -620,6 +620,7 @@ mod _zulip_backend {
         module.add("PREPARED_FETCH_DEFAULT_LABELS_API", 1)?;
         module.add("PREPARED_MESSAGE_FETCH_RESPONSE_API", 1)?;
         module.add("PREPARED_ALERT_WORD_ADDITIONS_API", 1)?;
+        module.add("PREPARED_ALERT_WORD_REMOVALS_API", 1)?;
         module.add("PREPARED_CHANNEL_LINK_FIELDS_API", 1)?;
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
@@ -5539,6 +5540,34 @@ mod _zulip_backend {
             prepared.push(pair);
         }
         Ok(Some(alert_words::select_new_alert_words(&keys, prepared)))
+    }
+
+    #[pyfunction]
+    fn prepare_alert_word_removal_keys<'py>(
+        words: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Vec<Bound<'py, PyString>>>> {
+        let candidates: Vec<_> = if let Ok(words) = words.cast_exact::<PyList>() {
+            words.iter().collect()
+        } else if let Ok(words) = words.cast_exact::<PyTuple>() {
+            words.iter().collect()
+        } else {
+            return Ok(None);
+        };
+        let mut keys = Vec::with_capacity(candidates.len());
+        for word in candidates {
+            let Ok(word) = word.cast_into_exact::<PyString>() else {
+                return Ok(None);
+            };
+            if let Ok(text) = word.to_str()
+                && text.is_ascii()
+            {
+                keys.push(PyString::new(word.py(), &text.to_ascii_lowercase()));
+            } else {
+                // Preserve CPython's contextual Unicode behavior and lone surrogates.
+                keys.push(word.call_method0("lower")?.cast_into_exact::<PyString>()?);
+            }
+        }
+        Ok(Some(keys))
     }
 
     #[pyfunction]
