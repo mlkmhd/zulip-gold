@@ -28,6 +28,10 @@ _registration_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_REGISTRATION_SETTINGS", "PREPARED_REGISTRATION_SETTINGS_API"
 )
 
+_replay_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SETTINGS_REPLAY", "PREPARED_SETTINGS_REPLAY_API"
+)
+
 
 def snapshot_properties(source: object, schema: Mapping[str, object]) -> dict[str, object]:
     backend = _backend
@@ -79,3 +83,12 @@ def format_notification_sounds(filenames: list[str]) -> list[str] | None:
     if native is None:
         return None
     return cast("list[str] | None", native(filenames))
+
+
+def replay_settings_event(
+    state: dict[str, object], event: dict[str, object], personal_schema: Mapping[str, object]
+) -> bool:
+    native = getattr(_replay_backend, "replay_prepared_settings_event", None)
+    if not callable(native):
+        return False
+    return cast(bool, native(state, event, personal_schema))

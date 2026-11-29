@@ -1733,6 +1733,8 @@ def apply_event(
         else:
             raise AssertionError("Unexpected event type {type}/{op}".format(**event))
     elif event["type"] == "realm_user_settings_defaults":
+        if native_settings_payload.replay_settings_event(state, event, UserProfile.property_types):
+            return
         if event["op"] == "update":
             state["realm_user_settings_defaults"][event["property"]] = event["value"]
         else:
@@ -2023,6 +2025,8 @@ def apply_event(
         state["realm_playgrounds"] = event["realm_playgrounds"]
 
     elif event["type"] == "user_settings":
+        if native_settings_payload.replay_settings_event(state, event, UserProfile.property_types):
+            return
         # time zone setting is not included in property_types dict because
         # this setting is not a part of UserBaseSettings class.
         if event["property"] != "timezone":

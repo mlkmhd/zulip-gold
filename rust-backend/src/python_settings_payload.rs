@@ -1,6 +1,60 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
+use crate::python_schedule_replay::fields;
+
+#[pyfunction]
+pub(crate) fn replay_prepared_settings_event<'py>(
+    state: &Bound<'py, PyAny>,
+    event: &Bound<'py, PyAny>,
+    personal_schema: &Bound<'py, PyAny>,
+) -> PyResult<bool> {
+    let (Some(state), Some(event)) = (fields(state), fields(event)) else {
+        return Ok(false);
+    };
+    let (Some(kind), Some(property)) = (event.get_item("type")?, event.get_item("property")?)
+    else {
+        return Ok(false);
+    };
+    let Ok(kind) = kind.cast_exact::<PyString>() else {
+        return Ok(false);
+    };
+    if !property.is_exact_instance_of::<PyString>() {
+        return Ok(false);
+    }
+    let key = match kind.to_str().ok() {
+        Some("user_settings") => {
+            if !property.eq("timezone")? {
+                let Some(schema) = fields(personal_schema) else {
+                    return Ok(false);
+                };
+                if !schema.contains(&property)? {
+                    return Ok(false);
+                }
+            }
+            "user_settings"
+        }
+        Some("realm_user_settings_defaults") => {
+            let Some(op) = event.get_item("op")? else {
+                return Ok(false);
+            };
+            if !op.is_exact_instance_of::<PyString>() || !op.eq("update")? {
+                return Ok(false);
+            }
+            "realm_user_settings_defaults"
+        }
+        _ => return Ok(false),
+    };
+    let (Some(payload), Some(value)) = (state.get_item(key)?, event.get_item("value")?) else {
+        return Ok(false);
+    };
+    let Some(payload) = fields(&payload) else {
+        return Ok(false);
+    };
+    payload.set_item(property, value)?;
+    Ok(true)
+}
+
 #[pyfunction]
 pub(crate) fn snapshot_settings_properties<'py>(
     py: Python<'py>,
