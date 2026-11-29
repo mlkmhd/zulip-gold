@@ -689,6 +689,21 @@ def process_raw_message_batch(
     create_converted_data_files(message_json, output_dir, message_file)
 
 
+_rust_mattermost_timestamp = getattr(
+    load_native_contract("ZULIP_RUST_TIME_DISPLAY", "TIME_DISPLAY_API"),
+    "mattermost_epoch_millis_to_seconds",
+    None,
+)
+
+
+def _mattermost_timestamp(create_at: Any) -> int:
+    if type(create_at) is int and callable(_rust_mattermost_timestamp):
+        result = _rust_mattermost_timestamp(create_at)
+        if type(result) is int:
+            return result
+    return int(create_at / 1000)
+
+
 def process_posts(
     num_teams: int,
     team_name: str,
@@ -741,7 +756,7 @@ def process_posts(
         message_dict = dict(
             sender_id=sender_id,
             content=content,
-            date_sent=int(post_dict["create_at"] / 1000),
+            date_sent=_mattermost_timestamp(post_dict["create_at"]),
             reactions=reactions,
         )
         if "channel" in post_dict:

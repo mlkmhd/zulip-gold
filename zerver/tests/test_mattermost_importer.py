@@ -14,6 +14,7 @@ import orjson
 from django.db.models import Q
 from django_stubs_ext import QuerySetAny
 
+from zerver.data_import import mattermost
 from zerver.data_import.import_util import (
     AttachmentRecordData,
     SubscriberHandler,
@@ -357,6 +358,38 @@ class MattermostImportTestBase(ZulipTestCase):
 
 
 class MatterMostImporter(MattermostImportTestBase):
+    def test_imported_timestamp_native_rounding(self) -> None:
+        native = mattermost._rust_mattermost_timestamp
+        if native is None:
+            self.skipTest("Rust Mattermost timestamp converter is not available")
+        for origin in (0, 1000, 1735689600000, 2**51, 2**53 - 1200, 2**53 - 1):
+            for delta in range(-1200, 1201, 13):
+                for sign in (-1, 1):
+                    value = sign * (origin + delta)
+                    if abs(value) > 2**53:
+                        continue
+                    expected = int(value / 1000)
+                    self.assertEqual(native(value), expected)
+                    self.assertEqual(mattermost._mattermost_timestamp(value), expected)
+        for legacy_value in (True, 1500.5, 2**53 + 1, -(2**80)):
+            self.assertIsNone(native(legacy_value))
+            self.assertEqual(
+                mattermost._mattermost_timestamp(legacy_value), int(legacy_value / 1000)
+            )
+
+    def test_imported_timestamp_keeps_python_division_protocol(self) -> None:
+        class Milliseconds:
+            def __truediv__(self, divisor: int) -> float:
+                if divisor != 1000:
+                    raise AssertionError("Unexpected time divisor")
+                return -1.75
+
+        with patch.object(mattermost, "_rust_mattermost_timestamp") as native:
+            self.assertEqual(mattermost._mattermost_timestamp(Milliseconds()), -1)
+            native.assert_not_called()
+        with self.assertRaises(TypeError):
+            mattermost._mattermost_timestamp(None)
+
     def test_mattermost_data_file_to_dict(self) -> None:
         fixture_file_name = self.fixture_file_name("export.json", "mattermost_fixtures")
         mattermost_data = mattermost_data_file_to_dict(fixture_file_name)

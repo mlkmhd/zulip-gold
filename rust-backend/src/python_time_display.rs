@@ -232,3 +232,15 @@ fn parse_teams_utc_timestamp(text: &str) -> Option<f64> {
 pub(crate) fn parse_prepared_teams_utc_timestamp(value: &Bound<'_, PyAny>) -> Option<f64> {
     parse_teams_utc_timestamp(value.cast_exact::<PyString>().ok()?.to_str().ok()?)
 }
+
+#[pyfunction]
+pub(crate) fn mattermost_epoch_millis_to_seconds(value: &Bound<'_, PyAny>) -> Option<i64> {
+    let millis = value.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
+    const EXACT_INTEGER_LIMIT: i64 = 1_i64 << 53;
+    if !(-EXACT_INTEGER_LIMIT..=EXACT_INTEGER_LIMIT).contains(&millis) {
+        return None;
+    }
+    // Match CPython's true division first, including rounding at large values,
+    // and truncate toward zero only after the division.
+    Some((millis as f64 / 1000.0).trunc() as i64)
+}
