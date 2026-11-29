@@ -1,6 +1,7 @@
 from importlib import import_module
 from itertools import product
 from random import Random
+from typing import SupportsIndex
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -49,7 +50,10 @@ class SlackFieldDisplayRustTest(TestCase):
             ],
         }
         singleton = {"type": "section", "fields": [{"type": "plain_text", "text": "A|\nB"}]}
-        with patch.object(converter, "_rust_assemble_prepared_slack_section_table", spy):
+        with (
+            patch.object(converter, "_rust_assemble_raw_slack_section_table", None),
+            patch.object(converter, "_rust_assemble_prepared_slack_section_table", spy),
+        ):
             self.assertEqual(
                 converter.render_block(wrap_wild_value("synthetic", block)),
                 "| | |\n|-|-|\n| A  B | right\r |\n| 🌐\u2028end |  |",
@@ -235,3 +239,39 @@ class SlackFieldDisplayRustTest(TestCase):
             self.assertEqual(converter.convert_slack_formatting("*متن فارسی*"), "**متن فارسی**")
             render.assert_called_once()
         self.assertIsNone(native(chr(0xD800), left, right))
+
+    def test_raw_section_table_normalizes_only_pipes_and_line_feeds(self) -> None:
+        native = converter._rust_assemble_raw_slack_section_table
+        if native is None:
+            self.skipTest("Rust raw Slack table formatter is unavailable")
+        special = "".join(map(chr, range(0xD800, 0xE000)))
+        data = ["A|\nB\r", "فارسی", f"🌐{special}\x00\u2028|"]
+        with patch.object(converter, "_rust_assemble_raw_slack_section_table", None):
+            expected = converter._render_slack_section_table(data)
+        self.assertEqual(native(data), expected)
+        self.assertEqual(converter._render_slack_section_table(data), expected)
+        self.assertIn("A  B\r", expected)
+        self.assertIn(special + "\x00\u2028", expected)
+        self.assertEqual(native([]), "| | |\n|-|-|\n")
+        self.assertIsNone(native(tuple(data)))
+
+    def test_raw_section_table_keeps_custom_replace_and_single_field_unchanged(self) -> None:
+        seen: list[tuple[str, str]] = []
+
+        class CustomCell(str):
+            __slots__ = ()
+
+            @override
+            def replace(self, old: str, new: str, count: SupportsIndex = -1, /) -> str:
+                seen.append((old, new))
+                return super().replace(old, new, count)
+
+        raw = CustomCell("first|\nsecond")
+        self.assertEqual(
+            converter._render_slack_section_table([raw, "other"]),
+            "| | |\n|-|-|\n| first  second | other |\n",
+        )
+        self.assertEqual(seen, [("\n", " ")])
+        singleton = {"type": "section", "fields": [{"type": "plain_text", "text": raw}]}
+        self.assertEqual(converter.render_block(wrap_wild_value("synthetic", singleton)), raw)
+        self.assertEqual(seen, [("\n", " ")])

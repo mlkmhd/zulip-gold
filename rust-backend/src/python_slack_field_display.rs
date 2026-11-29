@@ -1,6 +1,5 @@
 //! Literal Slack-import display assembly over Python-prepared fields.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::python_text_bytes::{
@@ -9,36 +8,55 @@ use crate::python_text_bytes::{
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 
-fn table_cell<'a>(value: &'a Bound<'_, PyAny>) -> Option<Cow<'a, [u8]>> {
-    let text = python_string_bytes(value.cast_exact::<PyString>().ok()?)?;
-    // These are inputs the host has already cleaned. Do not clean or
-    // reinterpret them here.
-    (!text.iter().any(|&byte| matches!(byte, b'\n' | b'|'))).then_some(text)
+fn push_slack_table_cell(output: &mut Vec<u8>, cell: &Bound<'_, PyAny>, clean: bool) -> Option<()> {
+    let text = python_string_bytes(cell.cast_exact::<PyString>().ok()?)?;
+    if clean {
+        output.extend(text.iter().map(|&byte| match byte {
+            b'\n' | b'|' => b' ',
+            byte => byte,
+        }));
+    } else {
+        // These inputs were already cleaned by the previous caller.
+        if text.iter().any(|&byte| matches!(byte, b'\n' | b'|')) {
+            return None;
+        }
+        output.extend_from_slice(&text);
+    }
+    Some(())
+}
+
+fn slack_section_table<'py>(
+    fields: &Bound<'py, PyAny>,
+    clean: bool,
+) -> Option<Bound<'py, PyString>> {
+    let fields = fields.cast_exact::<PyList>().ok()?;
+    let py = fields.py();
+    let mut fields = fields.iter();
+    let mut output = b"| | |\n|-|-|\n".to_vec();
+    while let Some(left) = fields.next() {
+        output.extend_from_slice(b"| ");
+        push_slack_table_cell(&mut output, &left, clean)?;
+        output.extend_from_slice(b" | ");
+        if let Some(right) = fields.next() {
+            push_slack_table_cell(&mut output, &right, clean)?;
+        }
+        output.extend_from_slice(b" |\n");
+    }
+    python_string_from_bytes(py, &output)
 }
 
 #[pyfunction]
 pub(crate) fn assemble_prepared_slack_section_table<'py>(
     fields: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
-    let fields = fields.cast_exact::<PyList>().ok()?;
-    let py = fields.py();
-    let mut fields = fields.iter();
-    let mut output = b"| | |\n|-|-|\n".to_vec();
-    while let Some(left_value) = fields.next() {
-        let left = table_cell(&left_value)?;
-        let right_value = fields.next();
-        let right = if let Some(value) = &right_value {
-            table_cell(value)?
-        } else {
-            Cow::Borrowed(&b""[..])
-        };
-        output.extend_from_slice(b"| ");
-        output.extend_from_slice(&left);
-        output.extend_from_slice(b" | ");
-        output.extend_from_slice(&right);
-        output.extend_from_slice(b" |\n");
-    }
-    python_string_from_bytes(py, &output)
+    slack_section_table(fields, false)
+}
+
+#[pyfunction]
+pub(crate) fn assemble_raw_slack_section_table<'py>(
+    fields: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    slack_section_table(fields, true)
 }
 
 #[pyfunction]

@@ -50,6 +50,9 @@ except ImportError:
 _rust_assemble_prepared_slack_section_table = getattr(
     _rust_slack_field_display, "assemble_prepared_slack_section_table", None
 )
+_rust_assemble_raw_slack_section_table = getattr(
+    _rust_slack_field_display, "assemble_raw_slack_section_table", None
+)
 _rust_join_prepared_slack_attachment_fields = getattr(
     _rust_slack_field_display, "join_prepared_slack_attachment_fields", None
 )
@@ -65,6 +68,17 @@ def _assemble_section_table(field_text: list[str]) -> str:
     for left, right in zip_longest(*iters, fillvalue=""):
         table += f"| {left} | {right} |\n"
     return table
+
+
+def _render_slack_section_table(field_text: list[str]) -> str:
+    # Slack's table cells cannot contain raw pipes or line feeds.
+    if _rust_assemble_raw_slack_section_table is not None:
+        result = cast("str | None", _rust_assemble_raw_slack_section_table(field_text))
+        if result is not None:
+            return result
+    return _assemble_section_table(
+        [text.replace("\n", " ").replace("|", " ") for text in field_text]
+    )
 
 
 def _join_attachment_fields(fields: list[str]) -> str:
@@ -472,15 +486,8 @@ def render_block(block: WildValue) -> str:
                 # on its contents.
                 pieces.append(fields[0]["text"])
             else:
-                # It is not possible to have newlines in a table, nor
-                # escape the pipes that make it up; replace them with
-                # whitespace.
-                field_text = [f["text"].replace("\n", " ").replace("|", " ") for f in fields]
-                # Because Slack formats this as two columns, but not
-                # necessarily a table with a bold header, we emit a
-                # blank header row first.
-                # Then take the fields two-at-a-time to make the table.
-                pieces.append(_assemble_section_table(field_text))
+                # Slack renders two columns without a dedicated header.
+                pieces.append(_render_slack_section_table([field["text"] for field in fields]))
 
         return _join_prepared_pieces(pieces, "\n\n")
 
