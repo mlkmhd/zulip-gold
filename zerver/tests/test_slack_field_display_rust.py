@@ -398,3 +398,19 @@ class SlackThreadDisplayRustTest(TestCase):
             self.assertEqual(replies.call_count, 3)
         self.assertTrue(expected[0][1].endswith("… (2)"))
         self.assertEqual(expected[2][1], "\n\n*1 reply in #**room>موضوع***")
+
+    def test_exact_topic_collision_suffix_preserves_codepoints_and_slice_stops(self) -> None:
+        backend = converter._rust_slack_field_display
+        if backend is None or not hasattr(backend, "format_prepared_slack_thread_topic"):
+            self.skipTest("No Rust Slack final-topic ABI")
+        for value, limit, collision in product(
+            ("", "a🌱", "فارسی" * 20, "\ud800a\udfff🌱"),
+            (-7, -1, 0, 1, 2, 4, 9, 60),
+            (-3, 0, 1, 8, 99, 999999),
+        ):
+            count = f" ({collision + 1})" if collision > 0 else ""
+            width = limit - len(count)
+            expected = (value[: width - 1] + "…" if len(value) > width else value) + count
+            self.assertEqual(converter.finish_slack_thread_topic(value, limit, collision), expected)
+        self.assertIsNone(converter.finish_slack_thread_topic("topic", 60, 2**63 - 1))
+        self.assertIsNone(converter.finish_slack_thread_topic("topic", 60, 2**100))

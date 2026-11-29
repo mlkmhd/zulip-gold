@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::python_content_truncation::truncate_prepared_content;
 use crate::python_text_bytes::{
     is_python_space, join_exact_python_strings, python_string_bytes, python_string_from_bytes,
 };
@@ -289,4 +290,30 @@ pub(crate) fn format_prepared_slack_thread_reply<'py>(
     output.extend_from_slice(&link);
     output.push(b'*');
     python_string_from_bytes(count.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn format_prepared_slack_thread_topic<'py>(
+    topic: &Bound<'py, PyAny>,
+    limit: &Bound<'_, PyAny>,
+    collision: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let limit: i64 = limit.cast_exact::<PyInt>().ok()?.extract().ok()?;
+    let collision: i64 = collision.cast_exact::<PyInt>().ok()?.extract().ok()?;
+    let suffix = if collision > 0 {
+        format!(" ({})", collision.checked_add(1)?)
+    } else {
+        String::new()
+    };
+    let py = topic.py();
+    let limit = limit.checked_sub(i64::try_from(suffix.len()).ok()?)?;
+    let limit = limit.into_pyobject(py).ok()?;
+    let ellipsis = PyString::new(py, "…");
+    let prefix = truncate_prepared_content(topic, limit.as_any(), ellipsis.as_any())?;
+    if suffix.is_empty() {
+        return Some(prefix);
+    }
+    let mut output = python_string_bytes(&prefix)?.into_owned();
+    output.extend_from_slice(suffix.as_bytes());
+    python_string_from_bytes(py, &output)
 }

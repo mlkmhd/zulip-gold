@@ -54,6 +54,7 @@ from zerver.data_import.import_util import (
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
     convert_to_zulip_markdown,
+    finish_slack_thread_topic,
     format_slack_thread_reply,
     get_user_full_name,
     prepare_slack_thread_topic,
@@ -1001,6 +1002,11 @@ def get_zulip_thread_topic_name(
     )
     collision = thread_counter[truncated_zulip_topic_name]
     thread_counter[truncated_zulip_topic_name] += 1
+    final_native = finish_slack_thread_topic(
+        topic_name_without_counter, MAX_TOPIC_NAME_LENGTH, collision
+    )
+    if final_native is not None:
+        return final_native
     count = (f" ({collision + 1})") if collision > 0 else ""
 
     # Important: The count is at the end, after …, so we need to

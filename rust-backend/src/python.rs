@@ -1433,8 +1433,8 @@ mod _zulip_backend {
         assemble_prepared_slack_section_table, assemble_raw_slack_section_table,
         convert_ascii_slack_formatting, convert_utf8_slack_formatting,
         format_prepared_slack_block_label, format_prepared_slack_thread_reply,
-        join_prepared_slack_attachment_fields, prepare_slack_thread_topic,
-        render_prepared_slack_attachment_fields,
+        format_prepared_slack_thread_topic, join_prepared_slack_attachment_fields,
+        prepare_slack_thread_topic, render_prepared_slack_attachment_fields,
     };
 
     #[pymodule_export]

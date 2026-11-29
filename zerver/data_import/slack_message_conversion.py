@@ -68,6 +68,11 @@ def prepare_slack_thread_topic(date: str, content: str) -> str | None:
     return cast("str | None", native(date, content)) if callable(native) else None
 
 
+def finish_slack_thread_topic(topic: str, limit: int, collision: int) -> str | None:
+    native = getattr(_rust_slack_field_display, "format_prepared_slack_thread_topic", None)
+    return cast("str | None", native(topic, limit, collision)) if callable(native) else None
+
+
 def format_slack_thread_reply(count: int, link: str) -> str:
     native = getattr(_rust_slack_field_display, "format_prepared_slack_thread_reply", None)
     if callable(native):
