@@ -2,7 +2,7 @@ import re
 from importlib import import_module
 from os import environ
 from random import Random
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import cast
 from unittest import SkipTest
 from unittest.mock import Mock, patch
@@ -12,6 +12,7 @@ from typing_extensions import override
 
 from zerver.lib import message, native_onboarding_text, onboarding, zulip_update_announcements
 from zerver.lib.native_backend import supports_default_rust_backend
+from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.zulip_update_announcements import ZulipUpdateAnnouncement
 from zerver.models import Realm
 from zerver.models.groups import SystemGroups
@@ -219,3 +220,49 @@ class OnboardingTextDjangoDispatchRustTest(SimpleTestCase):
         self.assertEqual(snapshots[0], snapshots[1])
         self.assertIn("\nhistorical formatting\n", snapshots[1][0])
         self.assertIn("\n\ud800\n", snapshots[1][1])
+
+
+class WelcomeIntroFormatRustTest(ZulipTestCase):
+    def test_named_template_keeps_python_format_directives_and_errors(self) -> None:
+        render = native_onboarding_text.format_welcome_template
+        self.assertEqual(render("{{{name}}} {name}", name="سلام"), "{سلام} سلام")
+        self.assertEqual(render("<{name:>5}>", name="🌿"), "<    🌿>")
+        self.assertEqual(render("{name}", name="\ud800"), "\ud800")
+        with self.assertRaises(KeyError):
+            render("{missing}", name="not used")
+
+    def test_native_intro_and_note_keep_the_actual_prepared_welcome_messages(self) -> None:
+        native = native_onboarding_text.format_prepared_welcome_template
+        if native is None:
+            self.skipTest("Native welcome template formatter is unavailable")
+        actor = self.example_user("iago")
+
+        def welcome() -> list[str]:
+            with (
+                patch.object(onboarding, "internal_prep_private_message") as prepare,
+                patch.object(
+                    onboarding,
+                    "do_send_messages",
+                    return_value=[SimpleNamespace(message_id=1), SimpleNamespace(message_id=2)],
+                ),
+            ):
+                ids = onboarding.send_initial_direct_messages_to_user(
+                    actor, welcome_message_custom_text="یادداشت سازمان"
+                )
+            self.assertEqual(ids.welcome_bot_intro_message_id, 1)
+            self.assertEqual(ids.welcome_bot_custom_message_id, 2)
+            for call in prepare.call_args_list:
+                self.assertTrue(call.kwargs["disable_external_notifications"])
+            return [cast(str, call.args[2]) for call in prepare.call_args_list]
+
+        with patch.object(native_onboarding_text, "format_prepared_welcome_template", None):
+            expected = welcome()
+        with patch.object(
+            native_onboarding_text, "format_prepared_welcome_template", wraps=native
+        ) as witness:
+            self.assertEqual(welcome(), expected)
+        self.assert_length(expected, 2)
+        self.assertIn("Welcome to Zulip video", expected[0])
+        self.assertIn("یادداشت سازمان", expected[1])
+        self.assertEqual(witness.call_count, 2)
+        self.assertIn("getting_started_text", witness.call_args.args[1])

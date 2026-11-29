@@ -21,3 +21,18 @@ wrap_prepared_welcome_quote = cast(
     "Callable[[str, str, str], str | None] | None",
     _optional_symbol("wrap_prepared_welcome_quote"),
 )
+
+
+format_prepared_welcome_template = cast(
+    "Callable[[str, dict[str, str]], str | None] | None",
+    _optional_symbol("format_prepared_report_heading"),
+)
+
+
+def format_welcome_template(template: str, **fields: str) -> str:
+    native = format_prepared_welcome_template
+    if native is not None:
+        result = native(template, fields)
+        if result is not None:
+            return result
+    return template.format(**fields)

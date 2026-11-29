@@ -65,8 +65,8 @@ def get_custom_welcome_message_string(realm: Realm, welcome_message_custom_text:
     # so some refactoring is required to do that.
     mention_syntax = f"@_*{SystemGroups.ADMINISTRATORS}*"
     fence = get_unused_fence(welcome_message_custom_text)
-    welcome_bot_custom_message_intro_string = _("A note from {admin_group_syntax}:").format(
-        admin_group_syntax=mention_syntax
+    welcome_bot_custom_message_intro_string = native_onboarding_text.format_welcome_template(
+        _("A note from {admin_group_syntax}:"), admin_group_syntax=mention_syntax
     )
 
     wrap_native = native_onboarding_text.wrap_prepared_welcome_quote
@@ -160,7 +160,8 @@ You can always come back to the [Welcome to Zulip video]({navigation_tour_video_
                 user.realm, welcome_message_custom_text
             )
 
-        content = _("""
+        content = native_onboarding_text.format_welcome_template(
+            _("""
 Hello, and welcome to Zulip!👋 {inform_about_tracked_onboarding_messages_text}
 
 {getting_started_text} {organization_setup_text}
@@ -169,7 +170,7 @@ Hello, and welcome to Zulip!👋 {inform_about_tracked_onboarding_messages_text}
 
 {demo_organization_text}
 
-""").format(
+"""),
             inform_about_tracked_onboarding_messages_text=inform_about_tracked_onboarding_messages_text,
             getting_started_text=getting_started_string,
             organization_setup_text=organization_setup_string,
