@@ -258,3 +258,20 @@ pub(crate) fn epoch_seconds_from_prepared_utc(
     let micros = micros.cast_exact::<PyInt>().ok()?.extract::<u32>().ok()?;
     utc_epoch_from_components(extract_components(fields)?, micros)
 }
+
+#[pyfunction]
+pub(crate) fn parse_slack_export_timestamp(value: &Bound<'_, PyAny>) -> Option<f64> {
+    let raw = value.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let (seconds, micros) = raw.split_once('.')?;
+    if seconds.is_empty()
+        || seconds.len() > 12
+        || micros.len() != 6
+        || !seconds
+            .bytes()
+            .chain(micros.bytes())
+            .all(|digit| digit.is_ascii_digit())
+    {
+        return None;
+    }
+    raw.parse().ok()
+}

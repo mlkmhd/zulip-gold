@@ -1041,6 +1041,20 @@ _format_prepared_missing_parent_topic = getattr(
     _rust_time_display, "format_prepared_slack_missing_parent_topic", None
 )
 _REFERENCE_SLACK_DATETIME = datetime
+_REFERENCE_SLACK_FLOAT = float
+_parse_slack_export_timestamp = getattr(_rust_time_display, "parse_slack_export_timestamp", None)
+
+
+def _slack_timestamp(value: Any) -> float:
+    if (
+        type(value) is str
+        and float is _REFERENCE_SLACK_FLOAT
+        and callable(_parse_slack_export_timestamp)
+    ):
+        result = _parse_slack_export_timestamp(value)
+        if type(result) is float:
+            return result
+    return float(value)
 
 
 def is_message_skipped_during_conversion(message: ZerverFieldsT) -> bool:
@@ -1170,7 +1184,7 @@ def create_topic_name_for_message(
         return MAIN_SLACK_IMPORT_TOPIC
 
     thread_ts = message["thread_ts"]
-    thread_ts_datetime = datetime.fromtimestamp(float(thread_ts), tz=timezone.utc)
+    thread_ts_datetime = datetime.fromtimestamp(_slack_timestamp(thread_ts), tz=timezone.utc)
     format_native = _format_prepared_missing_parent_topic
     if type(thread_ts_datetime) is not _REFERENCE_SLACK_DATETIME or thread_ts_datetime.year < 1000:
         format_native = None
@@ -1577,7 +1591,7 @@ def get_message_sending_user(message: ZerverFieldsT) -> str | None:
 
 
 def get_timestamp_from_message(message: ZerverFieldsT) -> float:
-    return float(message["ts"])
+    return _slack_timestamp(message["ts"])
 
 
 def is_integration_bot_message(message: ZerverFieldsT) -> bool:

@@ -28,6 +28,7 @@ from zerver.actions.create_realm import do_create_realm, get_email_address_visib
 from zerver.actions.create_user import do_create_user
 from zerver.actions.data_import import import_slack_data
 from zerver.actions.users import do_deactivate_user
+from zerver.data_import import slack
 from zerver.data_import.import_util import (
     AttachmentRecordData,
     UploadFileRequest,
@@ -201,6 +202,44 @@ def slack_import_integrity_error(constraint_name: str) -> IntegrityError:
 
 
 class SlackImporter(ZulipTestCase):
+    def test_export_timestamp_rounded_identically_in_rust(self) -> None:
+        parser = slack._parse_slack_export_timestamp
+        if parser is None:
+            self.skipTest("Rust Slack timestamp parser is not available")
+
+        for seconds in (0, 1, 100, 123456789, 1470000000, 1735689600, 999999999999):
+            for decimal in range(0, 1_000_000, 997):
+                value = f"{seconds}.{decimal:06d}"
+                expected = float(value)
+                self.assertEqual(parser(value).hex(), expected.hex())
+                self.assertEqual(
+                    slack.get_timestamp_from_message({"ts": value}).hex(), expected.hex()
+                )
+        for value in (
+            "-0.000000",
+            "+1.000001",
+            "1e-3",
+            "1.1234567",
+            " 12.345678 ",
+            "۱۲.۳۴۵۶۷۸",
+            "1_2.000001",
+        ):
+            self.assertIsNone(parser(value))
+            self.assertEqual(slack._slack_timestamp(value).hex(), float(value).hex())
+
+    def test_export_timestamp_preserves_legacy_protocol(self) -> None:
+        class CustomTimestamp:
+            def __float__(self) -> float:
+                return -0.5
+
+        self.assertEqual(slack.get_timestamp_from_message({"ts": CustomTimestamp()}), -0.5)
+        with self.assertRaises(KeyError):
+            slack.get_timestamp_from_message({})
+        with self.assertRaises(TypeError):
+            slack.get_timestamp_from_message({"ts": None})
+        with self.assertRaises(ValueError):
+            slack.get_timestamp_from_message({"ts": "not a time"})
+
     def run_channel_message_to_zerver_message_with_fixtures(
         self, fixture_names: list[str], **kwargs: Any
     ) -> MessageConversionResult:
