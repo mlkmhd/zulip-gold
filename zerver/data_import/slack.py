@@ -42,6 +42,7 @@ from zerver.data_import.import_util import (
     get_attachment_path_and_content,
     get_data_file,
     get_domain_name_for_import,
+    join_import_attachment_text,
     long_term_idle_helper,
     make_subscriber_map,
     process_avatars,
@@ -1495,7 +1496,7 @@ def process_message_files(
                 file_name = fileinfo["name"]
             markdown_links.append("[{}]({})".format(file_name, fileinfo["url_private"]))
 
-    content = "\n".join(markdown_links)
+    content = join_import_attachment_text(markdown_links, "\n")
 
     return dict(
         content=content,

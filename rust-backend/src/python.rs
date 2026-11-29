@@ -532,6 +532,7 @@ mod _zulip_backend {
         module.add("EMOJI_CANONICAL_HEX_DECODE_API", 1)?;
         module.add("IMPORT_BODY_TEXT_API", 1)?;
         module.add("IMPORT_REACTION_EMOJI_API", 1)?;
+        module.add("IMPORT_ATTACHMENT_TEXT_API", 1)?;
         module.add("MATTERMOST_MENTIONS_API", 1)?;
         module.add("ROCKETCHAT_MENTIONS_API", 1)?;
         module.add("CHANNEL_STOCK_COLORS_API", 1)?;
@@ -1564,6 +1565,9 @@ mod _zulip_backend {
         render_plain_mobile_preview_tree, render_prepared_apns_subtitle,
         render_prepared_apns_title, truncate_mobile_push_text,
     };
+
+    #[pymodule_export]
+    use crate::python_import_attachment_text::join_prepared_import_attachment_text;
 
     #[pymodule_export]
     use crate::python_import_reactions::classify_imported_reaction_emoji;

@@ -33,6 +33,7 @@ from zerver.data_import.import_util import (
     classify_imported_reaction_emoji,
     create_converted_data_files,
     get_attachment_path_and_content,
+    join_import_attachment_text,
     make_subscriber_map,
     make_user_messages,
 )
@@ -591,8 +592,8 @@ def process_message_attachment(
     with open(file_out_path, "wb") as upload_file:
         upload_file.writelines(content_iterator)
 
-    attachment_content = (
-        f"{upload_file_data.get('description', '')}\n\n{attachment_link.markdown_link}"
+    attachment_content = join_import_attachment_text(
+        [f"{upload_file_data.get('description', '')}", f"{attachment_link.markdown_link}"], "\n\n"
     )
 
     fileinfo = {

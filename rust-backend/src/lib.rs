@@ -212,6 +212,9 @@ mod python_import_body;
 mod python_import_reactions;
 
 #[cfg(feature = "python")]
+mod python_import_attachment_text;
+
+#[cfg(feature = "python")]
 mod python_mattermost_mentions;
 
 #[cfg(feature = "python")]

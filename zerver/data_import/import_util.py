@@ -9,7 +9,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from email.errors import HeaderDefect
 from email.headerregistry import Address
-from typing import Any, Generic, Protocol, TypeAlias, TypeVar
+from typing import Any, Generic, Protocol, TypeAlias, TypeVar, cast
 from urllib.parse import SplitResult
 
 import orjson
@@ -963,6 +963,22 @@ def get_data_file(path: str) -> Any:
     with open(path, "rb") as fp:
         data = orjson.loads(fp.read())
         return data
+
+
+_import_attachment_text = load_native_contract(
+    "ZULIP_RUST_IMPORT_ATTACHMENT_TEXT", "IMPORT_ATTACHMENT_TEXT_API"
+)
+_join_prepared_import_attachment_text = getattr(
+    _import_attachment_text, "join_prepared_import_attachment_text", None
+)
+
+
+def join_import_attachment_text(parts: list[str], separator: str) -> str:
+    if callable(_join_prepared_import_attachment_text):
+        joined = _join_prepared_import_attachment_text(parts, separator)
+        if joined is not None:
+            return cast("str", joined)
+    return separator.join(parts)
 
 
 def get_attachment_path_and_content(

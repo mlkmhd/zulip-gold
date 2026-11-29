@@ -6,7 +6,7 @@ from unittest import mock
 import bson
 import orjson
 
-from zerver.data_import import rocketchat
+from zerver.data_import import import_util, rocketchat
 from zerver.data_import.import_util import (
     AttachmentRecordData,
     SubscriberHandler,
@@ -41,6 +41,25 @@ from zerver.models.users import get_user
 
 
 class RocketChatImporter(ZulipTestCase):
+    def test_native_attachment_text_preserves_order_and_empty_parts(self) -> None:
+        native = import_util._join_prepared_import_attachment_text
+        if not callable(native):
+            self.skipTest("Native attachment text assembly is unavailable")
+        lists: tuple[list[str], ...] = (
+            [],
+            [""],
+            ["", "[x](/user_uploads/x)"],
+            ["شرح ☃", "", "[y](https://example.com)"],
+        )
+        for separator in ("", "\n", "\n\n", "✨"):
+            for parts in lists:
+                self.assertEqual(native(parts, separator), separator.join(parts))
+        parts = ["\ud800", "[x](/user_uploads/x)"]
+        self.assertIsNone(native(parts, "\n\n"))
+        self.assertEqual(
+            import_util.join_import_attachment_text(parts, "\n\n"), "\ud800\n\n[x](/user_uploads/x)"
+        )
+
     def test_native_mention_replacement_preserves_alias_and_channel_order(self) -> None:
         native = rocketchat._replace_prepared_rocketchat_mentions
         if not callable(native):

@@ -38,6 +38,7 @@ from zerver.data_import.import_util import (
     create_converted_data_files,
     get_attachment_path_and_content,
     get_domain_name_for_import,
+    join_import_attachment_text,
     make_subscriber_map,
     make_user_messages,
 )
@@ -574,7 +575,7 @@ def process_message_attachments(
         os.makedirs(os.path.dirname(attachment_out_path), exist_ok=True)
         shutil.copyfile(attachment_safe_full_path, attachment_out_path)
 
-    content = "\n".join(markdown_links)
+    content = join_import_attachment_text(markdown_links, "\n")
 
     return content, has_image
 
