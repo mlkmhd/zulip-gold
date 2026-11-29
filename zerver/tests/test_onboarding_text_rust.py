@@ -324,3 +324,41 @@ class DemoExpiryTextRustTest(ZulipTestCase):
         self.assertEqual(
             witness.call_args.args[1]["deletion_time"], "<time:2026-12-16T06:00:00+00:00>"
         )
+
+
+class UpdateAnnouncementTemplateRustTest(ZulipTestCase):
+    def test_channel_and_disabled_admin_notices_match_reference(self) -> None:
+        native = native_onboarding_text.format_prepared_welcome_template
+        if native is None:
+            self.skipTest("Rust onboarding formatter unavailable")
+        from zerver.models.streams import get_stream
+
+        actor = self.example_user("iago")
+        realm = actor.realm
+
+        def prepared_text() -> str:
+            with patch.object(
+                zulip_update_announcements, "internal_prep_group_direct_message"
+            ) as prepare:
+                zulip_update_announcements.internal_prep_group_direct_message_for_old_realm(
+                    realm, actor
+                )
+            prepare.assert_called_once()
+            self.assertEqual(prepare.call_args.args[:2], (realm, actor))
+            self.assertIn(actor, prepare.call_args.kwargs["recipient_users"])
+            return cast(str, prepare.call_args.args[2])
+
+        for stream in (None, get_stream("Denmark", realm)):
+            with self.subTest(stream=stream):
+                realm.zulip_update_announcements_stream = stream
+                with patch.object(native_onboarding_text, "format_prepared_welcome_template", None):
+                    expected = prepared_text()
+                with patch.object(
+                    native_onboarding_text, "format_prepared_welcome_template", wraps=native
+                ) as witness:
+                    self.assertEqual(prepared_text(), expected)
+                witness.assert_called_once()
+                if stream is None:
+                    self.assertIn("turned off", expected)
+                else:
+                    self.assertIn("#**Denmark>", expected)
