@@ -622,6 +622,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
         module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
         module.add("OWN_PROFILE_PAYLOAD_API", 1)?;
+        module.add("PREPARED_PROFILE_FIELD_VALUES_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4387,6 +4388,25 @@ mod _zulip_backend {
             return Ok(Some("This custom emoji has been deactivated."));
         }
         Ok(None)
+    }
+
+    #[pyfunction]
+    fn group_prepared_profile_field_values(
+        rows: &Bound<'_, PyAny>,
+        grouped: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for row in rows.try_iter()? {
+            let row = row?.cast_into::<PyTuple>()?;
+            let user_id = row.get_item(0)?;
+            let field_key = row.get_item(1)?;
+            let payload = PyDict::new(row.py());
+            payload.set_item("value", row.get_item(2)?)?;
+            if row.get_item(3)?.is_truthy()? {
+                payload.set_item("rendered_value", row.get_item(4)?)?;
+            }
+            grouped.get_item(user_id)?.set_item(field_key, payload)?;
+        }
+        Ok(())
     }
 
     #[pyfunction]

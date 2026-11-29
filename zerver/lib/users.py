@@ -3,7 +3,7 @@ import os
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from email.headerregistry import Address
 from importlib import import_module
 from operator import attrgetter
@@ -25,7 +25,7 @@ from zerver.lib.avatar import avatar_url, get_avatar_field, get_avatar_for_inacc
 from zerver.lib.cache import cache_with_key, get_cross_realm_dicts_key
 from zerver.lib.create_user import get_dummy_email_address_for_display_regex
 from zerver.lib.exceptions import JsonableError, OrganizationOwnerRequiredError
-from zerver.lib.native_backend import supports_default_rust_backend
+from zerver.lib.native_backend import load_native_contract, supports_default_rust_backend
 from zerver.lib.native_user_directory import UserRowPresentation
 from zerver.lib.string_validation import check_string_is_printable
 from zerver.lib.timestamp import timestamp_to_datetime
@@ -1137,10 +1137,39 @@ def get_user_dicts_in_realm(
     return (accessible_user_dicts, inaccessible_user_dicts)
 
 
+_profile_field_values_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_PROFILE_FIELD_VALUES", "PREPARED_PROFILE_FIELD_VALUES_API"
+)
+_group_prepared_profile_field_values = getattr(
+    _profile_field_values_backend, "group_prepared_profile_field_values", None
+)
+
+
+def _prepare_profile_field_value_rows(
+    fields: Iterable[CustomProfileFieldValue],
+) -> Iterator[tuple[int, str, str, bool, str | None]]:
+    for field_value in fields:
+        user_id = field_value.user_profile_id
+        if field_value.field.is_renderable():
+            value = field_value.value
+            rendered_value = field_value.rendered_value
+            yield user_id, str(field_value.field_id), value, True, rendered_value
+        else:
+            value = field_value.value
+            yield user_id, str(field_value.field_id), value, False, None
+
+
 def get_custom_profile_field_values(
     custom_profile_field_values: Iterable[CustomProfileFieldValue],
 ) -> dict[int, dict[str, Any]]:
     profiles_by_user_id: dict[int, dict[str, Any]] = defaultdict(dict)
+    if callable(_group_prepared_profile_field_values):
+        _group_prepared_profile_field_values(
+            _prepare_profile_field_value_rows(custom_profile_field_values),
+            profiles_by_user_id,
+        )
+        return profiles_by_user_id
+
     for profile_field in custom_profile_field_values:
         user_id = profile_field.user_profile_id
         if profile_field.field.is_renderable():
