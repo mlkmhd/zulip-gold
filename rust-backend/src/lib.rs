@@ -212,6 +212,9 @@ mod python_import_body;
 mod python_import_reactions;
 
 #[cfg(feature = "python")]
+mod python_mattermost_mentions;
+
+#[cfg(feature = "python")]
 mod python_digest_rank;
 
 #[cfg(feature = "python")]

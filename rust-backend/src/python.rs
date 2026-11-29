@@ -532,6 +532,7 @@ mod _zulip_backend {
         module.add("EMOJI_CANONICAL_HEX_DECODE_API", 1)?;
         module.add("IMPORT_BODY_TEXT_API", 1)?;
         module.add("IMPORT_REACTION_EMOJI_API", 1)?;
+        module.add("MATTERMOST_MENTIONS_API", 1)?;
         module.add("CHANNEL_STOCK_COLORS_API", 1)?;
         module.add("COMPOSE_QUOTE_BUDGET_API", 1)?;
         module.add("THUMBNAIL_DISPLAY_RANK_API", 1)?;
@@ -1565,6 +1566,11 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_import_reactions::classify_imported_reaction_emoji;
+
+    #[pymodule_export]
+    use crate::python_mattermost_mentions::{
+        find_prepared_mattermost_mentions, replace_prepared_mattermost_workspace_mentions,
+    };
 
     #[pymodule_export]
     use crate::python_topic_history::format_visible_topic_history;

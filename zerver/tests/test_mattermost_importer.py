@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+from unittest import mock
 from unittest.mock import patch
 
 import orjson
@@ -952,6 +953,38 @@ class MatterMostImporter(MattermostImportTestBase):
         attachment_out_path = os.path.join(output_dir, "uploads", zerver_attachments[0].path_id)
         self.assertTrue(os.path.exists(attachment_out_path))
         self.assertTrue(filecmp.cmp(attachment_path, attachment_out_path))
+
+    def test_native_import_mentions_keep_original_matching_and_aliases(self) -> None:
+        scan = mattermost._find_prepared_mattermost_mentions
+        aliases = mattermost._replace_prepared_mattermost_workspace_mentions
+        if not callable(scan) or not callable(aliases):
+            self.skipTest("Native Mattermost mention handling is unavailable")
+        prefixes = ("", " ", "-", "_", ".", "a", "۹", "✨", "@", "\n", "é")
+        names = ("harry", "a.b_", "a..b", "ab_2", "a-b", "a_", "a.", "_a", "é", "")
+        suffixes = ("", "!", "@ron", "✨ @ron", ". @harry_", " @here @all @channelized")
+        with (
+            mock.patch.object(mattermost, "_find_prepared_mattermost_mentions", None),
+            mock.patch.object(mattermost, "_replace_prepared_mattermost_workspace_mentions", None),
+        ):
+            for prefix in prefixes:
+                for name in names:
+                    for suffix in suffixes:
+                        text = f"{prefix}@{name}{suffix}"
+                        self.assertEqual(
+                            scan(text), mattermost.find_mattermost_mentions(text), text
+                        )
+                        self.assertEqual(
+                            aliases(text),
+                            mattermost.replace_mattermost_workspace_mentions(text),
+                            text,
+                        )
+        text = "\ud800 @harry @here"
+        self.assertIsNone(scan(text))
+        self.assertIsNone(aliases(text))
+        self.assertEqual(mattermost.find_mattermost_mentions(text), ["harry", "here"])
+        self.assertEqual(
+            mattermost.replace_mattermost_workspace_mentions(text), "\ud800 @harry @**all**"
+        )
 
     def test_get_mentioned_user_ids(self) -> None:
         user_id_mapper = IdMapper[str]()

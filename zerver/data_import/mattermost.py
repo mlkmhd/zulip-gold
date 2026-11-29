@@ -455,15 +455,47 @@ def build_reactions(
         total_reactions.append(reaction_dict)
 
 
+_mattermost_mentions = load_native_contract(
+    "ZULIP_RUST_MATTERMOST_MENTIONS", "MATTERMOST_MENTIONS_API"
+)
+_find_prepared_mattermost_mentions = getattr(
+    _mattermost_mentions, "find_prepared_mattermost_mentions", None
+)
+_replace_prepared_mattermost_workspace_mentions = getattr(
+    _mattermost_mentions, "replace_prepared_mattermost_workspace_mentions", None
+)
+
+
+def find_mattermost_mentions(content: str) -> list[str]:
+    if callable(_find_prepared_mattermost_mentions):
+        names = _find_prepared_mattermost_mentions(content)
+        if names is not None:
+            return cast("list[str]", names)
+    # Usernames can be of the form user.name, user_name, username., or username_.
+    return [
+        match[0]
+        for match in re.findall(r"(?<=^|(?<=[^a-zA-Z0-9-_.]))@(([A-Za-z0-9]+[_.]?)+)", content)
+    ]
+
+
+def replace_mattermost_workspace_mentions(content: str) -> str:
+    if callable(_replace_prepared_mattermost_workspace_mentions):
+        replaced = _replace_prepared_mattermost_workspace_mentions(content)
+        if replaced is not None:
+            return cast("str", replaced)
+    # Zulip has no separate mention for only the online users in a channel.
+    return (
+        content.replace("@channel", "@**all**")
+        .replace("@all", "@**all**")
+        .replace("@here", "@**all**")
+    )
+
+
 def get_mentioned_user_ids(raw_message: dict[str, Any], user_id_mapper: IdMapper[str]) -> set[int]:
     user_ids = set()
     content = raw_message["content"]
 
-    # usernames can be of the form user.name, user_name, username., username_, user.name_ etc
-    matches = re.findall(r"(?<=^|(?<=[^a-zA-Z0-9-_.]))@(([A-Za-z0-9]+[_.]?)+)", content)
-
-    for match in matches:
-        possible_username = match[0]
+    for possible_username in find_mattermost_mentions(content):
         if user_id_mapper.has(possible_username):
             user_ids.add(user_id_mapper.get(possible_username))
     return user_ids
@@ -570,12 +602,7 @@ def process_raw_message_batch(
             zulip_mention = "@**{full_name}**".format(**user)
             content = content.replace(mattermost_mention, zulip_mention)
 
-        content = content.replace("@channel", "@**all**")
-        content = content.replace("@all", "@**all**")
-        # We don't have an equivalent for Mattermost's @here mention which mentions all users
-        # online in the channel.
-        content = content.replace("@here", "@**all**")
-        return content
+        return replace_mattermost_workspace_mentions(content)
 
     mention_map: dict[int, set[int]] = {}
     zerver_message = []
