@@ -104,13 +104,18 @@ pub(crate) fn quote_mobile_push_text<'py>(
     let input = input.cast_exact::<PyString>().ok()?;
     let text = python_string_bytes(input)?;
     let mut output = Vec::with_capacity(text.len());
+    append_quoted_text(&mut output, &text);
+    python_string_from_bytes(input.py(), &output)
+}
+
+fn append_quoted_text(output: &mut Vec<u8>, text: &[u8]) {
     let mut offset = 0;
     let mut line_start = 0;
     for chunk in text.utf8_chunks() {
         for (index, ch) in chunk.valid().char_indices() {
             if is_line_boundary(ch) {
                 let end = offset + index;
-                append_quote_line(&mut output, &text[line_start..end]);
+                append_quote_line(output, &text[line_start..end]);
                 line_start = end + ch.len_utf8();
             }
         }
@@ -118,8 +123,7 @@ pub(crate) fn quote_mobile_push_text<'py>(
         // which is equivalent because empty lines are never quoted.
         offset += chunk.valid().len() + chunk.invalid().len();
     }
-    append_quote_line(&mut output, &text[line_start..]);
-    python_string_from_bytes(input.py(), &output)
+    append_quote_line(output, &text[line_start..]);
 }
 
 #[pyfunction]
@@ -261,19 +265,35 @@ pub(crate) fn plan_mobile_quote_collapse(statuses: &Bound<'_, PyAny>) -> Option<
     Some(actions)
 }
 
-#[pyfunction]
-pub(crate) fn render_plain_mobile_preview_tree<'py>(
+struct PreviewFrame<'py> {
+    tail: Bound<'py, PyString>,
+    quote_start: Option<usize>,
+}
+
+impl PreviewFrame<'_> {
+    fn close(self, output: &mut Vec<u8>) -> Option<()> {
+        if let Some(start) = self.quote_start {
+            let quoted = output.split_off(start);
+            append_quoted_text(output, &quoted);
+        }
+        output.extend_from_slice(&python_string_bytes(&self.tail)?);
+        Some(())
+    }
+}
+
+fn mobile_preview_tree<'py>(
     rows: &Bound<'py, PyAny>,
+    allow_quotes: bool,
 ) -> Option<Bound<'py, PyString>> {
     let rows = rows.cast_exact::<PyList>().ok()?;
     if rows.is_empty() || rows.len() > 512 {
         return None;
     }
     let mut output = Vec::new();
-    let mut tails: Vec<Bound<'py, PyString>> = Vec::new();
+    let mut stack: Vec<PreviewFrame<'py>> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         let row = row.cast_exact::<PyTuple>().ok()?;
-        if row.len() != 3 {
+        if row.len() != if allow_quotes { 4 } else { 3 } {
             return None;
         }
         let depth: usize = row
@@ -285,23 +305,48 @@ pub(crate) fn render_plain_mobile_preview_tree<'py>(
             .ok()?;
         if (index == 0 && depth != 0)
             || (index > 0 && depth == 0)
-            || depth > tails.len()
+            || depth > stack.len()
             || depth > 128
         {
             return None;
         }
-        while tails.len() > depth {
-            output.extend_from_slice(&python_string_bytes(&tails.pop()?)?);
+        while stack.len() > depth {
+            stack.pop()?.close(&mut output)?;
         }
         let text = row.get_item(1).ok()?.cast_into_exact::<PyString>().ok()?;
         let tail = row.get_item(2).ok()?.cast_into_exact::<PyString>().ok()?;
-        output.extend_from_slice(&python_string_bytes(&text)?);
-        tails.push(tail);
+        let quote = allow_quotes
+            && row
+                .get_item(3)
+                .ok()?
+                .cast_exact::<PyBool>()
+                .ok()?
+                .extract()
+                .ok()?;
+        let quote_start = quote.then_some(output.len());
+        if !quote {
+            output.extend_from_slice(&python_string_bytes(&text)?);
+        }
+        stack.push(PreviewFrame { tail, quote_start });
     }
-    for tail in tails.iter().rev() {
-        output.extend_from_slice(&python_string_bytes(tail)?);
+    while let Some(frame) = stack.pop() {
+        frame.close(&mut output)?;
     }
     python_string_from_bytes(rows.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_plain_mobile_preview_tree<'py>(
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    mobile_preview_tree(rows, false)
+}
+
+#[pyfunction]
+pub(crate) fn render_mobile_preview_quote_tree<'py>(
+    rows: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    mobile_preview_tree(rows, true)
 }
 
 #[pyfunction]

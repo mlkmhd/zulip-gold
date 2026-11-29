@@ -138,12 +138,16 @@ class PushTextPayloadRustTest(ZulipTestCase):
             gcm = get_message_payload_gcm(shared, actor, message)
             return apns, gcm
 
-        with patch.object(native_push_text, "_backend", None):
+        with (
+            patch.object(native_push_text, "_backend", None),
+            patch.object(native_push_text, "_plain_preview_tree_backend", None),
+        ):
             expected = payloads()
         self.assertEqual(expected[0]["alert"]["body"], expected_text)
         self.assertEqual(expected[1][0]["content"], expected_text)
         self.assertTrue(expected_text.endswith("e…"))
         expected_bytes = orjson.dumps(expected)
+        self.assertEqual(orjson.dumps(payloads()), expected_bytes)
 
         quote_native = backend.quote_mobile_push_text
         truncate_native = backend.truncate_mobile_push_text
@@ -163,6 +167,7 @@ class PushTextPayloadRustTest(ZulipTestCase):
             return result
 
         with (
+            patch.object(native_push_text, "_plain_preview_tree_backend", None),
             patch.object(backend, "quote_mobile_push_text", side_effect=witness_quote),
             patch.object(backend, "truncate_mobile_push_text", side_effect=witness_truncation),
         ):
@@ -181,7 +186,10 @@ class PushTextPayloadRustTest(ZulipTestCase):
                 quote_mobile_push_text=quote_native, truncate_mobile_push_text=reject_truncate
             ),
         ):
-            with patch.object(native_push_text, "_backend", candidate):
+            with (
+                patch.object(native_push_text, "_backend", candidate),
+                patch.object(native_push_text, "_plain_preview_tree_backend", None),
+            ):
                 self.assertEqual(orjson.dumps(payloads()), expected_bytes)
         self.assertEqual(reject_quote.call_count, 2)
         self.assertEqual(reject_truncate.call_count, 2)

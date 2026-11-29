@@ -220,11 +220,18 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
     native = getattr(_plain_preview_tree_backend, "render_plain_mobile_preview_tree", None)
     if not callable(native):
         return None
+    quote_native = getattr(_plain_preview_tree_backend, "render_mobile_preview_quote_tree", None)
     rows: list[tuple[int, str, str]] = []
+    quote_flags: list[bool] = []
     pending = [(0, element)]
     while pending:
         depth, node = pending.pop()
-        if type(node) is not lxml.html.HtmlElement or node.tag not in _PLAIN_PREVIEW_TAGS:
+        if type(node) is not lxml.html.HtmlElement:
+            return None
+        quote = node.tag == "blockquote"
+        if (quote and not callable(quote_native)) or (
+            not quote and node.tag not in _PLAIN_PREVIEW_TAGS
+        ):
             return None
         classes = node.get("class", "")
         if "emoji" in classes or "spoiler-block" in classes:
@@ -232,7 +239,14 @@ def render_plain_preview_tree(element: lxml.html.HtmlElement) -> str | None:
         if depth > 128 or len(rows) + len(pending) + len(node) >= _MAX_PREVIEW_NODES:
             return None
         rows.append((depth, node.text or "", node.tail or ""))
+        quote_flags.append(quote)
         pending.extend((depth + 1, child) for child in reversed(node))
+    if any(quote_flags):
+        assert callable(quote_native)
+        return cast(
+            "str | None",
+            quote_native([(*row, quote) for row, quote in zip(rows, quote_flags, strict=True)]),
+        )
     return cast("str | None", native(rows))
 
 

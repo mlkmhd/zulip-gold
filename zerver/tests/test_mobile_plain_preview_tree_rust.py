@@ -41,7 +41,7 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
                 '<div class="spoiler-block"><div class="spoiler-header">Title</div>'
                 '<div class="spoiler-content">synthetic hidden text</div></div>'
             ),
-            "<blockquote>quote</blockquote>",
+            "<blockquote><span class='emoji emoji-1f642'></span></blockquote>",
             "<ol><li>one</li></ol>",
             "<p><img alt='image fallback'></p>",
         ):
@@ -52,3 +52,30 @@ class MobilePlainPreviewTreeRustTest(SimpleTestCase):
             ) as witness:
                 self.assertEqual(get_mobile_push_content(html), expected)
             witness.assert_not_called()
+
+    def test_stock_blockquotes_render_with_original_text_lines_and_tails(self) -> None:
+        backend = native_push_text._plain_preview_tree_backend
+        if backend is None or not hasattr(backend, "render_mobile_preview_quote_tree"):
+            self.skipTest("No mobile preview quote tree ABI")
+        for html in (
+            "<blockquote><p>فارسی and 🌿</p><p>two\n\nthree</p></blockquote>tail",
+            "<blockquote>ignored<p>quoted</p><blockquote><p>nested</p></blockquote>inner-tail</blockquote>outer-tail",
+            "<blockquote><p>a&#133;b&#8232;c</p></blockquote>",
+            "<blockquote>ignored plain block text</blockquote>tail",
+        ):
+            with patch.object(native_push_text, "_plain_preview_tree_backend", None):
+                expected = get_mobile_push_content(html)
+            with patch.object(
+                backend,
+                "render_mobile_preview_quote_tree",
+                wraps=backend.render_mobile_preview_quote_tree,
+            ) as witness:
+                self.assertEqual(get_mobile_push_content(html), expected)
+                witness.assert_called_once()
+        self.assertIsNone(backend.render_mobile_preview_quote_tree([(0, "", "", 1)]))
+        self.assertEqual(
+            backend.render_mobile_preview_quote_tree(
+                [(0, "", "", False), (1, "ignore", "tail", True), (2, "\ud800", "", False)]
+            ),
+            "> \ud800\ntail",
+        )
