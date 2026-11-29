@@ -1538,6 +1538,23 @@ class FetchInitialStateDataTest(ZulipTestCase):
         self.assertEqual(result["realm_filters"], [])
         self.assertEqual(result["realm_linkifiers"], [])
 
+    def test_native_legacy_pronouns_rejects_shape_before_mutation(self) -> None:
+        from zerver.models import custom_profile_fields as fields
+
+        native = fields._replace_prepared_custom_profile_field_type
+        if not callable(native):
+            self.skipTest("Rust custom-profile field renderer is unavailable")
+        pronouns = CustomProfileField.PRONOUNS
+        short_text = CustomProfileField.SHORT_TEXT
+        first = {"type": pronouns, "name": "براى نمایش"}
+        incomplete = {"name": "Missing type"}
+        self.assertFalse(native([first, incomplete], pronouns, short_text))
+        self.assertEqual(first["type"], pronouns)
+        other = {"type": CustomProfileField.PARAGRAPH, "name": "Biography"}
+        self.assertTrue(native([first, other], pronouns, short_text))
+        self.assertEqual(first, {"type": short_text, "name": "براى نمایش"})
+        self.assertEqual(other["type"], CustomProfileField.PARAGRAPH)
+
     def test_pronouns_field_type_support(self) -> None:
         hamlet = self.example_user("hamlet")
         result = fetch_initial_state_data(
@@ -1549,6 +1566,8 @@ class FetchInitialStateDataTest(ZulipTestCase):
         custom_profile_fields = result["custom_profile_fields"]
         [pronouns_field] = (field for field in custom_profile_fields if field["name"] == "Pronouns")
         self.assertEqual(pronouns_field["type"], CustomProfileField.SHORT_TEXT)
+        legacy_types = result["custom_profile_field_types"]
+        self.assertNotIn("PRONOUNS", legacy_types)
 
         result = fetch_initial_state_data(
             user_profile=hamlet,
@@ -1559,6 +1578,19 @@ class FetchInitialStateDataTest(ZulipTestCase):
         custom_profile_fields = result["custom_profile_fields"]
         [pronouns_field] = (field for field in custom_profile_fields if field["name"] == "Pronouns")
         self.assertEqual(pronouns_field["type"], CustomProfileField.PRONOUNS)
+        modern_types = result["custom_profile_field_types"]
+        self.assertEqual(modern_types["PRONOUNS"]["id"], CustomProfileField.PRONOUNS)
+        self.assertEqual(
+            list(modern_types.items()),
+            [
+                (item[4], {"id": item[0], "name": str(item[1])})
+                for item in CustomProfileField.ALL_FIELD_TYPES
+            ],
+        )
+        self.assertEqual(
+            list(legacy_types.items()),
+            [(key, value) for key, value in modern_types.items() if key != "PRONOUNS"],
+        )
 
     def test_unreads_case_insensitive_topics(self) -> None:
         sender = self.example_user("hamlet")

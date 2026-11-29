@@ -4405,6 +4405,68 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_custom_profile_type_catalog<'py>(
+        entries: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Ok(entries) = entries.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let catalog = PyDict::new(entries.py());
+        for entry in entries.iter() {
+            let Ok(entry) = entry.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if entry.len() != 3 {
+                return Ok(None);
+            }
+            let key = entry.get_item(0)?;
+            let id = entry.get_item(1)?;
+            let name = entry.get_item(2)?;
+            if key.cast_exact::<PyString>().is_err()
+                || id.cast_exact::<PyInt>().is_err()
+                || name.cast_exact::<PyString>().is_err()
+            {
+                return Ok(None);
+            }
+            let item = PyDict::new(entries.py());
+            item.set_item("id", id)?;
+            item.set_item("name", name)?;
+            catalog.set_item(key, item)?;
+        }
+        Ok(Some(catalog))
+    }
+
+    #[pyfunction]
+    fn replace_prepared_custom_profile_field_type(
+        fields: &Bound<'_, PyAny>,
+        old_type: &Bound<'_, PyInt>,
+        new_type: &Bound<'_, PyInt>,
+    ) -> PyResult<bool> {
+        let Ok(fields) = fields.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        let mut matching = Vec::new();
+        for field in fields.iter() {
+            let Ok(field) = field.cast_exact::<PyDict>() else {
+                return Ok(false);
+            };
+            let Some(value) = field.get_item("type")? else {
+                return Ok(false);
+            };
+            let Ok(value) = value.cast_exact::<PyInt>() else {
+                return Ok(false);
+            };
+            if PyAnyMethods::eq(value.as_any(), old_type)? {
+                matching.push(field.clone());
+            }
+        }
+        for field in matching {
+            field.set_item("type", new_type)?;
+        }
+        Ok(true)
+    }
+
+    #[pyfunction]
     fn render_prepared_custom_profile_field_list<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {

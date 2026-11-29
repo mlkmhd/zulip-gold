@@ -113,7 +113,6 @@ from zerver.lib.utils import optional_bytes_to_mib
 from zerver.models import (
     ChannelFolder,
     Client,
-    CustomProfileField,
     Draft,
     Message,
     NamedUserGroup,
@@ -127,7 +126,11 @@ from zerver.models import (
     UserTopic,
 )
 from zerver.models.constants import MAX_TOPIC_NAME_LENGTH
-from zerver.models.custom_profile_fields import custom_profile_fields_for_realm
+from zerver.models.custom_profile_fields import (
+    build_custom_profile_field_type_catalog,
+    custom_profile_fields_for_realm,
+    downgrade_pronouns_profile_field_types,
+)
 from zerver.models.drafts import serialize_draft_registration_rows
 from zerver.models.linkifiers import linkifiers_for_realm
 from zerver.models.realm_emoji import get_all_custom_emoji_for_realm
@@ -301,16 +304,10 @@ def fetch_initial_state_data(
         else:
             fields = custom_profile_fields_for_realm(realm.id)
             state["custom_profile_fields"] = [f.as_dict() for f in fields]
-        state["custom_profile_field_types"] = {
-            item[4]: {"id": item[0], "name": str(item[1])}
-            for item in CustomProfileField.ALL_FIELD_TYPES
-        }
+        state["custom_profile_field_types"] = build_custom_profile_field_type_catalog()
 
         if not pronouns_field_type_supported:
-            for field in state["custom_profile_fields"]:
-                if field["type"] == CustomProfileField.PRONOUNS:
-                    field["type"] = CustomProfileField.SHORT_TEXT
-
+            downgrade_pronouns_profile_field_types(state["custom_profile_fields"])
             del state["custom_profile_field_types"]["PRONOUNS"]
 
     if want("onboarding_steps"):

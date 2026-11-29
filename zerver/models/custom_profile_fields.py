@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypedDict, cast
 
 import orjson
 from django.core.exceptions import ValidationError
@@ -66,6 +66,19 @@ _prepared_custom_profile_fields = load_native_contract(
 _render_prepared_custom_profile_field = getattr(
     _prepared_custom_profile_fields, "render_prepared_custom_profile_field", None
 )
+
+
+_render_prepared_custom_profile_type_catalog = getattr(
+    _prepared_custom_profile_fields, "render_prepared_custom_profile_type_catalog", None
+)
+_replace_prepared_custom_profile_field_type = getattr(
+    _prepared_custom_profile_fields, "replace_prepared_custom_profile_field_type", None
+)
+
+
+class CustomProfileFieldTypeDisplay(TypedDict):
+    id: int
+    name: str
 
 
 class CustomProfileField(models.Model):
@@ -201,6 +214,27 @@ class CustomProfileField(models.Model):
         if self.field_type in [CustomProfileField.SHORT_TEXT, CustomProfileField.PARAGRAPH]:
             return True
         return False
+
+
+def build_custom_profile_field_type_catalog() -> dict[str, CustomProfileFieldTypeDisplay]:
+    entries = [(item[4], item[0], str(item[1])) for item in CustomProfileField.ALL_FIELD_TYPES]
+    native = _render_prepared_custom_profile_type_catalog
+    if callable(native):
+        catalog = cast("dict[str, CustomProfileFieldTypeDisplay] | None", native(entries))
+        if catalog is not None:
+            return catalog
+    return {key: {"id": field_type, "name": name} for key, field_type, name in entries}
+
+
+def downgrade_pronouns_profile_field_types(fields: list[ProfileDataElementBase]) -> None:
+    native = _replace_prepared_custom_profile_field_type
+    if callable(native) and native(
+        fields, CustomProfileField.PRONOUNS, CustomProfileField.SHORT_TEXT
+    ):
+        return
+    for field in fields:
+        if field["type"] == CustomProfileField.PRONOUNS:
+            field["type"] = CustomProfileField.SHORT_TEXT
 
 
 def custom_profile_fields_for_realm(realm_id: int) -> QuerySet[CustomProfileField]:

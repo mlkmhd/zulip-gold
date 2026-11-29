@@ -37,7 +37,8 @@ from zerver.lib.queue import (
 )
 from zerver.lib.topic import ORIG_TOPIC, TOPIC_NAME
 from zerver.middleware import async_request_timer_restart
-from zerver.models import CustomProfileField, Message
+from zerver.models import Message
+from zerver.models.custom_profile_fields import downgrade_pronouns_profile_field_types
 from zerver.tornado.descriptors import clear_descriptor_by_handler_id, set_descriptor_by_handler_id
 from zerver.tornado.exceptions import BadEventQueueIdError
 from zerver.tornado.handlers import finish_handler, get_handler_by_id, handler_stats_string
@@ -1626,9 +1627,7 @@ def process_message_update_event(
 
 def process_custom_profile_fields_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
     pronouns_type_unsupported_fields = copy.deepcopy(event["fields"])
-    for field in pronouns_type_unsupported_fields:
-        if field["type"] == CustomProfileField.PRONOUNS:
-            field["type"] = CustomProfileField.SHORT_TEXT
+    downgrade_pronouns_profile_field_types(pronouns_type_unsupported_fields)
 
     pronouns_type_unsupported_event = dict(
         type="custom_profile_fields", fields=pronouns_type_unsupported_fields
