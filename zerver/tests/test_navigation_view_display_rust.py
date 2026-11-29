@@ -10,7 +10,9 @@ from typing_extensions import override
 from zerver.lib import navigation_views as display
 from zerver.lib.native_backend import supports_default_rust_backend
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.test_helpers import stub_event_queue_user_events
 from zerver.models import NavigationView, UserProfile
+from zerver.tornado.django_api import EventQueueData
 from zerver.views import navigation_views
 
 
@@ -136,6 +138,38 @@ class NavigationViewDisplayRustTest(TestCase):
 
 
 class NavigationViewNativeGetIsolationTest(ZulipTestCase):
+    def test_register_navigation_snapshot_and_queued_update_match_display(self) -> None:
+        user = self.example_user("hamlet")
+        other = self.example_user("cordelia")
+        own = NavigationView.objects.create(
+            user=user, fragment="narrow/is/mentioned", is_pinned=True, name="نمای من 🧩"
+        )
+        NavigationView.objects.create(user=other, fragment="inbox", is_pinned=True)
+        queue = EventQueueData(queue_id="15:11", idle_queue_timeout_secs=600)
+        native = display._render_navigation_view_display_rows
+        event = {
+            "id": 0,
+            "type": "navigation_view",
+            "op": "update",
+            "fragment": own.fragment,
+            "data": {"is_pinned": False},
+        }
+        with (
+            stub_event_queue_user_events(queue, [event]),
+            patch.object(display, "_render_navigation_view_display_rows", wraps=native)
+            if callable(native)
+            else patch.object(display, "_render_navigation_view_display_rows", None) as render,
+        ):
+            response = self.api_post(
+                user,
+                "/api/v1/register",
+                {"fetch_event_types": json.dumps(["navigation_views", "navigation_view"])},
+            )
+        row = self.assert_json_success(response)["navigation_views"]
+        self.assertEqual(row, [{"fragment": own.fragment, "is_pinned": False, "name": own.name}])
+        if render is not None:
+            render.assert_called_once_with([(own.fragment, True, own.name)])
+
     def test_matching_wheel_renders_only_the_current_users_views(self) -> None:
         if not supports_default_rust_backend() or os.environ.get(
             "ZULIP_RUST_NAVIGATION_VIEW_DISPLAY"

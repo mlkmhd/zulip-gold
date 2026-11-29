@@ -338,7 +338,9 @@ def fetch_initial_state_data(
         if user_profile is None:
             state["navigation_views"] = []
         else:
-            state["navigation_views"] = get_navigation_views_for_user(user_profile)
+            state["navigation_views"] = get_navigation_views_for_user(
+                user_profile, rust_display_for_get=True
+            )
 
     if want("drafts"):
         if user_profile is None:
