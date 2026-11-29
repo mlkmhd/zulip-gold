@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 import time_machine
 from django.conf import settings
@@ -7,6 +8,7 @@ from typing_extensions import override
 
 from zerver.actions.create_user import do_create_user
 from zerver.actions.onboarding_steps import do_mark_onboarding_step_as_read
+from zerver.lib import onboarding_steps as onboarding_steps_module
 from zerver.lib.onboarding_steps import ALL_ONBOARDING_STEPS, get_next_onboarding_steps
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import OnboardingStep, ScheduledMessage
@@ -23,6 +25,28 @@ class TestGetNextOnboardingSteps(ZulipTestCase):
         self.user = do_create_user(
             "user@zulip.com", "password", get_realm("zulip"), "user", acting_user=None
         )
+
+    def test_native_selection_keeps_order_and_configuration(self) -> None:
+        native = onboarding_steps_module._rust_select_unseen_onboarding_steps
+        if native is None:
+            self.skipTest("Rust onboarding step selector is not available")
+        do_mark_onboarding_step_as_read(self.user, "intro_inbox_view_modal")
+        for show_video in (None, "https://video.example.test/intro"):
+            with self.settings(NAVIGATION_TOUR_VIDEO_URL=show_video):
+                with patch.object(
+                    onboarding_steps_module, "_rust_select_unseen_onboarding_steps", None
+                ):
+                    expected = get_next_onboarding_steps(self.user)
+                with patch.object(
+                    onboarding_steps_module, "_rust_select_unseen_onboarding_steps", wraps=native
+                ) as select:
+                    self.assertEqual(get_next_onboarding_steps(self.user), expected)
+                    select.assert_called_once()
+
+        names = ["", "ظاهر", "😀", "\\ud800", "ظاهر", "VIEW"]
+        for seen in ([], ["ظاهر"], ["", "\\ud800"], ["view"], names):
+            self.assertEqual(native(names, seen), [i for i, n in enumerate(names) if n not in seen])
+        self.assertIsNone(native(names, [None]))
 
     def test_some_done_some_not(self) -> None:
         # "visibility_policy_banner" is already marked as read for a new user.

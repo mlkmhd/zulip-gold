@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
+from zerver.lib.native_backend import load_native_contract
 from zerver.models import OnboardingStep, UserProfile
 
 
@@ -73,6 +74,15 @@ ONE_TIME_ACTIONS = [OneTimeAction(name="narrow_to_dm_with_welcome_bot_new_user")
 ALL_ONBOARDING_STEPS: list[OneTimeNotice | OneTimeAction] = ONE_TIME_NOTICES + ONE_TIME_ACTIONS
 
 
+_rust_select_unseen_onboarding_steps = getattr(
+    load_native_contract("ZULIP_RUST_ONBOARDING_TEXT", "ONBOARDING_TEXT_API"),
+    "select_unseen_onboarding_steps",
+    None,
+)
+_NOTICE_TO_DICT = OneTimeNotice.to_dict
+_ACTION_TO_DICT = OneTimeAction.to_dict
+
+
 def get_next_onboarding_steps(user: UserProfile) -> list[APIOnboardingStep]:
     # If a Zulip server has disabled the tutorial, never send any
     # onboarding steps.
@@ -85,6 +95,23 @@ def get_next_onboarding_steps(user: UserProfile) -> list[APIOnboardingStep]:
     if settings.NAVIGATION_TOUR_VIDEO_URL is None:
         # Server admin disabled navigation tour video, treat it as seen.
         seen_onboarding_steps.append("navigation_tour_video")
+
+    if (
+        callable(_rust_select_unseen_onboarding_steps)
+        and OneTimeNotice.to_dict is _NOTICE_TO_DICT
+        and OneTimeAction.to_dict is _ACTION_TO_DICT
+        and type(ALL_ONBOARDING_STEPS) is list
+        and all(
+            type(step) in (OneTimeNotice, OneTimeAction) and "to_dict" not in vars(step)
+            for step in ALL_ONBOARDING_STEPS
+        )
+    ):
+        selected = _rust_select_unseen_onboarding_steps(
+            [step.name for step in ALL_ONBOARDING_STEPS], seen_onboarding_steps
+        )
+        if selected is not None:
+            return [ALL_ONBOARDING_STEPS[index].to_dict() for index in selected]
+
     seen_onboarding_steps_set = frozenset(seen_onboarding_steps)
 
     onboarding_steps: list[APIOnboardingStep] = []

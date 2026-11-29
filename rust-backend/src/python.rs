@@ -1331,7 +1331,7 @@ mod _zulip_backend {
         classify_prepared_welcome_bot_reply, flatten_prepared_onboarding_newlines,
         format_prepared_welcome_bot_commands, prepared_onboarding_email_delay_days,
         select_prepared_organization_guide, select_prepared_welcome_sender,
-        wrap_prepared_welcome_quote,
+        select_unseen_onboarding_steps, wrap_prepared_welcome_quote,
     };
 
     #[pymodule_export]

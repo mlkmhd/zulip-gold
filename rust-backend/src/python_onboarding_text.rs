@@ -173,3 +173,24 @@ pub(crate) fn format_prepared_welcome_bot_commands<'py>(
     rendered.push(b'.');
     python_string_from_bytes(commands.py(), &rendered)
 }
+
+#[pyfunction]
+pub(crate) fn select_unseen_onboarding_steps(
+    ordered_names: &Bound<'_, PyAny>,
+    seen_names: &Bound<'_, PyAny>,
+) -> Option<Vec<usize>> {
+    let ordered_names = ordered_names.cast_exact::<PyList>().ok()?;
+    let seen_names = seen_names.cast_exact::<PyList>().ok()?;
+    let mut seen = std::collections::HashSet::with_capacity(seen_names.len());
+    for name in seen_names.iter() {
+        seen.insert(python_string_bytes(name.cast_exact::<PyString>().ok()?)?.into_owned());
+    }
+    let mut remaining = Vec::new();
+    for (index, name) in ordered_names.iter().enumerate() {
+        let bytes = python_string_bytes(name.cast_exact::<PyString>().ok()?)?;
+        if !seen.contains(bytes.as_ref()) {
+            remaining.push(index);
+        }
+    }
+    Some(remaining)
+}
