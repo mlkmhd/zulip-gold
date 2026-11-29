@@ -161,16 +161,31 @@ def datetime_to_global_time(dt: datetime) -> str:
     return f"<time:{iso_text}>"
 
 
-def format_utc_global_time_from_epoch(seconds: int) -> str:
+def _try_format_unix_global_time(seconds: int) -> str | None:
     if (
         _rust_format_unix_global_time is not None
         and datetime is _REFERENCE_DATETIME_CLASS
         and timezone is _REFERENCE_TIMEZONE_CLASS
     ):
-        result = _rust_format_unix_global_time(seconds)
+        return _rust_format_unix_global_time(seconds)
+    return None
+
+
+def format_utc_global_time_from_epoch(seconds: int) -> str:
+    result = _try_format_unix_global_time(seconds)
+    if result is not None:
+        return result
+    return datetime_to_global_time(datetime.fromtimestamp(seconds, timezone.utc))
+
+
+def format_utc_global_time_from_timestamp(value: float) -> str:
+    # All whole seconds in datetime's supported range are exactly representable
+    # as float. Other inputs keep timestamp_to_datetime's coercion and rounding.
+    if type(value) is _REFERENCE_INT and float is _REFERENCE_FLOAT:
+        result = _try_format_unix_global_time(value)
         if result is not None:
             return result
-    return datetime_to_global_time(datetime.fromtimestamp(seconds, timezone.utc))
+    return datetime_to_global_time(timestamp_to_datetime(value))
 
 
 @cache

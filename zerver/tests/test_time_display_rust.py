@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 from typing_extensions import override
 
 from zerver.lib import timestamp
+from zerver.webhooks.librato.view import LibratoWebhookHandler
+from zerver.webhooks.stripe.view import stringify
 
 
 class TimeDisplayRustTest(TestCase):
@@ -290,3 +292,53 @@ class TimeDisplayRustTest(TestCase):
             dt = datetime(2000, 2, 29, 4, 5, 6, tzinfo=timezone(delta))
             with self.assertRaises(AssertionError):
                 timestamp.format_datetime_to_string(dt, True)
+
+
+class WebhookTimeDisplayRustTest(TestCase):
+    def test_keep_fractional_timestamp_rounding_and_custom_integer_coercion(self) -> None:
+        class Converted(int):
+            @override
+            def __float__(self) -> float:
+                return -0.6
+
+        cases = (
+            (-86_401, "1969-12-30T23:59:59"),
+            (0.9999999, "1970-01-01T00:00:01"),
+            (-0.0000004, "1970-01-01T00:00:00"),
+            (Converted(1), "1969-12-31T23:59:59"),
+            (True, "1970-01-01T00:00:01"),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    timestamp.format_utc_global_time_from_timestamp(raw), f"<time:{expected}+00:00>"
+                )
+        with self.assertRaises(OverflowError):
+            timestamp.format_utc_global_time_from_timestamp(10**1000)
+
+    def test_actual_webhook_formatters_use_the_rust_calendar_for_stock_ints(self) -> None:
+        native = timestamp._rust_format_unix_global_time
+        if native is None:
+            self.skipTest("No Rust Unix timestamp display")
+        payload = {
+            "trigger_time": 1460466704,
+            "alert": {"id": 42, "name": "Synthetic", "runbook_url": ""},
+        }
+        handler = LibratoWebhookHandler(payload, [])
+        with patch.object(timestamp, "_rust_format_unix_global_time", wraps=native) as witness:
+            self.assertEqual(
+                handler.parse_violation({"metric": "synthetic", "recorded_at": 1459415502}),
+                ("synthetic", "<time:2016-03-31T09:11:42+00:00>"),
+            )
+            self.assertEqual(
+                handler.handle_alert_clear_message(),
+                "Alert [alert_name](https://metrics.librato.com/alerts#/42) has cleared at "
+                "<time:2016-04-12T13:11:44+00:00>!",
+            )
+            self.assertEqual(stringify(1_500_000_001), "<time:2017-07-14T02:40:01+00:00>")
+            self.assertEqual(stringify(1_500_000_000), "1500000000")
+            self.assertEqual(stringify(2_000_000_000), "2000000000")
+            self.assertEqual(
+                [entry.args for entry in witness.call_args_list],
+                [(1459415502,), (1460466704,), (1_500_000_001,)],
+            )

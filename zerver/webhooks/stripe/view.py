@@ -8,7 +8,7 @@ from django.http import HttpRequest, HttpResponse
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
 from zerver.lib.response import json_success
-from zerver.lib.timestamp import datetime_to_global_time, timestamp_to_datetime
+from zerver.lib.timestamp import format_utc_global_time_from_timestamp
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_int, check_none_or, check_string
 from zerver.lib.webhooks.common import check_send_webhook_message
@@ -381,5 +381,5 @@ def linkified_id(id: str, type: str, lower: bool = False) -> str:
 
 def stringify(value: object) -> str:
     if isinstance(value, int) and value > 1500000000 and value < 2000000000:
-        return datetime_to_global_time(timestamp_to_datetime(value))
+        return format_utc_global_time_from_timestamp(value)
     return str(value)
