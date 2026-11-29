@@ -72,7 +72,7 @@ from zerver.lib.onboarding_steps import (
     render_native_onboarding_step_rows,
 )
 from zerver.lib.presence import get_presence_for_user, get_presences_for_realm
-from zerver.lib.realm_icon import realm_icon_url
+from zerver.lib.realm_icon import populate_prepared_realm_icon_snapshot, realm_icon_url
 from zerver.lib.realm_logo import (
     get_realm_logo_source,
     get_realm_logo_url,
@@ -535,8 +535,11 @@ def fetch_initial_state_data(
         upload_quota_bytes = realm.upload_quota_bytes()
         state["realm_upload_quota_mib"] = optional_bytes_to_mib(upload_quota_bytes)
 
-        state["realm_icon_url"] = realm_icon_url(realm)
-        state["realm_icon_source"] = realm.icon_source
+        if callable(populate_prepared_realm_icon_snapshot) and type(state) is dict:
+            populate_prepared_realm_icon_snapshot(state, realm, realm_icon_url)
+        else:
+            state["realm_icon_url"] = realm_icon_url(realm)
+            state["realm_icon_source"] = realm.icon_source
         add_realm_logo_fields(state, realm)
 
         # TODO/compatibility: realm_uri is a deprecated alias for realm_url that

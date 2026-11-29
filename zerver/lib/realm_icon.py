@@ -1,9 +1,32 @@
+from typing import cast
+
 from django.conf import settings
 from django.contrib.staticfiles.storage import staticfiles_storage
 
 from zerver.lib.avatar_hash import gravatar_hash
+from zerver.lib.event_types import RealmUpdateDictData
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.upload import get_uploaded_realm_icon_url
 from zerver.models import Realm
+
+_icon_presentation_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_ICON_PRESENTATION", "PREPARED_REALM_ICON_PRESENTATION_API"
+)
+populate_prepared_realm_icon_snapshot = getattr(
+    _icon_presentation_backend, "populate_prepared_realm_icon_snapshot", None
+)
+_build_prepared_realm_icon_event = getattr(
+    _icon_presentation_backend, "build_prepared_realm_icon_event", None
+)
+
+
+def build_realm_icon_event_data(source: str, url: str) -> RealmUpdateDictData:
+    if callable(_build_prepared_realm_icon_event):
+        return cast(
+            RealmUpdateDictData,
+            _build_prepared_realm_icon_event(source, url, RealmUpdateDictData),
+        )
+    return RealmUpdateDictData(icon_source=source, icon_url=url)
 
 
 def realm_icon_url(realm: Realm) -> str:

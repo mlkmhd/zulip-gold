@@ -618,6 +618,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
+        module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
         module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
         module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
@@ -4534,6 +4535,29 @@ mod _zulip_backend {
             ordered.insert(id, data);
         }
         PyList::new(rows.py(), ordered.into_values()).map(Some)
+    }
+
+    #[pyfunction]
+    fn populate_prepared_realm_icon_snapshot(
+        state: &Bound<'_, PyDict>,
+        realm: &Bound<'_, PyAny>,
+        icon_url: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        state.set_item("realm_icon_url", icon_url.call1((realm,))?)?;
+        state.set_item("realm_icon_source", realm.getattr("icon_source")?)?;
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_icon_event<'py>(
+        source: &Bound<'py, PyAny>,
+        url: &Bound<'py, PyAny>,
+        event_data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(event_data.py());
+        fields.set_item("icon_source", source)?;
+        fields.set_item("icon_url", url)?;
+        event_data.call((), Some(&fields))
     }
 
     #[pyfunction]
