@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from os import environ
 from random import Random
@@ -10,11 +11,17 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 from typing_extensions import override
 
-from zerver.lib import message, native_onboarding_text, onboarding, zulip_update_announcements
+from zerver.lib import (
+    demo_organizations,
+    message,
+    native_onboarding_text,
+    onboarding,
+    zulip_update_announcements,
+)
 from zerver.lib.native_backend import supports_default_rust_backend
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.zulip_update_announcements import ZulipUpdateAnnouncement
-from zerver.models import Realm
+from zerver.models import Realm, UserProfile
 from zerver.models.groups import SystemGroups
 
 
@@ -224,7 +231,7 @@ class OnboardingTextDjangoDispatchRustTest(SimpleTestCase):
 
 class WelcomeIntroFormatRustTest(ZulipTestCase):
     def test_named_template_keeps_python_format_directives_and_errors(self) -> None:
-        render = native_onboarding_text.format_welcome_template
+        render = native_onboarding_text.format_onboarding_template
         self.assertEqual(render("{{{name}}} {name}", name="سلام"), "{سلام} سلام")
         self.assertEqual(render("<{name:>5}>", name="🌿"), "<    🌿>")
         self.assertEqual(render("{name}", name="\ud800"), "\ud800")
@@ -266,3 +273,54 @@ class WelcomeIntroFormatRustTest(ZulipTestCase):
         self.assertIn("یادداشت سازمان", expected[1])
         self.assertEqual(witness.call_count, 2)
         self.assertIn("getting_started_text", witness.call_args.args[1])
+
+
+class DemoExpiryTextRustTest(ZulipTestCase):
+    def test_display_timestamp_and_delivery_schedule_stay_separate(self) -> None:
+        owner = self.example_user("iago")
+        owner.role = UserProfile.ROLE_REALM_OWNER
+        realm = owner.realm
+        deadline = datetime(2026, 12, 15, 14, tzinfo=timezone.utc)
+        realm.demo_organization_scheduled_deletion_date = deadline
+        with (
+            patch.object(demo_organizations, "get_system_bot") as sender,
+            patch.object(demo_organizations, "get_client") as client,
+            patch.object(demo_organizations, "check_schedule_message") as schedule,
+        ):
+            demo_organizations.schedule_demo_organization_deletion_reminder(owner)
+        schedule.assert_called_once()
+        values = schedule.call_args.args
+        self.assertEqual(
+            values[:5], (sender.return_value, client.return_value, "private", [owner.id], None)
+        )
+        self.assertEqual(values[6:], (deadline - timedelta(days=7), realm))
+        self.assertEqual(schedule.call_args.kwargs, {"skip_events": True})
+        self.assertIn("<time:2026-12-16T06:00:00+00:00>", values[5])
+        self.assertIn(
+            "/help/demo-organizations#convert-a-demo-organization-to-a-permanent-organization",
+            values[5],
+        )
+        self.assertTrue(values[5].startswith("\nAs a reminder"))
+
+    def test_native_template_receives_demo_fields_without_scheduling(self) -> None:
+        native = native_onboarding_text.format_prepared_welcome_template
+        if native is None:
+            self.skipTest("Rust onboarding formatter unavailable")
+        owner = self.example_user("iago")
+        owner.role = UserProfile.ROLE_REALM_OWNER
+        owner.realm.demo_organization_scheduled_deletion_date = datetime(
+            2026, 12, 15, 14, tzinfo=timezone.utc
+        )
+        with (
+            patch.object(demo_organizations, "get_system_bot"),
+            patch.object(demo_organizations, "get_client"),
+            patch.object(demo_organizations, "check_schedule_message"),
+            patch.object(
+                native_onboarding_text, "format_prepared_welcome_template", wraps=native
+            ) as witness,
+        ):
+            demo_organizations.schedule_demo_organization_deletion_reminder(owner)
+        witness.assert_called_once()
+        self.assertEqual(
+            witness.call_args.args[1]["deletion_time"], "<time:2026-12-16T06:00:00+00:00>"
+        )

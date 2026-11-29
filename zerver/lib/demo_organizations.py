@@ -9,6 +9,7 @@ from django.utils.translation import gettext as _
 
 from zerver.actions.scheduled_messages import check_schedule_message
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_onboarding_text import format_onboarding_template
 from zerver.lib.timestamp import ceiling_to_day, datetime_to_global_time
 from zerver.models.clients import get_client
 from zerver.models.realms import Realm
@@ -57,9 +58,10 @@ def schedule_demo_organization_deletion_reminder(user: UserProfile) -> None:
     sender = get_system_bot(settings.NOTIFICATION_BOT, realm.id)
     client = get_client("Internal")
 
-    message_content = _("""
+    message_content = format_onboarding_template(
+        _("""
 As a reminder, this [demo organization]({demo_help}) will be automatically deleted on {deletion_time}, unless it's [converted into a permanent organization]({convert_demo}).
-""").format(
+"""),
         demo_help="/help/demo-organizations",
         deletion_time=get_scheduled_deletion_global_time(realm),
         convert_demo="/help/demo-organizations#convert-a-demo-organization-to-a-permanent-organization",

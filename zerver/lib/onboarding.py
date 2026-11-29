@@ -65,7 +65,7 @@ def get_custom_welcome_message_string(realm: Realm, welcome_message_custom_text:
     # so some refactoring is required to do that.
     mention_syntax = f"@_*{SystemGroups.ADMINISTRATORS}*"
     fence = get_unused_fence(welcome_message_custom_text)
-    welcome_bot_custom_message_intro_string = native_onboarding_text.format_welcome_template(
+    welcome_bot_custom_message_intro_string = native_onboarding_text.format_onboarding_template(
         _("A note from {admin_group_syntax}:"), admin_group_syntax=mention_syntax
     )
 
@@ -132,11 +132,12 @@ We also have a guide for [moving your organization to Zulip]({organization_setup
             and user.is_realm_owner
             and user.realm.demo_organization_scheduled_deletion_date is not None
         ):
-            demo_organization_warning_string = _("""
+            demo_organization_warning_string = native_onboarding_text.format_onboarding_template(
+                _("""
 This [demo organization]({demo_organization_help_url}) will be **automatically
 deleted** on {deletion_global_time}, unless it's [converted into
 a permanent organization]({convert_demo_organization_help_url}).
-""").format(
+"""),
                 demo_organization_help_url="/help/demo-organizations",
                 deletion_global_time=get_scheduled_deletion_global_time(user.realm),
                 convert_demo_organization_help_url="/help/demo-organizations#convert-a-demo-organization-to-a-permanent-organization",
@@ -160,7 +161,7 @@ You can always come back to the [Welcome to Zulip video]({navigation_tour_video_
                 user.realm, welcome_message_custom_text
             )
 
-        content = native_onboarding_text.format_welcome_template(
+        content = native_onboarding_text.format_onboarding_template(
             _("""
 Hello, and welcome to Zulip!👋 {inform_about_tracked_onboarding_messages_text}
 

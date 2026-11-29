@@ -29,7 +29,7 @@ format_prepared_welcome_template = cast(
 )
 
 
-def format_welcome_template(template: str, **fields: str) -> str:
+def format_onboarding_template(template: str, **fields: str) -> str:
     native = format_prepared_welcome_template
     if native is not None:
         result = native(template, fields)
