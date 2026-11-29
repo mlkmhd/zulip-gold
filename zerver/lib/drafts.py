@@ -427,7 +427,11 @@ def do_create_drafts(drafts: list[DraftData], user_profile: UserProfile) -> list
                 draft._state.adding = False
                 draft._state.db = connection.alias
 
-        event = DraftsAddEvent(drafts=[DraftFields(**draft.to_dict()) for draft in draft_objects])
+        event = DraftsAddEvent(
+            drafts=[
+                DraftFields(**draft.to_dict(rust_display_for_event=True)) for draft in draft_objects
+            ]
+        )
         send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
     return draft_objects
@@ -464,7 +468,9 @@ def do_edit_draft(draft_id: int, draft: DraftData, user_profile: UserProfile) ->
             if not updated:
                 raise DatabaseError("Save with update_fields did not affect any rows.")
 
-        event = DraftsUpdateEvent(draft=DraftFields(**draft_object.to_dict()))
+        event = DraftsUpdateEvent(
+            draft=DraftFields(**draft_object.to_dict(rust_display_for_event=True))
+        )
         send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 

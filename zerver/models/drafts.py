@@ -39,7 +39,9 @@ class Draft(models.Model):
     def __str__(self) -> str:
         return f"{self.user_profile.email} / {self.id} / {self.last_edit_time}"
 
-    def to_dict(self, *, rust_display_for_get: bool = False) -> dict[str, Any]:
+    def to_dict(
+        self, *, rust_display_for_get: bool = False, rust_display_for_event: bool = False
+    ) -> dict[str, Any]:
         if _rust_draft_serialization is not None:
             channel_id = None
             dm_members = None
@@ -66,7 +68,7 @@ class Draft(models.Model):
         topic = self.topic
         content = self.content
         timestamp = int(self.last_edit_time.timestamp())
-        if rust_display_for_get and callable(_render_prepared_draft):
+        if (rust_display_for_get or rust_display_for_event) and callable(_render_prepared_draft):
             row = _render_prepared_draft(
                 (draft_id, recipient_type_str, to, topic, content, timestamp)
             )

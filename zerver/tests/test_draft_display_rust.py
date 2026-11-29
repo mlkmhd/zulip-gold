@@ -4,6 +4,7 @@ from importlib import import_module
 from unittest import TestCase
 from unittest.mock import call, patch
 
+from zerver.lib.drafts import DraftData, do_create_drafts, do_edit_draft
 from zerver.lib.native_backend import supports_default_rust_backend
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import Draft
@@ -44,6 +45,43 @@ class DraftDisplayRustTest(TestCase):
             render.assert_called_once_with((draft.id, "", [], draft.topic, draft.content, -1))
         self.assertEqual(result, expected)
         self.assertEqual(list(result), list(expected))
+
+
+class DraftNativeEventTest(ZulipTestCase):
+    def test_create_and_edit_events_use_prepared_renderer_without_changing_readback(self) -> None:
+        native = display._render_prepared_draft
+        if not callable(native) or display._rust_draft_serialization is not None:
+            self.skipTest("Current default draft display path is not available")
+        owner = self.example_user("hamlet")
+        draft = DraftData(type="", to=[], topic="", content="یادداشت 🧩", timestamp=1596820995)
+        with (
+            patch.object(display, "_render_prepared_draft", wraps=native) as render,
+            self.capture_send_event_calls(expected_num_events=2) as events,
+        ):
+            [created] = do_create_drafts([draft], owner)
+            draft.content = "تغییر ☃"
+            do_edit_draft(created.id, draft, owner)
+        updated = Draft.objects.get(id=created.id, user_profile=owner)
+        self.assertEqual(
+            render.call_args_list,
+            [
+                call((created.id, "", [], "", "یادداشت 🧩", 1596820995)),
+                call((created.id, "", [], "", "تغییر ☃", 1596820995)),
+            ],
+        )
+        self.assertEqual(
+            events,
+            [
+                {
+                    "event": {"type": "drafts", "op": "add", "drafts": [created.to_dict()]},
+                    "users": [owner.id],
+                },
+                {
+                    "event": {"type": "drafts", "op": "update", "draft": updated.to_dict()},
+                    "users": [owner.id],
+                },
+            ],
+        )
 
 
 class DraftNativeGetIsolationTest(ZulipTestCase):
