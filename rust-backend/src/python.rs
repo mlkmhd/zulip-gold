@@ -620,6 +620,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
         module.add("PREPARED_REALM_DESCRIPTION_API", 1)?;
+        module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4409,6 +4410,27 @@ mod _zulip_backend {
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn build_prepared_legacy_realm_setting_event<'py>(
+        setting: &str,
+        value: &Bound<'py, PyAny>,
+        mandatory_topics: bool,
+        event_data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(value.py());
+        match setting {
+            "allow_message_editing" | "message_content_edit_limit_seconds" => {
+                fields.set_item(setting, value)?;
+            }
+            "topics_policy" => {
+                fields.set_item("topics_policy", value)?;
+                fields.set_item("mandatory_topics", mandatory_topics)?;
+            }
+            _ => return Err(PyValueError::new_err("Unknown prepared realm setting")),
+        }
+        event_data.call((), Some(&fields))
     }
 
     #[pyfunction]

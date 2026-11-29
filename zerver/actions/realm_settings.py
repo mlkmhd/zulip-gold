@@ -3,7 +3,7 @@ import logging
 import zoneinfo
 from email.headerregistry import Address
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from django.conf import settings
 from django.db import transaction
@@ -27,6 +27,7 @@ from zerver.lib.event_types import (
 )
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.message import parse_message_time_limit_setting, update_first_visible_message_id
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.queue import high_latency_queue_name, queue_json_publish_rollback_unsafe
 from zerver.lib.retention import move_messages_to_archive
 from zerver.lib.send_email import FromAddress, send_email, send_email_to_admins
@@ -71,6 +72,35 @@ from zerver.models.realms import (
 )
 from zerver.models.users import active_user_ids
 from zerver.tornado.django_api import send_event_on_commit
+
+_legacy_setting_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_LEGACY_REALM_SETTING_EVENT", "PREPARED_LEGACY_REALM_SETTING_EVENT_API"
+)
+_build_prepared_legacy_realm_setting_event = getattr(
+    _legacy_setting_event_backend, "build_prepared_legacy_realm_setting_event", None
+)
+
+
+def _legacy_realm_setting_event_data(
+    setting: Literal[
+        "allow_message_editing", "message_content_edit_limit_seconds", "topics_policy"
+    ],
+    value: bool | int | str | None,
+    *,
+    mandatory_topics: bool = False,
+) -> RealmUpdateDictData:
+    if callable(_build_prepared_legacy_realm_setting_event):
+        return cast(
+            RealmUpdateDictData,
+            _build_prepared_legacy_realm_setting_event(
+                setting, value, mandatory_topics, RealmUpdateDictData
+            ),
+        )
+    if setting == "allow_message_editing":
+        return RealmUpdateDictData(allow_message_editing=cast(bool | None, value))
+    if setting == "message_content_edit_limit_seconds":
+        return RealmUpdateDictData(message_content_edit_limit_seconds=cast(int | None, value))
+    return RealmUpdateDictData(topics_policy=cast(str, value), mandatory_topics=mandatory_topics)
 
 
 @transaction.atomic(savepoint=False)
@@ -117,12 +147,12 @@ def do_set_realm_property(
     if name == "allow_message_editing":
         event = RealmUpdateDictEvent(
             property="default",
-            data=RealmUpdateDictData(allow_message_editing=value),
+            data=_legacy_realm_setting_event_data("allow_message_editing", value),
         )
     if name == "message_content_edit_limit_seconds":
         event = RealmUpdateDictEvent(
             property="default",
-            data=RealmUpdateDictData(message_content_edit_limit_seconds=value),
+            data=_legacy_realm_setting_event_data("message_content_edit_limit_seconds", value),
         )
     if name == "message_edit_history_visibility_policy":
         event = RealmUpdateEvent(
@@ -132,8 +162,9 @@ def do_set_realm_property(
     if name == "topics_policy":
         event = RealmUpdateDictEvent(
             property="default",
-            data=RealmUpdateDictData(
-                topics_policy=RealmTopicsPolicyEnum(value).name,
+            data=_legacy_realm_setting_event_data(
+                "topics_policy",
+                RealmTopicsPolicyEnum(value).name,
                 mandatory_topics=value == RealmTopicsPolicyEnum.disable_empty_topic.value,
             ),
         )
