@@ -623,6 +623,7 @@ mod _zulip_backend {
         module.add("PREPARED_LEGACY_REALM_SETTING_EVENT_API", 1)?;
         module.add("OWN_PROFILE_PAYLOAD_API", 1)?;
         module.add("PREPARED_PROFILE_FIELD_VALUES_API", 1)?;
+        module.add("PREPARED_PROFILE_FIELD_EVENT_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4388,6 +4389,23 @@ mod _zulip_backend {
             return Ok(Some("This custom emoji has been deactivated."));
         }
         Ok(None)
+    }
+
+    #[pyfunction]
+    fn build_prepared_profile_field_event<'py>(
+        field_id: &Bound<'py, PyAny>,
+        value: &Bound<'py, PyAny>,
+        rendered: &Bound<'py, PyAny>,
+        event_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(value.py());
+        fields.set_item("id", field_id)?;
+        fields.set_item("value", value)?;
+        let field = event_type.call((), Some(&fields))?;
+        if rendered.is_truthy()? {
+            field.setattr("rendered_value", rendered)?;
+        }
+        Ok(field)
     }
 
     #[pyfunction]

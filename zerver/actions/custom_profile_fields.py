@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from typing import cast
 
 import orjson
 from django.db import transaction
@@ -15,6 +16,7 @@ from zerver.lib.event_types import (
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.external_accounts import DEFAULT_EXTERNAL_ACCOUNTS
 from zerver.lib.mention import silent_mention_syntax_for_user
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.streams import render_stream_description
 from zerver.lib.types import ProfileDataElementUpdateDict, ProfileFieldData, UserProfileChangeDict
 from zerver.lib.users import get_user_ids_who_can_access_user
@@ -197,6 +199,30 @@ def try_reorder_realm_custom_profile_fields(realm: Realm, order: Iterable[int]) 
     notify_realm_custom_profile_fields(realm)
 
 
+_profile_field_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_PROFILE_FIELD_EVENT", "PREPARED_PROFILE_FIELD_EVENT_API"
+)
+_build_prepared_profile_field_event = getattr(
+    _profile_field_event_backend, "build_prepared_profile_field_event", None
+)
+
+
+def _custom_profile_field_event_data(
+    field_id: int, value: str | None, rendered_value: str | None
+) -> CustomProfileFieldData:
+    if callable(_build_prepared_profile_field_event):
+        return cast(
+            CustomProfileFieldData,
+            _build_prepared_profile_field_event(
+                field_id, value, rendered_value, CustomProfileFieldData
+            ),
+        )
+    custom_profile_field = CustomProfileFieldData(id=field_id, value=value)
+    if rendered_value:
+        custom_profile_field.rendered_value = rendered_value
+    return custom_profile_field
+
+
 def notify_user_update_custom_profile_data(
     user_profile: UserProfile,
     *,
@@ -204,9 +230,7 @@ def notify_user_update_custom_profile_data(
     value: str | None,
     rendered_value: str | None,
 ) -> None:
-    custom_profile_field = CustomProfileFieldData(id=field_id, value=value)
-    if rendered_value:
-        custom_profile_field.rendered_value = rendered_value
+    custom_profile_field = _custom_profile_field_event_data(field_id, value, rendered_value)
     event = RealmUserUpdateEvent(
         person=PersonCustomProfileField(
             user_id=user_profile.id, custom_profile_field=custom_profile_field
