@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from functools import cache
+from zoneinfo import ZoneInfo
 
 import icu
 from django.utils.translation import get_language
@@ -133,18 +134,21 @@ def datetime_to_global_time(dt: datetime) -> str:
                 return result
         elif (
             _rust_format_fixed_offset_global_time is not None
-            and type(zone) is _REFERENCE_TIMEZONE_CLASS
+            and (type(zone) is _REFERENCE_TIMEZONE_CLASS or type(zone) is ZoneInfo)
             and zone is not _REFERENCE_TIMEZONE_CLASS.utc
         ):
+            # Python's tzdata rules still resolve the civil-time offset,
+            # including folds, gaps and historical sub-minute offsets.
             offset = zone.utcoffset(dt)
-            offset_micros = (
-                offset.days * 86_400 + offset.seconds
-            ) * 1_000_000 + offset.microseconds
-            result = _rust_format_fixed_offset_global_time(
-                (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second), offset_micros
-            )
-            if result is not None:
-                return result
+            if offset is not None:
+                offset_micros = (
+                    offset.days * 86_400 + offset.seconds
+                ) * 1_000_000 + offset.microseconds
+                result = _rust_format_fixed_offset_global_time(
+                    (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second), offset_micros
+                )
+                if result is not None:
+                    return result
     iso_text = dt.isoformat(timespec="seconds")
     if _rust_wrap_global_time_display is not None:
         result = _rust_wrap_global_time_display(iso_text)

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from importlib import import_module
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -209,10 +209,56 @@ class TimeDisplayRustTest(TestCase):
                 render.assert_called_once_with((2000, 2, 29, 4, 5, 6), signed_micros)
         for invalid in (-86_400_000_000, 86_400_000_000, True, 2**70):
             self.assertIsNone(native((2000, 2, 29, 4, 5, 6), invalid))
+
+    def test_zoneinfo_display_keeps_fold_and_historical_offsets(self) -> None:
+        native = timestamp._rust_format_fixed_offset_global_time
+        if native is None:
+            self.skipTest("No prepared offset display ABI")
+        los_angeles = ZoneInfo("America/Los_Angeles")
+        lord_howe = ZoneInfo("Australia/Lord_Howe")
+        paris = ZoneInfo("Europe/Paris")
+        cases = (
+            datetime(2025, 11, 2, 1, 30, tzinfo=los_angeles, fold=0),
+            datetime(2025, 11, 2, 1, 30, tzinfo=los_angeles, fold=1),
+            datetime(2025, 3, 9, 2, 30, tzinfo=los_angeles, fold=0),
+            datetime(2025, 3, 9, 2, 30, tzinfo=los_angeles, fold=1),
+            datetime(2025, 4, 6, 1, 40, tzinfo=lord_howe, fold=0),
+            datetime(2025, 4, 6, 1, 40, tzinfo=lord_howe, fold=1),
+            datetime(1890, 1, 1, 0, 0, 5, tzinfo=paris),
+            datetime(2000, 1, 1, tzinfo=ZoneInfo("UTC")),
+        )
+        for value in cases:
+            expected = f"<time:{value.isoformat(timespec='seconds')}>"
+            with patch.object(timestamp, "_rust_format_fixed_offset_global_time", None):
+                self.assertEqual(timestamp.datetime_to_global_time(value), expected)
+            with patch.object(
+                timestamp, "_rust_format_fixed_offset_global_time", wraps=native
+            ) as render:
+                self.assertEqual(timestamp.datetime_to_global_time(value), expected)
+                render.assert_called_once()
+        self.assertNotEqual(
+            timestamp.datetime_to_global_time(cases[0]),
+            timestamp.datetime_to_global_time(cases[1]),
+        )
+
+    def test_custom_tzinfo_keeps_original_iso_callback(self) -> None:
+        class CustomZone(tzinfo):
+            @override
+            def utcoffset(self, dt: datetime | None) -> timedelta:
+                return timedelta(hours=-1, seconds=-7)
+
+            @override
+            def dst(self, dt: datetime | None) -> timedelta | None:
+                return None
+
+            @override
+            def tzname(self, dt: datetime | None) -> str:
+                return "custom"
+
+        dt = datetime(2000, 2, 29, 4, 5, 6, tzinfo=CustomZone())
         with patch.object(
             timestamp, "_rust_format_fixed_offset_global_time", side_effect=AssertionError
         ):
-            named = datetime(2001, 2, 3, tzinfo=ZoneInfo("America/Los_Angeles"))
             self.assertEqual(
-                timestamp.datetime_to_global_time(named), "<time:2001-02-03T00:00:00-08:00>"
+                timestamp.datetime_to_global_time(dt), "<time:2000-02-29T04:05:06-01:00:07>"
             )
