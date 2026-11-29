@@ -616,6 +616,7 @@ mod _zulip_backend {
         module.add("UNREAD_MOVE_API", 1)?;
         module.add("UNREAD_REPLAY_API", 1)?;
         module.add("STARRED_MESSAGE_REPLAY_API", 1)?;
+        module.add("SUBSCRIPTION_REMOVAL_PARTITION_API", 1)?;
         module.add("PRIVATE_UNREAD_ARRIVAL_API", 1)?;
         module.add("CLIENT_READ_DEFAULTS_API", 1)?;
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
@@ -1623,6 +1624,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_starred_message_replay::replay_starred_message_event;
+
+    #[pymodule_export]
+    use crate::python_subscription_replay::partition_prepared_removed_subscriptions;
 
     #[pymodule_export]
     use crate::python_presence_replay::apply_prepared_presence_event;

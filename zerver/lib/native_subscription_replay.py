@@ -1,0 +1,32 @@
+"""Partition only the subscription rows already selected by Django."""
+
+from typing import cast
+
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
+
+_backend = load_native_contract(
+    "ZULIP_RUST_SUBSCRIPTION_REMOVAL_PARTITION", "SUBSCRIPTION_REMOVAL_PARTITION_API"
+)
+
+
+def partition(
+    state: dict[str, object], removed_ids: set[int], include_subscribers: bool, actor: object
+) -> tuple[list[dict[str, object]], list[dict[str, object]]] | None:
+    native = getattr(_backend, "partition_prepared_removed_subscriptions", None)
+    if (
+        not callable(native)
+        or type(state) is not dict
+        or not is_exact_runtime_type(include_subscribers, bool)
+        # A custom target could mutate the selected rows during +=.
+        or type(state.get("unsubscribed")) is not list
+    ):
+        return None
+    if include_subscribers:
+        from zerver.models import UserProfile
+
+        if type(actor) is not UserProfile or not is_exact_runtime_type(actor.id, int):
+            return None
+    return cast(
+        tuple[list[dict[str, object]], list[dict[str, object]]] | None,
+        native(state.get("subscriptions"), removed_ids, include_subscribers),
+    )

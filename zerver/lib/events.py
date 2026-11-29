@@ -35,6 +35,7 @@ from zerver.lib import (
     native_schedule_replay,
     native_settings_payload,
     native_starred_message_replay,
+    native_subscription_replay,
     native_unread_replay,
     native_user_status_replay,
 )
@@ -1764,8 +1765,15 @@ def apply_event(
             removed_stream_ids = {sub["stream_id"] for sub in event["subscriptions"]}
             was_removed = lambda s: s["stream_id"] in removed_stream_ids
 
-            # Find the subs we are affecting.
-            removed_subs = list(filter(was_removed, state["subscriptions"]))
+            # Partition the existing snapshot before applying any subscriber change.
+            partitioned = native_subscription_replay.partition(
+                state, removed_stream_ids, include_subscribers, user_profile
+            )
+            removed_subs: list[dict[str, Any]] = (
+                partitioned[0]
+                if partitioned is not None
+                else list(filter(was_removed, state["subscriptions"]))
+            )
 
             # Remove our user from the subscribers of the removed subscriptions.
             if include_subscribers:
@@ -1779,7 +1787,11 @@ def apply_event(
             state["unsubscribed"] += removed_subs
 
             # Now filter out the removed subscriptions from subscriptions.
-            state["subscriptions"] = [s for s in state["subscriptions"] if not was_removed(s)]
+            state["subscriptions"] = (
+                partitioned[1]
+                if partitioned is not None
+                else [s for s in state["subscriptions"] if not was_removed(s)]
+            )
 
         elif event["op"] == "update":
             for sub in state["subscriptions"]:

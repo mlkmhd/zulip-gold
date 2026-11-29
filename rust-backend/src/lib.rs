@@ -424,6 +424,9 @@ mod python_user_topic_replay;
 mod python_starred_message_replay;
 
 #[cfg(feature = "python")]
+mod python_subscription_replay;
+
+#[cfg(feature = "python")]
 mod python_presence_replay;
 
 #[cfg(feature = "python")]
