@@ -97,6 +97,7 @@ class TimeDisplayRustTest(TestCase):
         named = dt.replace(tzinfo=ZoneInfo("America/Los_Angeles"))
         fractional = dt.replace(tzinfo=timezone(timedelta(seconds=1)))
         with (
+            patch.object(timestamp, "_rust_format_icu_gmt_offset", None),
             patch.object(timestamp, "_rust_format_gmt_display_name", spy),
             patch.object(
                 timestamp, "get_icu_time_zone", wraps=timestamp.get_icu_time_zone
@@ -126,6 +127,7 @@ class TimeDisplayRustTest(TestCase):
         with (
             patch.object(timestamp, "_rust_format_fixed_offset_global_time", None),
             patch.object(timestamp, "_rust_wrap_global_time_display", return_value=None) as wrap,
+            patch.object(timestamp, "_rust_format_icu_gmt_offset", None),
             patch.object(timestamp, "_rust_format_gmt_display_name", return_value=None) as gmt,
             patch.object(
                 timestamp, "get_icu_time_zone", wraps=timestamp.get_icu_time_zone
@@ -262,3 +264,29 @@ class TimeDisplayRustTest(TestCase):
             self.assertEqual(
                 timestamp.datetime_to_global_time(dt), "<time:2000-02-29T04:05:06-01:00:07>"
             )
+
+    def test_intl_gmt_offset_passes_same_zone_to_icu(self) -> None:
+        native = timestamp._rust_format_icu_gmt_offset
+        if native is None:
+            self.skipTest("No prepared ICU GMT offset ABI")
+        for minutes in (-1439, -428, -1, 0, 1, 428, 1439):
+            dt = datetime(2000, 2, 29, 4, 5, 6, tzinfo=timezone(timedelta(minutes=minutes)))
+            with patch.object(timestamp, "_rust_format_icu_gmt_offset", None):
+                expected = timestamp.format_datetime_to_string(dt, True)
+            with (
+                patch.object(timestamp, "_rust_format_icu_gmt_offset", wraps=native) as render,
+                patch.object(
+                    timestamp, "get_icu_time_zone", wraps=timestamp.get_icu_time_zone
+                ) as icu_zone,
+            ):
+                self.assertEqual(timestamp.format_datetime_to_string(dt, True), expected)
+                render.assert_called_once_with(minutes * 60)
+                hours, rest = divmod(abs(minutes), 60)
+                sign = "-" if minutes < 0 else "+"
+                icu_zone.assert_called_once_with(f"GMT{sign}{hours:02}:{rest:02}")
+        for invalid in (-86_400, 86_400, 1, -59, True, 2**70):
+            self.assertIsNone(native(invalid))
+        for delta in (timedelta(seconds=1), timedelta(microseconds=1)):
+            dt = datetime(2000, 2, 29, 4, 5, 6, tzinfo=timezone(delta))
+            with self.assertRaises(AssertionError):
+                timestamp.format_datetime_to_string(dt, True)

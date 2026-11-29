@@ -103,3 +103,16 @@ pub(crate) fn format_prepared_fixed_offset_global_time(
     text.push('>');
     Some(text)
 }
+
+#[pyfunction]
+pub(crate) fn format_prepared_icu_gmt_offset(offset: &Bound<'_, PyAny>) -> Option<String> {
+    let seconds = offset.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
+    let unsigned = seconds.unsigned_abs();
+    if unsigned >= 86_400 || !unsigned.is_multiple_of(60) {
+        return None;
+    }
+    let hours = unsigned / 3600;
+    let minutes = unsigned / 60 % 60;
+    let sign = if seconds < 0 { '-' } else { '+' };
+    Some(format!("GMT{sign}{hours:02}:{minutes:02}"))
+}

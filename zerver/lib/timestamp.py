@@ -14,6 +14,7 @@ except ImportError:
 
 _rust_wrap_global_time_display = getattr(_rust_time_display, "wrap_global_time_display", None)
 _rust_format_gmt_display_name = getattr(_rust_time_display, "format_gmt_display_name", None)
+_rust_format_icu_gmt_offset = getattr(_rust_time_display, "format_prepared_icu_gmt_offset", None)
 _rust_format_utc_global_time = getattr(_rust_time_display, "format_prepared_utc_global_time", None)
 _rust_format_fixed_offset_global_time = getattr(
     _rust_time_display, "format_prepared_fixed_offset_global_time", None
@@ -180,14 +181,21 @@ def format_datetime_to_string(dt: datetime, use_twenty_four_hour_time: bool) -> 
     if time_zone is None:
         offset = dt.tzinfo.utcoffset(dt)
         assert offset is not None
-        sign = "-" if offset < timedelta(0) else "+"
-        hours, rest = divmod(abs(offset), timedelta(hours=1))
-        minutes, rest = divmod(rest, timedelta(minutes=1))
-        assert rest == timedelta(0)
-        if _rust_format_gmt_display_name is not None:
-            time_zone = _rust_format_gmt_display_name(sign, hours, minutes)
+        if (
+            _rust_format_icu_gmt_offset is not None
+            and type(offset) is timedelta
+            and offset.microseconds == 0
+        ):
+            time_zone = _rust_format_icu_gmt_offset(offset.days * 86_400 + offset.seconds)
         if time_zone is None:
-            time_zone = f"GMT{sign}{hours:02}:{minutes:02}"
+            sign = "-" if offset < timedelta(0) else "+"
+            hours, rest = divmod(abs(offset), timedelta(hours=1))
+            minutes, rest = divmod(rest, timedelta(minutes=1))
+            assert rest == timedelta(0)
+            if _rust_format_gmt_display_name is not None:
+                time_zone = _rust_format_gmt_display_name(sign, hours, minutes)
+            if time_zone is None:
+                time_zone = f"GMT{sign}{hours:02}:{minutes:02}"
     language = get_language()
     calendar = icu.Calendar.createInstance(get_icu_time_zone(time_zone), icu.Locale(language))
     calendar.setTime(dt)
