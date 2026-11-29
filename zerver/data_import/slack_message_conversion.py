@@ -303,6 +303,13 @@ def convert_slack_workspace_mentions(text: str) -> str:
 _rust_convert_ascii_slack_formatting = getattr(
     _rust_slack_field_display, "convert_ascii_slack_formatting", None
 )
+_rust_convert_utf8_slack_formatting = getattr(
+    _rust_slack_field_display, "convert_utf8_slack_formatting", None
+)
+# Use the installed regex engine's own Unicode property tables so the
+# scanner cannot diverge due to a Unicode version mismatch.
+_slack_left_unicode_boundary = regex.compile(r"(?![\p{Pf}\p{Pe}])[\p{P}\p{Zs}\p{S}]").fullmatch
+_slack_right_unicode_boundary = regex.compile(r"(?![\p{Pi}\p{Ps}])[\p{P}\p{Zs}\p{S}]").fullmatch
 _slack_replacement_signature = (
     SLACK_BOLD_REGEX,
     SLACK_STRIKETHROUGH_REGEX,
@@ -323,6 +330,15 @@ def convert_slack_formatting(text: str) -> str:
         result = cast("str | None", _rust_convert_ascii_slack_formatting(text))
         if result is not None:
             return result
+        if _rust_convert_utf8_slack_formatting is not None:
+            result = cast(
+                "str | None",
+                _rust_convert_utf8_slack_formatting(
+                    text, _slack_left_unicode_boundary, _slack_right_unicode_boundary
+                ),
+            )
+            if result is not None:
+                return result
     text = convert_markdown_syntax(text, SLACK_BOLD_REGEX, "**")
     text = convert_markdown_syntax(text, SLACK_STRIKETHROUGH_REGEX, "~~")
     text = convert_markdown_syntax(text, SLACK_ITALIC_REGEX, "*")

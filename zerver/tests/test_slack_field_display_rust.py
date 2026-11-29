@@ -185,3 +185,53 @@ class SlackFieldDisplayRustTest(TestCase):
             self.assertEqual(render.call_count, 2)
         self.assertIsNone(native("*متن*"))
         self.assertIsNone(native(chr(0xD800)))
+
+    def test_utf8_slack_markup_uses_the_installed_regex_categories(self) -> None:
+        native = converter._rust_convert_utf8_slack_formatting
+        if native is None:
+            self.skipTest("Rust Slack UTF-8 markup is unavailable")
+        boundary = (
+            "",
+            "ی",
+            "😀",
+            "«",
+            "»",
+            "〈",
+            "〉",
+            "،",
+            "\u2007",
+            "\u200c",
+            "\u0301",
+            "\u2028",
+            "\n",
+        )
+        samples = [
+            f"{left}{marker}{body}{marker}{right}"
+            for marker, body, left, right in product(
+                "*~_", ("آب", "κόσμος", "核\n⚙"), boundary, boundary
+            )
+        ]
+        random = Random(321)
+        samples.extend(
+            "".join(
+                random.choices(
+                    "فارسی𐐀«»〈〉　😀\u0301\u200c*~_!? \t\r\n", k=random.randrange(0, 72)
+                )
+            )
+            for _ in range(6500)
+        )
+        with patch.object(converter, "_rust_convert_ascii_slack_formatting", None):
+            expected = [converter.convert_slack_formatting(text) for text in samples]
+        left = Mock(wraps=converter._slack_left_unicode_boundary)
+        right = Mock(wraps=converter._slack_right_unicode_boundary)
+        for text, output in zip(samples, expected, strict=True):
+            self.assertEqual(native(text, left, right), output, repr(text))
+        left.reset_mock()
+        right.reset_mock()
+        self.assertEqual(native("😀*فارسی*😀 😀*متن*😀", left, right), "😀**فارسی**😀 😀**متن**😀")
+        left.assert_called_once_with("😀")
+        right.assert_called_once_with("😀")
+        with patch.object(converter, "_rust_convert_utf8_slack_formatting", wraps=native) as render:
+            self.assertEqual(converter.convert_slack_formatting("*متن فارسی*"), "**متن فارسی**")
+            render.assert_called_once()
+        self.assertIsNone(native(chr(0xD800), left, right))

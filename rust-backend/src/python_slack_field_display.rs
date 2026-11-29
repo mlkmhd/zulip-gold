@@ -1,6 +1,7 @@
 //! Literal Slack-import display assembly over Python-prepared fields.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::python_text_bytes::{
     join_exact_python_strings, python_string_bytes, python_string_from_bytes,
@@ -89,37 +90,42 @@ fn ascii_slack_boundary(ch: u8, marker: u8, excluded_brackets: &[u8]) -> bool {
             && !excluded_brackets.contains(&ch))
 }
 
-/// Match the ASCII subset of Slack's multiline formatting expressions. Keep
-/// the consumed left delimiter and do not consume the right lookahead.
-fn render_ascii_slack_markup_pass(text: &str, marker: u8, replacement: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut cursor = 0;
+/// Preserve the left capture but do not let a later match consume an
+/// already-used delimiter. The right lookahead does not consume a character.
+fn render_slack_markup_pass(
+    text: &str,
+    marker: char,
+    replacement: &str,
+    classify: &mut impl FnMut(char, bool) -> PyResult<bool>,
+) -> PyResult<Option<String>> {
+    let mut marks = text.match_indices(marker).peekable();
     let mut retained = 0;
     let mut rendered = None;
-    while cursor < bytes.len() {
-        let ch = bytes[cursor];
-        let open = if ch == marker && (cursor == 0 || bytes[cursor - 1] == b'\n') {
-            cursor
-        } else if ascii_slack_boundary(ch, marker, b")]}") && bytes.get(cursor + 1) == Some(&marker)
-        {
-            cursor + 1
+    let mut boundary = |ch: char, left| {
+        if ch.is_ascii() {
+            let exclusions = if left { b")]}" } else { b"([{" };
+            Ok(ascii_slack_boundary(ch as u8, marker as u8, exclusions))
         } else {
-            cursor += 1;
-            continue;
-        };
-        let Some(close) = bytes[open + 1..]
-            .iter()
-            .position(|&ch| ch == marker)
-            .map(|offset| open + 1 + offset)
-        else {
+            classify(ch, left)
+        }
+    };
+    while let Some((open, _)) = marks.next() {
+        let Some(&(close, _)) = marks.peek() else {
             break;
         };
-        if close == open + 1
-            || bytes
-                .get(close + 1)
-                .is_some_and(|&next| next != b'\n' && !ascii_slack_boundary(next, marker, b"([{"))
+        if close == open + 1 {
+            continue;
+        }
+        if let Some(left) = text[..open].chars().next_back()
+            && left != '\n'
+            && (open - left.len_utf8() < retained || !boundary(left, true)?)
         {
-            cursor = open + 1;
+            continue;
+        }
+        if let Some(right) = text[close + 1..].chars().next()
+            && right != '\n'
+            && !boundary(right, false)?
+        {
             continue;
         }
         let output = rendered.get_or_insert_with(|| String::with_capacity(text.len()));
@@ -127,36 +133,78 @@ fn render_ascii_slack_markup_pass(text: &str, marker: u8, replacement: &str) -> 
         output.push_str(replacement);
         output.push_str(&text[open + 1..close]);
         output.push_str(replacement);
-        cursor = close + 1;
-        retained = cursor;
+        retained = close + 1;
+        marks.next();
     }
-    rendered.map(|mut output| {
+    Ok(rendered.map(|mut output| {
         output.push_str(&text[retained..]);
         output
+    }))
+}
+
+fn convert_slack_markup<'py>(
+    original: &Bound<'py, PyString>,
+    source: &str,
+    mut classify: impl FnMut(char, bool) -> PyResult<bool>,
+) -> PyResult<Bound<'py, PyString>> {
+    let mut rendered = None;
+    for (marker, replacement) in [('*', "**"), ('~', "~~"), ('_', "*")] {
+        if let Some(output) = render_slack_markup_pass(
+            rendered.as_deref().unwrap_or(source),
+            marker,
+            replacement,
+            &mut classify,
+        )? {
+            rendered = Some(output);
+        }
+    }
+    Ok(match rendered {
+        Some(result) => PyString::new(original.py(), &result),
+        None => original.clone(),
     })
 }
 
 #[pyfunction]
 pub(crate) fn convert_ascii_slack_formatting<'py>(
     text: &Bound<'py, PyAny>,
-) -> Option<Bound<'py, PyString>> {
-    let exact = text.cast_exact::<PyString>().ok()?;
-    let source = exact.to_str().ok()?;
+) -> PyResult<Option<Bound<'py, PyString>>> {
+    let Ok(exact) = text.cast_exact::<PyString>() else {
+        return Ok(None);
+    };
+    let Ok(source) = exact.to_str() else {
+        return Ok(None);
+    };
     if !source.is_ascii() {
-        return None;
+        return Ok(None);
     }
-    let mut rendered = None;
-    for (marker, replacement) in [(b'*', "**"), (b'~', "~~"), (b'_', "*")] {
-        if let Some(output) = render_ascii_slack_markup_pass(
-            rendered.as_deref().unwrap_or(source),
-            marker,
-            replacement,
-        ) {
-            rendered = Some(output);
+    convert_slack_markup(exact, source, |_, _| Ok(false)).map(Some)
+}
+
+#[pyfunction]
+pub(crate) fn convert_utf8_slack_formatting<'py>(
+    text: &Bound<'py, PyAny>,
+    left_fullmatch: &Bound<'py, PyAny>,
+    right_fullmatch: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyString>>> {
+    let Ok(exact) = text.cast_exact::<PyString>() else {
+        return Ok(None);
+    };
+    let Ok(source) = exact.to_str() else {
+        return Ok(None);
+    };
+    let mut seen = HashMap::new();
+    convert_slack_markup(exact, source, |ch, left| {
+        if let Some(&result) = seen.get(&(ch, left)) {
+            return Ok(result);
         }
-    }
-    Some(match rendered {
-        Some(result) => PyString::new(text.py(), &result),
-        None => exact.clone(),
+        let fullmatch = if left {
+            left_fullmatch
+        } else {
+            right_fullmatch
+        };
+        let result = !fullmatch.call1((ch,))?.is_none();
+        seen.insert((ch, left), result);
+        Ok(result)
     })
+    .map(Some)
 }
