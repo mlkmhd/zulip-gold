@@ -617,6 +617,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
+        module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_API", 1)?;
         module.add("PREPARED_HTML_MARKDOWN_DOCUMENT_API", 1)?;
         module.add("PREPARED_DOC_NESTED_CODE_API", 1)?;
@@ -4406,6 +4407,24 @@ mod _zulip_backend {
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_logo_event<'py>(
+        night: bool,
+        url: &Bound<'py, PyAny>,
+        source: &Bound<'py, PyAny>,
+        event_data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = PyDict::new(event_data.py());
+        let (url_key, source_key) = if night {
+            ("night_logo_url", "night_logo_source")
+        } else {
+            ("logo_url", "logo_source")
+        };
+        fields.set_item(url_key, url)?;
+        fields.set_item(source_key, source)?;
+        event_data.call((), Some(&fields))
     }
 
     #[pyfunction]
