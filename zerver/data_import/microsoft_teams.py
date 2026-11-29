@@ -46,6 +46,7 @@ from zerver.data_import.sequencer import NEXT_ID
 from zerver.lib.export import MESSAGE_BATCH_CHUNK_SIZE, do_common_export_processes
 from zerver.lib.markdown import get_markdown_image_for_url
 from zerver.lib.mime_types import bare_content_type
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.parallel import run_parallel_queue
 from zerver.lib.partial import partial
 from zerver.models.recipients import Recipient
@@ -422,8 +423,24 @@ def convert_users(
     return microsoft_teams_user_id_to_zulip_user_id
 
 
+_teams_time_display = load_native_contract("ZULIP_RUST_TIME_DISPLAY", "TIME_DISPLAY_API")
+_parse_prepared_teams_utc_timestamp = getattr(
+    _teams_time_display, "parse_prepared_teams_utc_timestamp", None
+)
+_REFERENCE_TEAMS_DATETIME = datetime
+
+
 def get_timestamp_from_message(message: MicrosoftTeamsFieldsT) -> float:
-    return datetime.fromisoformat(message["CreatedDateTime"]).timestamp()
+    value = message["CreatedDateTime"]
+    if (
+        type(value) is str
+        and datetime is _REFERENCE_TEAMS_DATETIME
+        and callable(_parse_prepared_teams_utc_timestamp)
+    ):
+        result = _parse_prepared_teams_utc_timestamp(value)
+        if type(result) is float:
+            return result
+    return datetime.fromisoformat(value).timestamp()
 
 
 def get_microsoft_teams_sender_id_from_message(message: MicrosoftTeamsFieldsT) -> str:

@@ -7,8 +7,10 @@ import tempfile
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from functools import wraps
 from typing import Any, Concatenate, TypeAlias
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import orjson
@@ -17,6 +19,7 @@ from django.utils.timezone import now as timezone_now
 from requests import PreparedRequest
 from typing_extensions import ParamSpec
 
+from zerver.data_import import microsoft_teams
 from zerver.data_import.import_util import AttachmentRecordData, get_data_file
 from zerver.data_import.microsoft_teams import (
     MICROSOFT_GRAPH_API_URL,
@@ -529,6 +532,60 @@ class MicrosoftTeamsImporterIntegrationTest(MicrosoftTeamsImportTestCase):
 
 
 class MicrosoftTeamsImporterUnitTest(MicrosoftTeamsImportTestCase):
+    def test_imported_utc_timestamp_native_parity(self) -> None:
+        native = microsoft_teams._parse_prepared_teams_utc_timestamp
+        if native is None:
+            self.skipTest("Rust Teams timestamp parser is not available")
+        dates = [
+            "1800-01-01",
+            "1900-03-01",
+            "1969-12-31",
+            "1970-01-01",
+            "2000-02-29",
+            "2025-08-12",
+            "2100-03-01",
+            "2200-12-31",
+        ]
+        for day in dates:
+            for clock in ("00:00:00", "05:27:50", "23:59:59"):
+                for fraction in ("", ".2", ".000001", ".123456", ".999999"):
+                    for zone in ("Z", "+00:00"):
+                        value = f"{day}T{clock}{fraction}{zone}"
+                        expected = datetime.fromisoformat(value).timestamp()
+                        self.assertEqual(native(value).hex(), expected.hex())
+                        self.assertEqual(
+                            get_timestamp_from_message({"CreatedDateTime": value}), expected
+                        )
+        for value in (
+            "2100-02-29T05:27:50Z",
+            "2025-08-12T05:27:60Z",
+            "2025-08-12T24:00:00Z",
+            "2025-08-12T05:27:50+03:30",
+            "2025-08-12 05:27:50Z",
+            "2025-08-12T05:27:50.1234567Z",
+        ):
+            self.assertIsNone(native(value))
+
+    def test_imported_timestamp_legacy_and_invalid_inputs(self) -> None:
+        for value in (
+            "2025-08-12T05:27:50+03:30",
+            "2025-08-12 05:27:50Z",
+            "2025-08-12T05:27:50.1234567Z",
+            "2300-08-12T05:27:50Z",
+        ):
+            expected = datetime.fromisoformat(value).timestamp()
+            self.assertEqual(get_timestamp_from_message({"CreatedDateTime": value}), expected)
+        with self.assertRaises(ValueError):
+            get_timestamp_from_message({"CreatedDateTime": "2100-02-29T05:27:50Z"})
+        with self.assertRaises(TypeError):
+            get_timestamp_from_message({"CreatedDateTime": None})
+        value = "2025-08-12T05:27:50Z"
+        with patch.object(microsoft_teams, "_parse_prepared_teams_utc_timestamp", None):
+            self.assertEqual(
+                get_timestamp_from_message({"CreatedDateTime": value}),
+                datetime.fromisoformat(value).timestamp(),
+            )
+
     def convert_users_handler(
         self,
         realm: dict[str, Any] | None = None,

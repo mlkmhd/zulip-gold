@@ -178,3 +178,57 @@ pub(crate) fn format_prepared_icu_gmt_offset(offset: &Bound<'_, PyAny>) -> Optio
     let sign = if seconds < 0 { '-' } else { '+' };
     Some(format!("GMT{sign}{hours:02}:{minutes:02}"))
 }
+
+fn parse_teams_utc_timestamp(text: &str) -> Option<f64> {
+    let value = text
+        .strip_suffix('Z')
+        .or_else(|| text.strip_suffix("+00:00"))?
+        .as_bytes();
+    if value.len() < 19 || [value[4], value[7], value[10], value[13], value[16]] != *b"--T::" {
+        return None;
+    }
+    let number = |digits: &[u8]| {
+        digits.iter().try_fold(0_u32, |acc, digit| {
+            digit
+                .is_ascii_digit()
+                .then(|| acc * 10 + u32::from(*digit - b'0'))
+        })
+    };
+    let [year, month, day, hour, minute, second] = validate_components([
+        number(&value[0..4])?,
+        number(&value[5..7])?,
+        number(&value[8..10])?,
+        number(&value[11..13])?,
+        number(&value[14..16])?,
+        number(&value[17..19])?,
+    ])?;
+    // Keep total microseconds exactly representable before the f64 division.
+    if !(1800..=2200).contains(&year) {
+        return None;
+    }
+    let micros = if value.len() == 19 {
+        0
+    } else if (21..=26).contains(&value.len()) && value[19] == b'.' {
+        number(&value[20..])? * 10_u32.pow((26 - value.len()) as u32)
+    } else {
+        return None;
+    };
+    let ordinal = |year: u32| {
+        let y = i64::from(year) - 1;
+        365 * y + y / 4 - y / 100 + y / 400
+    };
+    let day_offsets = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let leap = month > 2
+        && year.is_multiple_of(4)
+        && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = ordinal(year) - ordinal(1970) + day_offsets[month as usize - 1] + i64::from(day) - 1
+        + i64::from(leap);
+    let seconds = days * 86_400 + i64::from(hour * 3600 + minute * 60 + second);
+    let total_micros = seconds * 1_000_000 + i64::from(micros);
+    Some(total_micros as f64 / 1_000_000.0)
+}
+
+#[pyfunction]
+pub(crate) fn parse_prepared_teams_utc_timestamp(value: &Bound<'_, PyAny>) -> Option<f64> {
+    parse_teams_utc_timestamp(value.cast_exact::<PyString>().ok()?.to_str().ok()?)
+}
