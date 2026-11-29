@@ -1478,9 +1478,9 @@ change between revisions.
 
 This is a separate local artifact, not a change to the standard release
 or default Django routing. The [Chrome rehearsal](#verify-a-browser-session-across-the-three-read-routes)
-covers all twenty-two staged web families in one synthetic session, including
-navigation views and draft lists. The personal alert-word read examples have
-a separate local TLS rehearsal. The rehearsals do not enable writes.
+covers all twenty-three staged web families in one synthetic session, including
+navigation views, draft lists, and personal alert words. These rehearsals do not
+enable writes.
 [Channel topic history](#rehearse-authenticated-api-topic-history-and-rollback) is API-only;
 its web route stays in Django. Generate its lowercase table from the matching
 Django Python interpreter as described below; the archive does not include it.

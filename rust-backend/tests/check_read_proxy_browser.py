@@ -47,6 +47,7 @@ ATTACHMENTS = "/json/attachments"
 REMINDERS = "/json/reminders"
 NAVIGATION_VIEWS = "/json/navigation_views"
 DRAFTS = "/json/drafts"
+ALERT_WORDS = "/json/users/me/alert_words"
 CHANNEL_LIST = "/json/streams"
 EMOJI = "/json/realm/emoji"
 BROWSER_CHANNEL_NAME = "Browser lookup Café"
@@ -67,6 +68,7 @@ ACTIVITY_QUERIES = {
     REMINDERS: "fetch_reminders",
     NAVIGATION_VIEWS: "get_navigation_views",
     DRAFTS: "fetch_drafts",
+    ALERT_WORDS: "list_alert_words",
     CHANNEL_LIST: "get_streams_backend",
 }
 READS = tuple(ACTIVITY_QUERIES)
@@ -84,6 +86,7 @@ MAPS = (
     "reminders-map.conf",
     "navigation-views-map.conf",
     "drafts-map.conf",
+    "alert-words-map.conf",
     "channel-list-map.conf",
     "channel-details-map.conf",
     "subscription-status-map.conf",
@@ -111,6 +114,7 @@ ROUTES = (
             "reminders-routes.conf",
             "navigation-views-routes.conf",
             "drafts-routes.conf",
+            "alert-words-routes.conf",
             "channel-list-routes.conf",
             "channel-details-routes.conf",
             "subscription-status-routes.conf",
@@ -257,6 +261,7 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
     from zerver.lib.stream_subscription import get_user_subscribed_streams
     from zerver.lib.streams import create_stream_if_needed
     from zerver.models import (
+        AlertWord,
         Attachment,
         ChannelFolder,
         CustomProfileField,
@@ -368,6 +373,15 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
             )
             assert reader.id != member.id and reader.send_read_receipts
             assert member.enable_drafts_synchronization
+            own_word, other_word = "واژهٔ مرورگر", "other browser alert"
+            before_words = AlertWord.objects.filter(user_profile=member)
+            expected_alert_words = sorted([*before_words.values_list("word", flat=True), own_word])
+            assert other_word not in expected_alert_words
+            for user, value in ((member, own_word), (reader, other_word)):
+                alert_word = AlertWord.objects.create(
+                    user_profile=user, realm=user.realm, word=value
+                )
+                rows.callback(alert_word.delete)
             personal_view = NavigationView.objects.create(
                 user=member,
                 fragment="inbox",
@@ -447,7 +461,9 @@ def pilot(args: argparse.Namespace, directory: Path) -> None:
                     "is_pinned": personal_view.is_pinned,
                 },
                 draft.to_dict(),
+                expected_alert_words,
             )
+            assert sorted(before_words.values_list("word", flat=True)) == expected_alert_words
     finally:
         member.password = previous_password
         member.save(update_fields=["password"])
@@ -473,6 +489,7 @@ def run_session(
     expected_subgroup_id: int,
     expected_navigation_view: dict[str, object],
     expected_draft: dict[str, object],
+    expected_alert_words: list[str],
 ) -> None:
     status_path = f"/json/users/{user_id}/status"
     channel_id = expected_new_reads[CHANNEL_LOOKUP]["stream_id"]
@@ -674,6 +691,14 @@ def run_session(
                 data = result["body"]
                 assert isinstance(data, dict)
                 assert data["is_user_group_member"] is membership_results[path]
+            if path == ALERT_WORDS and result["status"] == 200:
+                data = result["body"]
+                assert isinstance(data, dict)
+                words = data["alert_words"]
+                assert isinstance(words, list) and all(type(word) is str for word in words)
+                assert sorted(words) == expected_alert_words
+                # Compare the full payload while ignoring unspecified list order.
+                data["alert_words"] = sorted(words)
             return result, routes[3]
 
         def current_workers() -> set[str]:
