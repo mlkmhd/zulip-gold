@@ -30,6 +30,8 @@ READ_CONFIGS = (
     "channel-topics-routes.conf",
     "linkifiers-map.conf",
     "linkifiers-routes.conf",
+    "navigation-views-map.conf",
+    "navigation-views-routes.conf",
     "profile-fields-map.conf",
     "profile-fields-routes.conf",
     "read-receipts-map.conf",
