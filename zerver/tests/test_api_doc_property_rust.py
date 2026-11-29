@@ -15,8 +15,16 @@ class APIDocPropertyRustTest(TestCase):
             result = api._render_api_property_detail(runner, {"item": property_}, "item", "array")
         self.assertEqual(result, "details")
         render.assert_called_once_with(inner, "item")
-        with self.assertRaisesRegex(TypeError, "'NoneType' is not iterable"):
-            api._render_api_property_detail(runner, {"x": {"items": None}}, "x", "string")
+        malformed = {"x": {"items": None}}
+        # Keep exact Python/Rust parity without pinning a CPython message.
+        with (
+            patch.object(api, "_rust_choose_prepared_api_property_detail", None),
+            self.assertRaises(TypeError) as reference,
+        ):
+            api._render_api_property_detail(runner, malformed, "x", "string")
+        with self.assertRaises(TypeError) as result:
+            api._render_api_property_detail(runner, malformed, "x", "string")
+        self.assertEqual(str(result.exception), str(reference.exception))
 
     def test_current_extension_uses_original_callback_in_actual_renderer(self) -> None:
         native = api._rust_choose_prepared_api_property_detail

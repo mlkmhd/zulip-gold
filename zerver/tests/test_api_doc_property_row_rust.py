@@ -43,8 +43,16 @@ class APIDocPropertyRowRustTest(TestCase):
             "optional</span>",
             runner.render_object_details({"properties": props, "required": []}, "x"),
         )
-        with self.assertRaisesRegex(TypeError, "'NoneType' is not iterable"):
-            runner.render_object_details({"properties": props, "required": None}, "x")
+        malformed = {"properties": props, "required": None}
+        # Python versions can report different messages for invalid membership.
+        with (
+            patch.object(api, "_rust_render_prepared_api_property_row", None),
+            self.assertRaises(TypeError) as reference,
+        ):
+            runner.render_object_details(malformed, "x")
+        with self.assertRaises(TypeError) as result:
+            runner.render_object_details(malformed, "x")
+        self.assertEqual(str(result.exception), str(reference.exception))
 
     def test_current_native_runs_only_on_selected_write_properties(self) -> None:
         native = api._rust_render_prepared_api_property_row
