@@ -214,6 +214,23 @@ class DefaultStreamTest(ZulipTestCase):
 
 
 class DefaultStreamGroupTest(ZulipTestCase):
+    def test_native_group_sort_matches_names_and_preserves_rows(self) -> None:
+        from zerver.actions import default_streams as actions
+
+        native = actions._sort_prepared_default_stream_group_rows
+        if not callable(native):
+            self.skipTest("Rust default channel group sorter is unavailable")
+        names = ["نمونه", "abc", "Abc", "abc", "", chr(0xD800), "📄"]
+        rows = [{"name": name, "id": i} for i, name in enumerate(names)]
+        expected = sorted(rows, key=lambda row: str(row["name"]))
+        actual = native(rows)
+        self.assertEqual(actual, expected)
+        for actual_row, expected_row in zip(actual, expected, strict=True):
+            self.assertIs(actual_row, expected_row)
+        self.assertEqual([row["name"] for row in rows], names)
+        self.assertEqual(native([]), [])
+        self.assertIsNone(native([{}]))
+
     def test_create_update_and_remove_default_stream_group(self) -> None:
         realm = get_realm("zulip")
 

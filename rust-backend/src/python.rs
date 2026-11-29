@@ -447,6 +447,7 @@ mod _zulip_backend {
         module.add("NAVIGATION_VIEW_DISPLAY_API", 1)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
+        module.add("PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_RESPONSE_API", 1)?;
         module.add("DOCUMENTATION_DISPLAY_TITLE_API", 1)?;
         module.add("GONG_DISPLAY_API", 1)?;
@@ -4405,6 +4406,35 @@ mod _zulip_backend {
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn sort_prepared_default_stream_group_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let mut keyed_rows = Vec::with_capacity(rows.len());
+        for row in rows.iter() {
+            let Ok(fields) = row.cast_exact::<PyDict>() else {
+                return Ok(None);
+            };
+            let Some(name) = fields.get_item("name")? else {
+                return Ok(None);
+            };
+            let Ok(name) = name.cast_exact::<PyString>() else {
+                return Ok(None);
+            };
+            let Some(key) = python_string_bytes(name) else {
+                return Ok(None);
+            };
+            keyed_rows.push((key.into_owned(), row));
+        }
+        // Surrogatepass UTF-8 preserves the order of Python code points.
+        keyed_rows.sort_by(|left, right| left.0.cmp(&right.0));
+        let ordered = PyList::new(rows.py(), keyed_rows.into_iter().map(|(_, row)| row))?;
+        Ok(Some(ordered))
     }
 
     #[pyfunction]

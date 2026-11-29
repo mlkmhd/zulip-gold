@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, cast
 
 from django.db import transaction
 from django.utils.translation import gettext as _
@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 from zerver.lib.default_streams import get_default_stream_ids_for_realm
 from zerver.lib.event_types import DefaultStreamGroupsEvent, DefaultStreamsEvent, StreamGroup
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.models import DefaultStream, DefaultStreamGroup, Realm, Stream
 from zerver.models.streams import get_default_stream_groups
 from zerver.models.users import active_non_guest_user_ids
@@ -192,7 +193,21 @@ def do_remove_default_stream_group(realm: Realm, group: DefaultStreamGroup) -> N
     notify_default_stream_groups(realm)
 
 
+_default_stream_group_display_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_DEFAULT_STREAM_GROUP_DISPLAY", "PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API"
+)
+_sort_prepared_default_stream_group_rows = getattr(
+    _default_stream_group_display_backend, "sort_prepared_default_stream_group_rows", None
+)
+
+
 def default_stream_groups_to_dicts_sorted(
     groups: Iterable[DefaultStreamGroup],
 ) -> list[dict[str, Any]]:
-    return sorted((group.to_dict() for group in groups), key=lambda elt: elt["name"])
+    rows = [group.to_dict() for group in groups]
+    native = _sort_prepared_default_stream_group_rows
+    if callable(native):
+        ordered = cast("list[dict[str, Any]] | None", native(rows))
+        if ordered is not None:
+            return ordered
+    return sorted(rows, key=lambda elt: elt["name"])
