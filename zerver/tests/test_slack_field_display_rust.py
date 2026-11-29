@@ -17,6 +17,7 @@ from zerver.data_import.slack import (
     get_thread_reply_notification,
     get_zulip_thread_topic_name,
 )
+from zerver.lib import timestamp
 from zerver.lib.validator import wrap_wild_value
 
 
@@ -332,6 +333,79 @@ class SlackFieldDisplayRustTest(TestCase):
             converter._render_slack_heading(label, legacy=True), "## custom formatting"
         )
         self.assertEqual(converter._render_slack_link(label, "/test"), "[custom formatting](/test)")
+
+
+class SlackAttachmentTimeRustTest(TestCase):
+    def test_attachment_keeps_footer_timestamp_order_and_decimal_conversion(self) -> None:
+        for raw, expected in (
+            (-1, "1969-12-31T23:59:59"),
+            ("-1.9", "1969-12-31T23:59:59"),
+            ("۰.۹", "1970-01-01T00:00:00"),
+            ("1_000e0", "1970-01-01T00:16:40"),
+            (951782400, "2000-02-29T00:00:00"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    converter.render_attachment(
+                        wrap_wild_value("synthetic", {"text": "body", "footer": "پایان", "ts": raw})
+                    ),
+                    f"body\n\nپایان\n\n<time:{expected}+00:00>",
+                )
+        for raw, error in (
+            ("", None),
+            (0, None),
+            (True, None),
+            ("nan", ValueError),
+            ("inf", OverflowError),
+            ("invalid", ValidationError),
+            (10**100, OverflowError),
+        ):
+            with self.subTest(raw=raw):
+                data = wrap_wild_value("synthetic", {"ts": raw})
+                if error is not None:
+                    with self.assertRaises(error):
+                        converter.render_attachment(data)
+                elif raw is True:
+                    self.assertEqual(
+                        converter.render_attachment(data), "<time:1970-01-01T00:00:01+00:00>"
+                    )
+                else:
+                    self.assertEqual(converter.render_attachment(data), "")
+
+    def test_native_timestamp_matches_cpython_throughout_calendar(self) -> None:
+        native = timestamp._rust_format_unix_global_time
+        if native is None:
+            self.skipTest("No Rust Unix timestamp display")
+        earliest = -62_135_596_800
+        latest = 253_402_300_799
+        random = Random(921834)
+        dates = [
+            earliest,
+            earliest + 1,
+            -86_401,
+            -86_400,
+            -86_399,
+            -1,
+            0,
+            1,
+            86_399,
+            86_400,
+            latest - 1,
+            latest,
+            *(random.randint(earliest, latest) for _ in range(4096)),
+        ]
+        for seconds in dates:
+            text = datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds")
+            self.assertEqual(native(seconds), f"<time:{text}>", seconds)
+        for invalid in (earliest - 1, latest + 1, 10**100, True, "42", 0.0):
+            self.assertIsNone(native(invalid))
+
+        with patch.object(timestamp, "_rust_format_unix_global_time", wraps=native) as witness:
+            self.assertEqual(
+                converter.render_attachment(wrap_wild_value("synthetic", {"ts": "-1.9"})),
+                "<time:1969-12-31T23:59:59+00:00>",
+            )
+            witness.assert_called_once_with(-1)
 
 
 class SlackThreadDisplayRustTest(TestCase):

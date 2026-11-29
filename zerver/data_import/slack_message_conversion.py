@@ -1,6 +1,5 @@
 import contextlib
 import re
-from datetime import datetime, timezone
 from itertools import zip_longest
 from typing import Any, Literal, TypeAlias, TypedDict, cast
 
@@ -9,7 +8,7 @@ from django.core.exceptions import ValidationError
 from requests.utils import requote_uri
 
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
-from zerver.lib.timestamp import datetime_to_global_time
+from zerver.lib.timestamp import format_utc_global_time_from_epoch
 from zerver.lib.types import Validator
 from zerver.lib.validator import (
     WildValue,
@@ -677,7 +676,7 @@ def render_attachment(attachment: WildValue) -> str:
                 raise e
 
             time = int(ts_float)
-        pieces.append(datetime_to_global_time(datetime.fromtimestamp(time, timezone.utc)))
+        pieces.append(format_utc_global_time_from_epoch(time))
 
     return _join_prepared_pieces(pieces, "\n\n")
 

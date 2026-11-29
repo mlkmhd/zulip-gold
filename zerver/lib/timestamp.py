@@ -16,6 +16,9 @@ _rust_wrap_global_time_display = getattr(_rust_time_display, "wrap_global_time_d
 _rust_format_gmt_display_name = getattr(_rust_time_display, "format_gmt_display_name", None)
 _rust_format_icu_gmt_offset = getattr(_rust_time_display, "format_prepared_icu_gmt_offset", None)
 _rust_format_utc_global_time = getattr(_rust_time_display, "format_prepared_utc_global_time", None)
+_rust_format_unix_global_time = getattr(
+    _rust_time_display, "format_prepared_unix_global_time", None
+)
 _rust_format_fixed_offset_global_time = getattr(
     _rust_time_display, "format_prepared_fixed_offset_global_time", None
 )
@@ -156,6 +159,18 @@ def datetime_to_global_time(dt: datetime) -> str:
         if result is not None:
             return result
     return f"<time:{iso_text}>"
+
+
+def format_utc_global_time_from_epoch(seconds: int) -> str:
+    if (
+        _rust_format_unix_global_time is not None
+        and datetime is _REFERENCE_DATETIME_CLASS
+        and timezone is _REFERENCE_TIMEZONE_CLASS
+    ):
+        result = _rust_format_unix_global_time(seconds)
+        if result is not None:
+            return result
+    return datetime_to_global_time(datetime.fromtimestamp(seconds, timezone.utc))
 
 
 @cache
