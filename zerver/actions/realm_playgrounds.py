@@ -5,6 +5,7 @@ from django.utils.timezone import now as timezone_now
 from zerver.lib.event_types import RealmPlayground as RealmPlaygroundData
 from zerver.lib.event_types import RealmPlaygroundsEvent
 from zerver.lib.exceptions import ValidationFailureError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import RealmPlaygroundDict
 from zerver.models import Realm, RealmAuditLog, RealmPlayground, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
@@ -12,11 +13,44 @@ from zerver.models.realm_playgrounds import get_realm_playgrounds
 from zerver.models.users import active_user_ids
 from zerver.tornado.django_api import send_event_on_commit
 
+_playground_presentation = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_PLAYGROUND_DISPLAY", "PREPARED_REALM_PLAYGROUND_DISPLAY_API"
+)
+_build_prepared_realm_playgrounds_event = getattr(
+    _playground_presentation, "build_prepared_realm_playgrounds_event", None
+)
+_render_prepared_realm_playground_row = getattr(
+    _playground_presentation, "render_prepared_realm_playground_row", None
+)
 
-def notify_realm_playgrounds(realm: Realm, realm_playgrounds: list[RealmPlaygroundDict]) -> None:
-    event = RealmPlaygroundsEvent(
+
+def _make_realm_playgrounds_event(
+    realm_playgrounds: list[RealmPlaygroundDict],
+) -> RealmPlaygroundsEvent:
+    if callable(_build_prepared_realm_playgrounds_event):
+        event = _build_prepared_realm_playgrounds_event(
+            realm_playgrounds, RealmPlaygroundData, RealmPlaygroundsEvent
+        )
+        if event is not None:
+            return event
+    return RealmPlaygroundsEvent(
         realm_playgrounds=[RealmPlaygroundData(**p) for p in realm_playgrounds],
     )
+
+
+def _added_playground_data(playground: RealmPlayground) -> RealmPlaygroundDict:
+    if callable(_render_prepared_realm_playground_row):
+        return _render_prepared_realm_playground_row(playground)
+    return RealmPlaygroundDict(
+        id=playground.id,
+        name=playground.name,
+        pygments_language=playground.pygments_language,
+        url_template=playground.url_template,
+    )
+
+
+def notify_realm_playgrounds(realm: Realm, realm_playgrounds: list[RealmPlaygroundDict]) -> None:
+    event = _make_realm_playgrounds_event(realm_playgrounds)
     send_event_on_commit(realm, event, active_user_ids(realm.id))
 
 
@@ -52,12 +86,7 @@ def check_add_realm_playground(
         event_time=timezone_now(),
         extra_data={
             "realm_playgrounds": realm_playgrounds,
-            "added_playground": RealmPlaygroundDict(
-                id=realm_playground.id,
-                name=realm_playground.name,
-                pygments_language=realm_playground.pygments_language,
-                url_template=realm_playground.url_template,
-            ),
+            "added_playground": _added_playground_data(realm_playground),
         },
     )
     notify_realm_playgrounds(realm, realm_playgrounds)

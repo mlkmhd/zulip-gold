@@ -9,11 +9,25 @@ from zerver.actions.realm_playgrounds import check_add_realm_playground, do_remo
 from zerver.actions.realm_settings import do_set_realm_property
 from zerver.decorator import require_realm_admin
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.lib.validator import check_capped_string
 from zerver.models import Realm, RealmPlayground, UserProfile
 from zerver.models.realm_playgrounds import PLAYGROUND_LANGUAGE_REGEX
+
+_playground_display_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_PLAYGROUND_DISPLAY", "PREPARED_REALM_PLAYGROUND_DISPLAY_API"
+)
+_build_prepared_playground_result = getattr(
+    _playground_display_backend, "build_prepared_playground_result", None
+)
+
+
+def _playground_create_result(playground_id: int) -> dict[str, int]:
+    if callable(_build_prepared_playground_result):
+        return _build_prepared_playground_result(playground_id)
+    return {"id": playground_id}
 
 
 def check_pygments_language(var_name: str, val: object) -> str:
@@ -60,7 +74,7 @@ def add_realm_playground(
         pygments_language=pygments_language.strip(),
         url_template=url_template.strip(),
     )
-    return json_success(request, data={"id": playground_id})
+    return json_success(request, data=_playground_create_result(playground_id))
 
 
 @require_realm_admin

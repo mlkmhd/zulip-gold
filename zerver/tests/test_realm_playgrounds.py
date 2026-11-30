@@ -1,15 +1,40 @@
 from unittest.mock import patch
 
+from zerver.actions import realm_playgrounds as playground_actions
 from zerver.actions.realm_playgrounds import check_add_realm_playground
 from zerver.actions.realm_settings import do_set_realm_property
 from zerver.lib.test_classes import ZulipTestCase
-from zerver.models import RealmPlayground
+from zerver.lib.types import RealmPlaygroundDict
+from zerver.models import RealmAuditLog, RealmPlayground
 from zerver.models import realm_playgrounds as playground_model
+from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realm_playgrounds import get_realm_playgrounds
 from zerver.models.realms import get_realm
 
 
 class RealmPlaygroundTests(ZulipTestCase):
+    def test_playground_event_projection_preserves_typed_data(self) -> None:
+        rows: list[RealmPlaygroundDict] = [
+            {
+                "id": 8,
+                "name": "نمونه 🧪",
+                "pygments_language": "Rust",
+                "url_template": "https://code.example.test/{code}",
+            },
+            {
+                "id": 2,
+                "name": "Python example",
+                "pygments_language": "Python",
+                "url_template": "https://python.example.test/{code}",
+            },
+        ]
+        actual = playground_actions._make_realm_playgrounds_event(rows)
+        with patch.object(playground_actions, "_build_prepared_realm_playgrounds_event", None):
+            expected = playground_actions._make_realm_playgrounds_event(rows)
+        self.assertEqual(actual.model_dump(), expected.model_dump())
+        self.assertEqual([row.id for row in actual.realm_playgrounds], [8, 2])
+        self.assertEqual(playground_actions._make_realm_playgrounds_event([]).realm_playgrounds, [])
+
     def test_native_playground_rows_preserve_selected_storage(self) -> None:
         native = playground_model._render_prepared_realm_playground_rows
         if not callable(native):
@@ -56,9 +81,12 @@ class RealmPlaygroundTests(ZulipTestCase):
 
         # Check if the actual object exists
         realm = get_realm("zulip")
-        self.assertTrue(
-            RealmPlayground.objects.filter(realm=realm, name="Python playground").exists()
-        )
+        playground = RealmPlayground.objects.get(realm=realm, name="Python playground")
+        self.assertEqual(self.assert_json_success(resp)["id"], playground.id)
+        audit = RealmAuditLog.objects.filter(
+            realm=realm, event_type=AuditLogEventType.REALM_PLAYGROUND_ADDED
+        ).latest("id")
+        self.assertEqual(audit.extra_data["added_playground"], {"id": playground.id, **payload})
 
     def test_create_multiple_playgrounds_for_same_language(self) -> None:
         iago = self.example_user("iago")

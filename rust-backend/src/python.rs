@@ -696,6 +696,15 @@ mod _zulip_backend {
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            render_prepared_realm_playground_row,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_realm_playgrounds_event,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(build_prepared_playground_result, module)?)?;
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_linkifier_list, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_linkifier_result, module)?)?;
@@ -6183,17 +6192,54 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_realm_playground_row<'py>(
+        row: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let output = PyDict::new(row.py());
+        for key in ["id", "name", "pygments_language", "url_template"] {
+            output.set_item(key, row.getattr(key)?)?;
+        }
+        Ok(output)
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_playgrounds_event<'py>(
+        rows: &Bound<'py, PyAny>,
+        make_row: &Bound<'py, PyAny>,
+        make_event: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let input = rows
+            .iter()
+            .map(|row| row.cast_into_exact::<PyDict>())
+            .collect::<Result<Vec<_>, _>>();
+        let Ok(input) = input else {
+            return Ok(None);
+        };
+        let output = PyList::empty(rows.py());
+        for row in input {
+            output.append(make_row.call((), Some(&row))?)?;
+        }
+        let kwargs = prepared_get_envelope(output.as_any(), "realm_playgrounds")?;
+        make_event.call((), Some(&kwargs)).map(Some)
+    }
+
+    #[pyfunction]
+    fn build_prepared_playground_result<'py>(
+        id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(id, "id")
+    }
+
+    #[pyfunction]
     fn render_prepared_realm_playground_rows<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
         let output = PyList::empty(rows.py());
         for row in rows.try_iter()? {
-            let row = row?;
-            let output_row = PyDict::new(rows.py());
-            for key in ["id", "name", "pygments_language", "url_template"] {
-                output_row.set_item(key, row.getattr(key)?)?;
-            }
-            output.append(output_row)?;
+            output.append(render_prepared_realm_playground_row(&row?)?)?;
         }
         Ok(output)
     }
