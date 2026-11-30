@@ -62,6 +62,7 @@ from zerver.lib.message import (
 )
 from zerver.lib.message_cache import MessageDict
 from zerver.lib.muted_users import get_muting_users
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.notification_data import (
     UserMessageNotificationsData,
     get_user_group_mentions_data,
@@ -1106,9 +1107,24 @@ def get_message_url_and_link(
     return url, link
 
 
+_send_realm_batches_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SEND_REALM_BATCHES", "PREPARED_SEND_REALM_BATCHES_API"
+)
+_build_prepared_send_realm_batches = getattr(
+    _send_realm_batches_backend, "build_prepared_send_realm_batches", None
+)
+
+
 def get_wide_message_dicts(
     send_message_requests: list[SendMessageRequest],
 ) -> dict[int, dict[str, Any]]:
+    native = _build_prepared_send_realm_batches
+    if native is not None and is_exact_runtime_type(send_message_requests, list):
+        return cast(
+            dict[int, dict[str, Any]],
+            native(send_message_requests, MessageDict.wide_dicts_for_new_messages),
+        )
+
     messages_by_realm_id: dict[int, list[Message]] = defaultdict(list)
     for send_request in send_message_requests:
         messages_by_realm_id[send_request.message.realm_id].append(send_request.message)

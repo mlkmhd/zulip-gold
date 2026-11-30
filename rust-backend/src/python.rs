@@ -548,6 +548,8 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_CACHE_MODEL_ROWS_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_raw_message_frames, module)?)?;
         module.add("PREPARED_RAW_MESSAGE_FRAMES_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_send_realm_batches, module)?)?;
+        module.add("PREPARED_SEND_REALM_BATCHES_API", 1)?;
         module.add("PREPARED_MESSAGE_INTERNAL_FIELDS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
@@ -4919,6 +4921,42 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_send_realm_batches<'py>(
+        requests: &Bound<'py, PyList>,
+        assemble: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = requests.py();
+        let realm_batches = PyDict::new(py);
+        for request in requests.iter() {
+            let realm = request.getattr("message")?.getattr("realm_id")?;
+            let message = request.getattr("message")?;
+            if let Some(messages) = realm_batches.get_item(&realm)? {
+                messages.cast::<PyList>()?.append(message)?;
+            } else {
+                let messages = PyList::empty(py);
+                messages.append(message)?;
+                realm_batches.set_item(&realm, messages)?;
+            }
+        }
+        let dm_users = PyDict::new(py);
+        for request in requests.iter() {
+            if !request.getattr("dm_involved_user_ids")?.is_none() {
+                dm_users.set_item(
+                    request.getattr("message")?.getattr("recipient_id")?,
+                    request.getattr("dm_involved_user_ids")?,
+                )?;
+            }
+        }
+
+        let output = PyDict::new(py);
+        for (realm, messages) in realm_batches.iter() {
+            let rows = assemble.call1((messages, realm, &dm_users))?;
+            output.call_method1("update", (rows,))?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]
