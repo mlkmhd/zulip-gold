@@ -722,6 +722,8 @@ mod _zulip_backend {
         )?)?;
         module.add_function(wrap_pyfunction!(build_prepared_alert_words_event, module)?)?;
         module.add("PREPARED_ALERT_WORD_DELIVERY_API", 1)?;
+        module.add_function(wrap_pyfunction!(clean_prepared_django_alert_words, module)?)?;
+        module.add("PREPARED_DJANGO_ALERT_WORD_INPUT_API", 1)?;
         module.add("PREPARED_CHANNEL_LINK_FIELDS_API", 1)?;
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
@@ -7367,6 +7369,36 @@ mod _zulip_backend {
                 )
             }
         };
+        Ok(Some(result))
+    }
+
+    #[pyfunction]
+    fn clean_prepared_django_alert_words<'py>(
+        words: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let Ok(words) = words.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let py = words.py();
+        let result = PyList::empty(py);
+        for word in words.iter() {
+            let Ok(word) = word.cast_exact::<PyString>() else {
+                return Ok(None);
+            };
+            let Ok(text) = word.to_str() else {
+                // A lone surrogate is valid in Python; retain the original path.
+                return Ok(None);
+            };
+            let stripped = alert_words::strip_alert_word(text);
+            if stripped.is_empty() {
+                continue;
+            }
+            if stripped.len() == text.len() {
+                result.append(word)?;
+            } else {
+                result.append(PyString::new(py, stripped))?;
+            }
+        }
         Ok(Some(result))
     }
 

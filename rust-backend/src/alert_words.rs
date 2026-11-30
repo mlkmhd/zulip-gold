@@ -3,13 +3,12 @@ use std::collections::{HashMap, HashSet};
 pub fn clean_alert_words(words: &[String]) -> impl Iterator<Item = &str> {
     words
         .iter()
-        .map(|word| {
-            // Python also treats the four ASCII information separators as whitespace.
-            word.trim_matches(|character: char| {
-                character.is_whitespace() || matches!(character, '\u{1c}'..='\u{1f}')
-            })
-        })
+        .map(|word| strip_alert_word(word))
         .filter(|word| !word.is_empty())
+}
+
+pub(crate) fn strip_alert_word(word: &str) -> &str {
+    word.trim_matches(crate::draft_text::is_python_whitespace)
 }
 
 /// Select new words using lowercase keys computed by the caller.
