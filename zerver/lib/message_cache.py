@@ -117,6 +117,14 @@ _build_prepared_wide_message_batch = getattr(
 )
 
 
+_message_read_batch_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_READ_BATCH", "PREPARED_MESSAGE_READ_BATCH_API"
+)
+_finish_prepared_message_read_batch = getattr(
+    _message_read_batch_backend, "finish_prepared_message_read_batch", None
+)
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -301,6 +309,25 @@ class MessageDict:
               is somewhat important here, as we are
               often fetching hundreds of messages.
         """
+        native = _finish_prepared_message_read_batch
+        if native is not None and native(
+            objs,
+            realm,
+            dict(
+                apply_markdown=apply_markdown,
+                client_gravatar=client_gravatar,
+                allow_empty_topic_name=allow_empty_topic_name,
+                skip_copy=True,
+            ),
+            plain_reply_links,
+            (
+                MessageDict.bulk_hydrate_sender_info,
+                MessageDict.bulk_hydrate_recipient_info,
+                MessageDict.finalize_payload,
+            ),
+        ):
+            return
+
         MessageDict.bulk_hydrate_sender_info(objs)
         MessageDict.bulk_hydrate_recipient_info(objs)
 

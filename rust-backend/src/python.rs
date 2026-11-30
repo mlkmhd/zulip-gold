@@ -544,6 +544,7 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_RECIPIENT_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_SENDER_BATCH_API", 1)?;
         module.add("PREPARED_WIDE_MESSAGE_BATCH_API", 1)?;
+        module.add("PREPARED_MESSAGE_READ_BATCH_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4914,6 +4915,40 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn finish_prepared_message_read_batch<'py>(
+        rows: &Bound<'py, PyAny>,
+        realm: &Bound<'py, PyAny>,
+        common: &Bound<'py, PyDict>,
+        plain_reply_links: &Bound<'py, PyAny>,
+        callbacks: &Bound<'py, PyTuple>,
+    ) -> PyResult<bool> {
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        if rows.iter().any(|row| !row.is_exact_instance_of::<PyDict>()) {
+            return Ok(false);
+        }
+        callbacks.get_item(0)?.call1((rows,))?;
+        callbacks.get_item(1)?.call1((rows,))?;
+        let finish = callbacks.get_item(2)?;
+        let access_key = pyo3::intern!(rows.py(), "can_access_sender");
+        for row in rows.iter() {
+            let fields = common.copy()?;
+            fields.set_item(access_key, row.call_method1("get", (access_key, true))?)?;
+            fields.set_item(
+                pyo3::intern!(rows.py(), "realm_host"),
+                realm.getattr("host")?,
+            )?;
+            fields.set_item(
+                pyo3::intern!(rows.py(), "plain_reply_links"),
+                plain_reply_links,
+            )?;
+            finish.call((row,), Some(&fields))?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]
