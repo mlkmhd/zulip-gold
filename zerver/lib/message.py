@@ -26,7 +26,7 @@ from zerver.lib.exceptions import JsonableError, MissingAuthenticationError
 from zerver.lib.markdown import MessageRenderingResult
 from zerver.lib.mention import MentionData, sender_can_mention_group, silent_mention_syntax_for_user
 from zerver.lib.message_cache import MessageDict, extract_message_dict, stringify_message_dict
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.native_unread import aggregate as native_aggregate_unread
 from zerver.lib.native_unread import format_details as native_format_unread_details
 from zerver.lib.partial import partial
@@ -455,6 +455,36 @@ def _message_edit_timestamps(edit_history: list[FormattedEditHistoryEvent]) -> t
     return last_moved_timestamp, last_edit_timestamp
 
 
+_native_message_display_fields = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_DISPLAY_FIELDS", "PREPARED_MESSAGE_DISPLAY_FIELDS_API"
+)
+_apply_prepared_message_display_fields = getattr(
+    _native_message_display_fields, "apply_prepared_message_display_fields", None
+)
+
+
+def _apply_message_display_fields(
+    message: dict[str, Any],
+    flags: list[str],
+    search_fields: dict[int, dict[str, str]],
+    message_id: int,
+) -> None:
+    # Keep the older mobile-client flag alongside the specific newer flags.
+    if (
+        _apply_prepared_message_display_fields is not None
+        and is_exact_runtime_type(message, dict)
+        and is_exact_runtime_type(search_fields, dict)
+        and is_exact_runtime_type(flags, list)
+    ):
+        _apply_prepared_message_display_fields(message, flags, search_fields, message_id)
+        return
+    if "stream_wildcard_mentioned" in flags or "topic_wildcard_mentioned" in flags:
+        flags.append("wildcard_mentioned")
+    message.update(flags=flags)
+    if message_id in search_fields:
+        message.update(search_fields[message_id])
+
+
 def messages_for_ids(
     message_ids: list[int],
     user_message_flags: dict[int, list[str]],
@@ -489,16 +519,7 @@ def messages_for_ids(
     for message_id in message_ids:
         msg_dict = message_dicts[message_id]
         flags = user_message_flags[message_id]
-        # TODO/compatibility: The `wildcard_mentioned` flag was deprecated in favor of
-        # the `stream_wildcard_mentioned` and `topic_wildcard_mentioned` flags.  The
-        # `wildcard_mentioned` flag exists for backwards-compatibility with older
-        # clients.  Remove this when we no longer support legacy clients that have not
-        # been updated to access `stream_wildcard_mentioned`.
-        if "stream_wildcard_mentioned" in flags or "topic_wildcard_mentioned" in flags:
-            flags.append("wildcard_mentioned")
-        msg_dict.update(flags=flags)
-        if message_id in search_fields:
-            msg_dict.update(search_fields[message_id])
+        _apply_message_display_fields(msg_dict, flags, search_fields, message_id)
         if "edit_history" in msg_dict:
             # In addition to computing last_moved_timestamp, we recompute
             # last_edit_timestamp, because the logic powering the database

@@ -599,6 +599,7 @@ mod _zulip_backend {
         module.add("REGISTER_LEGACY_TOPICS_API", 1)?;
         module.add("REGISTER_LEGACY_NOTIFICATIONS_API", 1)?;
         module.add("VISIBLE_MESSAGE_WINDOW_API", 1)?;
+        module.add("PREPARED_MESSAGE_DISPLAY_FIELDS_API", 1)?;
         module.add("SETTINGS_CATALOGS_API", 1)?;
         module.add("SETTINGS_SNAPSHOT_API", 1)?;
         module.add("PREPARED_REGISTRATION_SETTINGS_API", 1)?;
@@ -4335,6 +4336,26 @@ mod _zulip_backend {
             state
                 .get_item("unmuted_stream_msgs")?
                 .call_method1("add", (id,))?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn apply_prepared_message_display_fields<'py>(
+        message: &Bound<'py, PyDict>,
+        flags: &Bound<'py, PyList>,
+        search_fields: &Bound<'py, PyDict>,
+        message_id: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        if flags.as_any().contains("stream_wildcard_mentioned")?
+            || flags.as_any().contains("topic_wildcard_mentioned")?
+        {
+            flags.append("wildcard_mentioned")?;
+        }
+        message.set_item("flags", flags)?;
+        if search_fields.contains(message_id)? {
+            let fields = search_fields.as_any().get_item(message_id)?;
+            message.call_method1("update", (fields,))?;
         }
         Ok(())
     }
