@@ -3,7 +3,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from email.utils import format_datetime as email_format_datetime
-from typing import Any
+from typing import Any, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -30,6 +30,7 @@ from zerver.lib.email_validation import (
 )
 from zerver.lib.exceptions import InvitationError
 from zerver.lib.invites import notify_invites_changed
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.send_email import FromAddress, clear_scheduled_invitation_emails, send_future_email
 from zerver.lib.timestamp import datetime_to_timestamp
@@ -340,6 +341,28 @@ class MultiuseInviteData:
     is_multiuse: bool
 
 
+_invitation_list_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_INVITATION_LIST", "PREPARED_INVITATION_LIST_API"
+)
+_assemble_prepared_invitation_list = getattr(
+    _invitation_list_backend, "assemble_prepared_invitation_list", None
+)
+
+
+def _assemble_invitation_list(
+    invites: list[PreregistrationInviteData | MultiuseInviteData],
+) -> list[dict[str, Any]]:
+    native = _assemble_prepared_invitation_list
+    if native is not None:
+        result = cast(
+            "list[dict[str, Any]] | None",
+            native(invites, PreregistrationInviteData, MultiuseInviteData),
+        )
+        if result is not None:
+            return result
+    return [asdict(invite) for invite in invites]
+
+
 def do_get_invites_controlled_by_user(user_profile: UserProfile) -> list[dict[str, Any]]:
     """
     Returns a list of dicts representing invitations that can be controlled by user_profile.
@@ -412,7 +435,7 @@ def do_get_invites_controlled_by_user(user_profile: UserProfile) -> list[dict[st
                 is_multiuse=True,
             )
         )
-    return [asdict(invite) for invite in invites]
+    return _assemble_invitation_list(invites)
 
 
 @transaction.atomic(durable=True)

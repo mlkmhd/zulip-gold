@@ -523,6 +523,7 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_NOTICE_TEXT_API", 1)?;
         module.add("PREPARED_CHANNEL_ANNOUNCEMENT_API", 1)?;
         module.add("PREPARED_CHANNEL_INTRO_TEXT_API", 1)?;
+        module.add("PREPARED_INVITATION_LIST_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4470,6 +4471,65 @@ mod _zulip_backend {
         kwargs.set_item("user_name", mention.call1((actor,))?)?;
         let header = template.call_method("format", (), Some(&kwargs))?;
         Ok(Some(header.call_method1("__add__", (suffix,))?))
+    }
+
+    #[pyfunction]
+    fn assemble_prepared_invitation_list<'py>(
+        py: Python<'py>,
+        invitations: &Bound<'py, PyAny>,
+        single_type: &Bound<'py, PyAny>,
+        multi_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        use pyo3::types::PyBool;
+
+        let Ok(invitations) = invitations.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let result = PyList::empty(py);
+        for invite in invitations.iter() {
+            let fields: &[&str] = if invite.get_type().is(single_type) {
+                &[
+                    "email",
+                    "invited_by_user_id",
+                    "invited",
+                    "expiry_date",
+                    "id",
+                    "invited_as",
+                    "is_multiuse",
+                    "notify_referrer_on_join",
+                ]
+            } else if invite.get_type().is(multi_type) {
+                &[
+                    "invited_by_user_id",
+                    "invited",
+                    "expiry_date",
+                    "id",
+                    "link_url",
+                    "invited_as",
+                    "is_multiuse",
+                ]
+            } else {
+                return Ok(None);
+            };
+            let row = PyDict::new(py);
+            for &field in fields {
+                let value = invite.getattr(field)?;
+                let supported = match field {
+                    "email" | "link_url" => value.is_exact_instance_of::<PyString>(),
+                    "is_multiuse" | "notify_referrer_on_join" => {
+                        value.is_exact_instance_of::<PyBool>()
+                    }
+                    "expiry_date" => value.is_none() || value.is_exact_instance_of::<PyInt>(),
+                    _ => value.is_exact_instance_of::<PyInt>(),
+                };
+                if !supported {
+                    return Ok(None);
+                }
+                row.set_item(field, value)?;
+            }
+            result.append(row)?;
+        }
+        Ok(Some(result))
     }
 
     #[pyfunction]
