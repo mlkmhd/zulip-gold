@@ -132,37 +132,12 @@ def _saved_snippet_removal_event(snippet_id: int) -> SavedSnippetsRemoveEvent:
     return SavedSnippetsRemoveEvent(saved_snippet_id=snippet_id)
 
 
-def do_get_saved_snippets(
-    user_profile: UserProfile, *, rust_display_for_get: bool = False
-) -> list[dict[str, Any]]:
+def do_get_saved_snippets(user_profile: UserProfile) -> list[dict[str, Any]]:
     saved_snippets = SavedSnippet.objects.filter(user_profile=user_profile)
-
-    if rust_display_for_get and callable(_render_saved_snippet_display_rows):
-        if _render_prepared_saved_snippet_get_rows is not None:
-            return _render_prepared_saved_snippet_get_rows(
-                saved_snippets, SavedSnippet, _render_saved_snippet_display_rows, int
-            )
-        # The existing queryset fetches all rows before exposing its iterator.
-        # Only renderer input, not the queryset or timestamp semantics, is native.
-        snippets = list(iter(saved_snippets))
-        if all(type(snippet) is SavedSnippet for snippet in snippets):
-            rows = [
-                (snippet.id, snippet.title, snippet.content, int(snippet.date_created.timestamp()))
-                for snippet in snippets
-            ]
-            rendered = _render_saved_snippet_display_rows(rows)
-            if (
-                type(rendered) is list
-                and len(rendered) == len(rows)
-                and all(type(row) is dict for row in rendered)
-            ):
-                return rendered
-            return [
-                {"id": snippet_id, "title": title, "content": content, "date_created": date_created}
-                for snippet_id, title, content, date_created in rows
-            ]
-        return [snippet.to_api_dict() for snippet in snippets]
-
+    prepare = _render_prepared_saved_snippet_get_rows
+    render = _render_saved_snippet_display_rows
+    if prepare is not None and callable(render):
+        return cast(list[dict[str, Any]], prepare(saved_snippets, SavedSnippet, render, int))
     return [saved_snippet.to_api_dict() for saved_snippet in saved_snippets]
 
 

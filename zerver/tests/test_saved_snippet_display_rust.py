@@ -71,7 +71,7 @@ class SavedSnippetDisplayRustTest(TestCase):
         ]
         self.expected = [row.to_api_dict() for row in self.rows]
 
-    def test_real_get_display_and_untouched_non_get_callers(self) -> None:
+    def test_both_read_entry_points_use_the_same_projection(self) -> None:
         native = actions._render_saved_snippet_display_rows
         enabled = os.environ.get("ZULIP_RUST_SAVED_SNIPPET_DISPLAY") == "1" or (
             supports_default_rust_backend()
@@ -80,16 +80,19 @@ class SavedSnippetDisplayRustTest(TestCase):
         self.assertEqual(callable(native), enabled)
         with (
             patch.object(SavedSnippet.objects, "filter", return_value=self.rows) as query,
-            patch.object(actions, "_render_saved_snippet_display_rows", wraps=native)
-            if enabled
-            else patch.object(actions, "_render_saved_snippet_display_rows", None) as dispatch,
+            patch.object(actions, "_render_saved_snippet_display_rows", wraps=native) as dispatch,
         ):
             self.assertEqual(actions.do_get_saved_snippets(self.user), self.expected)
             response = get_saved_snippets(self.request, self.user)
-            if dispatch is not None:
-                dispatch.assert_called_once_with(
-                    [(row.id, row.title, row.content, -1) for row in self.rows]
-                )
+            if actions._render_prepared_saved_snippet_get_rows is not None:
+                self.assertEqual(dispatch.call_count, 2)
+                for invocation in dispatch.call_args_list:
+                    self.assertEqual(
+                        invocation.args,
+                        ([(row.id, row.title, row.content, -1) for row in self.rows],),
+                    )
+            else:
+                dispatch.assert_not_called()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content)["saved_snippets"], self.expected)
         self.assertEqual(query.call_count, 2)
@@ -97,14 +100,18 @@ class SavedSnippetDisplayRustTest(TestCase):
             self.assertEqual(args, ())
             self.assertEqual(kwargs, {"user_profile": self.user})
 
+    def test_old_extension_uses_the_model_projection(self) -> None:
         with (
-            patch.object(SavedSnippet.objects, "filter", return_value=self.rows),
-            patch.object(actions, "_render_saved_snippet_display_rows", wraps=native) as call,
+            patch.object(SavedSnippet.objects, "filter", return_value=iter(self.rows)),
+            patch.object(actions, "_render_prepared_saved_snippet_get_rows", None),
+            patch.object(actions, "_render_saved_snippet_display_rows") as renderer,
         ):
             self.assertEqual(actions.do_get_saved_snippets(self.user), self.expected)
-            call.assert_not_called()
+        renderer.assert_not_called()
 
-    def test_real_get_exact_fallback_and_order_for_old_or_declining_wheel(self) -> None:
+    def test_real_get_exact_order_when_the_scalar_renderer_declines(self) -> None:
+        if actions._render_prepared_saved_snippet_get_rows is None:
+            self.skipTest("Native saved-snippet list projection is unavailable")
         for result in (None, (), [], [0, 0]):
             with (
                 patch.object(SavedSnippet.objects, "filter", return_value=iter(self.rows)),

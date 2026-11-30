@@ -361,7 +361,7 @@ def fetch_initial_state_data(
         if user_profile is None:
             state["saved_snippets"] = []
         else:
-            state["saved_snippets"] = do_get_saved_snippets(user_profile, rust_display_for_get=True)
+            state["saved_snippets"] = do_get_saved_snippets(user_profile)
 
     if want("navigation_views"):
         if user_profile is None:

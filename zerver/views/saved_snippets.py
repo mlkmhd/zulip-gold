@@ -37,9 +37,7 @@ def get_saved_snippets(
 ) -> HttpResponse:
     return json_success(
         request,
-        data=_saved_snippet_get_envelope(
-            do_get_saved_snippets(user_profile, rust_display_for_get=True)
-        ),
+        data=_saved_snippet_get_envelope(do_get_saved_snippets(user_profile)),
     )
 
 
