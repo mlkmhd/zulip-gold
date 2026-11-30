@@ -42,6 +42,34 @@ class RawReactionRow(TypedDict):
     user_profile_id: int
 
 
+_message_sender_hydration_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_SENDER_HYDRATION", "PREPARED_MESSAGE_SENDER_HYDRATION_API"
+)
+_hydrate_prepared_message_senders = getattr(
+    _message_sender_hydration_backend, "hydrate_prepared_message_senders", None
+)
+
+
+def _hydrate_selected_message_senders(
+    messages: list[dict[str, Any]], senders: Mapping[int, Mapping[str, object]]
+) -> None:
+    native = _hydrate_prepared_message_senders
+    if native is not None and native(messages, senders):
+        return
+
+    for obj in messages:
+        sender_id = obj["sender_id"]
+        user_row = senders[sender_id]
+        obj["sender_full_name"] = user_row["full_name"]
+        obj["sender_email"] = user_row["email"]
+        obj["sender_delivery_email"] = user_row["delivery_email"]
+        obj["sender_realm_str"] = user_row["realm__string_id"]
+        obj["sender_avatar_source"] = user_row["avatar_source"]
+        obj["sender_avatar_version"] = user_row["avatar_version"]
+        obj["sender_is_mirror_dummy"] = user_row["is_mirror_dummy"]
+        obj["sender_email_address_visibility"] = user_row["email_address_visibility"]
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -595,17 +623,7 @@ class MessageDict:
 
         sender_dict = {row["id"]: row for row in rows}
 
-        for obj in objs:
-            sender_id = obj["sender_id"]
-            user_row = sender_dict[sender_id]
-            obj["sender_full_name"] = user_row["full_name"]
-            obj["sender_email"] = user_row["email"]
-            obj["sender_delivery_email"] = user_row["delivery_email"]
-            obj["sender_realm_str"] = user_row["realm__string_id"]
-            obj["sender_avatar_source"] = user_row["avatar_source"]
-            obj["sender_avatar_version"] = user_row["avatar_version"]
-            obj["sender_is_mirror_dummy"] = user_row["is_mirror_dummy"]
-            obj["sender_email_address_visibility"] = user_row["email_address_visibility"]
+        _hydrate_selected_message_senders(objs, sender_dict)
 
     @staticmethod
     def hydrate_recipient_info(obj: dict[str, Any], display_recipient: DisplayRecipientT) -> None:

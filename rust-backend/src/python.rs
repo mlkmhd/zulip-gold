@@ -539,6 +539,7 @@ mod _zulip_backend {
         module.add("PREPARED_DM_PIN_EVENT_API", 1)?;
         module.add("PREPARED_SUBMESSAGE_EVENT_API", 1)?;
         module.add("PREPARED_MESSAGE_CACHE_MAP_API", 1)?;
+        module.add("PREPARED_MESSAGE_SENDER_HYDRATION_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4909,6 +4910,48 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn hydrate_prepared_message_senders(
+        rows: &Bound<'_, PyAny>,
+        senders: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        let Ok(senders) = senders.cast_exact::<PyDict>() else {
+            return Ok(false);
+        };
+        if rows.iter().any(|row| !row.is_exact_instance_of::<PyDict>())
+            || senders
+                .iter()
+                .any(|(_, row)| !row.is_exact_instance_of::<PyDict>())
+        {
+            return Ok(false);
+        }
+        let py = rows.py();
+        let key = pyo3::intern!(py, "sender_id");
+        let fields = [
+            ("sender_full_name", "full_name"),
+            ("sender_email", "email"),
+            ("sender_delivery_email", "delivery_email"),
+            ("sender_realm_str", "realm__string_id"),
+            ("sender_avatar_source", "avatar_source"),
+            ("sender_avatar_version", "avatar_version"),
+            ("sender_is_mirror_dummy", "is_mirror_dummy"),
+            (
+                "sender_email_address_visibility",
+                "email_address_visibility",
+            ),
+        ];
+        for row in rows.iter() {
+            let sender = senders.as_any().get_item(row.get_item(key)?)?;
+            for (destination, source) in fields {
+                row.set_item(destination, sender.get_item(source)?)?;
+            }
+        }
+        Ok(true)
     }
 
     #[pyfunction]
