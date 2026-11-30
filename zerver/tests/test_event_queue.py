@@ -32,6 +32,7 @@ from zerver.tornado.event_queue import (
     add_client_gc_hook,
     allocate_client_descriptor,
     build_client_presence_events,
+    build_client_realm_emoji_events,
     clients,
     compute_full_event_type,
     gc_event_queues,
@@ -1326,6 +1327,26 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_realm_emoji_events_preserve_legacy_and_new_payloads(self) -> None:
+        row = {"name": "سلام", "deactivated": False}
+        rows = {"4": row}
+        event = {"type": "realm_emoji", "op": "add", "emoji": row, "realm_emoji": rows}
+        inputs: tuple[Mapping[str, object], ...] = (event, MappingProxyType(event))
+        for data in inputs:
+            actual = build_client_realm_emoji_events(data)
+            with mock.patch.object(
+                native_event_queue, "_build_prepared_client_realm_emoji_events", None
+            ):
+                expected = build_client_realm_emoji_events(data)
+            self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
+            modern, legacy = actual
+            self.assertNotIn("realm_emoji", modern)
+            self.assertIs(modern["emoji"], row)
+            self.assertIs(legacy["realm_emoji"], rows)
+            self.assertIs(event["realm_emoji"], rows)
+        with self.assertRaisesRegex(KeyError, "realm_emoji"):
+            build_client_realm_emoji_events({"type": "realm_emoji"})
+
     def test_prepared_presence_client_events_preserve_wire_order_and_nested_payloads(self) -> None:
         legacy: dict[str, object] = {"website": {"status": "active"}}
         modern: dict[str, object] = {"active_timestamp": 12, "idle_timestamp": 13}

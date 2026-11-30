@@ -2,8 +2,9 @@
 
 import os
 from collections import deque
+from collections.abc import Mapping
 from importlib import import_module
-from typing import cast
+from typing import Any, cast
 
 from zerver.lib.native_backend import load_native_contract
 
@@ -34,6 +35,24 @@ except ModuleNotFoundError as error:
     if error.name != "_zulip_backend":
         raise
     _backend = None
+
+
+_client_realm_emoji_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CLIENT_REALM_EMOJI_EVENTS", "PREPARED_CLIENT_REALM_EMOJI_EVENTS_API"
+)
+_build_prepared_client_realm_emoji_events = getattr(
+    _client_realm_emoji_backend, "build_prepared_client_realm_emoji_events", None
+)
+
+
+def build_client_realm_emoji_events(
+    event: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    if type(event) is dict and callable(_build_prepared_client_realm_emoji_events):
+        return cast(
+            tuple[dict[str, Any], dict[str, Any]], _build_prepared_client_realm_emoji_events(event)
+        )
+    return None
 
 
 def classify(event: object) -> str | None:

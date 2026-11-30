@@ -1445,7 +1445,13 @@ def process_presence_event(event: Mapping[str, Any], users: Iterable[int]) -> No
                     client.add_event(legacy_event)
 
 
-def process_realm_emoji_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+def build_client_realm_emoji_events(
+    event: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    native = native_event_queue.build_client_realm_emoji_events(event)
+    if native is not None:
+        return native
+
     # For clients that support individual emoji changes, send the
     # event as-is (without the legacy realm_emoji field).  For
     # legacy clients, transform it into the old realm_emoji/update
@@ -1453,7 +1459,11 @@ def process_realm_emoji_event(event: Mapping[str, Any], users: Iterable[int]) ->
     new_event = dict(event)
     realm_emoji = new_event.pop("realm_emoji")
     legacy_event = dict(type="realm_emoji", op="update", realm_emoji=realm_emoji)
+    return new_event, legacy_event
 
+
+def process_realm_emoji_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+    new_event, legacy_event = build_client_realm_emoji_events(event)
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
             if client.accepts_event(event):

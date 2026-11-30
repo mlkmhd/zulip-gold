@@ -628,6 +628,11 @@ mod _zulip_backend {
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
         module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
         module.add("PREPARED_CLIENT_PRESENCE_EVENTS_API", 1)?;
+        module.add("PREPARED_CLIENT_REALM_EMOJI_EVENTS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_client_realm_emoji_events,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_client_presence_events,
             module
@@ -7584,6 +7589,19 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_client_realm_emoji_events<'py>(
+        event: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let new_event = event.copy()?;
+        let full_emoji = new_event.call_method1("pop", ("realm_emoji",))?;
+        let legacy_event = PyDict::new(event.py());
+        legacy_event.set_item("type", "realm_emoji")?;
+        legacy_event.set_item("op", "update")?;
+        legacy_event.set_item("realm_emoji", full_emoji)?;
+        PyTuple::new(event.py(), [new_event, legacy_event])
     }
 
     #[pyfunction]
