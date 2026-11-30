@@ -10,6 +10,7 @@ from typing_extensions import override
 
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
+from zerver.lib import native_presence
 from zerver.lib.presence import format_legacy_presence_dict, get_presence_dict_by_realm
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import make_client, reset_email_visibility_to_everyone_in_zulip_realm
@@ -847,6 +848,26 @@ class SingleUserPresenceTests(ZulipTestCase):
         self.assertIsInstance(result_dict["presence"]["idle_timestamp"], int)
         self.assertIsInstance(result_dict["server_timestamp"], float)
         self.assertEqual(set(result_dict["presence"]["website"].keys()), {"status", "timestamp"})
+
+    @time_machine.travel("2026-11-28T10:00:00Z", tick=False)
+    def test_single_user_response_keeps_api_and_web_bytes(self) -> None:
+        user = self.example_user("othello")
+        self.login_user(user)
+        self.assert_json_success(self.client_post("/json/users/me/presence", {"status": "active"}))
+        requests = (
+            lambda: self.client_get(f"/json/users/{user.id}/presence"),
+            lambda: self.api_get(user, f"/api/v1/users/{user.id}/presence"),
+        )
+        for index, send in enumerate(requests):
+            with self.subTest(index=index):
+                actual = send()
+                with mock.patch.object(
+                    native_presence, "_build_prepared_single_presence_response", None
+                ):
+                    expected = send()
+                self.assert_json_success(actual)
+                self.assert_json_success(expected)
+                self.assertEqual(actual.content, expected.content)
 
     def test_ping_only(self) -> None:
         self.login("othello")

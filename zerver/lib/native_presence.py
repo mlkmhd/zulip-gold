@@ -107,6 +107,21 @@ def finish_single_user(
     return cast(dict[str, object] | None, native(modern, legacy, duration, offline_threshold))
 
 
+_build_prepared_single_presence_response = getattr(
+    _single_response_backend, "build_prepared_single_presence_response", None
+)
+
+
+def single_user_http_response(
+    presence: dict[str, object], server_timestamp: float
+) -> dict[str, object]:
+    if callable(_build_prepared_single_presence_response):
+        return cast(
+            dict[str, object], _build_prepared_single_presence_response(presence, server_timestamp)
+        )
+    return {"presence": presence, "server_timestamp": server_timestamp}
+
+
 def replay_presence_event(
     state: dict[str, object],
     event: dict[str, object],

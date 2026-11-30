@@ -621,6 +621,10 @@ mod _zulip_backend {
         module.add("PRESENCE_MODERN_TIMESTAMPS_API", 1)?;
         module.add("PRESENCE_LEGACY_DISPLAY_API", 1)?;
         module.add("PRESENCE_SINGLE_USER_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_single_presence_response,
+            module
+        )?)?;
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
         module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
         module.add("PREPARED_PRESENCE_CURSOR_API", 1)?;
@@ -7548,6 +7552,16 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_single_presence_response<'py>(
+        presence: &Bound<'py, PyAny>,
+        server_timestamp: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let response = prepared_get_envelope(presence, "presence")?;
+        response.set_item("server_timestamp", server_timestamp)?;
+        Ok(response)
     }
 
     #[pyfunction]

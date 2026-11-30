@@ -89,7 +89,7 @@ def get_presence_backend(
         )
         if native is not None:
             return json_success(
-                request, data={"presence": native, "server_timestamp": server_timestamp}
+                request, data=native_presence.single_user_http_response(native, server_timestamp)
             )
 
     if aggr_status_duration > offline_threshold:
@@ -99,7 +99,9 @@ def get_presence_backend(
         val.pop("pushable", None)
 
     presence = {**modern_presence, **legacy_presence}
-    return json_success(request, data={"presence": presence, "server_timestamp": server_timestamp})
+    return json_success(
+        request, data=native_presence.single_user_http_response(presence, server_timestamp)
+    )
 
 
 def get_status_backend(
