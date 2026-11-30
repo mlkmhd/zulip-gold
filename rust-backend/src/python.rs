@@ -545,6 +545,7 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_SENDER_BATCH_API", 1)?;
         module.add("PREPARED_WIDE_MESSAGE_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_READ_BATCH_API", 1)?;
+        module.add("PREPARED_MESSAGE_CACHE_MODEL_ROWS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4915,6 +4916,53 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_message_cache_model_rows<'py>(
+        messages: &Bound<'py, PyAny>,
+        topic_key: &Bound<'py, PyAny>,
+        rendering_realm_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = messages.py();
+        let rows = PyList::empty(py);
+        for message in messages.try_iter()? {
+            let message = message?;
+            let row = PyDict::new(py);
+            row.set_item("id", message.getattr("id")?)?;
+            row.set_item(topic_key, message.call_method0("topic_name")?)?;
+            for field in [
+                "date_sent",
+                "last_edit_time",
+                "edit_history",
+                "content",
+                "rendered_content",
+                "rendered_content_version",
+            ] {
+                row.set_item(field, message.getattr(field)?)?;
+            }
+            row.set_item("recipient_id", message.getattr("recipient")?.getattr("id")?)?;
+            row.set_item(
+                "recipient__type",
+                message.getattr("recipient")?.getattr("type")?,
+            )?;
+            row.set_item(
+                "recipient__type_id",
+                message.getattr("recipient")?.getattr("type_id")?,
+            )?;
+            row.set_item("rendering_realm_id", rendering_realm_id.call1((&message,))?)?;
+            row.set_item("sender_id", message.getattr("sender")?.getattr("id")?)?;
+            row.set_item(
+                "sending_client__name",
+                message.getattr("sending_client")?.getattr("name")?,
+            )?;
+            row.set_item(
+                "sender__realm_id",
+                message.getattr("sender")?.getattr("realm_id")?,
+            )?;
+            rows.append(row)?;
+        }
+        Ok(rows)
     }
 
     #[pyfunction]

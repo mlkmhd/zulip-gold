@@ -125,6 +125,14 @@ _finish_prepared_message_read_batch = getattr(
 )
 
 
+_message_cache_model_rows_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_CACHE_MODEL_ROWS", "PREPARED_MESSAGE_CACHE_MODEL_ROWS_API"
+)
+_build_prepared_message_cache_model_rows = getattr(
+    _message_cache_model_rows_backend, "build_prepared_message_cache_model_rows", None
+)
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -492,26 +500,32 @@ class MessageDict:
                 return Stream.objects.get(id=message.recipient.type_id).realm_id
             return message.realm_id
 
-        message_rows = [
-            {
-                "id": message.id,
-                DB_TOPIC_NAME: message.topic_name(),
-                "date_sent": message.date_sent,
-                "last_edit_time": message.last_edit_time,
-                "edit_history": message.edit_history,
-                "content": message.content,
-                "rendered_content": message.rendered_content,
-                "rendered_content_version": message.rendered_content_version,
-                "recipient_id": message.recipient.id,
-                "recipient__type": message.recipient.type,
-                "recipient__type_id": message.recipient.type_id,
-                "rendering_realm_id": get_rendering_realm_id(message),
-                "sender_id": message.sender.id,
-                "sending_client__name": message.sending_client.name,
-                "sender__realm_id": message.sender.realm_id,
-            }
-            for message in messages
-        ]
+        native = _build_prepared_message_cache_model_rows
+        if native is not None:
+            message_rows = cast(
+                list[dict[str, Any]], native(messages, DB_TOPIC_NAME, get_rendering_realm_id)
+            )
+        else:
+            message_rows = [
+                {
+                    "id": message.id,
+                    DB_TOPIC_NAME: message.topic_name(),
+                    "date_sent": message.date_sent,
+                    "last_edit_time": message.last_edit_time,
+                    "edit_history": message.edit_history,
+                    "content": message.content,
+                    "rendered_content": message.rendered_content,
+                    "rendered_content_version": message.rendered_content_version,
+                    "recipient_id": message.recipient.id,
+                    "recipient__type": message.recipient.type,
+                    "recipient__type_id": message.recipient.type_id,
+                    "rendering_realm_id": get_rendering_realm_id(message),
+                    "sender_id": message.sender.id,
+                    "sending_client__name": message.sending_client.name,
+                    "sender__realm_id": message.sender.realm_id,
+                }
+                for message in messages
+            ]
 
         MessageDict.sew_submessages_and_reactions_to_msgs(message_rows)
         return [MessageDict.build_dict_from_raw_db_row(row) for row in message_rows]
