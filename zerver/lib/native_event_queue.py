@@ -73,6 +73,24 @@ def build_legacy_profile_fields_event(
     return None
 
 
+_empty_topic_fallback_backend = load_native_contract(
+    "ZULIP_RUST_CLIENT_EMPTY_TOPIC_FALLBACK", "CLIENT_EMPTY_TOPIC_FALLBACK_API"
+)
+_build_client_empty_topic_fallback = getattr(
+    _empty_topic_fallback_backend, "build_client_empty_topic_fallback", None
+)
+
+
+def client_empty_topic_fallback(
+    event: Mapping[str, Any], field: str, fallback: str
+) -> dict[str, Any] | None:
+    if type(event) is dict and callable(_build_client_empty_topic_fallback):
+        return cast(
+            dict[str, Any] | None, _build_client_empty_topic_fallback(event, field, fallback)
+        )
+    return None
+
+
 def classify(event: object) -> str | None:
     backend = _backend if _legacy_requested else _classification_backend
     native = getattr(backend, "classify_queued_event", None)

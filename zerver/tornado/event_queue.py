@@ -1795,13 +1795,17 @@ def process_stream_deletion_event(event: Mapping[str, Any], users: Iterable[int]
                 client.add_event(stream_delete_event)
 
 
-def process_user_topic_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    empty_topic_name_fallback_event: Mapping[str, Any] | dict[str, Any]
-    if event.get("topic_name") == "":
-        empty_topic_name_fallback_event = dict(event)
-        empty_topic_name_fallback_event["topic_name"] = Message.EMPTY_TOPIC_FALLBACK_NAME
+def process_empty_topic_compatible_event(
+    event: Mapping[str, Any], users: Iterable[int], topic_field: str
+) -> None:
+    fallback_topic = Message.EMPTY_TOPIC_FALLBACK_NAME
+    native = native_event_queue.client_empty_topic_fallback(event, topic_field, fallback_topic)
+    if native is not None:
+        legacy_event: Mapping[str, Any] = native
+    elif event.get(topic_field) == "":
+        legacy_event = dict(event) | {topic_field: fallback_topic}
     else:
-        empty_topic_name_fallback_event = event
+        legacy_event = event
 
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
@@ -1811,28 +1815,17 @@ def process_user_topic_event(event: Mapping[str, Any], users: Iterable[int]) -> 
             if client.empty_topic_name:
                 client.add_event(event)
             else:
-                client.add_event(empty_topic_name_fallback_event)
+                client.add_event(legacy_event)
+
+
+def process_user_topic_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+    process_empty_topic_compatible_event(event, users, "topic_name")
 
 
 def process_stream_typing_notification_event(
     event: Mapping[str, Any], users: Iterable[int]
 ) -> None:
-    empty_topic_name_fallback_event: Mapping[str, Any] | dict[str, Any]
-    if event.get("topic") == "":
-        empty_topic_name_fallback_event = dict(event)
-        empty_topic_name_fallback_event["topic"] = Message.EMPTY_TOPIC_FALLBACK_NAME
-    else:
-        empty_topic_name_fallback_event = event
-
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if not client.accepts_event(event):
-                continue
-
-            if client.empty_topic_name:
-                client.add_event(event)
-            else:
-                client.add_event(empty_topic_name_fallback_event)
+    process_empty_topic_compatible_event(event, users, "topic")
 
 
 def process_mark_message_unread_event(event: Mapping[str, Any], users: Iterable[int]) -> None:

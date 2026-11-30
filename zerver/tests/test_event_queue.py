@@ -20,7 +20,7 @@ from zerver.lib import native_event_queue, native_presence
 from zerver.lib.cache import cache_delete, get_muting_users_cache_key
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import HostRequestMock, dummy_handler, mock_queue_publish
-from zerver.models import Device, Recipient, Subscription, UserProfile, UserTopic
+from zerver.models import Device, Message, Recipient, Subscription, UserProfile, UserTopic
 from zerver.models.custom_profile_fields import CustomProfileField
 from zerver.models.streams import get_stream
 from zerver.tornado.event_queue import (
@@ -42,6 +42,8 @@ from zerver.tornado.event_queue import (
     maybe_enqueue_notifications,
     missedmessage_hook,
     persistent_queue_filename,
+    process_stream_typing_notification_event,
+    process_user_topic_event,
     receiver_is_off_zulip,
 )
 from zerver.tornado.views import cleanup_event_queue, get_events
@@ -1329,6 +1331,42 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_empty_topic_fallback_payloads(self) -> None:
+        for field, event_type, dispatch in [
+            ("topic_name", "user_topic", process_user_topic_event),
+            ("topic", "typing", process_stream_typing_notification_event),
+        ]:
+            for topic in ["", "موضوع", None]:
+                with self.subTest(field=field, topic=topic):
+                    modern = mock.Mock(empty_topic_name=True)
+                    legacy = mock.Mock(empty_topic_name=False)
+                    rejected = mock.Mock(empty_topic_name=False)
+                    rejected.accepts_event.return_value = False
+                    shared = {"sample": ["نمونه"]}
+                    event = {
+                        "type": event_type,
+                        "shared": shared,
+                        **({field: topic} if topic is not None else {}),
+                    }
+                    with mock.patch(
+                        "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                        return_value=[modern, legacy, rejected],
+                    ) as get_clients:
+                        dispatch(event, [123])
+                    get_clients.assert_called_once_with(123)
+                    for client in (modern, legacy, rejected):
+                        self.assertIs(client.accepts_event.call_args.args[0], event)
+                    rejected.add_event.assert_not_called()
+                    self.assertIs(modern.add_event.call_args.args[0], event)
+                    actual = legacy.add_event.call_args.args[0]
+                    if topic == "":
+                        self.assertIsNot(actual, event)
+                        self.assertEqual(event[field], "")
+                        self.assertEqual(actual, event | {field: Message.EMPTY_TOPIC_FALLBACK_NAME})
+                        self.assertIs(actual["shared"], shared)
+                    else:
+                        self.assertIs(actual, event)
+
     def test_prepared_legacy_profile_fields_event_keeps_deep_copy(self) -> None:
         original: dict[str, list[dict[str, object]]] = {
             "fields": [

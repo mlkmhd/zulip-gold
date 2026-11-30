@@ -630,6 +630,8 @@ mod _zulip_backend {
         module.add("PREPARED_CLIENT_PRESENCE_EVENTS_API", 1)?;
         module.add("PREPARED_CLIENT_REALM_EMOJI_EVENTS_API", 1)?;
         module.add("PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API", 1)?;
+        module.add("CLIENT_EMPTY_TOPIC_FALLBACK_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_client_empty_topic_fallback, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_legacy_profile_fields_event,
             module
@@ -7594,6 +7596,26 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_client_empty_topic_fallback<'py>(
+        event: &Bound<'py, PyDict>,
+        field: &str,
+        fallback: &str,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some(value) = event.get_item(field)? else {
+            return Ok(None);
+        };
+        let Ok(topic) = value.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        if !topic.eq("") {
+            return Ok(Some(event.clone()));
+        }
+        let result = event.copy()?;
+        result.set_item(field, fallback)?;
+        Ok(Some(result))
     }
 
     #[pyfunction]
