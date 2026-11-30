@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import orjson
 
+from zerver.lib import native_search_highlights
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.topic import MATCH_TOPIC
 from zerver.views import message_fetch
@@ -44,6 +45,31 @@ class NarrowMatchResponseRustTest(ZulipTestCase):
             self.assertEqual([call.args[0] for call in render.call_args_list], ["سلام", "two"])
             self.assertEqual(rows[12]["match_content"], "first")
             self.assertEqual(rows[3]["match_content"], "two")
+
+    def test_legacy_projection_preserves_selection_order_and_markup(self) -> None:
+        native = native_search_highlights._assemble_legacy
+        if native is None:
+            self.skipTest("Native legacy narrow projector is unavailable")
+        rows: list[tuple[int, str, str | None]] = [
+            (7, "old", None),
+            (5, "missing", None),
+            (3, "draft", ""),
+            (7, "latest &lt;", "<b>new</b>"),
+            (9, "older", None),
+        ]
+        legacy = {7: ("earlier", "<p>old</p>"), 9: ("سلام", "<p>🙂</p>")}
+        result = native_search_highlights.assemble_legacy(rows, legacy)
+        assert result is not None
+        self.assertEqual(list(result), [7, 3, 9])
+        self.assertEqual(
+            list(result.values()),
+            [
+                {"match_content": "<b>new</b>", MATCH_TOPIC: "latest &lt;"},
+                {"match_content": "", MATCH_TOPIC: "draft"},
+                {"match_content": "<p>🙂</p>", MATCH_TOPIC: "سلام"},
+            ],
+        )
+        self.assertIsNone(native(rows, {7: ("incomplete",)}))
 
     def test_web_and_legacy_mobile_search_reply_links(self) -> None:
         user = self.example_user("cordelia")

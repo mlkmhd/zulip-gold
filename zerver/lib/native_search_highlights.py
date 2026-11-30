@@ -20,6 +20,20 @@ _assemble_selected = getattr(_selected_backend, "assemble_selected_search_highli
 _assemble_unhighlighted = getattr(_selected_backend, "assemble_unhighlighted_narrow_matches", None)
 
 
+_legacy_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_LEGACY_NARROW_MATCHES", "PREPARED_LEGACY_NARROW_MATCHES_API"
+)
+_assemble_legacy = getattr(_legacy_backend, "assemble_legacy_narrow_matches", None)
+
+
+def assemble_legacy(
+    rows: list[tuple[int, str, str | None]], legacy: dict[int, tuple[str, str]]
+) -> dict[int, dict[str, str]] | None:
+    if not available() or _assemble_legacy is None:
+        return None
+    return cast("dict[int, dict[str, str]] | None", _assemble_legacy(rows, legacy))
+
+
 def assemble_unhighlighted(
     rows: list[tuple[int, str, str]],
 ) -> dict[int, dict[str, str]] | None:

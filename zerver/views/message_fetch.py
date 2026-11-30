@@ -504,6 +504,7 @@ def messages_in_narrow_backend(
             ),
         )
         raw_rows = list(plain_query.values_list("id", "escaped_topic_name", "rendered_content"))
+        native_fields = None
         if _all_plain_matches_rendered(raw_rows):
             selected_rows = raw_rows
         else:
@@ -522,14 +523,17 @@ def messages_in_narrow_backend(
                         ).rendered_content
                     legacy_rows[message.id] = (message.escaped_topic_name, html)
 
+            native_fields = native_search_highlights.assemble_legacy(raw_rows, legacy_rows)
             selected_rows = []
-            for message_id, topic, html in raw_rows:
-                if html is None:
-                    if message_id not in legacy_rows:
-                        continue
-                    topic, html = legacy_rows[message_id]
-                selected_rows.append((message_id, topic, html))
-        native_fields = native_search_highlights.assemble_unhighlighted(selected_rows)
+            if native_fields is None:
+                for message_id, topic, html in raw_rows:
+                    if html is None:
+                        if message_id not in legacy_rows:
+                            continue
+                        topic, html = legacy_rows[message_id]
+                    selected_rows.append((message_id, topic, html))
+        if native_fields is None:
+            native_fields = native_search_highlights.assemble_unhighlighted(selected_rows)
         if native_fields is None:
             fields_by_id = get_search_fields_batch(
                 (message_id, content, topic, [], []) for message_id, topic, content in selected_rows

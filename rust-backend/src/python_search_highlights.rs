@@ -164,6 +164,23 @@ pub(crate) fn assemble_unhighlighted_narrow_matches<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyDict>> {
+    assemble_unhighlighted_rows(py, rows, None)
+}
+
+#[pyfunction]
+pub(crate) fn assemble_legacy_narrow_matches<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    legacy: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyDict>> {
+    assemble_unhighlighted_rows(py, rows, Some(legacy.cast_exact::<PyDict>().ok()?))
+}
+
+fn assemble_unhighlighted_rows<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    legacy: Option<&Bound<'py, PyDict>>,
+) -> Option<Bound<'py, PyDict>> {
     let result = PyDict::new(py);
     let content_key = pyo3::intern!(py, "match_content");
     let subject_key = pyo3::intern!(py, "match_subject");
@@ -173,11 +190,24 @@ pub(crate) fn assemble_unhighlighted_narrow_matches<'py>(
             return None;
         }
         let id = row.get_item(0).ok()?;
-        let topic = row.get_item(1).ok()?;
-        let content = row.get_item(2).ok()?;
-        if !id.is_exact_instance_of::<PyInt>()
-            || !topic.is_exact_instance_of::<PyString>()
-            || !content.is_exact_instance_of::<PyString>()
+        if !id.is_exact_instance_of::<PyInt>() {
+            return None;
+        }
+        let mut topic = row.get_item(1).ok()?;
+        let mut content = row.get_item(2).ok()?;
+        if content.is_none() {
+            let replacement = legacy?.get_item(&id).ok()?;
+            let Some(replacement) = replacement else {
+                continue;
+            };
+            let replacement = replacement.cast_exact::<PyTuple>().ok()?;
+            if replacement.len() != 2 {
+                return None;
+            }
+            topic = replacement.get_item(0).ok()?;
+            content = replacement.get_item(1).ok()?;
+        }
+        if !topic.is_exact_instance_of::<PyString>() || !content.is_exact_instance_of::<PyString>()
         {
             return None;
         }
