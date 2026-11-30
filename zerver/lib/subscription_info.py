@@ -1109,22 +1109,18 @@ def gather_subscriptions_helper(
             streams_to_partially_fetch,
         )
 
-        for lst in [subscribed, unsubscribed]:
-            for stream_dict in lst:
+        for rows in (subscribed, unsubscribed, never_subscribed):
+            if native_channel_payload.attach_subscription_rosters(
+                rows, subscriber_map, streams_to_partially_fetch
+            ):
+                continue
+            for stream_dict in rows:
                 assert isinstance(stream_dict["stream_id"], int)
                 stream_id = stream_dict["stream_id"]
                 if stream_id in streams_to_partially_fetch:
                     stream_dict["partial_subscribers"] = subscriber_map[stream_id]
                 else:
                     stream_dict["subscribers"] = subscriber_map[stream_id]
-
-        for slim_stream_dict in never_subscribed:
-            assert isinstance(slim_stream_dict["stream_id"], int)
-            stream_id = slim_stream_dict["stream_id"]
-            if stream_id in streams_to_partially_fetch:
-                slim_stream_dict["partial_subscribers"] = subscriber_map[stream_id]
-            else:
-                slim_stream_dict["subscribers"] = subscriber_map[stream_id]
 
     if native_batch is None:
         subscribed.sort(key=lambda x: x["name"])

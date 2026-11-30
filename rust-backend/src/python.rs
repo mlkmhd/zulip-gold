@@ -855,6 +855,11 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_LINK_FIELDS_API", 1)?;
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
+        module.add("PREPARED_SUBSCRIPTION_ROSTERS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            attach_prepared_subscription_rosters,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_own_subscriptions_response,
             module
@@ -6376,6 +6381,57 @@ mod _zulip_backend {
             output.set_item(item.getattr("id")?.str()?, rendered)?;
         }
         Ok(output)
+    }
+
+    #[pyfunction]
+    fn attach_prepared_subscription_rosters<'py>(
+        rows: &Bound<'py, PyList>,
+        rosters: &Bound<'py, PyDict>,
+        partial_ids: &Bound<'py, PyList>,
+    ) -> PyResult<bool> {
+        if !rosters
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyInt>().is_ok())
+            || !partial_ids
+                .iter()
+                .all(|key| key.cast_exact::<PyInt>().is_ok())
+        {
+            return Ok(false);
+        }
+
+        // Resolve every key before mutating. Unusual inputs retain the original
+        // Python behavior, including the point at which errors are raised.
+        let mut prepared = Vec::with_capacity(rows.len());
+        for row in rows.iter() {
+            let Ok(row) = row.cast_into_exact::<PyDict>() else {
+                return Ok(false);
+            };
+            if !row
+                .iter()
+                .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+            {
+                return Ok(false);
+            }
+            let Some(id) = row.get_item("stream_id")? else {
+                return Ok(false);
+            };
+            let Ok(id) = id.cast_exact::<PyInt>() else {
+                return Ok(false);
+            };
+            let Some(roster) = rosters.get_item(id)? else {
+                return Ok(false);
+            };
+            let field = if partial_ids.contains(id)? {
+                "partial_subscribers"
+            } else {
+                "subscribers"
+            };
+            prepared.push((row, field, roster));
+        }
+        for (row, field, roster) in prepared {
+            row.set_item(field, roster)?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]

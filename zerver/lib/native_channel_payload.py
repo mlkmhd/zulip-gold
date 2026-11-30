@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING, TypeAlias, cast
@@ -64,6 +64,29 @@ _spectator_backend = load_native_contract(
 _model_stream_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_MODEL_STREAM_ROW", "PREPARED_MODEL_STREAM_ROW_API"
 )
+
+
+_roster_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_ROSTERS", "PREPARED_SUBSCRIPTION_ROSTERS_API"
+)
+_attach_prepared_subscription_rosters = getattr(
+    _roster_backend, "attach_prepared_subscription_rosters", None
+)
+
+
+def attach_subscription_rosters(
+    rows: Sequence[SubscriptionStreamDict | NeverSubscribedStreamDict],
+    rosters: dict[int, list[int]],
+    partial_ids: list[int],
+) -> bool:
+    native = _attach_prepared_subscription_rosters
+    return (
+        native is not None
+        and type(rows) is list
+        and type(rosters) is dict
+        and type(partial_ids) is list
+        and native(rows, rosters, partial_ids) is True
+    )
 
 
 def own_subscriptions_available(*, prepared: bool = False) -> bool:

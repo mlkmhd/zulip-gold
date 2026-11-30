@@ -4283,6 +4283,53 @@ class SubscriptionAPITest(ZulipTestCase):
                         [r["name"] for r in subscriptions], sorted(r["name"] for r in subscriptions)
                     )
 
+    def test_prepared_rosters_keep_complete_and_partial_response_bytes(self) -> None:
+        user = self.test_user
+        self.login_user(user)
+        small = self.subscribe(user, "Small roster test")
+        large = self.subscribe(user, "Large roster test")
+        self.subscribe(self.example_user("othello"), large.name)
+        native = native_channel_payload._attach_prepared_subscription_rosters
+
+        def request(session: bool, mode: str) -> "TestHttpResponse":
+            params = {"include_subscribers": mode}
+            if session:
+                return self.client_get("/json/users/me/subscriptions", params)
+            return self.api_get(user, "/api/v1/users/me/subscriptions", params)
+
+        with self.settings(MIN_PARTIAL_SUBSCRIBERS_CHANNEL_SIZE=2):
+            for session in (False, True):
+                for mode in ("true", "partial", "false"):
+                    with self.subTest(session=session, mode=mode):
+                        with mock.patch.object(
+                            native_channel_payload, "_attach_prepared_subscription_rosters", None
+                        ):
+                            reference = request(session, mode)
+                        if native is None:
+                            actual = request(session, mode)
+                        else:
+                            with mock.patch.object(
+                                native_channel_payload,
+                                "_attach_prepared_subscription_rosters",
+                                wraps=native,
+                            ) as attach:
+                                actual = request(session, mode)
+                                self.assertEqual(attach.call_count, 0 if mode == "false" else 3)
+                        rows = {
+                            row["stream_id"]: row
+                            for row in self.assert_json_success(actual)["subscriptions"]
+                        }
+                        self.assertEqual(actual.content, reference.content)
+                        for stream in (small, large):
+                            row = rows[stream.id]
+                            self.assertEqual(
+                                "subscribers" in row,
+                                mode == "true" or (mode == "partial" and stream == small),
+                            )
+                            self.assertEqual(
+                                "partial_subscribers" in row, mode == "partial" and stream == large
+                            )
+
     def test_successful_subscriptions_list_subscribers(self) -> None:
         """
         Calling /api/v1/users/me/subscriptions should successfully return your subscriptions.
