@@ -91,6 +91,24 @@ def client_empty_topic_fallback(
     return None
 
 
+_archived_channel_marker_backend = load_native_contract(
+    "ZULIP_RUST_CLIENT_ARCHIVED_CHANNEL_MARKER", "CLIENT_ARCHIVED_CHANNEL_MARKER_API"
+)
+_strip_client_archived_channel_marker = getattr(
+    _archived_channel_marker_backend, "strip_client_archived_channel_marker", None
+)
+
+
+def client_archived_channel_marker(
+    event: Mapping[str, Any], field: str
+) -> tuple[dict[str, Any], bool] | None:
+    if type(event) is dict and callable(_strip_client_archived_channel_marker):
+        return cast(
+            tuple[dict[str, Any], bool] | None, _strip_client_archived_channel_marker(event, field)
+        )
+    return None
+
+
 def classify(event: object) -> str | None:
     backend = _backend if _legacy_requested else _classification_backend
     native = getattr(backend, "classify_queued_event", None)

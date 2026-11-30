@@ -42,6 +42,8 @@ from zerver.tornado.event_queue import (
     maybe_enqueue_notifications,
     missedmessage_hook,
     persistent_queue_filename,
+    process_stream_creation_event,
+    process_stream_deletion_event,
     process_stream_typing_notification_event,
     process_user_topic_event,
     receiver_is_off_zulip,
@@ -1331,6 +1333,40 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_stream_archive_markers_keep_client_capabilities(self) -> None:
+        for field, op, dispatch in [
+            ("for_unarchiving", "create", process_stream_creation_event),
+            ("for_archiving", "delete", process_stream_deletion_event),
+        ]:
+            for marker in [None, False, True, "legacy truthiness"]:
+                with self.subTest(field=field, marker=marker):
+                    modern = mock.Mock(archived_channels=True)
+                    legacy = mock.Mock(archived_channels=False)
+                    rejected = mock.Mock(archived_channels=False)
+                    rejected.accepts_event.return_value = False
+                    shared = {"sample": ["نمونه"]}
+                    public_event = {"type": "stream", "op": op, "shared": shared}
+                    event = public_event | ({field: marker} if marker is not None else {})
+                    with mock.patch(
+                        "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                        return_value=[modern, legacy, rejected],
+                    ) as get_clients:
+                        dispatch(event, [123])
+                    get_clients.assert_called_once_with(123)
+                    actual = legacy.add_event.call_args.args[0]
+                    self.assertEqual(actual, public_event)
+                    self.assertIsNot(actual, event)
+                    self.assertIs(actual["shared"], shared)
+                    if marker is not None:
+                        self.assertIs(event[field], marker)
+                    for client in (modern, legacy, rejected):
+                        self.assertIs(client.accepts_event.call_args.args[0], actual)
+                    rejected.add_event.assert_not_called()
+                    if marker:
+                        modern.add_event.assert_not_called()
+                    else:
+                        self.assertIs(modern.add_event.call_args.args[0], actual)
+
     def test_prepared_empty_topic_fallback_payloads(self) -> None:
         for field, event_type, dispatch in [
             ("topic_name", "user_topic", process_user_topic_event),

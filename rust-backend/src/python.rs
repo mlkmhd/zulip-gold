@@ -631,6 +631,11 @@ mod _zulip_backend {
         module.add("PREPARED_CLIENT_REALM_EMOJI_EVENTS_API", 1)?;
         module.add("PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API", 1)?;
         module.add("CLIENT_EMPTY_TOPIC_FALLBACK_API", 1)?;
+        module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            strip_client_archived_channel_marker,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(build_client_empty_topic_fallback, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_legacy_profile_fields_event,
@@ -7596,6 +7601,24 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn strip_client_archived_channel_marker<'py>(
+        event: &Bound<'py, PyDict>,
+        field: &str,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, bool)>> {
+        match event.get_item(field)? {
+            Some(value) => {
+                let Ok(flag) = value.cast_exact::<pyo3::types::PyBool>() else {
+                    return Ok(None);
+                };
+                let result = event.copy()?;
+                result.del_item(field)?;
+                Ok(Some((result, flag.is_true())))
+            }
+            None => Ok(Some((event.copy()?, false))),
+        }
     }
 
     #[pyfunction]

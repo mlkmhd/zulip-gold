@@ -1773,26 +1773,29 @@ def process_user_group_name_update_event(event: Mapping[str, Any], users: Iterab
                 client.add_event(user_group_event)
 
 
-def process_stream_creation_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    stream_create_event = dict(event)
-    event_for_unarchiving_stream = stream_create_event.pop("for_unarchiving", False)
+def process_stream_archival_compatible_event(
+    event: Mapping[str, Any], users: Iterable[int], marker: str
+) -> None:
+    native = native_event_queue.client_archived_channel_marker(event, marker)
+    if native is None:
+        client_event = dict(event)
+        archival_change = client_event.pop(marker, False)
+    else:
+        client_event, archival_change = native
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(stream_create_event):
-                if event_for_unarchiving_stream and client.archived_channels:
+            if client.accepts_event(client_event):
+                if archival_change and client.archived_channels:
                     continue
-                client.add_event(stream_create_event)
+                client.add_event(client_event)
+
+
+def process_stream_creation_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+    process_stream_archival_compatible_event(event, users, "for_unarchiving")
 
 
 def process_stream_deletion_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    stream_delete_event = dict(event)
-    event_for_archiving_stream = stream_delete_event.pop("for_archiving", False)
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(stream_delete_event):
-                if event_for_archiving_stream and client.archived_channels:
-                    continue
-                client.add_event(stream_delete_event)
+    process_stream_archival_compatible_event(event, users, "for_archiving")
 
 
 def process_empty_topic_compatible_event(
