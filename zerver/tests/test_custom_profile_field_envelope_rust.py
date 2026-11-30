@@ -1,5 +1,5 @@
 from unittest import TestCase
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from zerver.views import custom_profile_fields as app
 
@@ -19,3 +19,15 @@ class CustomProfileFieldEnvelopeRustTest(TestCase):
         self.assertEqual(list(result), ["custom_fields"])
         self.assertIs(result["custom_fields"][0], data1)
         self.assertIs(result["custom_fields"][1], data2)
+
+    def test_create_response_retains_persisted_id(self) -> None:
+        class SavedFieldId(int):
+            pass
+
+        field_id = SavedFieldId(9)
+        actual = app._custom_field_create_response(field_id)
+        with patch.object(app, "_build_prepared_profile_field_create_response", None):
+            reference = app._custom_field_create_response(field_id)
+        self.assertEqual(actual, reference)
+        self.assertEqual(actual, {"id": field_id})
+        self.assertIs(actual["id"], field_id)

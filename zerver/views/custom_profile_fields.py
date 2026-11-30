@@ -37,6 +37,17 @@ _render_prepared_custom_profile_field_list = getattr(
 )
 
 
+_build_prepared_profile_field_create_response = getattr(
+    _prepared_custom_profile_fields, "build_prepared_profile_field_create_response", None
+)
+
+
+def _custom_field_create_response(field_id: int) -> dict[str, int]:
+    if callable(_build_prepared_profile_field_create_response):
+        return _build_prepared_profile_field_create_response(field_id)
+    return {"id": field_id}
+
+
 def _custom_field_list_response(
     rows: QuerySet[CustomProfileField],
 ) -> dict[str, list[ProfileDataElementBase]]:
@@ -228,7 +239,7 @@ def create_realm_custom_profile_field(
                 editable_by_user=editable_by_user,
                 use_for_user_matching=use_for_user_matching,
             )
-            return json_success(request, data={"id": field.id})
+            return json_success(request, data=_custom_field_create_response(field.id))
         else:
             field = try_add_realm_custom_profile_field(
                 realm=user_profile.realm,
@@ -241,7 +252,7 @@ def create_realm_custom_profile_field(
                 editable_by_user=editable_by_user,
                 use_for_user_matching=use_for_user_matching,
             )
-            return json_success(request, data={"id": field.id})
+            return json_success(request, data=_custom_field_create_response(field.id))
     except IntegrityError:
         raise JsonableError(_("A field with that label already exists."))
 

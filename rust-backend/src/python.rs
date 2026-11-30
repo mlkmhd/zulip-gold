@@ -701,6 +701,10 @@ mod _zulip_backend {
         module.add_function(wrap_pyfunction!(build_prepared_muted_users_event, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_muted_user_audit, module)?)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_profile_field_create_response,
+            module
+        )?)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add_function(wrap_pyfunction!(
             render_prepared_removed_playground,
@@ -6165,6 +6169,13 @@ mod _zulip_backend {
             field.set_item("type", new_type)?;
         }
         Ok(true)
+    }
+
+    #[pyfunction]
+    fn build_prepared_profile_field_create_response<'py>(
+        id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(id, "id")
     }
 
     #[pyfunction]
