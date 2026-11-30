@@ -3,7 +3,7 @@
 import os
 from collections.abc import Iterable
 from importlib import import_module
-from typing import cast
+from typing import Any, cast
 
 from zerver.lib.native_backend import load_native_contract
 from zerver.lib.user_message import UserMessageLite
@@ -31,6 +31,9 @@ _fill_prepared_fetch_default_labels = getattr(
 
 _prepared_fetch_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_MESSAGE_FETCH_LABELS", "PREPARED_MESSAGE_FETCH_LABELS_API"
+)
+_selected_fetch_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SELECTED_MESSAGE_RECEIPTS", "PREPARED_SELECTED_MESSAGE_RECEIPTS_API"
 )
 _prepared_send_backend = (
     None
@@ -74,6 +77,17 @@ def labels_by_id(
     if not callable(native):
         return None
     return cast("dict[int, list[str]] | None", native(list(rows), _ordered_public_labels()))
+
+
+def project_selected_fetch_rows(
+    rows: list[tuple[Any, ...]],
+) -> tuple[list[int], dict[int, list[str]]] | None:
+    native = getattr(_selected_fetch_backend, "project_selected_message_receipts", None)
+    if not callable(native) or not _standard_public_flags():
+        return None
+    return cast(
+        "tuple[list[int], dict[int, list[str]]] | None", native(rows, _ordered_public_labels())
+    )
 
 
 def fill_fetch_default_labels(

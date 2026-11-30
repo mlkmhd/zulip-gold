@@ -549,6 +549,25 @@ pub(crate) fn label_user_message_flags<'py>(
     records: &Bound<'py, PyAny>,
     labels: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
+    project_user_message_receipts(py, records, labels, None)
+}
+
+#[pyfunction]
+pub(crate) fn project_selected_message_receipts<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    labels: &Bound<'py, PyAny>,
+) -> PyResult<Option<(Bound<'py, PyList>, Bound<'py, PyDict>)>> {
+    let ids = PyList::empty(py);
+    Ok(project_user_message_receipts(py, rows, labels, Some(&ids))?.map(|flags| (ids, flags)))
+}
+
+fn project_user_message_receipts<'py>(
+    py: Python<'py>,
+    records: &Bound<'py, PyAny>,
+    labels: &Bound<'py, PyAny>,
+    ordered_ids: Option<&Bound<'py, PyList>>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
     let (Ok(records), Ok(labels)) = (
         records.cast_exact::<PyList>(),
         labels.cast_exact::<PyTuple>(),
@@ -575,7 +594,7 @@ pub(crate) fn label_user_message_flags<'py>(
         let Ok(record) = record.cast_exact::<PyTuple>() else {
             return Ok(None);
         };
-        if record.len() != 2 {
+        if record.len() < 2 || (ordered_ids.is_none() && record.len() != 2) {
             return Ok(None);
         }
         let id = record.get_item(0)?;
@@ -596,6 +615,9 @@ pub(crate) fn label_user_message_flags<'py>(
                 public.append(name)?;
             }
             remaining &= remaining - 1;
+        }
+        if let Some(ids) = ordered_ids {
+            ids.append(&id)?;
         }
         result.set_item(id, public)?;
     }

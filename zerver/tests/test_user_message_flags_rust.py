@@ -1,6 +1,7 @@
 from importlib import import_module
 from random import Random
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest import SkipTest
 from unittest.mock import Mock, patch
 
@@ -42,6 +43,35 @@ class UserMessageFlagsRustTest(ZulipTestCase):
         self.assertTrue(
             all(not UserMessage.NON_API_FLAGS.intersection(entry) for entry in reference.values())
         )
+
+    def test_selected_fetch_receipts_preserve_order_and_duplicate_ids(self) -> None:
+        backend = native_user_message_flags._selected_fetch_backend
+        if backend is None:
+            self.skipTest("No selected message receipt projection")
+        max_mask = 2**64 - 1
+        pairs = [(8, 0), (3, max_mask), (8, 1), (2**90, 4)]
+        rows: list[tuple[Any, ...]] = [
+            pair if index == 0 else (*pair, "unread search annotation")
+            for index, pair in enumerate(pairs)
+        ]
+        expected = {
+            message_id: UserMessage.flags_list_for_flags(mask) for message_id, mask in pairs
+        }
+        with patch.object(
+            backend,
+            "project_selected_message_receipts",
+            wraps=backend.project_selected_message_receipts,
+        ) as project:
+            self.assertEqual(
+                native_user_message_flags.project_selected_fetch_rows(rows),
+                ([8, 3, 8, 2**90], expected),
+            )
+            project.assert_called_once()
+        self.assertEqual(native_user_message_flags.project_selected_fetch_rows([]), ([], {}))
+        for atypical in ([(1, -1)], [(1, 2**64)], [(1,)], [(True, 0)]):
+            self.assertIsNone(native_user_message_flags.project_selected_fetch_rows(atypical))
+        with patch.object(UserMessage, "flags_list_for_flags", return_value=["custom"]):
+            self.assertIsNone(native_user_message_flags.project_selected_fetch_rows(rows))
 
     def test_prepared_send_keeps_delivery_users_and_public_labels(self) -> None:
         prepared = native_user_message_flags._prepared_send_backend
@@ -114,6 +144,7 @@ class UserMessageFlagsRustTest(ZulipTestCase):
                 self.subTest(flag=flag),
                 patch.object(native_user_message_flags, "_backend", None),
                 patch.object(native_user_message_flags, "_prepared_fetch_backend", None),
+                patch.object(native_user_message_flags, "_selected_fetch_backend", None),
             ):
                 response = self.api_get(owner, "/api/v1/messages", data)
                 ref = self.assert_json_success(response)
@@ -121,10 +152,26 @@ class UserMessageFlagsRustTest(ZulipTestCase):
             self.assertIn(
                 flag, next(row["flags"] for row in ref["messages"] if row["id"] == expected_id)
             )
+            selected = native_user_message_flags._selected_fetch_backend
+            if selected is not None:
+                with patch.object(
+                    selected,
+                    "project_selected_message_receipts",
+                    wraps=selected.project_selected_message_receipts,
+                ) as selected_witness:
+                    self.assertEqual(
+                        self.api_get(owner, "/api/v1/messages", data).content, ref_bytes
+                    )
+                if flag == "starred":
+                    selected_witness.assert_called_once()
+                else:
+                    selected_witness.assert_not_called()
+
             prepared = native_user_message_flags._prepared_fetch_backend
             if prepared is not None:
                 with (
                     patch.object(native_user_message_flags, "_backend", None),
+                    patch.object(native_user_message_flags, "_selected_fetch_backend", None),
                     patch.object(
                         prepared,
                         "label_user_message_flags",
@@ -148,7 +195,10 @@ class UserMessageFlagsRustTest(ZulipTestCase):
                 SimpleNamespace(),
                 SimpleNamespace(label_user_message_flags=decline),
             ):
-                with patch.object(native_user_message_flags, "_backend", candidate):
+                with (
+                    patch.object(native_user_message_flags, "_backend", candidate),
+                    patch.object(native_user_message_flags, "_selected_fetch_backend", None),
+                ):
                     self.assertEqual(
                         self.api_get(owner, "/api/v1/messages", data).content, ref_bytes
                     )

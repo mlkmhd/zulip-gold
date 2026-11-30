@@ -382,20 +382,24 @@ def get_messages_backend(
                 result_message_ids, user_message_flags, historical=True
             )
         else:
-            native_flags = None
-            if native_user_message_flags.available(prepared_fetch=True):
-                native_flags = native_user_message_flags.labels_by_id(
-                    ((row[0], row[1]) for row in rows), prepared_fetch=True
-                )
-            if native_flags is not None:
-                user_message_flags = native_flags
-                result_message_ids = [row[0] for row in rows]
+            selected_receipts = native_user_message_flags.project_selected_fetch_rows(rows)
+            if selected_receipts is not None:
+                result_message_ids, user_message_flags = selected_receipts
             else:
-                for row in rows:
-                    message_id = row[0]
-                    flags = row[1]
-                    user_message_flags[message_id] = UserMessage.flags_list_for_flags(flags)
-                    result_message_ids.append(message_id)
+                native_flags = None
+                if native_user_message_flags.available(prepared_fetch=True):
+                    native_flags = native_user_message_flags.labels_by_id(
+                        ((row[0], row[1]) for row in rows), prepared_fetch=True
+                    )
+                if native_flags is not None:
+                    user_message_flags = native_flags
+                    result_message_ids = [row[0] for row in rows]
+                else:
+                    for row in rows:
+                        message_id = row[0]
+                        flags = row[1]
+                        user_message_flags[message_id] = UserMessage.flags_list_for_flags(flags)
+                        result_message_ids.append(message_id)
 
         search_fields: dict[int, dict[str, str]] = {}
         if is_search:
