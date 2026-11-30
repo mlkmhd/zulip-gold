@@ -2,7 +2,7 @@
 
 import os
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from importlib import import_module
 from typing import Any, cast
 
@@ -51,6 +51,24 @@ def build_client_realm_emoji_events(
     if type(event) is dict and callable(_build_prepared_client_realm_emoji_events):
         return cast(
             tuple[dict[str, Any], dict[str, Any]], _build_prepared_client_realm_emoji_events(event)
+        )
+    return None
+
+
+_legacy_profile_fields_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CLIENT_PROFILE_FIELDS_EVENT", "PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API"
+)
+_build_prepared_legacy_profile_fields_event = getattr(
+    _legacy_profile_fields_backend, "build_prepared_legacy_profile_fields_event", None
+)
+
+
+def build_legacy_profile_fields_event(
+    event: Mapping[str, Any], deepcopy: Callable[..., object], downgrade: Callable[..., object]
+) -> dict[str, Any] | None:
+    if type(event) is dict and callable(_build_prepared_legacy_profile_fields_event):
+        return cast(
+            dict[str, Any], _build_prepared_legacy_profile_fields_event(event, deepcopy, downgrade)
         )
     return None
 

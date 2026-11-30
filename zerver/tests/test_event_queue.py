@@ -21,6 +21,7 @@ from zerver.lib.cache import cache_delete, get_muting_users_cache_key
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import HostRequestMock, dummy_handler, mock_queue_publish
 from zerver.models import Device, Recipient, Subscription, UserProfile, UserTopic
+from zerver.models.custom_profile_fields import CustomProfileField
 from zerver.models.streams import get_stream
 from zerver.tornado.event_queue import (
     DEFAULT_EVENT_QUEUE_TIMEOUT_SECS,
@@ -33,6 +34,7 @@ from zerver.tornado.event_queue import (
     allocate_client_descriptor,
     build_client_presence_events,
     build_client_realm_emoji_events,
+    build_legacy_profile_fields_event,
     clients,
     compute_full_event_type,
     gc_event_queues,
@@ -1327,6 +1329,24 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_legacy_profile_fields_event_keeps_deep_copy(self) -> None:
+        original: dict[str, list[dict[str, object]]] = {
+            "fields": [
+                {"type": CustomProfileField.PRONOUNS, "extra": {"sample": ["نمونه"]}},
+                {"type": CustomProfileField.PARAGRAPH},
+            ],
+        }
+        actual = build_legacy_profile_fields_event(original)
+        with mock.patch.object(
+            native_event_queue, "_build_prepared_legacy_profile_fields_event", None
+        ):
+            expected = build_legacy_profile_fields_event(original)
+        self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
+        self.assertEqual(actual["fields"][0]["type"], CustomProfileField.SHORT_TEXT)
+        self.assertEqual(actual["fields"][1]["type"], CustomProfileField.PARAGRAPH)
+        self.assertEqual(original["fields"][0]["type"], CustomProfileField.PRONOUNS)
+        self.assertIsNot(actual["fields"][0]["extra"], original["fields"][0]["extra"])
+
     def test_prepared_realm_emoji_events_preserve_legacy_and_new_payloads(self) -> None:
         row = {"name": "سلام", "deactivated": False}
         rows = {"4": row}

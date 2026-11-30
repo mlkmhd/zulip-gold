@@ -629,6 +629,11 @@ mod _zulip_backend {
         module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
         module.add("PREPARED_CLIENT_PRESENCE_EVENTS_API", 1)?;
         module.add("PREPARED_CLIENT_REALM_EMOJI_EVENTS_API", 1)?;
+        module.add("PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_legacy_profile_fields_event,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_client_realm_emoji_events,
             module
@@ -7589,6 +7594,20 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_legacy_profile_fields_event<'py>(
+        event: &Bound<'py, PyDict>,
+        deepcopy: &Bound<'py, PyAny>,
+        downgrade: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let fields = deepcopy.call1((event.as_any().get_item("fields")?,))?;
+        downgrade.call1((&fields,))?;
+        let result = PyDict::new(event.py());
+        result.set_item("type", "custom_profile_fields")?;
+        result.set_item("fields", fields)?;
+        Ok(result)
     }
 
     #[pyfunction]

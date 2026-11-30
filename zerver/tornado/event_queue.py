@@ -1644,14 +1644,21 @@ def process_message_update_event(
                 client.add_event(user_event_copy)
 
 
-def process_custom_profile_fields_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+def build_legacy_profile_fields_event(event: Mapping[str, Any]) -> dict[str, Any]:
+    native = native_event_queue.build_legacy_profile_fields_event(
+        event, copy.deepcopy, downgrade_pronouns_profile_field_types
+    )
+    if native is not None:
+        return native
+
     pronouns_type_unsupported_fields = copy.deepcopy(event["fields"])
     downgrade_pronouns_profile_field_types(pronouns_type_unsupported_fields)
 
-    pronouns_type_unsupported_event = dict(
-        type="custom_profile_fields", fields=pronouns_type_unsupported_fields
-    )
+    return dict(type="custom_profile_fields", fields=pronouns_type_unsupported_fields)
 
+
+def process_custom_profile_fields_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+    pronouns_type_unsupported_event = build_legacy_profile_fields_event(event)
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
             if client.accepts_event(event):
