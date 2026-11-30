@@ -627,6 +627,11 @@ mod _zulip_backend {
         module.add("PREPARED_DRAFT_CREATE_MODELS_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_draft_event, module)?)?;
         module.add("PREPARED_DRAFT_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_draft_create_result,
+            module
+        )?)?;
+        module.add("PREPARED_DRAFT_CREATE_RESULT_API", 1)?;
         module.add("CHANNEL_FOLDER_REPLAY_API", 1)?;
         module.add("DRAFT_REPLAY_API", 1)?;
         module.add("PERSONAL_LIST_REPLAY_API", 1)?;
@@ -3202,6 +3207,21 @@ mod _zulip_backend {
                     .collect()
             })
             .transpose()
+    }
+
+    #[pyfunction]
+    fn build_prepared_draft_create_result<'py>(
+        created: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = created.py();
+        let ids = PyList::empty(py);
+        let id = pyo3::intern!(py, "id");
+        for draft in created.try_iter()? {
+            ids.append(draft?.getattr(id)?)?;
+        }
+        let result = PyDict::new(py);
+        result.set_item("ids", ids)?;
+        Ok(result)
     }
 
     #[pyfunction]

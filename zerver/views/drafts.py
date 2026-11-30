@@ -16,6 +16,21 @@ from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models import Draft, UserProfile
 
+_rust_draft_create_result = load_native_contract(
+    "ZULIP_RUST_PREPARED_DRAFT_CREATE_RESULT", "PREPARED_DRAFT_CREATE_RESULT_API"
+)
+_build_prepared_draft_create_result = getattr(
+    _rust_draft_create_result, "build_prepared_draft_create_result", None
+)
+
+
+def _draft_create_result(created: list[Draft]) -> dict[str, list[int]]:
+    native = _build_prepared_draft_create_result
+    if native is not None:
+        return native(created)
+    return {"ids": [draft.id for draft in created]}
+
+
 _rust_draft_get_display = load_native_contract(
     "ZULIP_RUST_DRAFT_GET_DISPLAY", "DRAFT_GET_DISPLAY_API"
 )
@@ -57,8 +72,7 @@ def create_drafts(
     drafts: DraftBatchInput,
 ) -> HttpResponse:
     created_draft_objects = do_create_drafts(drafts, user_profile)
-    draft_ids = [draft_object.id for draft_object in created_draft_objects]
-    return json_success(request, data={"ids": draft_ids})
+    return json_success(request, data=_draft_create_result(created_draft_objects))
 
 
 @draft_endpoint
