@@ -2,7 +2,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from zerver.lib.test_classes import ZulipTestCase
-from zerver.lib.url_preview.parsers import open_graph
+from zerver.lib.url_preview.parsers import generic, open_graph
 from zerver.lib.url_preview.types import UrlEmbedData
 
 
@@ -35,3 +35,23 @@ class OpenGraphMetadataRustTest(ZulipTestCase):
                 [call.args[0] for call in validate.call_args_list],
                 ["/img/old.png", "/img/final.png", "http://["],
             )
+
+    def test_generic_text_preserves_dom_precedence_and_existing_image(self) -> None:
+        native = generic._collect_prepared_generic_link_text
+        if native is None:
+            self.skipTest("Native generic link text is unavailable")
+        cases = (
+            b"<p>first</p><h1>heading</h1><img src='/cover.png'><p>later</p>",
+            b"<title>title</title><h1>heading</h1><meta name='description' content='meta'>",
+            b"<title></title><h1></h1><p></p><p>not first</p>",
+            b"<p>first</p><h1>heading</h1><meta name='description' content=''><p>later</p>",
+        )
+        for html in cases:
+            with patch.object(generic, "_collect_prepared_generic_link_text", None):
+                expected = generic.GenericParser(html, "text/html").extract_data()
+            with patch.object(
+                generic, "_collect_prepared_generic_link_text", wraps=native
+            ) as formatter:
+                actual = generic.GenericParser(html, "text/html").extract_data()
+            formatter.assert_called_once()
+            self.assertEqual(actual, expected)

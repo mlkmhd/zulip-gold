@@ -525,6 +525,7 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_INTRO_TEXT_API", 1)?;
         module.add("PREPARED_INVITATION_LIST_API", 1)?;
         module.add("PREPARED_OPEN_GRAPH_METADATA_API", 1)?;
+        module.add("PREPARED_GENERIC_LINK_TEXT_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4561,6 +4562,51 @@ mod _zulip_backend {
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn collect_prepared_generic_link_text<'py>(
+        py: Python<'py>,
+        soup: &Bound<'py, PyAny>,
+        tag_type: &Bound<'py, PyAny>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let mut title = py.None().into_bound(py);
+        for name in ["title", "h1"] {
+            if soup.getattr(name)?.is_truthy()? && soup.getattr(name)?.getattr("text")?.ne("")? {
+                title = soup.getattr(name)?.getattr("text")?;
+                break;
+            }
+        }
+
+        let attrs = PyDict::new(py);
+        attrs.set_item("name", "description")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("attrs", attrs)?;
+        let description = soup.call_method("find", ("meta",), Some(&kwargs))?;
+        if description.is_instance(tag_type)?
+            && description.call_method1("get", ("content", ""))?.ne("")?
+        {
+            let content = description.get_item("content")?;
+            if !content.is_instance_of::<PyString>() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            return Ok((title, description.get_item("content")?));
+        }
+
+        let first_h1 = soup.call_method1("find", ("h1",))?;
+        if first_h1.is_truthy()? {
+            let first_p = first_h1.call_method1("find_next", ("p",))?;
+            if first_p.is_truthy()? && first_p.getattr("text")?.ne("")? {
+                return Ok((title, first_p.getattr("text")?));
+            }
+        }
+        let first_p = soup.call_method1("find", ("p",))?;
+        let description = if first_p.is_truthy()? && first_p.getattr("text")?.ne("")? {
+            first_p.getattr("text")?
+        } else {
+            py.None().into_bound(py)
+        };
+        Ok((title, description))
     }
 
     #[pyfunction]

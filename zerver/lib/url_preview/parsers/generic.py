@@ -1,15 +1,33 @@
+from typing import cast
 from urllib.parse import urlsplit
 
 from bs4.element import Tag
 from typing_extensions import override
 
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.url_preview.parsers.base import BaseParser
 from zerver.lib.url_preview.types import UrlEmbedData
+
+_generic_link_text_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_GENERIC_LINK_TEXT", "PREPARED_GENERIC_LINK_TEXT_API"
+)
+_collect_prepared_generic_link_text = getattr(
+    _generic_link_text_backend, "collect_prepared_generic_link_text", None
+)
 
 
 class GenericParser(BaseParser):
     @override
     def extract_data(self) -> UrlEmbedData:
+        native = _collect_prepared_generic_link_text
+        if (
+            native is not None
+            and type(self) is GenericParser
+            and GenericParser._get_title is _REFERENCE_GET_TITLE
+            and GenericParser._get_description is _REFERENCE_GET_DESCRIPTION
+        ):
+            title, description = cast("tuple[str | None, str | None]", native(self._soup, Tag))
+            return UrlEmbedData(title=title, description=description, image=self._get_image())
         return UrlEmbedData(
             title=self._get_title(),
             description=self._get_description(),
@@ -59,3 +77,7 @@ class GenericParser(BaseParser):
                     return None
                 return first_image["src"]
         return None
+
+
+_REFERENCE_GET_TITLE = GenericParser._get_title
+_REFERENCE_GET_DESCRIPTION = GenericParser._get_description
