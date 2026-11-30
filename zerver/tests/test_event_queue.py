@@ -23,6 +23,7 @@ from zerver.lib.test_helpers import HostRequestMock, dummy_handler, mock_queue_p
 from zerver.lib.topic import ORIG_TOPIC, TOPIC_NAME
 from zerver.models import (
     Device,
+    Draft,
     Message,
     RealmAuditLog,
     Recipient,
@@ -1526,6 +1527,60 @@ class EventQueueTest(ZulipTestCase):
                 self.assertNotIn("id", actual)
                 self.assertEqual(original["flags"], [])
                 self.assertEqual(incoming["id"], 123)
+
+    def test_draft_edit_updates_owner_queue_and_database(self) -> None:
+        owner = self.example_user("hamlet")
+        other = self.example_user("othello")
+        stream = self.make_stream("Drafts for testing")
+        self.subscribe(owner, stream.name)
+        path = "/api/v1/drafts"
+        initial = {"type": "", "to": [], "topic": "", "content": "Before", "timestamp": 1595505700}
+        created = self.assert_json_success(
+            self.api_post(owner, path, {"drafts": orjson.dumps([initial]).decode()})
+        )
+        (draft_id,) = created["ids"]
+
+        def allocate(user_id: int) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="website",
+                    event_types=["drafts"],
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=owner.realm_id,
+                    user_profile_id=user_id,
+                )
+            )
+
+        owner_queue = allocate(owner.id).event_queue
+        other_queue = allocate(other.id).event_queue
+        modified = {
+            "type": "stream",
+            "to": [stream.id],
+            "topic": "عنوان",
+            "content": "Revised ☃",
+            "timestamp": 1595505800,
+        }
+        with self.capture_send_event_calls(expected_num_events=1) as notices:
+            self.assert_json_success(
+                self.api_patch(
+                    owner, f"{path}/{draft_id}", {"draft": orjson.dumps(modified).decode()}
+                )
+            )
+            self.assertEqual(notices, [])
+
+        saved = Draft.objects.get(id=draft_id, user_profile=owner)
+        self.assertEqual(saved.to_dict(), modified | {"id": draft_id})
+        process_notification(notices[0])
+        events = owner_queue.contents()
+        self.assert_length(events, 1)
+        self.assertEqual(
+            {key: value for key, value in events[0].items() if key != "id"},
+            {"type": "drafts", "op": "update", "draft": saved.to_dict()},
+        )
+        self.assertEqual(other_queue.contents(), [])
 
     def test_real_message_edit_queues_keep_recipient_flags(self) -> None:
         sender = self.example_user("hamlet")

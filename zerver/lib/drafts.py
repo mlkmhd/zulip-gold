@@ -69,6 +69,12 @@ _rust_django_draft_input = load_native_contract(
 _rust_draft_create_models = load_native_contract(
     "ZULIP_RUST_PREPARED_DRAFT_CREATE_MODELS", "PREPARED_DRAFT_CREATE_MODELS_API"
 )
+_rust_draft_edit_fields = load_native_contract(
+    "ZULIP_RUST_PREPARED_DRAFT_EDIT_FIELDS", "PREPARED_DRAFT_EDIT_FIELDS_API"
+)
+_apply_prepared_draft_edit_fields = getattr(
+    _rust_draft_edit_fields, "apply_prepared_draft_edit_fields", None
+)
 _rust_draft_event = load_native_contract(
     "ZULIP_RUST_PREPARED_DRAFT_EVENT", "PREPARED_DRAFT_EVENT_API"
 )
@@ -474,10 +480,14 @@ def do_edit_draft(draft_id: int, draft: DraftData, user_profile: UserProfile) ->
     except Draft.DoesNotExist:
         raise ResourceNotFoundError(_("Draft does not exist"))
     valid_draft_dict = further_validated_draft_dict(draft, user_profile)
-    draft_object.content = valid_draft_dict.content
-    draft_object.topic = valid_draft_dict.topic
-    draft_object.recipient_id = valid_draft_dict.recipient_id
-    draft_object.last_edit_time = valid_draft_dict.last_edit_time
+    apply_fields = _apply_prepared_draft_edit_fields
+    if apply_fields is not None:
+        apply_fields(draft_object, valid_draft_dict)
+    else:
+        draft_object.content = valid_draft_dict.content
+        draft_object.topic = valid_draft_dict.topic
+        draft_object.recipient_id = valid_draft_dict.recipient_id
+        draft_object.last_edit_time = valid_draft_dict.last_edit_time
 
     with transaction.atomic(durable=True):
         if _rust_draft_edit is None:

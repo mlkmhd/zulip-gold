@@ -715,6 +715,8 @@ mod _zulip_backend {
         module.add("DRAFT_TIMESTAMP_API", 1)?;
         module.add("PREPARED_DJANGO_DRAFT_INPUT_API", 1)?;
         module.add("PREPARED_DRAFT_CREATE_MODELS_API", 1)?;
+        module.add("PREPARED_DRAFT_EDIT_FIELDS_API", 1)?;
+        module.add_function(wrap_pyfunction!(apply_prepared_draft_edit_fields, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_draft_event, module)?)?;
         module.add("PREPARED_DRAFT_EVENT_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_draft_remove_event, module)?)?;
@@ -3419,6 +3421,17 @@ mod _zulip_backend {
         let kwargs = PyDict::new(draft_id.py());
         kwargs.set_item("draft_id", draft_id)?;
         event.call((), Some(&kwargs))
+    }
+
+    #[pyfunction]
+    fn apply_prepared_draft_edit_fields(
+        draft: &Bound<'_, PyAny>,
+        validated: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        for field in ["content", "topic", "recipient_id", "last_edit_time"] {
+            draft.setattr(field, validated.getattr(field)?)?;
+        }
+        Ok(())
     }
 
     #[pyfunction]
