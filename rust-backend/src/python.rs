@@ -694,6 +694,8 @@ mod _zulip_backend {
         )?)?;
         module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_muted_users_event, module)?)?;
+        module.add_function(wrap_pyfunction!(build_prepared_muted_user_audit, module)?)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add_function(wrap_pyfunction!(
@@ -6592,6 +6594,28 @@ mod _zulip_backend {
             code.setattr("text", make_atomic.call1((text,))?)?;
         }
         Ok(())
+    }
+
+    #[pyfunction]
+    fn build_prepared_muted_users_event<'py>(
+        models: &Bound<'py, PyAny>,
+        make_event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let kwargs = prepared_get_envelope(models, "muted_users")?;
+        make_event.call((), Some(&kwargs))
+    }
+
+    #[pyfunction]
+    fn build_prepared_muted_user_audit<'py>(
+        id: &Bound<'py, PyAny>,
+        unmuting: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let field = if unmuting {
+            "unmuted_user_id"
+        } else {
+            "muted_user_id"
+        };
+        prepared_get_envelope(id, field)
     }
 
     #[pyfunction]
