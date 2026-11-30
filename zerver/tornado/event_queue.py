@@ -1597,10 +1597,14 @@ def process_message_update_event(
     for user_data in users:
         user_profile_id = user_data["id"]
 
-        user_event = dict(event_template)  # shallow copy, but deep enough for our needs
-        for key in user_data:
-            if key != "id":
-                user_event[key] = user_data[key]
+        user_event = native_event_queue.merge_prepared_message_update_fields(
+            event_template, user_data
+        )
+        if user_event is None:
+            user_event = dict(event_template)
+            for key in user_data:
+                if key != "id":
+                    user_event[key] = user_data[key]
 
         # Only events where content edit is involved possibly send notifications.
         # Skip it for topic and/or channel edit or when a message's content

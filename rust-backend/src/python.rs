@@ -648,6 +648,11 @@ mod _zulip_backend {
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
         module.add("CLIENT_MESSAGE_UPDATE_TOPICS_API", 1)?;
+        module.add("PREPARED_MESSAGE_UPDATE_FIELDS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            merge_prepared_message_update_fields,
+            module
+        )?)?;
         module.add("PREPARED_SINGLE_MESSAGE_DELETION_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_single_message_deletion,
@@ -7697,6 +7702,30 @@ mod _zulip_backend {
         result.set_item("message_id", message_id)?;
         result.del_item("message_ids")?;
         Ok(Some(result))
+    }
+
+    #[pyfunction]
+    fn merge_prepared_message_update_fields<'py>(
+        template: &Bound<'py, PyDict>,
+        user: &Bound<'py, PyDict>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if !template
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(None);
+        }
+
+        let merged = template.copy()?;
+        for (key, value) in user.iter() {
+            let Ok(key) = key.cast_exact::<PyString>() else {
+                return Ok(None);
+            };
+            if !key.eq("id") {
+                merged.set_item(key, value)?;
+            }
+        }
+        Ok(Some(merged))
     }
 
     #[pyfunction]

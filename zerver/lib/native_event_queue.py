@@ -141,6 +141,23 @@ def rewrite_prepared_unread_stream_topics(details: object, fallback: str) -> boo
     )
 
 
+_message_update_fields_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_UPDATE_FIELDS", "PREPARED_MESSAGE_UPDATE_FIELDS_API"
+)
+_merge_prepared_message_update_fields = getattr(
+    _message_update_fields_backend, "merge_prepared_message_update_fields", None
+)
+
+
+def merge_prepared_message_update_fields(
+    template: dict[str, Any], user_data: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    native = _merge_prepared_message_update_fields
+    if native is None or type(template) is not dict or type(user_data) is not dict:
+        return None
+    return cast("dict[str, Any] | None", native(template, user_data))
+
+
 _message_update_topics_backend = load_native_contract(
     "ZULIP_RUST_CLIENT_MESSAGE_UPDATE_TOPICS", "CLIENT_MESSAGE_UPDATE_TOPICS_API"
 )

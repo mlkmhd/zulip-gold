@@ -1501,6 +1501,73 @@ class EventQueueTest(ZulipTestCase):
                 self.assertEqual(event["topic"], "")
                 self.assertEqual(event["message_ids"], [23, 8, 23])
 
+    def test_message_update_overlay_preserves_field_order_and_input(self) -> None:
+        class UnusualKey(str):
+            __slots__ = ()
+
+        shared = ["مرجع"]
+        flags = ["read"]
+        original = {"type": "update_message", "message_id": 45, "flags": [], "shared": shared}
+        fields = {"new": "جدید", "id": 123, "flags": flags, "last": "پایان"}
+        for incoming in (fields, MappingProxyType(fields), fields | {UnusualKey("odd"): True}):
+            with self.subTest(incoming=incoming):
+                client = mock.Mock(empty_topic_name=True)
+                with mock.patch(
+                    "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                    return_value=[client],
+                ) as clients:
+                    process_message_update_event(original, [incoming])
+                clients.assert_called_once_with(123)
+                actual = client.add_event.call_args.args[0]
+                expected = original | {key: value for key, value in incoming.items() if key != "id"}
+                self.assertEqual(list(actual.items()), list(expected.items()))
+                self.assertIs(actual["shared"], shared)
+                self.assertIs(actual["flags"], flags)
+                self.assertNotIn("id", actual)
+                self.assertEqual(original["flags"], [])
+                self.assertEqual(incoming["id"], 123)
+
+    def test_real_message_edit_queues_keep_recipient_flags(self) -> None:
+        sender = self.example_user("hamlet")
+        recipient = self.example_user("othello")
+        outsider = self.example_user("cordelia")
+        message_id = self.send_personal_message(sender, recipient, content="Before")
+
+        def allocate(user_id: int) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="website",
+                    event_types=["update_message"],
+                    empty_topic_name=True,
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=sender.realm_id,
+                    user_profile_id=user_id,
+                )
+            )
+
+        send_queue = allocate(sender.id).event_queue
+        receive_queue = allocate(recipient.id).event_queue
+        excluded_queue = allocate(outsider.id).event_queue
+        with self.capture_send_event_calls(expected_num_events=1) as notices:
+            self.assert_json_success(
+                self.api_patch(sender, f"/api/v1/messages/{message_id}", {"content": "Revised ☃"})
+            )
+        self.assertEqual(Message.objects.get(id=message_id).content, "Revised ☃")
+        expected_flags = {entry["id"]: entry["flags"] for entry in notices[0]["users"]}
+        self.assertIn("read", expected_flags[sender.id])
+        self.assertNotIn("read", expected_flags[recipient.id])
+        process_notification(notices[0])
+        for uid, queue in ((sender.id, send_queue), (recipient.id, receive_queue)):
+            events = queue.contents()
+            self.assert_length(events, 1)
+            self.assertEqual(events[0]["message_id"], message_id)
+            self.assertEqual(events[0]["orig_content"], "Before")
+            self.assertEqual(events[0]["flags"], expected_flags[uid])
+        self.assertEqual(excluded_queue.contents(), [])
+
     def test_prepared_message_update_topics_per_client(self) -> None:
         class LegacyTopic(str):
             __slots__ = ()
