@@ -133,6 +133,40 @@ _build_prepared_message_cache_model_rows = getattr(
 )
 
 
+_message_internal_fields_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_INTERNAL_FIELDS", "PREPARED_MESSAGE_INTERNAL_FIELDS_API"
+)
+_strip_prepared_message_internal_fields = getattr(
+    _message_internal_fields_backend, "strip_prepared_message_internal_fields", None
+)
+_MESSAGE_INTERNAL_FIELDS = (
+    "sender_realm_id",
+    "sender_avatar_source",
+    "sender_delivery_email",
+    "sender_avatar_version",
+    "recipient_type",
+    "recipient_type_id",
+    "sender_is_mirror_dummy",
+    "sender_email_address_visibility",
+)
+
+
+def _strip_message_internal_fields(obj: dict[str, Any], keep_rendered_content: bool) -> None:
+    native = _strip_prepared_message_internal_fields
+    if (
+        native is not None
+        and is_exact_runtime_type(keep_rendered_content, bool)
+        and native(obj, keep_rendered_content, _MESSAGE_INTERNAL_FIELDS)
+    ):
+        return
+    if not keep_rendered_content:
+        del obj["rendered_content"]
+    for field in _MESSAGE_INTERNAL_FIELDS:
+        del obj[field]
+    if "can_access_sender" in obj:
+        del obj["can_access_sender"]  # noqa: RUF051 - preserve dict subclass deletion
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -445,19 +479,7 @@ class MessageDict:
                     if "topic" in item and item["topic"] == "":
                         item["topic"] = Message.EMPTY_TOPIC_FALLBACK_NAME
 
-        if not keep_rendered_content:
-            del obj["rendered_content"]
-        del obj["sender_realm_id"]
-        del obj["sender_avatar_source"]
-        del obj["sender_delivery_email"]
-        del obj["sender_avatar_version"]
-
-        del obj["recipient_type"]
-        del obj["recipient_type_id"]
-        del obj["sender_is_mirror_dummy"]
-        del obj["sender_email_address_visibility"]
-        if "can_access_sender" in obj:
-            del obj["can_access_sender"]
+        _strip_message_internal_fields(obj, keep_rendered_content)
         return obj
 
     @staticmethod

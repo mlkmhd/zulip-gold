@@ -546,6 +546,7 @@ mod _zulip_backend {
         module.add("PREPARED_WIDE_MESSAGE_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_READ_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_CACHE_MODEL_ROWS_API", 1)?;
+        module.add("PREPARED_MESSAGE_INTERNAL_FIELDS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4916,6 +4917,29 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn strip_prepared_message_internal_fields(
+        row: &Bound<'_, PyAny>,
+        keep_rendered_content: bool,
+        internal_fields: &Bound<'_, PyTuple>,
+    ) -> PyResult<bool> {
+        let Ok(row) = row.cast_exact::<PyDict>() else {
+            return Ok(false);
+        };
+        let py = row.py();
+        if !keep_rendered_content {
+            row.del_item(pyo3::intern!(py, "rendered_content"))?;
+        }
+        for field in internal_fields.iter() {
+            row.del_item(field)?;
+        }
+        let access = pyo3::intern!(py, "can_access_sender");
+        if row.contains(access)? {
+            row.del_item(access)?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]
