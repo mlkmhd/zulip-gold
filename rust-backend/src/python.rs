@@ -635,6 +635,11 @@ mod _zulip_backend {
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
         module.add("CLIENT_MESSAGE_UPDATE_TOPICS_API", 1)?;
+        module.add("PREPARED_SINGLE_MESSAGE_DELETION_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_single_message_deletion,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             rewrite_prepared_message_update_topics,
             module
@@ -7613,6 +7618,23 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_single_message_deletion<'py>(
+        event: &Bound<'py, PyDict>,
+        message_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if !event
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(None);
+        }
+        let result = event.copy()?;
+        result.set_item("message_id", message_id)?;
+        result.del_item("message_ids")?;
+        Ok(Some(result))
     }
 
     #[pyfunction]

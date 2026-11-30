@@ -1501,9 +1501,13 @@ def process_deletion_event(event: Mapping[str, Any], users: Iterable[int]) -> No
                 continue
 
             for message_id in deletion_event["message_ids"]:
-                compatibility_event = dict(deletion_event)
-                compatibility_event["message_id"] = message_id
-                del compatibility_event["message_ids"]
+                compatibility_event = native_event_queue.build_prepared_single_message_deletion(
+                    deletion_event, message_id
+                )
+                if compatibility_event is None:
+                    compatibility_event = dict(deletion_event)
+                    compatibility_event["message_id"] = message_id
+                    del compatibility_event["message_ids"]
                 client.add_event(compatibility_event)
 
 

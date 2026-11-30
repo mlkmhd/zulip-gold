@@ -51,6 +51,7 @@ from zerver.tornado.event_queue import (
     maybe_enqueue_notifications,
     missedmessage_hook,
     persistent_queue_filename,
+    process_deletion_event,
     process_mark_message_unread_event,
     process_message_update_event,
     process_notification,
@@ -1347,6 +1348,51 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_single_message_deletion_matches_client_contract(self) -> None:
+        payload: dict[str, object] = {
+            "type": "delete_message",
+            "message_ids": [23, 8, 23],
+            "topic": "",
+            "shared": ["موضوع"],
+        }
+        events = (payload, MappingProxyType(payload), payload | {"message_id": 0})
+        for event in events:
+            with self.subTest(event=event):
+                modern = mock.Mock(empty_topic_name=True, bulk_message_deletion=True)
+                legacy = mock.Mock(empty_topic_name=False, bulk_message_deletion=False)
+                legacy_topics = mock.Mock(empty_topic_name=True, bulk_message_deletion=False)
+                rejected = mock.Mock(empty_topic_name=False, bulk_message_deletion=False)
+                rejected.accepts_event.return_value = False
+                with mock.patch(
+                    "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                    return_value=[modern, legacy, legacy_topics, rejected],
+                ):
+                    process_deletion_event(event, [123])
+                rejected.add_event.assert_not_called()
+                for client in (modern, legacy, legacy_topics, rejected):
+                    self.assertIs(client.accepts_event.call_args.args[0], event)
+                self.assertIs(modern.add_event.call_args.args[0], event)
+                for client, topic in (
+                    (legacy, Message.EMPTY_TOPIC_FALLBACK_NAME),
+                    (legacy_topics, ""),
+                ):
+                    deliveries = [call.args[0] for call in client.add_event.call_args_list]
+                    self.assertEqual(
+                        [delivery["message_id"] for delivery in deliveries], [23, 8, 23]
+                    )
+                    self.assert_length(deliveries, 3)
+                    for delivery in deliveries:
+                        expected = dict(event) | {
+                            "topic": topic,
+                            "message_id": delivery["message_id"],
+                        }
+                        del expected["message_ids"]
+                        self.assertEqual(list(delivery.items()), list(expected.items()))
+                        self.assertIs(delivery["shared"], payload["shared"])
+                    self.assertEqual(len({id(delivery) for delivery in deliveries}), 3)
+                self.assertEqual(event["topic"], "")
+                self.assertEqual(event["message_ids"], [23, 8, 23])
+
     def test_prepared_message_update_topics_per_client(self) -> None:
         class LegacyTopic(str):
             __slots__ = ()

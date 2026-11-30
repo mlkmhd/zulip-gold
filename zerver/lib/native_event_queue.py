@@ -162,6 +162,24 @@ def rewrite_prepared_message_update_topics(
     )
 
 
+_single_message_deletion_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SINGLE_MESSAGE_DELETION", "PREPARED_SINGLE_MESSAGE_DELETION_API"
+)
+_build_prepared_single_message_deletion = getattr(
+    _single_message_deletion_backend, "build_prepared_single_message_deletion", None
+)
+
+
+def build_prepared_single_message_deletion(
+    event: Mapping[str, Any], message_id: object
+) -> dict[str, Any] | None:
+    if type(event) is dict and callable(_build_prepared_single_message_deletion):
+        return cast(
+            dict[str, Any] | None, _build_prepared_single_message_deletion(event, message_id)
+        )
+    return None
+
+
 def classify(event: object) -> str | None:
     backend = _backend if _legacy_requested else _classification_backend
     native = getattr(backend, "classify_queued_event", None)
