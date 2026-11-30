@@ -522,6 +522,7 @@ mod _zulip_backend {
         module.add("PREPARED_NARROW_MATCH_RESPONSE_API", 1)?;
         module.add("PREPARED_CHANNEL_NOTICE_TEXT_API", 1)?;
         module.add("PREPARED_CHANNEL_ANNOUNCEMENT_API", 1)?;
+        module.add("PREPARED_CHANNEL_INTRO_TEXT_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4437,6 +4438,38 @@ mod _zulip_backend {
         kwargs.set_item("user_name", actor_name)?;
         kwargs.set_item("new_channels", links)?;
         Ok(Some(template.call_method("format", (), Some(&kwargs))?))
+    }
+
+    #[pyfunction]
+    fn format_prepared_channel_intro_text<'py>(
+        py: Python<'py>,
+        template: &Bound<'py, PyAny>,
+        description: &Bound<'py, PyAny>,
+        mention: &Bound<'py, PyAny>,
+        actor: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
+
+        if !template.is_exact_instance_of::<PyString>() {
+            return Ok(None);
+        }
+        let Ok(description) = description.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        let Some(bytes) = python_string_bytes(description) else {
+            return Ok(None);
+        };
+        let mut suffix = b"\n```` quote\n".to_vec();
+        suffix.extend_from_slice(&bytes);
+        suffix.extend_from_slice(b"\n````");
+        let Some(suffix) = python_string_from_bytes(py, &suffix) else {
+            return Ok(None);
+        };
+
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("user_name", mention.call1((actor,))?)?;
+        let header = template.call_method("format", (), Some(&kwargs))?;
+        Ok(Some(header.call_method1("__add__", (suffix,))?))
     }
 
     #[pyfunction]

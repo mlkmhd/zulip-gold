@@ -658,6 +658,28 @@ def _format_created_channel_announcement(
     )
 
 
+_channel_intro_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CHANNEL_INTRO_TEXT", "PREPARED_CHANNEL_INTRO_TEXT_API"
+)
+_format_prepared_channel_intro_text = getattr(
+    _channel_intro_backend, "format_prepared_channel_intro_text", None
+)
+
+
+def _format_created_channel_intro(template: str, actor: UserProfile, description: str) -> str:
+    native = _format_prepared_channel_intro_text
+    if native is not None:
+        result = cast(
+            "str | None",
+            native(template, description, silent_mention_syntax_for_user, actor),
+        )
+        if result is not None:
+            return result
+    return template.format(user_name=silent_mention_syntax_for_user(actor)) + (
+        f"\n```` quote\n{description}\n````"
+    )
+
+
 def format_channel_notification_message(
     acting_user: UserProfile,
     channel_names: set[str],
@@ -1222,10 +1244,9 @@ def send_user_subscribed_and_new_channel_notifications(
                             sender=sender,
                             stream=stream,
                             topic_name=channel_events_topic_name(stream),
-                            content=new_channel_message.format(
-                                user_name=silent_mention_syntax_for_user(user_profile),
-                            )
-                            + f"\n```` quote\n{stream_description}\n````",
+                            content=_format_created_channel_intro(
+                                new_channel_message, user_profile, stream_description
+                            ),
                         ),
                     )
 

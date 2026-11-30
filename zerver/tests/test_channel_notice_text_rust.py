@@ -87,3 +87,30 @@ class ChannelNoticeTextRustTest(ZulipTestCase):
             ):
                 streams._format_created_channel_announcement(template, actor, channels)
             self.assertEqual(log, ["actor", "B ☃"])
+
+    def test_created_channel_intro_preserves_translated_heading_and_quote(self) -> None:
+        native = streams._format_prepared_channel_intro_text
+        if native is None:
+            self.skipTest("Native channel intro text formatter is unavailable")
+        actor = self.example_user("cordelia")
+        template = "ترجمه {{عنوان}} {user_name}"
+        for description in ("", "سلام\nA", "description \ud800"):
+            with patch.object(streams, "_format_prepared_channel_intro_text", None):
+                expected = streams._format_created_channel_intro(template, actor, description)
+            with patch.object(
+                streams, "_format_prepared_channel_intro_text", wraps=native
+            ) as formatter:
+                actual = streams._format_created_channel_intro(template, actor, description)
+            formatter.assert_called_once()
+            self.assertEqual(actual, expected)
+            self.assertTrue(actual.endswith(f"\n```` quote\n{description}\n````"))
+        for implementation in (None, native):
+            with (
+                patch.object(streams, "_format_prepared_channel_intro_text", implementation),
+                patch.object(
+                    streams, "silent_mention_syntax_for_user", return_value="actor"
+                ) as mention,
+                self.assertRaises(KeyError),
+            ):
+                streams._format_created_channel_intro("{unknown}", actor, "text")
+            mention.assert_called_once_with(actor)
