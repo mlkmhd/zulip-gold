@@ -6401,6 +6401,11 @@ mod _zulip_backend {
 
         // Resolve every key before mutating. Unusual inputs retain the original
         // Python behavior, including the point at which errors are raised.
+        let indexed_partial_ids = if partial_ids.len() >= 16 {
+            Some(pyo3::types::PySet::new(rows.py(), partial_ids.iter())?)
+        } else {
+            None
+        };
         let mut prepared = Vec::with_capacity(rows.len());
         for row in rows.iter() {
             let Ok(row) = row.cast_into_exact::<PyDict>() else {
@@ -6421,7 +6426,11 @@ mod _zulip_backend {
             let Some(roster) = rosters.get_item(id)? else {
                 return Ok(false);
             };
-            let field = if partial_ids.contains(id)? {
+            let partial = match &indexed_partial_ids {
+                Some(index) => index.contains(id)?,
+                None => partial_ids.contains(id)?,
+            };
+            let field = if partial {
                 "partial_subscribers"
             } else {
                 "subscribers"

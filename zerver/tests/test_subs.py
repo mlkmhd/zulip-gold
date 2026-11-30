@@ -4283,6 +4283,27 @@ class SubscriptionAPITest(ZulipTestCase):
                         [r["name"] for r in subscriptions], sorted(r["name"] for r in subscriptions)
                     )
 
+    def test_native_roster_membership_keeps_exact_integer_rules(self) -> None:
+        attach = native_channel_payload._attach_prepared_subscription_rosters
+        if attach is None:
+            self.skipTest("Native subscription roster attachment is unavailable")
+
+        big = 2**90
+        roster = [30, 20, 30]
+        complete: list[int] = []
+        partial = [big, *range(64), big]
+        rows = [{"stream_id": big, "name": "بزرگ"}, {"stream_id": -2, "name": "دیگر"}]
+        self.assertTrue(attach(rows, {big: roster, -2: complete}, partial))
+        self.assertEqual(list(rows[0]), ["stream_id", "name", "partial_subscribers"])
+        self.assertIs(rows[0]["partial_subscribers"], roster)
+        self.assertIs(rows[1]["subscribers"], complete)
+
+        unusual = [{"stream_id": big}, {"stream_id": 999}]
+        self.assertFalse(attach(unusual, {big: roster, 999: complete}, [True, *partial]))
+        self.assertEqual(unusual, [{"stream_id": big}, {"stream_id": 999}])
+        self.assertFalse(attach(unusual, {big: roster}, partial))
+        self.assertEqual(unusual, [{"stream_id": big}, {"stream_id": 999}])
+
     def test_prepared_rosters_keep_complete_and_partial_response_bytes(self) -> None:
         user = self.test_user
         self.login_user(user)
