@@ -6,6 +6,7 @@ from django.utils.translation import gettext as _
 from zerver.lib.event_types import RealmLinkifier as RealmLinkifierData
 from zerver.lib.event_types import RealmLinkifiersEvent
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import LinkifierDict
 from zerver.models import Realm, RealmAuditLog, RealmFilter, UserProfile
 from zerver.models.linkifiers import flush_linkifiers, linkifiers_for_realm, normalize_optional_text
@@ -13,11 +14,28 @@ from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.users import active_user_ids
 from zerver.tornado.django_api import send_event_on_commit
 
+_linkifier_response_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_LINKIFIER_DISPLAY", "PREPARED_REALM_LINKIFIER_DISPLAY_API"
+)
+_build_prepared_realm_linkifiers_event = getattr(
+    _linkifier_response_backend, "build_prepared_realm_linkifiers_event", None
+)
 
-def notify_linkifiers(realm: Realm, realm_linkifiers: list[LinkifierDict]) -> None:
-    event = RealmLinkifiersEvent(
+
+def _make_realm_linkifiers_event(realm_linkifiers: list[LinkifierDict]) -> RealmLinkifiersEvent:
+    if callable(_build_prepared_realm_linkifiers_event):
+        event = _build_prepared_realm_linkifiers_event(
+            realm_linkifiers, RealmLinkifierData, RealmLinkifiersEvent
+        )
+        if event is not None:
+            return event
+    return RealmLinkifiersEvent(
         realm_linkifiers=[RealmLinkifierData(**linkifier) for linkifier in realm_linkifiers],
     )
+
+
+def notify_linkifiers(realm: Realm, realm_linkifiers: list[LinkifierDict]) -> None:
+    event = _make_realm_linkifiers_event(realm_linkifiers)
     send_event_on_commit(realm, event, active_user_ids(realm.id))
 
 

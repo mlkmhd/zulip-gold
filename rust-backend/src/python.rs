@@ -706,6 +706,10 @@ mod _zulip_backend {
         )?)?;
         module.add_function(wrap_pyfunction!(build_prepared_playground_result, module)?)?;
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_realm_linkifiers_event,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(build_prepared_linkifier_list, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_linkifier_result, module)?)?;
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
@@ -6208,6 +6212,24 @@ mod _zulip_backend {
         make_row: &Bound<'py, PyAny>,
         make_event: &Bound<'py, PyAny>,
     ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        build_prepared_typed_rows_event(rows, make_row, make_event, "realm_playgrounds")
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_linkifiers_event<'py>(
+        rows: &Bound<'py, PyAny>,
+        make_row: &Bound<'py, PyAny>,
+        make_event: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        build_prepared_typed_rows_event(rows, make_row, make_event, "realm_linkifiers")
+    }
+
+    fn build_prepared_typed_rows_event<'py>(
+        rows: &Bound<'py, PyAny>,
+        make_row: &Bound<'py, PyAny>,
+        make_event: &Bound<'py, PyAny>,
+        field: &str,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Ok(rows) = rows.cast_exact::<PyList>() else {
             return Ok(None);
         };
@@ -6222,7 +6244,7 @@ mod _zulip_backend {
         for row in input {
             output.append(make_row.call((), Some(&row))?)?;
         }
-        let kwargs = prepared_get_envelope(output.as_any(), "realm_playgrounds")?;
+        let kwargs = prepared_get_envelope(output.as_any(), field)?;
         make_event.call((), Some(&kwargs)).map(Some)
     }
 

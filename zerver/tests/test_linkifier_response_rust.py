@@ -1,6 +1,7 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+from zerver.actions import realm_linkifiers as actions
 from zerver.lib.types import LinkifierDict
 from zerver.views import realm_linkifiers as app
 
@@ -34,3 +35,30 @@ class LinkifierResponseRustTest(TestCase):
             self.assertEqual(app._linkifier_create_response(linkifier_id), actual)
         self.assertEqual(actual, {"id": linkifier_id})
         self.assertIs(actual["id"], linkifier_id)
+
+    def test_linkifier_event_preserves_order_and_values(self) -> None:
+        rows: list[LinkifierDict] = [
+            {
+                "id": 8,
+                "pattern": "نمونه",
+                "url_template": "https://example.test/first",
+                "example_input": "نمونه",
+                "reverse_template": None,
+                "alternative_url_templates": ["https://example.test/alternate"],
+            },
+            {
+                "id": 4,
+                "pattern": "second",
+                "url_template": "https://example.test/second",
+                "example_input": None,
+                "reverse_template": None,
+                "alternative_url_templates": [],
+            },
+        ]
+        for source in ([], rows):
+            with self.subTest(source=source):
+                actual = actions._make_realm_linkifiers_event(source)
+                with patch.object(actions, "_build_prepared_realm_linkifiers_event", None):
+                    expected = actions._make_realm_linkifiers_event(source)
+                self.assertEqual(actual.model_dump(), expected.model_dump())
+                self.assertEqual([row.model_dump() for row in actual.realm_linkifiers], source)
