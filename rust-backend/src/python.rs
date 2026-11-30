@@ -456,6 +456,10 @@ mod _zulip_backend {
             module
         )?)?;
         module.add("PREPARED_SAVED_SNIPPET_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_saved_snippet_create_result,
+            module
+        )?)?;
         module.add("NAVIGATION_VIEW_DISPLAY_API", 1)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
@@ -4378,6 +4382,13 @@ mod _zulip_backend {
             },
             |snippet| snippet.call_method0("to_api_dict"),
         )
+    }
+
+    #[pyfunction]
+    fn build_prepared_saved_snippet_create_result<'py>(
+        id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(id, "saved_snippet_id")
     }
 
     #[pyfunction]

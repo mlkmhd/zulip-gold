@@ -1,4 +1,4 @@
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
@@ -21,6 +21,21 @@ _native_saved_snippet_get = load_native_contract(
 _render_prepared_saved_snippet_get_envelope = getattr(
     _native_saved_snippet_get, "render_prepared_saved_snippet_get_envelope", None
 )
+
+
+_native_saved_snippet_create = load_native_contract(
+    "ZULIP_RUST_PREPARED_SAVED_SNIPPET_CREATE_RESULT", "PREPARED_SAVED_SNIPPET_EVENT_API"
+)
+_build_prepared_saved_snippet_create_result = getattr(
+    _native_saved_snippet_create, "build_prepared_saved_snippet_create_result", None
+)
+
+
+def _saved_snippet_create_result(snippet_id: int) -> dict[str, int]:
+    native = _build_prepared_saved_snippet_create_result
+    if native is not None:
+        return cast(dict[str, int], native(snippet_id))
+    return {"saved_snippet_id": snippet_id}
 
 
 def _saved_snippet_get_envelope(
@@ -62,7 +77,7 @@ def create_saved_snippet(
     title = title.strip()
     content = content.strip()
     saved_snippet = do_create_saved_snippet(title, content, user_profile)
-    return json_success(request, data={"saved_snippet_id": saved_snippet.id})
+    return json_success(request, data=_saved_snippet_create_result(saved_snippet.id))
 
 
 @typed_endpoint
