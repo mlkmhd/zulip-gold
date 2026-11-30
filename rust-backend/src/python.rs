@@ -716,6 +716,12 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_FETCH_RESPONSE_API", 1)?;
         module.add("PREPARED_ALERT_WORD_ADDITIONS_API", 1)?;
         module.add("PREPARED_ALERT_WORD_REMOVALS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_alert_words_payload,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(build_prepared_alert_words_event, module)?)?;
+        module.add("PREPARED_ALERT_WORD_DELIVERY_API", 1)?;
         module.add("PREPARED_CHANNEL_LINK_FIELDS_API", 1)?;
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
@@ -4394,6 +4400,22 @@ mod _zulip_backend {
         id: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(id, "saved_snippet_id")
+    }
+
+    #[pyfunction]
+    fn build_prepared_alert_words_payload<'py>(
+        words: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(words, "alert_words")
+    }
+
+    #[pyfunction]
+    fn build_prepared_alert_words_event<'py>(
+        words: &Bound<'py, PyAny>,
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let copy = words.py().get_type::<PyList>().call1((words,))?;
+        event.call((), Some(&build_prepared_alert_words_payload(&copy)?))
     }
 
     #[pyfunction]
