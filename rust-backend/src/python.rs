@@ -711,6 +711,10 @@ mod _zulip_backend {
         module.add_function(wrap_pyfunction!(build_prepared_playground_result, module)?)?;
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
         module.add_function(wrap_pyfunction!(
+            render_prepared_linkifier_audit_row,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(
             build_prepared_realm_linkifiers_event,
             module
         )?)?;
@@ -6233,6 +6237,28 @@ mod _zulip_backend {
         id: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(id, "id")
+    }
+
+    #[pyfunction]
+    fn render_prepared_linkifier_audit_row<'py>(
+        pattern: &Bound<'py, PyAny>,
+        url_template: &Bound<'py, PyAny>,
+        example_input: &Bound<'py, PyAny>,
+        reverse_template: &Bound<'py, PyAny>,
+        alternatives: &Bound<'py, PyAny>,
+        id: &Bound<'py, PyAny>,
+        include_id: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let row = PyDict::new(pattern.py());
+        row.set_item("pattern", pattern)?;
+        row.set_item("url_template", url_template)?;
+        if include_id {
+            row.set_item("id", id)?;
+        }
+        row.set_item("example_input", example_input)?;
+        row.set_item("reverse_template", reverse_template)?;
+        row.set_item("alternative_url_templates", alternatives)?;
+        Ok(row)
     }
 
     #[pyfunction]

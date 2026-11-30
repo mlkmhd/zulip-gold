@@ -62,3 +62,18 @@ class LinkifierResponseRustTest(TestCase):
                     expected = actions._make_realm_linkifiers_event(source)
                 self.assertEqual(actual.model_dump(), expected.model_dump())
                 self.assertEqual([row.model_dump() for row in actual.realm_linkifiers], source)
+
+    def test_linkifier_audit_id_and_original_optional_values(self) -> None:
+        alternatives = ["https://example.test/alternate"]
+        for include_id in (False, True):
+            with self.subTest(include_id=include_id):
+                args = ("نمونه", "https://example.test", None, "", alternatives)
+                actual = actions._linkifier_audit_row(*args, linkifier_id=3, include_id=include_id)
+                with patch.object(actions, "_render_prepared_linkifier_audit_row", None):
+                    expected = actions._linkifier_audit_row(
+                        *args, linkifier_id=3, include_id=include_id
+                    )
+                self.assertEqual(actual, expected)
+                self.assertEqual(list(actual), list(expected))
+                self.assertEqual("id" in actual, include_id)
+                self.assertIs(actual["alternative_url_templates"], alternatives)

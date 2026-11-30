@@ -22,6 +22,40 @@ _build_prepared_realm_linkifiers_event = getattr(
 )
 
 
+_render_prepared_linkifier_audit_row = getattr(
+    _linkifier_response_backend, "render_prepared_linkifier_audit_row", None
+)
+
+
+def _linkifier_audit_row(
+    pattern: str,
+    url_template: str,
+    example_input: str | None,
+    reverse_template: str | None,
+    alternative_url_templates: list[str],
+    *,
+    linkifier_id: int | None = None,
+    include_id: bool = False,
+) -> dict[str, object]:
+    if callable(_render_prepared_linkifier_audit_row):
+        return _render_prepared_linkifier_audit_row(
+            pattern,
+            url_template,
+            example_input,
+            reverse_template,
+            alternative_url_templates,
+            linkifier_id,
+            include_id,
+        )
+    row: dict[str, object] = {"pattern": pattern, "url_template": url_template}
+    if include_id:
+        row["id"] = linkifier_id
+    row["example_input"] = example_input
+    row["reverse_template"] = reverse_template
+    row["alternative_url_templates"] = alternative_url_templates
+    return row
+
+
 def _make_realm_linkifiers_event(realm_linkifiers: list[LinkifierDict]) -> RealmLinkifiersEvent:
     if callable(_build_prepared_realm_linkifiers_event):
         event = _build_prepared_realm_linkifiers_event(
@@ -93,13 +127,14 @@ def do_add_linkifier(
         event_time=timezone_now(),
         extra_data={
             "realm_linkifiers": realm_linkifiers,
-            "added_linkifier": LinkifierDict(
-                pattern=pattern,
-                url_template=url_template,
-                id=linkifier.id,
-                example_input=example_input,
-                reverse_template=reverse_template,
-                alternative_url_templates=linkifier.alternative_url_templates,
+            "added_linkifier": _linkifier_audit_row(
+                pattern,
+                url_template,
+                example_input,
+                reverse_template,
+                linkifier.alternative_url_templates,
+                linkifier_id=linkifier.id,
+                include_id=True,
             ),
         },
     )
@@ -134,13 +169,13 @@ def do_remove_linkifier(
         event_time=timezone_now(),
         extra_data={
             "realm_linkifiers": realm_linkifiers,
-            "removed_linkifier": {
-                "pattern": pattern,
-                "url_template": url_template,
-                "example_input": realm_linkifier.example_input,
-                "reverse_template": realm_linkifier.reverse_template,
-                "alternative_url_templates": realm_linkifier.alternative_url_templates,
-            },
+            "removed_linkifier": _linkifier_audit_row(
+                pattern,
+                url_template,
+                realm_linkifier.example_input,
+                realm_linkifier.reverse_template,
+                realm_linkifier.alternative_url_templates,
+            ),
         },
     )
     notify_linkifiers(realm, realm_linkifiers)
@@ -189,13 +224,14 @@ def do_update_linkifier(
         event_time=timezone_now(),
         extra_data={
             "realm_linkifiers": realm_linkifiers,
-            "changed_linkifier": LinkifierDict(
-                pattern=pattern,
-                url_template=url_template,
-                id=linkifier.id,
-                example_input=linkifier.example_input,
-                reverse_template=linkifier.reverse_template,
-                alternative_url_templates=linkifier.alternative_url_templates,
+            "changed_linkifier": _linkifier_audit_row(
+                pattern,
+                url_template,
+                linkifier.example_input,
+                linkifier.reverse_template,
+                linkifier.alternative_url_templates,
+                linkifier_id=linkifier.id,
+                include_id=True,
             ),
         },
     )
