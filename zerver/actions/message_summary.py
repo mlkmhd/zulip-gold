@@ -17,6 +17,7 @@ from zerver.lib.narrow import (
     clean_narrow_for_message_fetch,
     fetch_messages,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.models import UserProfile
 from zerver.models.realms import MessageEditHistoryVisibilityPolicyEnum
 
@@ -47,6 +48,14 @@ def ai_stats_finish() -> None:
     ai_total_time += time.time() - ai_time_start
 
 
+_summary_messages_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUMMARY_MESSAGES", "PREPARED_SUMMARY_MESSAGES_API"
+)
+_project_prepared_summary_messages = getattr(
+    _summary_messages_backend, "project_prepared_summary_messages", None
+)
+
+
 def format_zulip_messages_for_model(zulip_messages: list[dict[str, Any]]) -> str:
     # Format the Zulip messages for processing by the model.
     #
@@ -62,6 +71,12 @@ def format_zulip_messages_for_model(zulip_messages: list[dict[str, Any]]) -> str
     #   the emoji themselves or just the counter).
     # - Polls/TODO widgets are currently sent to the model as empty messages,
     #   since this logic doesn't inspect SubMessage objects.
+    native = _project_prepared_summary_messages
+    if native is not None:
+        projected = native(zulip_messages)
+        if projected is not None:
+            return orjson.dumps(projected).decode()
+
     zulip_messages_list = [
         {"sender": message["sender_full_name"], "content": message["content"]}
         for message in zulip_messages

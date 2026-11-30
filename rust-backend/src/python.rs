@@ -526,6 +526,7 @@ mod _zulip_backend {
         module.add("PREPARED_INVITATION_LIST_API", 1)?;
         module.add("PREPARED_OPEN_GRAPH_METADATA_API", 1)?;
         module.add("PREPARED_GENERIC_LINK_TEXT_API", 1)?;
+        module.add("PREPARED_SUMMARY_MESSAGES_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4607,6 +4608,33 @@ mod _zulip_backend {
             py.None().into_bound(py)
         };
         Ok((title, description))
+    }
+
+    #[pyfunction]
+    fn project_prepared_summary_messages<'py>(
+        py: Python<'py>,
+        messages: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let Ok(messages) = messages.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        if messages
+            .iter()
+            .any(|message| !message.is_exact_instance_of::<PyDict>())
+        {
+            return Ok(None);
+        }
+        let output = PyList::empty(py);
+        let name = pyo3::intern!(py, "sender_full_name");
+        let content = pyo3::intern!(py, "content");
+        let sender = pyo3::intern!(py, "sender");
+        for message in messages.iter() {
+            let row = PyDict::new(py);
+            row.set_item(sender, message.get_item(name)?)?;
+            row.set_item(content, message.get_item(content)?)?;
+            output.append(row)?;
+        }
+        Ok(Some(output))
     }
 
     #[pyfunction]
