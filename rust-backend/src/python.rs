@@ -546,6 +546,8 @@ mod _zulip_backend {
         module.add("PREPARED_WIDE_MESSAGE_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_READ_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_CACHE_MODEL_ROWS_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_raw_message_frames, module)?)?;
+        module.add("PREPARED_RAW_MESSAGE_FRAMES_API", 1)?;
         module.add("PREPARED_MESSAGE_INTERNAL_FIELDS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
@@ -4917,6 +4919,66 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_raw_message_frames<'py>(
+        rows: &Bound<'py, PyAny>,
+        topic_key: &Bound<'py, PyAny>,
+        stream_type: &Bound<'py, PyAny>,
+        build: &Bound<'py, PyAny>,
+        build_other: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = rows.py();
+        let frames = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            if !row.is_exact_instance_of::<PyDict>() {
+                frames.append(build_other.call1((&row,))?)?;
+                continue;
+            }
+
+            let kwargs = PyDict::new(py);
+            for (arg, field) in [
+                ("message_id", "id"),
+                ("last_edit_time", "last_edit_time"),
+                ("edit_history_json", "edit_history"),
+                ("content", "content"),
+            ] {
+                kwargs.set_item(arg, row.get_item(field)?)?;
+            }
+            if row.get_item("recipient__type")?.eq(stream_type)? {
+                kwargs.set_item("topic_name", row.get_item(topic_key)?)?;
+            } else {
+                kwargs.set_item("topic_name", "")?;
+            }
+            for (arg, field) in [
+                ("date_sent", "date_sent"),
+                ("rendered_content", "rendered_content"),
+                ("rendered_content_version", "rendered_content_version"),
+                ("sender_id", "sender_id"),
+                ("sender_realm_id", "sender__realm_id"),
+                ("sending_client_name", "sending_client__name"),
+            ] {
+                kwargs.set_item(arg, row.get_item(field)?)?;
+            }
+            let realm = row.call_method1(
+                "get",
+                ("rendering_realm_id", row.get_item("sender__realm_id")?),
+            )?;
+            kwargs.set_item("rendering_realm_id", realm)?;
+            for (arg, field) in [
+                ("recipient_id", "recipient_id"),
+                ("recipient_type", "recipient__type"),
+                ("recipient_type_id", "recipient__type_id"),
+                ("reactions", "reactions"),
+                ("submessages", "submessages"),
+            ] {
+                kwargs.set_item(arg, row.get_item(field)?)?;
+            }
+            frames.append(build.call((), Some(&kwargs))?)?;
+        }
+        Ok(frames)
     }
 
     #[pyfunction]

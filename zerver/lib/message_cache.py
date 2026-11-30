@@ -23,6 +23,14 @@ from zerver.models.realms import get_fake_email_domain
 
 _REFERENCE_REPLY_FIELDS = plain_reply_link_fields
 
+_raw_message_frames_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_RAW_MESSAGE_FRAMES", "PREPARED_RAW_MESSAGE_FRAMES_API"
+)
+_build_prepared_raw_message_frames = getattr(
+    _raw_message_frames_backend, "build_prepared_raw_message_frames", None
+)
+
+
 _message_cache_map_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_MESSAGE_CACHE_MAP", "PREPARED_MESSAGE_CACHE_MAP_API"
 )
@@ -550,7 +558,7 @@ class MessageDict:
             ]
 
         MessageDict.sew_submessages_and_reactions_to_msgs(message_rows)
-        return [MessageDict.build_dict_from_raw_db_row(row) for row in message_rows]
+        return MessageDict.build_dicts_from_raw_db_rows(message_rows)
 
     @staticmethod
     def ids_to_dict(needed_ids: list[int]) -> list[dict[str, Any]]:
@@ -575,7 +583,23 @@ class MessageDict:
         # Uses index: zerver_message_pkey
         messages = Message.objects.filter(id__in=needed_ids).values(*fields)
         MessageDict.sew_submessages_and_reactions_to_msgs(messages)
-        return [MessageDict.build_dict_from_raw_db_row(row) for row in messages]
+        return MessageDict.build_dicts_from_raw_db_rows(messages)
+
+    @staticmethod
+    def build_dicts_from_raw_db_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        native = _build_prepared_raw_message_frames
+        if native is not None:
+            return cast(
+                list[dict[str, Any]],
+                native(
+                    rows,
+                    DB_TOPIC_NAME,
+                    Recipient.STREAM,
+                    MessageDict.build_message_dict,
+                    MessageDict.build_dict_from_raw_db_row,
+                ),
+            )
+        return [MessageDict.build_dict_from_raw_db_row(row) for row in rows]
 
     @staticmethod
     def build_dict_from_raw_db_row(row: dict[str, Any]) -> dict[str, Any]:
