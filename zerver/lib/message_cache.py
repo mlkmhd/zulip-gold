@@ -2,7 +2,7 @@ import copy
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from email.headerregistry import Address
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 import orjson
 
@@ -13,7 +13,7 @@ from zerver.lib.display_recipient import bulk_fetch_display_recipients
 from zerver.lib.markdown import render_message_markdown, reply_links, topic_links
 from zerver.lib.markdown import version as markdown_version
 from zerver.lib.markdown.reply_links import plain_reply_link_fields
-from zerver.lib.native_backend import is_exact_runtime_type
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.query_helpers import query_for_ids
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.topic import DB_TOPIC_NAME, TOPIC_LINKS, TOPIC_NAME
@@ -22,6 +22,16 @@ from zerver.models import Message, Reaction, Realm, Recipient, Stream, SubMessag
 from zerver.models.realms import get_fake_email_domain
 
 _REFERENCE_REPLY_FIELDS = plain_reply_link_fields
+
+_message_cache_map_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_CACHE_MAP", "PREPARED_MESSAGE_CACHE_MAP_API"
+)
+_encode_prepared_message_cache_rows = getattr(
+    _message_cache_map_backend, "encode_prepared_message_cache_rows", None
+)
+_index_prepared_message_cache_bytes = getattr(
+    _message_cache_map_backend, "index_prepared_message_cache_bytes", None
+)
 
 
 class RawReactionRow(TypedDict):
@@ -87,17 +97,22 @@ def message_to_encoded_cache(message: Message) -> bytes:
     return MessageDict.messages_to_encoded_cache([message])[message.id]
 
 
+def _index_message_cache_bytes(messages: dict[int, bytes]) -> dict[str, bytes]:
+    native = _index_prepared_message_cache_bytes
+    if native is not None:
+        result = native(messages, to_dict_cache_key_id)
+        if result is not None:
+            return cast(dict[str, bytes], result)
+    return {to_dict_cache_key_id(msg_id): msg for msg_id, msg in messages.items()}
+
+
 def update_message_cache(
     changed_messages: Iterable[Message], realm_id: int | None = None
 ) -> dict[int, bytes]:
     """Updates the message as stored in the to_dict cache (for serving
     messages)."""
-    items_for_remote_cache = {}
     changed_messages_to_dict = MessageDict.messages_to_encoded_cache(changed_messages, realm_id)
-    for msg_id, msg in changed_messages_to_dict.items():
-        items_for_remote_cache[to_dict_cache_key_id(msg_id)] = msg
-
-    cache_set_many(items_for_remote_cache)
+    cache_set_many(_index_message_cache_bytes(changed_messages_to_dict))
     return changed_messages_to_dict
 
 
@@ -339,8 +354,12 @@ class MessageDict:
         messages: Iterable[Message], realm_id: int | None = None
     ) -> dict[int, bytes]:
         messages_dict = MessageDict.messages_to_encoded_cache_helper(messages, realm_id)
-        encoded_messages = {msg["id"]: stringify_message_dict(msg) for msg in messages_dict}
-        return encoded_messages
+        native = _encode_prepared_message_cache_rows
+        if native is not None:
+            result = native(messages_dict, stringify_message_dict)
+            if result is not None:
+                return cast(dict[int, bytes], result)
+        return {msg["id"]: stringify_message_dict(msg) for msg in messages_dict}
 
     @staticmethod
     def messages_to_encoded_cache_helper(

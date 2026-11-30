@@ -538,6 +538,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_EMOJI_EVENT_API", 1)?;
         module.add("PREPARED_DM_PIN_EVENT_API", 1)?;
         module.add("PREPARED_SUBMESSAGE_EVENT_API", 1)?;
+        module.add("PREPARED_MESSAGE_CACHE_MAP_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4908,6 +4909,42 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn encode_prepared_message_cache_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        encode: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        if rows.iter().any(|row| !row.is_exact_instance_of::<PyDict>()) {
+            return Ok(None);
+        }
+        let py = rows.py();
+        let output = PyDict::new(py);
+        let id = pyo3::intern!(py, "id");
+        for row in rows.iter() {
+            let key = row.get_item(id)?;
+            output.set_item(key, encode.call1((row,))?)?;
+        }
+        Ok(Some(output))
+    }
+
+    #[pyfunction]
+    fn index_prepared_message_cache_bytes<'py>(
+        messages: &Bound<'py, PyAny>,
+        cache_key: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Ok(messages) = messages.cast_exact::<PyDict>() else {
+            return Ok(None);
+        };
+        let output = PyDict::new(messages.py());
+        for (message_id, encoded) in messages.iter() {
+            output.set_item(cache_key.call1((message_id,))?, encoded)?;
+        }
+        Ok(Some(output))
     }
 
     #[pyfunction]
