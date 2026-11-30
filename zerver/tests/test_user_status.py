@@ -1,10 +1,12 @@
 from typing import Any
+from unittest.mock import patch
 
 import orjson
 import time_machine
 from django.utils.timezone import now as timezone_now
 
 from zerver.actions.users import do_change_user_role
+from zerver.lib import user_status as status_lib
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.user_status import (
     UserInfoDict,
@@ -25,6 +27,29 @@ def user_status_info(user: UserProfile, acting_user: UserProfile | None = None) 
 
 
 class UserStatusTest(ZulipTestCase):
+    def test_prepared_status_response_keeps_api_and_web_bytes(self) -> None:
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        mobile_url = f"/api/v1/users/{user.id}/status"
+        web_url = f"/json/users/{user.id}/status"
+        self.assert_json_success(self.api_get(user, mobile_url))
+
+        for expected in ({}, {"status_text": "در حال کار 🧪"}):
+            with self.subTest(expected=expected):
+                if expected:
+                    self.assert_json_success(
+                        self.api_post(user, "/api/v1/users/me/status", expected)
+                    )
+                with patch.object(status_lib, "_rust_user_status", None):
+                    reference_api = self.api_get(user, mobile_url)
+                    reference_web = self.client_get(web_url)
+                actual_api = self.api_get(user, mobile_url)
+                actual_web = self.client_get(web_url)
+                self.assertEqual(self.assert_json_success(actual_api)["status"], expected)
+                self.assertEqual(self.assert_json_success(actual_web)["status"], expected)
+                self.assertEqual(actual_api.content, reference_api.content)
+                self.assertEqual(actual_web.content, reference_web.content)
+
     def test_api_clears_emoji_and_preserves_status_text(self) -> None:
         user = self.example_user("hamlet")
         update_url = "/api/v1/users/me/status"

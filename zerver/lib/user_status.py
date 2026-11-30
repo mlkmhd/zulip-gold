@@ -204,6 +204,13 @@ def get_user_status(user_profile: UserProfile) -> UserInfoDict:
     return format_user_status(status_set_by_user)
 
 
+def user_status_response(status: UserInfoDict) -> dict[str, UserInfoDict]:
+    native = getattr(_rust_user_status, "build_prepared_user_status_response", None)
+    if callable(native):
+        return native(status)
+    return {"status": status}
+
+
 @dataclass
 class NewUserStatus:
     status_text: str | None

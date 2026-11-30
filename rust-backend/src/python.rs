@@ -365,6 +365,10 @@ mod _zulip_backend {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
         module.add("USER_STATUS_READ_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_user_status_response,
+            module
+        )?)?;
         module.add("PREPARED_USER_STATUS_UPDATE_API", 1)?;
         module.add("PREPARED_USER_STATUS_PERSISTENCE_API", 1)?;
         module.add("PREPARED_EVENT_CLASSIFICATION_API", 1)?;
@@ -7523,6 +7527,13 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_user_status_response<'py>(
+        status: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(status, "status")
     }
 
     #[pyfunction]

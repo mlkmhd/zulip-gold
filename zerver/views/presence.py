@@ -22,7 +22,7 @@ from zerver.lib.typed_endpoint import (
     typed_endpoint,
     typed_endpoint_without_parameters,
 )
-from zerver.lib.user_status import check_update_user_status, get_user_status
+from zerver.lib.user_status import check_update_user_status, get_user_status, user_status_response
 from zerver.lib.users import access_user_by_id, check_can_access_user
 from zerver.models import UserPresence, UserProfile
 from zerver.models.users import get_active_user, get_active_user_profile_by_id_in_realm
@@ -106,7 +106,7 @@ def get_status_backend(
     request: HttpRequest, user_profile: UserProfile, user_id: int
 ) -> HttpResponse:
     target_user = access_user_by_id(user_profile, user_id, allow_bots=False, for_admin=False)
-    return json_success(request, data={"status": get_user_status(target_user)})
+    return json_success(request, data=user_status_response(get_user_status(target_user)))
 
 
 @human_users_only
