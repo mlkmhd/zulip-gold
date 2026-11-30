@@ -629,6 +629,10 @@ mod _zulip_backend {
         module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
         module.add("PREPARED_PRESENCE_CURSOR_API", 1)?;
         module.add("PREPARED_PRESENCE_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            prepared_legacy_realm_presence_response,
+            module
+        )?)?;
         module.add("REMINDER_NOTE_TEXT_API", 1)?;
         module.add("REMINDER_WIDGET_LABEL_API", 1)?;
         module.add("REMINDER_TOPIC_CAPTION_API", 1)?;
@@ -2460,13 +2464,31 @@ mod _zulip_backend {
         clock: &Bound<'py, PyAny>,
         fetch: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
+        build_presence_response(clock, fetch, true)
+    }
+
+    #[pyfunction]
+    fn prepared_legacy_realm_presence_response<'py>(
+        clock: &Bound<'py, PyAny>,
+        fetch: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        build_presence_response(clock, fetch, false)
+    }
+
+    fn build_presence_response<'py>(
+        clock: &Bound<'py, PyAny>,
+        fetch: &Bound<'py, PyAny>,
+        include_cursor: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
         let timestamp = clock.call0()?;
         let values = fetch.call0()?;
         let values = values.cast::<PyTuple>()?;
         let response = PyDict::new(clock.py());
         response.set_item("presences", values.get_item(0)?)?;
         response.set_item("server_timestamp", timestamp)?;
-        response.set_item("presence_last_update_id", values.get_item(1)?)?;
+        if include_cursor {
+            response.set_item("presence_last_update_id", values.get_item(1)?)?;
+        }
         Ok(response)
     }
 

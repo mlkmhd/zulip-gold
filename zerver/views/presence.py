@@ -12,7 +12,11 @@ from zerver.actions.user_status import do_update_user_status
 from zerver.decorator import human_users_only
 from zerver.lib import native_presence
 from zerver.lib.exceptions import JsonableError
-from zerver.lib.presence import get_presence_dicts_for_rows, get_presence_response
+from zerver.lib.presence import (
+    get_legacy_realm_presence_response,
+    get_presence_dicts_for_rows,
+    get_presence_response,
+)
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import datetime_to_timestamp
@@ -233,8 +237,4 @@ def get_statuses_for_realm(request: HttpRequest, user_profile: UserProfile) -> H
     # This isn't used by the web app; it's available for API use by
     # bots and other clients.  We may want to add slim_presence
     # support for it (or just migrate its API wholesale) later.
-    data = get_presence_response(user_profile, slim_presence=False)
-
-    # We're not interested in the last_update_id field in this context.
-    data.pop("presence_last_update_id", None)
-    return json_success(request, data=data)
+    return json_success(request, data=get_legacy_realm_presence_response(user_profile))

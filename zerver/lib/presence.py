@@ -24,6 +24,9 @@ _rust_presence_response = load_native_contract(
     "ZULIP_RUST_PREPARED_PRESENCE_RESPONSE", "PREPARED_PRESENCE_RESPONSE_API"
 )
 _prepared_presence_response = getattr(_rust_presence_response, "prepared_presence_response", None)
+_prepared_legacy_realm_presence_response = getattr(
+    _rust_presence_response, "prepared_legacy_realm_presence_response", None
+)
 
 
 def presence_cursor_for_rows(
@@ -393,3 +396,19 @@ def get_presence_response(
     )
 
     return response_dict
+
+
+def get_legacy_realm_presence_response(requesting_user_profile: UserProfile) -> dict[str, Any]:
+    if (
+        _prepared_legacy_realm_presence_response is not None
+        and get_presences_for_realm is _REFERENCE_PRESENCES_FOR_REALM
+    ):
+        realm = requesting_user_profile.realm
+        return _prepared_legacy_realm_presence_response(
+            time.time,
+            lambda: get_presences_for_realm(realm, False, None, None, requesting_user_profile),
+        )
+
+    data = get_presence_response(requesting_user_profile, slim_presence=False)
+    data.pop("presence_last_update_id", None)
+    return data

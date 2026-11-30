@@ -1013,6 +1013,26 @@ class UserPresenceAggregationTests(ZulipTestCase):
 
 
 class GetRealmStatusesTest(ZulipTestCase):
+    @time_machine.travel("2026-11-28T10:00:00Z", tick=False)
+    def test_legacy_realm_response_keeps_api_bytes_and_no_cursor(self) -> None:
+        from zerver.lib import presence
+
+        bot = self.example_user("default_bot")
+        user = self.example_user("othello")
+        for populated in (False, True):
+            if populated:
+                self.assert_json_success(
+                    self.api_post(user, "/api/v1/users/me/presence", {"status": "active"})
+                )
+            actual = self.api_get(bot, "/api/v1/realm/presence")
+            with mock.patch.object(presence, "_prepared_legacy_realm_presence_response", None):
+                expected = self.api_get(bot, "/api/v1/realm/presence")
+            actual_data = self.assert_json_success(actual)
+            self.assert_json_success(expected)
+            self.assertEqual(actual.content, expected.content)
+            self.assertNotIn("presence_last_update_id", actual_data)
+            self.assertEqual(bool(actual_data["presences"]), populated)
+
     def test_get_statuses(self) -> None:
         # Set up the test by simulating users reporting their presence data.
         othello = self.example_user("othello")
