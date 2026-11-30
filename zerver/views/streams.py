@@ -62,6 +62,7 @@ from zerver.lib.mention import MentionBackend, silent_mention_syntax_for_user
 from zerver.lib.message import bulk_access_stream_messages_query
 from zerver.lib.native_backend import load_native_contract
 from zerver.lib.native_channel_payload import own_subscriptions_response
+from zerver.lib.native_topic_history import topic_history_response
 from zerver.lib.response import json_success
 from zerver.lib.retention import STREAM_MESSAGE_BATCH_SIZE as RETENTION_STREAM_MESSAGE_BATCH_SIZE
 from zerver.lib.retention import parse_message_retention_days
@@ -1363,7 +1364,7 @@ def get_topics_backend(
             allow_empty_topic_name=allow_empty_topic_name,
         )
 
-    return json_success(request, data=dict(topics=result))
+    return json_success(request, data=topic_history_response(result))
 
 
 @require_realm_admin

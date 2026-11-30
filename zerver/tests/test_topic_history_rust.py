@@ -32,6 +32,42 @@ def extension() -> ModuleType:
 
 
 class TopicHistoryRustTest(ZulipTestCase):
+    def test_prepared_response_for_basic_session_and_spectator(self) -> None:
+        reader = self.example_user("hamlet")
+        stream = self.make_stream("Prepared history response", is_web_public=True)
+        self.subscribe(reader, stream.name)
+        ordinary = self.send_stream_message(reader, stream.name, topic_name="آزمایش")
+        empty = self.send_stream_message(reader, stream.name, topic_name="")
+        native = native_topic_history._build_prepared_topic_history_response
+        params = {"allow_empty_topic_name": "true"}
+
+        def request(route: str) -> "TestHttpResponse":
+            if route == "basic":
+                return self.api_get(reader, f"/api/v1/users/me/{stream.id}/topics", params)
+            return self.client_get(f"/json/users/me/{stream.id}/topics", params)
+
+        for route in ("basic", "session", "spectator"):
+            self.logout()
+            if route == "session":
+                self.login_user(reader)
+            with self.subTest(route=route):
+                with patch.object(
+                    native_topic_history, "_build_prepared_topic_history_response", None
+                ):
+                    reference = request(route)
+                witness = Mock(wraps=native) if native is not None else None
+                with patch.object(
+                    native_topic_history, "_build_prepared_topic_history_response", witness
+                ):
+                    result = request(route)
+                self.assertEqual(result.content, reference.content)
+                self.assertEqual(
+                    self.assert_json_success(result)["topics"],
+                    [{"name": "", "max_id": empty}, {"name": "آزمایش", "max_id": ordinary}],
+                )
+                if witness is not None:
+                    witness.assert_called_once()
+
     def test_matching_wheel_formats_topic_history_without_flag(self) -> None:
         if not supports_default_rust_backend() or os.environ.get("ZULIP_RUST_TOPIC_HISTORY"):
             self.skipTest("No-flag startup is tested on Ubuntu 24.04 x86-64")

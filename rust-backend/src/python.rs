@@ -364,6 +364,11 @@ mod _zulip_backend {
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
+        module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_topic_history_response,
+            module
+        )?)?;
         module.add("USER_STATUS_READ_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_user_status_response,
@@ -6448,6 +6453,13 @@ mod _zulip_backend {
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(rows, "subscriptions")
+    }
+
+    #[pyfunction]
+    fn build_prepared_topic_history_response<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(rows, "topics")
     }
 
     #[pyfunction]
