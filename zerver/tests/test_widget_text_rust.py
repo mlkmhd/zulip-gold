@@ -439,10 +439,16 @@ class WidgetShorthandRustTest(SimpleTestCase):
             "extra_data": {"type": "choices", "heading": "Explicit", "choices": []},
         }
         send_request.widget_content = explicit
+
+        def save_widget(submessage: SubMessage) -> None:
+            submessage.id = 303
+
         with (
             patch.object(widget, "get_widget_data", wraps=widget.get_widget_data) as parse,
-            patch.object(SubMessage, "save", autospec=True) as save,
-            patch.object(SubMessage, "get_raw_db_rows", return_value=[]) as fetch,
+            patch.object(SubMessage, "save", autospec=True, side_effect=save_widget) as save,
+            patch.object(
+                SubMessage, "get_raw_db_rows", side_effect=AssertionError("unexpected reread")
+            ),
         ):
             widget.do_widget_post_save_actions(send_request)
 
@@ -450,5 +456,15 @@ class WidgetShorthandRustTest(SimpleTestCase):
         saved = save.call_args.args[0]
         self.assertEqual((saved.sender_id, saved.message_id, saved.msg_type), (202, 101, "widget"))
         self.assertEqual(json.loads(saved.content), explicit)
-        fetch.assert_called_once_with([101])
-        self.assertEqual(send_request.submessages, [])
+        self.assertEqual(
+            [list(row.items()) for row in send_request.submessages],
+            [
+                [
+                    ("id", 303),
+                    ("message_id", 101),
+                    ("sender_id", 202),
+                    ("msg_type", "widget"),
+                    ("content", saved.content),
+                ]
+            ],
+        )
