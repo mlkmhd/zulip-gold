@@ -3,10 +3,10 @@ import os
 import re
 from dataclasses import asdict, dataclass
 from importlib import import_module
-from typing import Any
+from typing import Any, cast
 
 from zerver.lib.message import SendMessageRequest
-from zerver.lib.native_backend import supports_default_rust_backend
+from zerver.lib.native_backend import load_native_contract, supports_default_rust_backend
 from zerver.models import Message, SubMessage
 
 _scoped_rust_widgets = supports_default_rust_backend()
@@ -34,6 +34,15 @@ _extract_poll_widget_text = getattr(_rust_widget_text, "extract_poll_widget_text
 _extract_todo_widget_text = getattr(_rust_widget_text, "extract_todo_widget_text", None)
 _parse_widget_shorthand = getattr(_rust_widget_shorthand, "parse_widget_shorthand", None)
 _classify_widget_subclass = getattr(_rust_widget_shorthand, "classify_widget_subclass", None)
+
+
+_rust_widget_persistence = load_native_contract(
+    "ZULIP_RUST_PREPARED_WIDGET_PERSISTENCE", "PREPARED_WIDGET_PERSISTENCE_API"
+)
+_dump_prepared_widget_content = getattr(
+    _rust_widget_persistence, "dump_prepared_widget_content", None
+)
+_build_prepared_widget_rows = getattr(_rust_widget_persistence, "build_prepared_widget_rows", None)
 
 
 @dataclass
@@ -149,6 +158,28 @@ def get_extra_data_from_widget_type(content: str, widget_type: str | None) -> Po
         return parse_todo_extra_data(content)
 
 
+def _dump_widget_content(widget_type: str, extra_data: Any) -> str:
+    native = _dump_prepared_widget_content
+    if native is not None:
+        return cast(str, native(widget_type, extra_data, json.dumps))
+    return json.dumps({"widget_type": widget_type, "extra_data": extra_data})
+
+
+def _saved_widget_rows(saved: SubMessage) -> list[dict[str, Any]]:
+    native = _build_prepared_widget_rows
+    if native is not None:
+        return cast(list[dict[str, Any]], native(saved))
+    return [
+        {
+            "id": saved.id,
+            "message_id": saved.message_id,
+            "sender_id": saved.sender_id,
+            "msg_type": saved.msg_type,
+            "content": saved.content,
+        }
+    ]
+
+
 def do_widget_post_save_actions(send_request: SendMessageRequest) -> None:
     """
     This code works with the web app; mobile and other
@@ -170,28 +201,16 @@ def do_widget_post_save_actions(send_request: SendMessageRequest) -> None:
         extra_data = widget_content["extra_data"]
 
     if widget_type:
-        content = dict(
-            widget_type=widget_type,
-            extra_data=extra_data,
-        )
         submessage = SubMessage(
             sender_id=sender_id,
             message_id=message_id,
             msg_type="widget",
-            content=json.dumps(content),
+            content=_dump_widget_content(widget_type, extra_data),
         )
         submessage.save()
         # A newly sent message has no previous widget rows. Preserve the
         # field order of SubMessage.get_raw_db_rows without rereading this insert.
-        send_request.submessages = [
-            {
-                "id": submessage.id,
-                "message_id": submessage.message_id,
-                "sender_id": submessage.sender_id,
-                "msg_type": submessage.msg_type,
-                "content": submessage.content,
-            }
-        ]
+        send_request.submessages = _saved_widget_rows(submessage)
 
 
 def get_widget_type(*, message_id: int) -> str | None:

@@ -547,6 +547,9 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_EMOJI_EVENT_API", 1)?;
         module.add("PREPARED_DM_PIN_EVENT_API", 1)?;
         module.add("PREPARED_SUBMESSAGE_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(dump_prepared_widget_content, module)?)?;
+        module.add_function(wrap_pyfunction!(build_prepared_widget_rows, module)?)?;
+        module.add("PREPARED_WIDGET_PERSISTENCE_API", 1)?;
         module.add("PREPARED_MESSAGE_CACHE_MAP_API", 1)?;
         module.add("PREPARED_MESSAGE_SENDER_HYDRATION_API", 1)?;
         module.add("PREPARED_MESSAGE_RECIPIENT_HYDRATION_API", 1)?;
@@ -5516,6 +5519,28 @@ mod _zulip_backend {
             output.set_item(cache_key.call1((message_id,))?, encoded)?;
         }
         Ok(Some(output))
+    }
+
+    #[pyfunction]
+    fn dump_prepared_widget_content<'py>(
+        kind: &Bound<'py, PyAny>,
+        data: &Bound<'py, PyAny>,
+        dumps: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let payload = PyDict::new(kind.py());
+        payload.set_item("widget_type", kind)?;
+        payload.set_item("extra_data", data)?;
+        dumps.call1((payload,))
+    }
+
+    #[pyfunction]
+    fn build_prepared_widget_rows<'py>(saved: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
+        let py = saved.py();
+        let row = PyDict::new(py);
+        for key in ["id", "message_id", "sender_id", "msg_type", "content"] {
+            row.set_item(key, saved.getattr(key)?)?;
+        }
+        PyList::new(py, [row])
     }
 
     #[pyfunction]
