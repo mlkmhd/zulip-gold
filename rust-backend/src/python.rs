@@ -533,6 +533,7 @@ mod _zulip_backend {
         module.add("PREPARED_EDIT_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_COMPOSE_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_REACTION_EVENT_API", 1)?;
+        module.add("PREPARED_SCHEDULED_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4903,6 +4904,42 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_scheduled_add_event<'py>(
+        jobs: &Bound<'py, PyList>,
+        reminder: bool,
+        row_type: &Bound<'py, PyAny>,
+        event_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = jobs.py();
+        let (serializer, key) = if reminder {
+            ("to_reminder_dict", "reminders")
+        } else {
+            ("to_dict", "scheduled_messages")
+        };
+        let rows = PyList::empty(py);
+        for job in jobs.iter() {
+            let values = job.call_method0(serializer)?.cast_into::<PyDict>()?;
+            rows.append(row_type.call((), Some(&values))?)?;
+        }
+        let fields = PyDict::new(py);
+        fields.set_item(key, rows)?;
+        event_type.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_scheduled_update_event<'py>(
+        job: &Bound<'py, PyAny>,
+        row_type: &Bound<'py, PyAny>,
+        event_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let values = job.call_method0("to_dict")?.cast_into::<PyDict>()?;
+        let row = row_type.call((), Some(&values))?;
+        let fields = PyDict::new(job.py());
+        fields.set_item(pyo3::intern!(job.py(), "scheduled_message"), row)?;
+        event_type.call((), Some(&fields))
     }
 
     #[pyfunction]

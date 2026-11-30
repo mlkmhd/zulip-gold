@@ -20,6 +20,7 @@ from zerver.actions.uploads import check_attachment_reference_change, do_claim_a
 from zerver.lib.addressee import Addressee
 from zerver.lib.display_recipient import get_recipient_ids
 from zerver.lib.event_types import (
+    BaseEvent,
     ReminderFields,
     RemindersAddEvent,
     ScheduledMessageFields,
@@ -126,22 +127,44 @@ def check_schedule_message(
     )[0]
 
 
+_scheduled_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SCHEDULED_EVENT", "PREPARED_SCHEDULED_EVENT_API"
+)
+_build_prepared_scheduled_add_event = getattr(
+    _scheduled_event_backend, "build_prepared_scheduled_add_event", None
+)
+_build_prepared_scheduled_update_event = getattr(
+    _scheduled_event_backend, "build_prepared_scheduled_update_event", None
+)
+
+
+def _new_scheduled_event(jobs: list[ScheduledMessage], *, reminder: bool) -> BaseEvent:
+    native = _build_prepared_scheduled_add_event
+    if native is not None:
+        if reminder:
+            return cast(BaseEvent, native(jobs, True, ReminderFields, RemindersAddEvent))
+        return cast(
+            BaseEvent, native(jobs, False, ScheduledMessageFields, ScheduledMessagesAddEvent)
+        )
+
+    if reminder:
+        return RemindersAddEvent(
+            reminders=[ReminderFields(**job.to_reminder_dict()) for job in jobs]
+        )
+    return ScheduledMessagesAddEvent(
+        scheduled_messages=[ScheduledMessageFields(**job.to_dict()) for job in jobs],
+    )
+
+
 def notify_new_scheduled_message(
     user_profile: UserProfile, scheduled_messages: list[ScheduledMessage]
 ) -> None:
-    event = ScheduledMessagesAddEvent(
-        scheduled_messages=[
-            ScheduledMessageFields(**scheduled_message.to_dict())
-            for scheduled_message in scheduled_messages
-        ],
-    )
+    event = _new_scheduled_event(scheduled_messages, reminder=False)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 
 def notify_new_reminder(user_profile: UserProfile, reminders: list[ScheduledMessage]) -> None:
-    event = RemindersAddEvent(
-        reminders=[ReminderFields(**reminder.to_reminder_dict()) for reminder in reminders],
-    )
+    event = _new_scheduled_event(reminders, reminder=True)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 
@@ -241,9 +264,14 @@ def do_schedule_messages(
 def notify_update_scheduled_message(
     user_profile: UserProfile, scheduled_message: ScheduledMessage
 ) -> None:
-    event = ScheduledMessagesUpdateEvent(
-        scheduled_message=ScheduledMessageFields(**scheduled_message.to_dict()),
-    )
+    native = _build_prepared_scheduled_update_event
+    event: BaseEvent
+    if native is not None:
+        event = native(scheduled_message, ScheduledMessageFields, ScheduledMessagesUpdateEvent)
+    else:
+        event = ScheduledMessagesUpdateEvent(
+            scheduled_message=ScheduledMessageFields(**scheduled_message.to_dict()),
+        )
     send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 
