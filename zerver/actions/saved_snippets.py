@@ -16,6 +16,20 @@ from zerver.models import RealmAuditLog, SavedSnippet, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.tornado.django_api import send_event_on_commit
 
+_native_saved_snippet_audit = load_native_contract(
+    "ZULIP_RUST_PREPARED_SAVED_SNIPPET_AUDIT", "PREPARED_SAVED_SNIPPET_AUDIT_API"
+)
+_build_prepared_saved_snippet_audit = getattr(
+    _native_saved_snippet_audit, "build_prepared_saved_snippet_audit", None
+)
+
+
+def _saved_snippet_creation_audit(snippet_id: int) -> dict[str, int]:
+    native = _build_prepared_saved_snippet_audit
+    if native is not None:
+        return cast(dict[str, int], native(snippet_id))
+    return {"saved_snippet_id": snippet_id}
+
 
 @transaction.atomic(durable=True)
 def do_create_saved_snippet(
@@ -36,7 +50,7 @@ def do_create_saved_snippet(
         modified_user=user_profile,
         event_type=AuditLogEventType.SAVED_SNIPPET_CREATED,
         event_time=timezone_now(),
-        extra_data={"saved_snippet_id": saved_snippet.id},
+        extra_data=_saved_snippet_creation_audit(saved_snippet.id),
     )
 
     event = _saved_snippet_change_event(saved_snippet, SavedSnippetsAddEvent)

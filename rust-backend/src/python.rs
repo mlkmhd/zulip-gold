@@ -461,6 +461,11 @@ mod _zulip_backend {
             module
         )?)?;
         module.add("PREPARED_SAVED_SNIPPET_EVENT_API", 1)?;
+        module.add("PREPARED_SAVED_SNIPPET_AUDIT_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_saved_snippet_audit,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_saved_snippet_create_result,
             module
@@ -4585,6 +4590,15 @@ mod _zulip_backend {
             }
         }
         event.call((), Some(&kwargs))
+    }
+
+    #[pyfunction]
+    fn build_prepared_saved_snippet_audit<'py>(
+        snippet_id: &Bound<'py, PyInt>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let data = PyDict::new(snippet_id.py());
+        data.set_item("saved_snippet_id", snippet_id)?;
+        Ok(data)
     }
 
     #[pyfunction]

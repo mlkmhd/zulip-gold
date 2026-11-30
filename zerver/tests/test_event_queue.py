@@ -24,13 +24,16 @@ from zerver.lib.topic import ORIG_TOPIC, TOPIC_NAME
 from zerver.models import (
     Device,
     Message,
+    RealmAuditLog,
     Recipient,
+    SavedSnippet,
     Subscription,
     UserMessage,
     UserProfile,
     UserTopic,
 )
 from zerver.models.custom_profile_fields import CustomProfileField
+from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.streams import get_stream
 from zerver.tornado.event_queue import (
     DEFAULT_EVENT_QUEUE_TIMEOUT_SECS,
@@ -1348,6 +1351,58 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_saved_snippet_create_audit_and_owner_queue(self) -> None:
+        owner = self.example_user("hamlet")
+        other = self.example_user("othello")
+
+        def allocate(user_id: int, event_types: list[str]) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="website",
+                    event_types=event_types,
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=owner.realm_id,
+                    user_profile_id=user_id,
+                )
+            )
+
+        owner_queue = allocate(owner.id, ["saved_snippets"]).event_queue
+        other_queue = allocate(other.id, ["saved_snippets"]).event_queue
+        excluded_queue = allocate(owner.id, ["message"]).event_queue
+        with self.capture_send_event_calls(expected_num_events=1) as notices:
+            result = self.api_post(
+                owner,
+                "/api/v1/saved_snippets",
+                {"title": "  یادداشت ☃ ", "content": "**Welcome**"},
+            )
+            snippet_id = self.assert_json_success(result)["saved_snippet_id"]
+            self.assertEqual(notices, [])
+
+        saved = SavedSnippet.objects.get(id=snippet_id)
+        self.assertEqual(saved.title, "یادداشت ☃")
+        self.assertEqual(saved.user_profile_id, owner.id)
+        audit = RealmAuditLog.objects.get(
+            realm_id=owner.realm_id,
+            acting_user_id=owner.id,
+            modified_user_id=owner.id,
+            event_type=AuditLogEventType.SAVED_SNIPPET_CREATED,
+        )
+        self.assertEqual(audit.extra_data, {"saved_snippet_id": snippet_id})
+        self.assertGreaterEqual(audit.event_time, saved.date_created)
+
+        process_notification(notices[0])
+        events = owner_queue.contents()
+        self.assert_length(events, 1)
+        self.assertEqual(
+            {key: value for key, value in events[0].items() if key != "id"},
+            {"type": "saved_snippets", "op": "add", "saved_snippet": saved.to_api_dict()},
+        )
+        self.assertEqual(other_queue.contents(), [])
+        self.assertEqual(excluded_queue.contents(), [])
+
     def test_real_delete_event_empty_topic_and_client_capabilities(self) -> None:
         user = self.example_user("iago")
         stream = self.make_stream("Delete empty topic")
