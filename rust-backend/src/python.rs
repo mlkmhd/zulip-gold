@@ -520,6 +520,7 @@ mod _zulip_backend {
         module.add("SEARCH_HIGHLIGHTS_API", 1)?;
         module.add("SELECTED_SEARCH_HIGHLIGHTS_API", 1)?;
         module.add("PREPARED_NARROW_MATCH_RESPONSE_API", 1)?;
+        module.add("PREPARED_CHANNEL_NOTICE_TEXT_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4343,6 +4344,71 @@ mod _zulip_backend {
                 .call_method1("add", (id,))?;
         }
         Ok(())
+    }
+
+    #[pyfunction]
+    fn format_prepared_channel_notice_text<'py>(
+        py: Python<'py>,
+        channels: &Bound<'py, PyAny>,
+        single: &Bound<'py, PyAny>,
+        multiple: &Bound<'py, PyAny>,
+        user_mention: &Bound<'py, PyAny>,
+        user: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
+        use pyo3::types::PySet;
+
+        let Ok(channels) = channels.cast_exact::<PySet>() else {
+            return Ok(None);
+        };
+        if !single.is_exact_instance_of::<PyString>()
+            || !multiple.is_exact_instance_of::<PyString>()
+        {
+            return Ok(None);
+        }
+        let mut names = Vec::with_capacity(channels.len());
+        for name in channels.iter() {
+            let Ok(name) = name.cast_exact::<PyString>() else {
+                return Ok(None);
+            };
+            let Some(bytes) = python_string_bytes(name) else {
+                return Ok(None);
+            };
+            names.push(bytes.into_owned());
+        }
+        names.sort_unstable();
+
+        let (template, channel, suffix) = if let [only] = names.as_slice() {
+            let mut text = b"#**".to_vec();
+            text.extend_from_slice(only);
+            text.extend_from_slice(b"**");
+            let Some(channel) = python_string_from_bytes(py, &text) else {
+                return Ok(None);
+            };
+            (single, Some(channel), None)
+        } else {
+            let mut list = b"\n\n".to_vec();
+            for name in names {
+                list.extend_from_slice(b"* #**");
+                list.extend_from_slice(&name);
+                list.extend_from_slice(b"**\n");
+            }
+            let Some(list) = python_string_from_bytes(py, &list) else {
+                return Ok(None);
+            };
+            (multiple, None, Some(list))
+        };
+
+        let args = PyDict::new(py);
+        args.set_item("user_full_name", user_mention.call1((user,))?)?;
+        if let Some(channel) = channel {
+            args.set_item("channel_name", channel)?;
+        }
+        let formatted = template.call_method("format", (), Some(&args))?;
+        if let Some(suffix) = suffix {
+            return Ok(Some(formatted.call_method1("__add__", (suffix,))?));
+        }
+        Ok(Some(formatted))
     }
 
     #[pyfunction]

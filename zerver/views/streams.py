@@ -1,6 +1,6 @@
 import time
 from collections import defaultdict
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
@@ -60,6 +60,7 @@ from zerver.lib.exceptions import (
 )
 from zerver.lib.mention import MentionBackend, silent_mention_syntax_for_user
 from zerver.lib.message import bulk_access_stream_messages_query
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.retention import STREAM_MESSAGE_BATCH_SIZE as RETENTION_STREAM_MESSAGE_BATCH_SIZE
 from zerver.lib.retention import parse_message_retention_days
@@ -620,6 +621,14 @@ def remove_subscriptions_backend(
     return json_success(request, data=result)
 
 
+_channel_notice_text_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CHANNEL_NOTICE_TEXT", "PREPARED_CHANNEL_NOTICE_TEXT_API"
+)
+_format_prepared_channel_notice_text = getattr(
+    _channel_notice_text_backend, "format_prepared_channel_notice_text", None
+)
+
+
 def format_channel_notification_message(
     acting_user: UserProfile,
     channel_names: set[str],
@@ -628,6 +637,20 @@ def format_channel_notification_message(
 ) -> str:
     # The message templates are passed in already translated so that their
     # literals stay individually extractable for translation.
+    native = _format_prepared_channel_notice_text
+    if native is not None:
+        result = cast(
+            "str | None",
+            native(
+                channel_names,
+                single_channel_message,
+                multiple_channels_message,
+                silent_mention_syntax_for_user,
+                acting_user,
+            ),
+        )
+        if result is not None:
+            return result
     channels = sorted(channel_names)
     user_full_name = silent_mention_syntax_for_user(acting_user)
     if len(channels) == 1:
