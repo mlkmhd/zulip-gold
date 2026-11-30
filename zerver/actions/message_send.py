@@ -1107,6 +1107,42 @@ def get_message_url_and_link(
     return url, link
 
 
+class SendEventUserData(TypedDict):
+    id: int
+    flags: list[str]
+    mentioned_user_group_id: int | None
+
+
+_send_event_users_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SEND_EVENT_USERS", "PREPARED_SEND_EVENT_USERS_API"
+)
+_build_prepared_send_event_users = getattr(
+    _send_event_users_backend, "build_prepared_send_event_users", None
+)
+
+
+def _build_send_event_users(
+    user_list: list[int],
+    user_flags: dict[int, list[str]],
+    mentioned_user_groups: dict[int, int],
+) -> list[SendEventUserData]:
+    # The legacy wildcard_mentioned alias is still used by older clients.
+    native = _build_prepared_send_event_users
+    if native is not None and is_exact_runtime_type(user_list, list):
+        return cast(list[SendEventUserData], native(user_list, user_flags, mentioned_user_groups))
+
+    users: list[SendEventUserData] = []
+    for user_id in user_list:
+        flags = user_flags.get(user_id, [])
+        if "stream_wildcard_mentioned" in flags or "topic_wildcard_mentioned" in flags:
+            flags.append("wildcard_mentioned")
+        user_data: SendEventUserData = dict(id=user_id, flags=flags, mentioned_user_group_id=None)
+        if user_id in mentioned_user_groups:
+            user_data["mentioned_user_group_id"] = mentioned_user_groups[user_id]
+        users.append(user_data)
+    return users
+
+
 _send_realm_batches_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_SEND_REALM_BATCHES", "PREPARED_SEND_REALM_BATCHES_API"
 )
@@ -1375,29 +1411,9 @@ def do_send_messages(
         else:
             user_list = list(user_ids)
 
-        class UserData(TypedDict):
-            id: int
-            flags: list[str]
-            mentioned_user_group_id: int | None
-
-        users: list[UserData] = []
-        for user_id in user_list:
-            flags = user_flags.get(user_id, [])
-            # TODO/compatibility: The `wildcard_mentioned` flag was deprecated in favor of
-            # the `stream_wildcard_mentioned` and `topic_wildcard_mentioned` flags.  The
-            # `wildcard_mentioned` flag exists for backwards-compatibility with older
-            # clients.  Remove this when we no longer support legacy clients that have not
-            # been updated to access `stream_wildcard_mentioned`.
-            if "stream_wildcard_mentioned" in flags or "topic_wildcard_mentioned" in flags:
-                flags.append("wildcard_mentioned")
-            user_data: UserData = dict(id=user_id, flags=flags, mentioned_user_group_id=None)
-
-            if user_id in send_request.mentioned_user_groups_map:
-                user_data["mentioned_user_group_id"] = send_request.mentioned_user_groups_map[
-                    user_id
-                ]
-
-            users.append(user_data)
+        users = _build_send_event_users(
+            user_list, user_flags, send_request.mentioned_user_groups_map
+        )
 
         if send_request.recipients_for_user_creation_events is not None:
             from zerver.actions.create_user import notify_created_user

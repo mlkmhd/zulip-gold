@@ -550,6 +550,8 @@ mod _zulip_backend {
         module.add("PREPARED_RAW_MESSAGE_FRAMES_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_send_realm_batches, module)?)?;
         module.add("PREPARED_SEND_REALM_BATCHES_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_send_event_users, module)?)?;
+        module.add("PREPARED_SEND_EVENT_USERS_API", 1)?;
         module.add("PREPARED_MESSAGE_INTERNAL_FIELDS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
@@ -4921,6 +4923,35 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_send_event_users<'py>(
+        selected_users: &Bound<'py, PyList>,
+        user_flags: &Bound<'py, PyAny>,
+        mentioned_groups: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = selected_users.py();
+        let output = PyList::empty(py);
+        let stream = pyo3::intern!(py, "stream_wildcard_mentioned");
+        let topic = pyo3::intern!(py, "topic_wildcard_mentioned");
+        let legacy = pyo3::intern!(py, "wildcard_mentioned");
+        for id in selected_users.iter() {
+            let flags = user_flags.call_method1("get", (&id, PyList::empty(py)))?;
+            if flags.contains(stream)? || flags.contains(topic)? {
+                flags.call_method1("append", (legacy,))?;
+            }
+
+            let row = PyDict::new(py);
+            row.set_item("id", &id)?;
+            row.set_item("flags", flags)?;
+            row.set_item("mentioned_user_group_id", py.None())?;
+            if mentioned_groups.contains(&id)? {
+                row.set_item("mentioned_user_group_id", mentioned_groups.get_item(&id)?)?;
+            }
+            output.append(row)?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]
