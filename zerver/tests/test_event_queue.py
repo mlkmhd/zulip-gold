@@ -20,7 +20,15 @@ from zerver.lib import native_event_queue, native_presence
 from zerver.lib.cache import cache_delete, get_muting_users_cache_key
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import HostRequestMock, dummy_handler, mock_queue_publish
-from zerver.models import Device, Message, Recipient, Subscription, UserProfile, UserTopic
+from zerver.models import (
+    Device,
+    Message,
+    Recipient,
+    Subscription,
+    UserMessage,
+    UserProfile,
+    UserTopic,
+)
 from zerver.models.custom_profile_fields import CustomProfileField
 from zerver.models.streams import get_stream
 from zerver.tornado.event_queue import (
@@ -1386,8 +1394,31 @@ class EventQueueTest(ZulipTestCase):
         stream = self.make_stream("Unread empty topic")
         self.subscribe(user, stream.name)
         message_id = self.send_stream_message(user, stream.name, topic_name="")
-        modern = mock.Mock(empty_topic_name=True)
-        legacy = mock.Mock(empty_topic_name=False)
+        message = UserMessage.objects.get(user_profile=user, message_id=message_id)
+        self.assertTrue(message.flags.read)
+
+        def allocate(
+            owner: UserProfile, *, event_type: str, empty_topic_name: bool
+        ) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="ZulipFlutter",
+                    event_types=[event_type],
+                    empty_topic_name=empty_topic_name,
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=owner.realm_id,
+                    user_profile_id=owner.id,
+                )
+            )
+
+        event_type = "update_message_flags"
+        modern = allocate(user, event_type=event_type, empty_topic_name=True)
+        legacy = allocate(user, event_type=event_type, empty_topic_name=False)
+        excluded = allocate(user, event_type="message", empty_topic_name=False)
+        other = allocate(self.example_user("iago"), event_type=event_type, empty_topic_name=True)
         with self.capture_send_event_calls(expected_num_events=1) as events:
             result = self.api_post(
                 user,
@@ -1395,19 +1426,27 @@ class EventQueueTest(ZulipTestCase):
                 {"messages": orjson.dumps([message_id]).decode(), "op": "remove", "flag": "read"},
             )
         self.assert_json_success(result)
-        with mock.patch(
-            "zerver.tornado.event_queue.get_client_descriptors_for_user",
-            return_value=[modern, legacy],
-        ) as get_clients:
-            process_notification(events[0])
-        get_clients.assert_called_once_with(user.id)
-        modern_event = modern.add_event.call_args.args[0]
-        legacy_event = legacy.add_event.call_args.args[0]
-        self.assertEqual(modern_event["message_details"][str(message_id)]["topic"], "")
+        message.refresh_from_db()
+        self.assertFalse(message.flags.read)
+
+        process_notification(events[0])
+        self.assertEqual(excluded.event_queue.contents(), [])
+        self.assertEqual(other.event_queue.contents(), [])
+        self.assert_length(modern.event_queue.contents(), 1)
+        self.assert_length(legacy.event_queue.contents(), 1)
+        modern_event = modern.event_queue.contents()[0]
+        legacy_event = legacy.event_queue.contents()[0]
+        key = str(message_id)
+        self.assertEqual(modern_event["message_details"][key]["topic"], "")
         self.assertEqual(
-            legacy_event["message_details"][str(message_id)]["topic"],
+            legacy_event["message_details"][key]["topic"],
             Message.EMPTY_TOPIC_FALLBACK_NAME,
         )
+        expected = dict(modern_event)
+        expected["message_details"] = {
+            key: dict(modern_event["message_details"][key], topic=Message.EMPTY_TOPIC_FALLBACK_NAME)
+        }
+        self.assertEqual(legacy_event, expected)
 
     def test_prepared_group_markers_keep_capability_polarity(self) -> None:
         for field, dispatch, suppress_modern in [
