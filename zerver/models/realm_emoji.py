@@ -22,6 +22,11 @@ _index_prepared_realm_emoji_rows = getattr(
 )
 
 
+_index_prepared_active_realm_emoji_rows = getattr(
+    _emoji_display_backend, "index_prepared_active_realm_emoji_rows", None
+)
+
+
 class EmojiInfo(TypedDict):
     id: str
     name: str
@@ -142,7 +147,10 @@ def get_all_custom_emoji_for_realm(realm_id: int) -> dict[str, EmojiInfo]:
 def get_name_keyed_dict_for_active_realm_emoji(realm_id: int) -> dict[str, EmojiInfo]:
     # It's important to use the cached version here.
     realm_emojis = get_all_custom_emoji_for_realm(realm_id)
-    return {row["name"]: row for row in realm_emojis.values() if not row["deactivated"]}
+    rows = realm_emojis.values()
+    if callable(_index_prepared_active_realm_emoji_rows):
+        return _index_prepared_active_realm_emoji_rows(rows)
+    return {row["name"]: row for row in rows if not row["deactivated"]}
 
 
 def flush_realm_emoji(*, instance: RealmEmoji, **kwargs: object) -> None:

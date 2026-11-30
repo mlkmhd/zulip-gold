@@ -713,6 +713,11 @@ mod _zulip_backend {
         module.add_function(wrap_pyfunction!(build_prepared_linkifier_list, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_linkifier_result, module)?)?;
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_realm_emoji_list, module)?)?;
+        module.add_function(wrap_pyfunction!(
+            index_prepared_active_realm_emoji_rows,
+            module
+        )?)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
@@ -6163,6 +6168,27 @@ mod _zulip_backend {
         }
         row.set_item("still_url", id.py().None())?;
         Ok(row)
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_emoji_list<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(rows, "emoji")
+    }
+
+    #[pyfunction]
+    fn index_prepared_active_realm_emoji_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let output = PyDict::new(rows.py());
+        for row in rows.try_iter()? {
+            let row = row?;
+            if !row.get_item("deactivated")?.is_truthy()? {
+                output.set_item(row.get_item("name")?, &row)?;
+            }
+        }
+        Ok(output)
     }
 
     #[pyfunction]

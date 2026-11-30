@@ -7,18 +7,35 @@ from zerver.actions.realm_emoji import check_add_realm_emoji, do_remove_realm_em
 from zerver.decorator import require_human_non_guest_user
 from zerver.lib.emoji import check_remove_custom_emoji, check_valid_emoji_name, name_to_codepoint
 from zerver.lib.exceptions import JsonableError, ResourceNotFoundError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.lib.upload import get_file_info
 from zerver.models import RealmEmoji, UserProfile
-from zerver.models.realm_emoji import get_all_custom_emoji_for_realm
+from zerver.models.realm_emoji import EmojiInfo, get_all_custom_emoji_for_realm
+
+_emoji_display_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_EMOJI_DISPLAY", "PREPARED_REALM_EMOJI_DISPLAY_API"
+)
+_build_prepared_realm_emoji_list = getattr(
+    _emoji_display_backend, "build_prepared_realm_emoji_list", None
+)
+
+
+def _realm_emoji_list_response(
+    rows: dict[str, EmojiInfo],
+) -> dict[str, dict[str, EmojiInfo]]:
+    if callable(_build_prepared_realm_emoji_list):
+        return _build_prepared_realm_emoji_list(rows)
+    return {"emoji": rows}
 
 
 def list_emoji(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
     # We don't do any checks here because the list of realm
     # emoji is public.
     return json_success(
-        request, data=dict(emoji=get_all_custom_emoji_for_realm(user_profile.realm_id))
+        request,
+        data=_realm_emoji_list_response(get_all_custom_emoji_for_realm(user_profile.realm_id)),
     )
 
 
