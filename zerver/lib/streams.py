@@ -9,6 +9,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 
+from zerver.lib import native_channel_payload
 from zerver.lib.channel_icon import channel_icon_url
 from zerver.lib.default_streams import get_default_stream_ids_for_realm
 from zerver.lib.event_types import BasicStreamFields, StreamUpdateEvent
@@ -1843,6 +1844,23 @@ def stream_to_dict(
     recent_traffic: dict[int, int] | None = None,
     anonymous_group_membership: dict[int, UserGroupMembersData] | None = None,
 ) -> APIStreamDict:
+    native = native_channel_payload.assemble_model_stream_row(
+        stream,
+        recent_traffic,
+        anonymous_group_membership,
+        Stream.STREAM_POST_POLICY_ADMINS,
+        (
+            get_average_weekly_stream_traffic,
+            get_group_setting_value_for_register_api,
+            get_stream_post_policy_value_based_on_group_setting,
+            datetime_to_timestamp,
+            channel_icon_url,
+            StreamTopicsPolicyEnum,
+        ),
+    )
+    if native is not None:
+        return native
+
     if recent_traffic is not None:
         stream_weekly_traffic = get_average_weekly_stream_traffic(
             stream.id, stream.date_created, recent_traffic

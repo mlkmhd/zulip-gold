@@ -494,3 +494,75 @@ pub(crate) fn assemble_prepared_spectator_channel_row<'py>(
     }
     Ok(Some(output))
 }
+
+#[pyfunction]
+pub(crate) fn assemble_prepared_model_stream_row<'py>(
+    py: Python<'py>,
+    stream: &Bound<'py, PyAny>,
+    recent_traffic: &Bound<'py, PyAny>,
+    anonymous_membership: &Bound<'py, PyAny>,
+    admins_policy: &Bound<'py, PyAny>,
+    callbacks: &Bound<'py, PyTuple>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if callbacks.len() != 6 || anonymous_membership.is_none() {
+        return Ok(None);
+    }
+    let weekly = if recent_traffic.is_none() {
+        py.None().into_bound(py)
+    } else {
+        callbacks.get_item(0)?.call1((
+            stream.getattr("id")?,
+            stream.getattr("date_created")?,
+            recent_traffic,
+        ))?
+    };
+    let setting = callbacks.get_item(1)?;
+    let output = PyDict::new(py);
+    for field in PREPARED_CHANNEL_GROUP_FIELDS {
+        let id = stream.getattr(format!("{field}_id"))?;
+        output.set_item(field, setting.call1((id, anonymous_membership))?)?;
+    }
+    let policy = callbacks
+        .get_item(2)?
+        .call1((stream.getattr("can_send_message_group")?,))?;
+    output.set_item("creator_id", stream.getattr("creator_id")?)?;
+    let date = callbacks
+        .get_item(3)?
+        .call1((stream.getattr("date_created")?,))?;
+    output.set_item("date_created", date)?;
+    for field in [
+        "default_push_notifications",
+        "description",
+        "first_message_id",
+        "folder_id",
+    ] {
+        output.set_item(field, stream.getattr(field)?)?;
+    }
+    let icon = callbacks
+        .get_item(4)?
+        .call1((stream.getattr("id")?, stream.getattr("icon_key")?))?;
+    output.set_item("icon_url", icon)?;
+    for field in ["history_public_to_subscribers", "invite_only"] {
+        output.set_item(field, stream.getattr(field)?)?;
+    }
+    output.set_item("is_announcement_only", policy.eq(admins_policy)?)?;
+    output.set_item("is_archived", stream.getattr("deactivated")?)?;
+    for field in [
+        "is_recently_active",
+        "is_web_public",
+        "message_retention_days",
+        "name",
+        "rendered_description",
+    ] {
+        output.set_item(field, stream.getattr(field)?)?;
+    }
+    output.set_item("stream_id", stream.getattr("id")?)?;
+    output.set_item("stream_post_policy", policy)?;
+    output.set_item("stream_weekly_traffic", weekly)?;
+    output.set_item("subscriber_count", stream.getattr("subscriber_count")?)?;
+    let topic_policy = callbacks
+        .get_item(5)?
+        .call1((stream.getattr("topics_policy")?,))?;
+    output.set_item("topics_policy", topic_policy.getattr("name")?)?;
+    Ok(Some(output))
+}

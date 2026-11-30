@@ -660,6 +660,7 @@ mod _zulip_backend {
         module.add("PREPARED_NEVER_SUBSCRIBED_CHANNEL_API", 1)?;
         module.add("PREPARED_CHANNEL_API_ROW_API", 1)?;
         module.add("PREPARED_SPECTATOR_CHANNEL_ROW_API", 1)?;
+        module.add("PREPARED_MODEL_STREAM_ROW_API", 1)?;
         module.add("PREPARED_CHANNEL_SUBSCRIPTION_API", 1)?;
         module.add("PREPARED_BOT_STORAGE_DELTA_API", 1)?;
         module.add("PREPARED_USER_MENTION_SCAN_API", 1)?;
@@ -749,8 +750,9 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_channel_payload::{
         assemble_channel_subscription, assemble_own_subscription_batch,
-        assemble_prepared_channel_api_row, assemble_prepared_never_subscribed_channel,
-        assemble_prepared_spectator_channel_row, calculate_weekly_channel_traffic,
+        assemble_prepared_channel_api_row, assemble_prepared_model_stream_row,
+        assemble_prepared_never_subscribed_channel, assemble_prepared_spectator_channel_row,
+        calculate_weekly_channel_traffic,
     };
 
     #[pymodule_export]

@@ -61,6 +61,10 @@ _spectator_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_SPECTATOR_CHANNEL_ROW", "PREPARED_SPECTATOR_CHANNEL_ROW_API"
 )
 
+_model_stream_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MODEL_STREAM_ROW", "PREPARED_MODEL_STREAM_ROW_API"
+)
+
 
 def own_subscriptions_available(*, prepared: bool = False) -> bool:
     backend = _prepared_own_backend if prepared and _own_backend is None else _own_backend
@@ -150,4 +154,22 @@ def assemble_spectator_row(
     return cast(
         "SubscriptionStreamDict | None",
         native(stream, anonymous_membership, admins_policy, callbacks),
+    )
+
+
+def assemble_model_stream_row(
+    stream: Stream,
+    recent_traffic: dict[int, int] | None,
+    anonymous_membership: dict[int, UserGroupMembersData] | None,
+    admins_policy: int,
+    callbacks: tuple[Callable[..., object], ...],
+) -> APIStreamDict | None:
+    from zerver.models import Stream
+
+    native = getattr(_model_stream_backend, "assemble_prepared_model_stream_row", None)
+    if not callable(native) or not is_exact_runtime_type(stream, Stream):
+        return None
+    return cast(
+        "APIStreamDict | None",
+        native(stream, recent_traffic, anonymous_membership, admins_policy, callbacks),
     )
