@@ -646,6 +646,11 @@ mod _zulip_backend {
         )?)?;
         module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
+        module.add("CLIENT_REALM_USER_ADD_MARKER_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            strip_client_realm_user_add_marker,
+            module
+        )?)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
         module.add("CLIENT_MESSAGE_UPDATE_TOPICS_API", 1)?;
         module.add("PREPARED_MESSAGE_UPDATE_FIELDS_API", 1)?;
@@ -7816,6 +7821,19 @@ mod _zulip_backend {
             detail.set_item("topic", fallback)?;
         }
         Ok(true)
+    }
+
+    #[pyfunction]
+    fn strip_client_realm_user_add_marker<'py>(
+        event: &Bound<'py, PyDict>,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, bool)>> {
+        if !event
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(None);
+        }
+        strip_prepared_client_boolean_marker(event, "inaccessible_user")
     }
 
     #[pyfunction]

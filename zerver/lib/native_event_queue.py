@@ -109,6 +109,21 @@ def client_archived_channel_marker(
     return None
 
 
+_realm_user_add_marker_backend = load_native_contract(
+    "ZULIP_RUST_CLIENT_REALM_USER_ADD_MARKER", "CLIENT_REALM_USER_ADD_MARKER_API"
+)
+_strip_client_realm_user_add_marker = getattr(
+    _realm_user_add_marker_backend, "strip_client_realm_user_add_marker", None
+)
+
+
+def client_realm_user_add_marker(event: Mapping[str, Any]) -> tuple[dict[str, Any], bool] | None:
+    native = _strip_client_realm_user_add_marker
+    if type(event) is dict and native is not None:
+        return cast("tuple[dict[str, Any], bool] | None", native(event))
+    return None
+
+
 _user_group_marker_backend = load_native_contract(
     "ZULIP_RUST_CLIENT_USER_GROUP_MARKER", "CLIENT_USER_GROUP_MARKER_API"
 )

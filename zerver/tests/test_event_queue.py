@@ -1528,6 +1528,47 @@ class EventQueueTest(ZulipTestCase):
                 self.assertEqual(original["flags"], [])
                 self.assertEqual(incoming["id"], 123)
 
+    def test_realm_user_add_internal_marker_and_client_capabilities(self) -> None:
+        user = self.example_user("hamlet")
+        other = self.example_user("othello")
+
+        def allocate(user_id: int, *, sparse: bool, types: list[str]) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="website",
+                    event_types=types,
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=user.realm_id,
+                    user_profile_id=user_id,
+                    user_list_incomplete=sparse,
+                )
+            )
+
+        full = allocate(user.id, sparse=False, types=["realm_user"]).event_queue
+        sparse = allocate(user.id, sparse=True, types=["realm_user"]).event_queue
+        filtered = allocate(user.id, sparse=False, types=["message"]).event_queue
+        unrelated = allocate(other.id, sparse=False, types=["realm_user"]).event_queue
+        new_person = {"user_id": 401, "full_name": "Unknown user"}
+        base: dict[str, object] = {"type": "realm_user", "op": "add", "person": new_person}
+        hidden = base | {"inaccessible_user": True}
+        public = base | {"inaccessible_user": False}
+        legacy_hidden = base | {"inaccessible_user": 1}
+        for payload in (hidden, public, MappingProxyType(public), base, legacy_hidden):
+            process_notification({"event": payload, "users": [user.id]})
+        for queue, count in ((full, 5), (sparse, 3)):
+            events = queue.contents()
+            self.assert_length(events, count)
+            for event in events:
+                self.assertEqual({key: value for key, value in event.items() if key != "id"}, base)
+        self.assertEqual(filtered.contents(), [])
+        self.assertEqual(unrelated.contents(), [])
+        self.assertEqual(hidden, base | {"inaccessible_user": True})
+        self.assertEqual(public, base | {"inaccessible_user": False})
+        self.assertEqual(legacy_hidden, base | {"inaccessible_user": 1})
+
     def test_draft_edit_updates_owner_queue_and_database(self) -> None:
         owner = self.example_user("hamlet")
         other = self.example_user("othello")

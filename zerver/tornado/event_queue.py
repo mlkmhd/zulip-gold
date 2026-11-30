@@ -1688,8 +1688,12 @@ def process_custom_profile_fields_event(event: Mapping[str, Any], users: Iterabl
 
 
 def process_realm_user_add_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    user_add_event = dict(event)
-    event_for_inaccessible_user = user_add_event.pop("inaccessible_user", False)
+    prepared = native_event_queue.client_realm_user_add_marker(event)
+    if prepared is None:
+        user_add_event = dict(event)
+        event_for_inaccessible_user = user_add_event.pop("inaccessible_user", False)
+    else:
+        user_add_event, event_for_inaccessible_user = prepared
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
             if client.accepts_event(user_add_event):
