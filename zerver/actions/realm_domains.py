@@ -26,6 +26,20 @@ _build_prepared_realm_domain_event = getattr(
 )
 
 
+_realm_domain_rows_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_DOMAIN_ROWS", "PREPARED_REALM_DOMAIN_ROWS_API"
+)
+_render_prepared_realm_domain_row = getattr(
+    _realm_domain_rows_backend, "render_prepared_realm_domain_row", None
+)
+
+
+def _realm_domain_audit_row(domain: str, allow_subdomains: bool) -> RealmDomainDict:
+    if callable(_render_prepared_realm_domain_row):
+        return _render_prepared_realm_domain_row(domain, allow_subdomains)
+    return RealmDomainDict(domain=domain, allow_subdomains=allow_subdomains)
+
+
 def _build_realm_domain_upsert_event(
     realm_domain: RealmDomain,
     event_type: type[RealmDomainsAddEvent] | type[RealmDomainsChangeEvent],
@@ -57,7 +71,7 @@ def do_add_realm_domain(
     realm_domain = RealmDomain.objects.create(
         realm=realm, domain=domain, allow_subdomains=allow_subdomains
     )
-    added_domain = RealmDomainDict(domain=domain, allow_subdomains=allow_subdomains)
+    added_domain = _realm_domain_audit_row(domain, allow_subdomains)
 
     RealmAuditLog.objects.create(
         realm=realm,
@@ -82,7 +96,7 @@ def do_change_realm_domain(
 ) -> None:
     realm_domain.allow_subdomains = allow_subdomains
     realm_domain.save(update_fields=["allow_subdomains"])
-    changed_domain = RealmDomainDict(
+    changed_domain = _realm_domain_audit_row(
         domain=realm_domain.domain,
         allow_subdomains=realm_domain.allow_subdomains,
     )
@@ -107,7 +121,7 @@ def do_remove_realm_domain(realm_domain: RealmDomain, *, acting_user: UserProfil
     realm = realm_domain.realm
     domain = realm_domain.domain
     realm_domain.delete()
-    removed_domain = RealmDomainDict(
+    removed_domain = _realm_domain_audit_row(
         domain=realm_domain.domain,
         allow_subdomains=realm_domain.allow_subdomains,
     )

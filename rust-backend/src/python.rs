@@ -725,6 +725,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
+        module.add_function(wrap_pyfunction!(render_prepared_realm_domain_row, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_realm_domain_list, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_realm_domain_result,
@@ -5946,16 +5947,27 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_prepared_realm_domain_row<'py>(
+        domain: &Bound<'py, PyAny>,
+        allow_subdomains: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let row = PyDict::new(domain.py());
+        row.set_item("domain", domain)?;
+        row.set_item("allow_subdomains", allow_subdomains)?;
+        Ok(row)
+    }
+
+    #[pyfunction]
     fn render_prepared_realm_domain_rows<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
         let result = PyList::empty(rows.py());
         for row in rows.try_iter()? {
             let row = row?.cast_into::<PyTuple>()?;
-            let body = PyDict::new(rows.py());
-            body.set_item("domain", row.get_item(0)?)?;
-            body.set_item("allow_subdomains", row.get_item(1)?)?;
-            result.append(body)?;
+            result.append(render_prepared_realm_domain_row(
+                &row.get_item(0)?,
+                &row.get_item(1)?,
+            )?)?;
         }
         Ok(result)
     }
