@@ -1,7 +1,7 @@
 //! Serialize an already loaded attachment without changing selection or timestamp semantics.
 
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 
 #[pyfunction]
 pub(crate) fn project_prepared_attachment_fields<'py>(
@@ -25,4 +25,43 @@ pub(crate) fn project_prepared_attachment_fields<'py>(
         result.set_item(key, value)?;
     }
     Ok(result)
+}
+
+#[pyfunction]
+pub(crate) fn serialize_prepared_attachment_models<'py>(
+    models: &Bound<'py, PyList>,
+    model_type: &Bound<'py, PyAny>,
+    mktime: &Bound<'py, PyAny>,
+    as_int: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = models.py();
+    let output = PyList::empty(py);
+    if models.iter().any(|item| !item.get_type().is(model_type)) {
+        for item in models.iter() {
+            output.append(item.call_method0("to_dict")?)?;
+        }
+        return Ok(output);
+    }
+    for item in models.iter() {
+        let id = item.getattr("id")?;
+        let name = item.getattr("file_name")?;
+        let path_id = item.getattr("path_id")?;
+        let size = item.getattr("size")?;
+        let time_tuple = item.getattr("create_time")?.call_method0("timetuple")?;
+        let create_time = as_int.call1((mktime.call1((time_tuple,))?,))?;
+        let message_ids = PyList::empty(py);
+        for message in item.getattr("messages")?.call_method0("all")?.try_iter()? {
+            message_ids.append(message?.getattr("id")?)?;
+        }
+        output.append(project_prepared_attachment_fields(
+            py,
+            &id,
+            &name,
+            &path_id,
+            &size,
+            &create_time,
+            message_ids.as_any(),
+        )?)?;
+    }
+    Ok(output)
 }

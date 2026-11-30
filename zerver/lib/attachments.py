@@ -1,3 +1,4 @@
+import time
 from datetime import timedelta
 from importlib import import_module
 from typing import Any
@@ -10,6 +11,7 @@ from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 
 from zerver.lib.exceptions import JsonableError, RateLimitedError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.streams import is_user_in_groups_granting_content_access
 from zerver.lib.upload import delete_message_attachment
 from zerver.lib.user_groups import get_recursive_membership_groups
@@ -26,9 +28,19 @@ from zerver.models import (
     UserProfile,
 )
 
+_attachment_list_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_ATTACHMENT_LIST", "PREPARED_ATTACHMENT_LIST_API"
+)
+_serialize_prepared_attachment_models = getattr(
+    _attachment_list_backend, "serialize_prepared_attachment_models", None
+)
+
 
 def user_attachments(user_profile: UserProfile) -> list[dict[str, Any]]:
     attachments = Attachment.objects.filter(owner=user_profile).prefetch_related("messages")
+    native = _serialize_prepared_attachment_models
+    if native is not None:
+        return native(list(attachments), Attachment, time.mktime, int)
     return [a.to_dict() for a in attachments]
 
 
