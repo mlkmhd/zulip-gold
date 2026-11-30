@@ -716,6 +716,11 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_realm_domain_list, module)?)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_realm_domain_result,
+            module
+        )?)?;
         module.add("REALM_DOMAIN_REPLAY_API", 1)?;
         module.add("REALM_EMOJI_REPLAY_API", 1)?;
         module.add("PREPARED_REALM_EXPORT_ROWS_API", 1)?;
@@ -5913,6 +5918,22 @@ mod _zulip_backend {
             ordered.insert(id, data);
         }
         PyList::new(rows.py(), ordered.into_values()).map(Some)
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_domain_list<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(rows, "domains")
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_domain_result<'py>(
+        id: &Bound<'py, PyAny>,
+        domain: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let result = PyList::new(id.py(), [id, domain])?;
+        prepared_get_envelope(result.as_any(), "new_domain")
     }
 
     #[pyfunction]
