@@ -532,6 +532,7 @@ mod _zulip_backend {
         module.add("PREPARED_EXPORT_CONSENT_ROWS_API", 1)?;
         module.add("PREPARED_EDIT_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_COMPOSE_TYPING_EVENT_API", 1)?;
+        module.add("PREPARED_REACTION_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4902,6 +4903,37 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_reaction_event<'py>(
+        operator: &Bound<'py, PyAny>,
+        profile: &Bound<'py, PyAny>,
+        message: &Bound<'py, PyAny>,
+        reaction: &Bound<'py, PyAny>,
+        add: &Bound<'py, PyAny>,
+        remove: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = operator.py();
+        let reaction_type = reaction.getattr("reaction_type")?;
+        let constructor = if operator.eq(pyo3::intern!(py, "add"))? {
+            add
+        } else {
+            remove
+        };
+        let fields = PyDict::new(py);
+        fields.set_item(pyo3::intern!(py, "user_id"), profile.getattr("id")?)?;
+        fields.set_item(pyo3::intern!(py, "message_id"), message.getattr("id")?)?;
+        fields.set_item(
+            pyo3::intern!(py, "emoji_name"),
+            reaction.getattr("emoji_name")?,
+        )?;
+        fields.set_item(
+            pyo3::intern!(py, "emoji_code"),
+            reaction.getattr("emoji_code")?,
+        )?;
+        fields.set_item(pyo3::intern!(py, "reaction_type"), reaction_type)?;
+        constructor.call((), Some(&fields))
     }
 
     #[pyfunction]

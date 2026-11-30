@@ -12,11 +12,49 @@ from zerver.lib.message import (
     visibility_policy_for_participation,
 )
 from zerver.lib.message_cache import update_message_cache
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.queue import mobile_notifications_queue_name, queue_event_on_commit
 from zerver.lib.streams import access_stream_by_id
 from zerver.lib.user_message import create_historical_user_messages
 from zerver.models import Message, Reaction, UserProfile
 from zerver.tornado.django_api import send_event_on_commit
+
+_reaction_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REACTION_EVENT", "PREPARED_REACTION_EVENT_API"
+)
+_build_prepared_reaction_event = getattr(
+    _reaction_event_backend, "build_prepared_reaction_event", None
+)
+
+
+def _build_reaction_event(
+    user_profile: UserProfile, message: Message, reaction: Reaction, op: Literal["add", "remove"]
+) -> BaseEvent:
+    native = _build_prepared_reaction_event
+    if native is not None:
+        return cast(
+            BaseEvent,
+            native(op, user_profile, message, reaction, ReactionAddEvent, ReactionRemoveEvent),
+        )
+
+    # The reaction_type column is a CharField restricted to these
+    # values via choices, so the cast is safe.
+    reaction_type = cast(ReactionType, reaction.reaction_type)
+    if op == "add":
+        return ReactionAddEvent(
+            user_id=user_profile.id,
+            message_id=message.id,
+            emoji_name=reaction.emoji_name,
+            emoji_code=reaction.emoji_code,
+            reaction_type=reaction_type,
+        )
+    return ReactionRemoveEvent(
+        user_id=user_profile.id,
+        message_id=message.id,
+        emoji_name=reaction.emoji_name,
+        emoji_code=reaction.emoji_code,
+        reaction_type=reaction_type,
+    )
 
 
 def notify_reaction_update(
@@ -27,26 +65,7 @@ def notify_reaction_update(
     *,
     notify_author: bool = False,
 ) -> None:
-    # The reaction_type column is a CharField restricted to these
-    # values via choices, so the cast is safe.
-    reaction_type = cast(ReactionType, reaction.reaction_type)
-    event: BaseEvent
-    if op == "add":
-        event = ReactionAddEvent(
-            user_id=user_profile.id,
-            message_id=message.id,
-            emoji_name=reaction.emoji_name,
-            emoji_code=reaction.emoji_code,
-            reaction_type=reaction_type,
-        )
-    else:
-        event = ReactionRemoveEvent(
-            user_id=user_profile.id,
-            message_id=message.id,
-            emoji_name=reaction.emoji_name,
-            emoji_code=reaction.emoji_code,
-            reaction_type=reaction_type,
-        )
+    event = _build_reaction_event(user_profile, message, reaction, op)
 
     # Update the cached message since new reaction is added.
     update_message_cache([message])
