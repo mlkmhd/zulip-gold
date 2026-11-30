@@ -1,10 +1,10 @@
 """Native formatting for presence data already selected by Django."""
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from importlib import import_module
-from typing import TypeAlias, cast
+from typing import Any, TypeAlias, cast
 
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
@@ -24,7 +24,15 @@ _replay_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_PRESENCE_REPLAY", "PREPARED_PRESENCE_REPLAY_API"
 )
 
+_client_events_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CLIENT_PRESENCE_EVENTS", "PREPARED_CLIENT_PRESENCE_EVENTS_API"
+)
+_build_prepared_client_presence_events = getattr(
+    _client_events_backend, "build_prepared_client_presence_events", None
+)
+
 LegacySpec: TypeAlias = tuple[int, str, str]
+ClientPresenceEvents: TypeAlias = tuple[dict[str, Any], dict[str, Any], dict[str, Any]]
 _DATE_POLICY = (datetime, timezone.utc)
 
 try:
@@ -120,6 +128,12 @@ def single_user_http_response(
             dict[str, object], _build_prepared_single_presence_response(presence, server_timestamp)
         )
     return {"presence": presence, "server_timestamp": server_timestamp}
+
+
+def build_client_events(event: Mapping[str, Any]) -> ClientPresenceEvents | None:
+    if type(event) is dict and callable(_build_prepared_client_presence_events):
+        return cast(ClientPresenceEvents, _build_prepared_client_presence_events(event))
+    return None
 
 
 def replay_presence_event(

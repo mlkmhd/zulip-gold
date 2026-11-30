@@ -22,7 +22,7 @@ from tornado import autoreload
 from typing_extensions import override
 
 from version import API_FEATURE_LEVEL, ZULIP_MERGE_BASE, ZULIP_VERSION
-from zerver.lib import native_event_queue, native_message_payload
+from zerver.lib import native_event_queue, native_message_payload, native_presence
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.markdown import reply_links
 from zerver.lib.markdown.reply_links import needs_plain_reply_links, plain_reply_link_fields
@@ -1397,13 +1397,10 @@ def process_message_event(
         client.add_event(user_event)
 
 
-def process_presence_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    if "user_id" not in event:
-        # We only recently added `user_id` to presence data.
-        # Any old events in our queue can just be dropped,
-        # since presence events are pretty ephemeral in nature.
-        logging.warning("Dropping some obsolete presence events after upgrade.")
-        return
+def build_client_presence_events(event: Mapping[str, Any]) -> native_presence.ClientPresenceEvents:
+    native = native_presence.build_client_events(event)
+    if native is not None:
+        return native
 
     # See https://zulip.com/api/get-events#presence for more context
     # on these various event formats.
@@ -1424,6 +1421,18 @@ def process_presence_event(event: Mapping[str, Any], users: Iterable[int]) -> No
         type="presence",
         presences={str(event["user_id"]): event["modern_presence"]},
     )
+    return slim_event, legacy_event, modern_event
+
+
+def process_presence_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
+    if "user_id" not in event:
+        # We only recently added `user_id` to presence data.
+        # Any old events in our queue can just be dropped,
+        # since presence events are pretty ephemeral in nature.
+        logging.warning("Dropping some obsolete presence events after upgrade.")
+        return
+
+    slim_event, legacy_event, modern_event = build_client_presence_events(event)
 
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):

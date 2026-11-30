@@ -627,6 +627,11 @@ mod _zulip_backend {
         )?)?;
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
         module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
+        module.add("PREPARED_CLIENT_PRESENCE_EVENTS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_client_presence_events,
+            module
+        )?)?;
         module.add("PREPARED_INTERNAL_PRESENCE_EVENT_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_internal_presence_event,
@@ -7579,6 +7584,31 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_client_presence_events<'py>(
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let py = event.py();
+        let slim = PyDict::new(py);
+        slim.set_item("type", "presence")?;
+        slim.set_item("user_id", event.get_item("user_id")?)?;
+        slim.set_item("server_timestamp", event.get_item("server_timestamp")?)?;
+        slim.set_item("presence", event.get_item("legacy_presence")?)?;
+        let legacy = PyDict::new(py);
+        legacy.set_item("type", "presence")?;
+        legacy.set_item("user_id", event.get_item("user_id")?)?;
+        legacy.set_item("email", event.get_item("email")?)?;
+        legacy.set_item("server_timestamp", event.get_item("server_timestamp")?)?;
+        legacy.set_item("presence", event.get_item("legacy_presence")?)?;
+        let modern = PyDict::new(py);
+        modern.set_item("type", "presence")?;
+        let presences = PyDict::new(py);
+        let user_key = event.get_item("user_id")?.str()?;
+        presences.set_item(user_key, event.get_item("modern_presence")?)?;
+        modern.set_item("presences", presences)?;
+        PyTuple::new(py, [slim, legacy, modern])
     }
 
     #[pyfunction]

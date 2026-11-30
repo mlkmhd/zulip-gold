@@ -1,6 +1,7 @@
 import time
 from collections import deque
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
+from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
@@ -15,7 +16,7 @@ from zerver.actions.streams import do_change_subscription_property
 from zerver.actions.user_groups import check_add_user_group
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.user_topics import do_set_user_topic_visibility_policy
-from zerver.lib import native_event_queue
+from zerver.lib import native_event_queue, native_presence
 from zerver.lib.cache import cache_delete, get_muting_users_cache_key
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import HostRequestMock, dummy_handler, mock_queue_publish
@@ -30,6 +31,7 @@ from zerver.tornado.event_queue import (
     access_client_descriptor,
     add_client_gc_hook,
     allocate_client_descriptor,
+    build_client_presence_events,
     clients,
     compute_full_event_type,
     gc_event_queues,
@@ -1324,6 +1326,29 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_presence_client_events_preserve_wire_order_and_nested_payloads(self) -> None:
+        legacy: dict[str, object] = {"website": {"status": "active"}}
+        modern: dict[str, object] = {"active_timestamp": 12, "idle_timestamp": 13}
+        event: dict[str, object] = {
+            "user_id": 2,
+            "server_timestamp": 19.25,
+            "email": "user@example.test",
+            "legacy_presence": legacy,
+            "modern_presence": modern,
+        }
+        inputs: tuple[Mapping[str, object], ...] = (event, MappingProxyType(event))
+        for data in inputs:
+            actual = build_client_presence_events(data)
+            with mock.patch.object(native_presence, "_build_prepared_client_presence_events", None):
+                expected = build_client_presence_events(data)
+            self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
+            slim, full, current = actual
+            self.assertNotIn("email", slim)
+            self.assertEqual(full["email"], "user@example.test")
+            self.assertIs(slim["presence"], legacy)
+            self.assertIs(full["presence"], legacy)
+            self.assertIs(current["presences"]["2"], modern)
+
     def get_client_descriptor(self) -> ClientDescriptor:
         hamlet = self.example_user("hamlet")
         realm = hamlet.realm
