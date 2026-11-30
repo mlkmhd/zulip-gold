@@ -468,6 +468,8 @@ mod _zulip_backend {
         module.add("NAVIGATION_VIEW_DISPLAY_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_navigation_event, module)?)?;
         module.add("PREPARED_NAVIGATION_EVENT_API", 1)?;
+        module.add("PREPARED_NAVIGATION_AUDIT_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_navigation_audit, module)?)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
         module.add("PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API", 1)?;
@@ -4549,6 +4551,22 @@ mod _zulip_backend {
     ) -> PyResult<Bound<'py, PyAny>> {
         let copy = words.py().get_type::<PyList>().call1((words,))?;
         event.call((), Some(&build_prepared_alert_words_payload(&copy)?))
+    }
+
+    #[pyfunction]
+    fn build_prepared_navigation_audit<'py>(
+        py: Python<'py>,
+        fragment: &Bound<'py, PyString>,
+        change: Option<&Bound<'py, PyTuple>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let result = PyDict::new(py);
+        result.set_item("fragment", fragment)?;
+        if let Some(change) = change {
+            result.set_item(change.get_item(0)?, change.get_item(1)?)?;
+            result.set_item(change.get_item(2)?, change.get_item(3)?)?;
+            result.set_item("property", change.get_item(4)?)?;
+        }
+        Ok(result)
     }
 
     #[pyfunction]

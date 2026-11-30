@@ -613,6 +613,61 @@ class NavigationViewWriteHTTPTest(ZulipTransactionTestCase, LiveServerTestCase):
 
 
 class NavigationViewTests(ZulipTestCase):
+    def test_navigation_audit_lifecycle_and_events(self) -> None:
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        fragment = "narrow/is/alerted"
+        path = "/json/navigation_views"
+        detail = f"{path}/{fragment}"
+        with self.capture_send_event_calls(expected_num_events=1) as added:
+            self.assert_json_success(
+                self.client_post(
+                    path, {"fragment": fragment, "is_pinned": "true", "name": "خواندنی"}
+                )
+            )
+        with self.capture_send_event_calls(expected_num_events=1) as changed:
+            self.assert_json_success(
+                self.client_patch(detail, {"is_pinned": "false", "name": "نام تازه"})
+            )
+        with self.capture_send_event_calls(expected_num_events=1) as removed:
+            self.assert_json_success(self.client_delete(detail))
+        for result, operation in ((added, "add"), (changed, "update"), (removed, "remove")):
+            self.assertEqual(result[0]["event"]["op"], operation)
+            self.assertEqual(result[0]["users"], [user.id])
+        audits = RealmAuditLog.objects.filter(
+            acting_user=user,
+            event_type__in=[
+                AuditLogEventType.NAVIGATION_VIEW_CREATED,
+                AuditLogEventType.NAVIGATION_VIEW_UPDATED,
+                AuditLogEventType.NAVIGATION_VIEW_DELETED,
+            ],
+        ).order_by("id")
+        self.assertEqual(
+            list(audits.values_list("event_type", "extra_data")),
+            [
+                (AuditLogEventType.NAVIGATION_VIEW_CREATED, {"fragment": fragment}),
+                (
+                    AuditLogEventType.NAVIGATION_VIEW_UPDATED,
+                    {
+                        "fragment": fragment,
+                        RealmAuditLog.OLD_VALUE: "خواندنی",
+                        RealmAuditLog.NEW_VALUE: "نام تازه",
+                        "property": "name",
+                    },
+                ),
+                (
+                    AuditLogEventType.NAVIGATION_VIEW_UPDATED,
+                    {
+                        "fragment": fragment,
+                        RealmAuditLog.OLD_VALUE: True,
+                        RealmAuditLog.NEW_VALUE: False,
+                        "property": "is_pinned",
+                    },
+                ),
+                (AuditLogEventType.NAVIGATION_VIEW_DELETED, {"fragment": fragment}),
+            ],
+        )
+
     def create_example_navigation_view(
         self, user: UserProfile, fragment: str, is_pinned: bool, name: str | None = None
     ) -> str:

@@ -27,6 +27,38 @@ _build_prepared_navigation_event = getattr(
 )
 
 
+_rust_navigation_audit = load_native_contract(
+    "ZULIP_RUST_PREPARED_NAVIGATION_AUDIT", "PREPARED_NAVIGATION_AUDIT_API"
+)
+_build_prepared_navigation_audit = getattr(
+    _rust_navigation_audit, "build_prepared_navigation_audit", None
+)
+
+
+def _navigation_audit(
+    fragment: str,
+    property_name: str | None = None,
+    old: str | bool | None = None,
+    new: str | bool | None = None,
+) -> dict[str, str | bool | None]:
+    native = _build_prepared_navigation_audit
+    if callable(native) and type(fragment) is str:
+        change = (
+            None
+            if property_name is None
+            else (RealmAuditLog.OLD_VALUE, old, RealmAuditLog.NEW_VALUE, new, property_name)
+        )
+        return cast(dict[str, str | bool | None], native(fragment, change))
+    if property_name is None:
+        return {"fragment": fragment}
+    return {
+        "fragment": fragment,
+        RealmAuditLog.OLD_VALUE: old,
+        RealmAuditLog.NEW_VALUE: new,
+        "property": property_name,
+    }
+
+
 def _navigation_add_event(fields: NavigationViewFields) -> NavigationViewAddEvent:
     native = _build_prepared_navigation_event
     if native is not None:
@@ -70,7 +102,7 @@ def do_add_navigation_view(
         modified_user=user,
         event_type=AuditLogEventType.NAVIGATION_VIEW_CREATED,
         event_time=timezone_now(),
-        extra_data={"fragment": fragment},
+        extra_data=_navigation_audit(fragment),
     )
 
     event = _navigation_add_event(
@@ -95,24 +127,14 @@ def do_update_navigation_view(
         old_name = navigation_view.name
         navigation_view.name = name
         audit_logs_extra_data.append(
-            {
-                "fragment": navigation_view.fragment,
-                RealmAuditLog.OLD_VALUE: old_name,
-                RealmAuditLog.NEW_VALUE: name,
-                "property": "name",
-            }
+            _navigation_audit(navigation_view.fragment, "name", old_name, name)
         )
 
     if is_pinned is not None:
         old_is_pinned_value = navigation_view.is_pinned
         navigation_view.is_pinned = is_pinned
         audit_logs_extra_data.append(
-            {
-                "fragment": navigation_view.fragment,
-                RealmAuditLog.OLD_VALUE: old_is_pinned_value,
-                RealmAuditLog.NEW_VALUE: is_pinned,
-                "property": "is_pinned",
-            }
+            _navigation_audit(navigation_view.fragment, "is_pinned", old_is_pinned_value, is_pinned)
         )
 
     navigation_view.save(update_fields=["name", "is_pinned"])
@@ -149,7 +171,7 @@ def do_remove_navigation_view(
         modified_user=user,
         event_type=AuditLogEventType.NAVIGATION_VIEW_DELETED,
         event_time=timezone_now(),
-        extra_data={"fragment": fragment},
+        extra_data=_navigation_audit(fragment),
     )
 
     event = _navigation_remove_event(navigation_view.fragment)
