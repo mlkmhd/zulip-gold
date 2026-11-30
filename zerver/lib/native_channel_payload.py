@@ -35,6 +35,11 @@ def _load_backend(flag: str) -> ModuleType | None:
 
 
 _backend = _load_backend("ZULIP_RUST_CHANNEL_PAYLOAD")
+_subscription_backend = (
+    load_native_contract("ZULIP_RUST_CHANNEL_PAYLOAD", "PREPARED_CHANNEL_SUBSCRIPTION_API")
+    if os.environ.get("ZULIP_RUST_CHANNEL_PAYLOAD") != "0"
+    else None
+)
 _own_backend = _load_backend("ZULIP_RUST_OWN_SUBSCRIPTIONS")
 _prepared_own_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_OWN_SUBSCRIPTIONS", "PREPARED_OWN_SUBSCRIPTIONS_API"
@@ -73,7 +78,8 @@ def assemble_own_subscriptions(
 def assemble_subscription(
     subscription: RawSubscriptionDict, stream: APIStreamDict
 ) -> SubscriptionStreamDict | None:
-    native = getattr(_backend, "assemble_channel_subscription", None)
+    backend = _subscription_backend if _backend is None else _backend
+    native = getattr(backend, "assemble_channel_subscription", None)
     if native is None:
         return None
     return cast("SubscriptionStreamDict | None", native(subscription, stream))
