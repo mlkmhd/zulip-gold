@@ -8,6 +8,20 @@ from zerver.models import UserTopic
 
 
 class UserTopicEventRustTest(SimpleTestCase):
+    def test_legacy_muted_topics_preserve_empty_and_ordered_values(self) -> None:
+        cases: list[list[list[str | int]]] = [
+            [],
+            [["Scotland", "گفتگو", 0], ["Denmark", "", 2147483648], ["Scotland", "e\u0301", 5]],
+        ]
+        for rows in cases:
+            with self.subTest(rows=rows):
+                event = user_topics.build_muted_topics_event(rows)
+                with patch.object(user_topics, "_build_prepared_muted_topics_event", None):
+                    expected = user_topics.build_muted_topics_event(rows)
+                self.assertEqual(event.model_fields_set, expected.model_fields_set)
+                self.assertEqual(event.model_dump_json(), expected.model_dump_json())
+                self.assertEqual(event.model_dump(), {"type": "muted_topics", "muted_topics": rows})
+
     def test_prepared_topic_uses_the_same_fields_and_values(self) -> None:
         if not callable(user_topics._build_prepared_user_topic_event):
             self.skipTest("Native user-topic event contract is unavailable")

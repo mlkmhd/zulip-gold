@@ -393,6 +393,7 @@ mod _zulip_backend {
         module.add("USER_STATUS_REPLAY_API", 1)?;
         module.add("PREPARED_USER_STATUS_EVENT_API", 1)?;
         module.add("PREPARED_USER_TOPIC_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_muted_topics_event, module)?)?;
         module.add("USER_TOPIC_REPLAY_API", 1)?;
         module.add("TOPIC_TITLE_API", 1)?;
         module.add("PREPARED_MESSAGE_TOPIC_FIELD_API", 1)?;
@@ -7521,6 +7522,15 @@ mod _zulip_backend {
             fields.set_item("emoji_code", emoji_code)?;
             fields.set_item("reaction_type", reaction_type)?;
         }
+        event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_muted_topics_event<'py>(
+        rows: &Bound<'py, PyAny>,
+        event_model: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let fields = prepared_get_envelope(rows, "muted_topics")?;
         event_model.call((), Some(&fields))
     }
 

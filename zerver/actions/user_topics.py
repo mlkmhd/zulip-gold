@@ -22,6 +22,16 @@ _build_prepared_user_topic_event = getattr(
     _user_topic_event_backend, "build_prepared_user_topic_event", None
 )
 
+_build_prepared_muted_topics_event = getattr(
+    _user_topic_event_backend, "build_prepared_muted_topics_event", None
+)
+
+
+def build_muted_topics_event(rows: list[list[str | int]]) -> MutedTopicsEvent:
+    if callable(_build_prepared_muted_topics_event):
+        return cast(MutedTopicsEvent, _build_prepared_muted_topics_event(rows, MutedTopicsEvent))
+    return MutedTopicsEvent(muted_topics=rows)
+
 
 def build_user_topic_event(
     stream_id: int, topic_name: str, last_updated: int, visibility_policy: int
@@ -76,7 +86,7 @@ def bulk_do_set_user_topic_visibility_policy(
         # once clients are migrated to handle the user_topic event type
         # instead.
         if not skip_muted_topics_event:
-            muted_topics_event = MutedTopicsEvent(muted_topics=get_topic_mutes(user_profile))
+            muted_topics_event = build_muted_topics_event(get_topic_mutes(user_profile))
             send_event_on_commit(user_profile.realm, muted_topics_event, [user_profile.id])
 
         user_topic_event = build_user_topic_event(
