@@ -73,6 +73,9 @@ _rust_draft_event = load_native_contract(
     "ZULIP_RUST_PREPARED_DRAFT_EVENT", "PREPARED_DRAFT_EVENT_API"
 )
 _build_prepared_draft_event = getattr(_rust_draft_event, "build_prepared_draft_event", None)
+_build_prepared_draft_remove_event = getattr(
+    _rust_draft_event, "build_prepared_draft_remove_event", None
+)
 _rust_draft_channel_access = (
     import_module("_zulip_backend")
     if os.environ.get("ZULIP_RUST_DRAFT_CHANNEL_ACCESS") == "1"
@@ -421,6 +424,13 @@ def _build_drafts_update_event(draft: Draft) -> DraftsUpdateEvent:
     return DraftsUpdateEvent(draft=_draft_event_fields(draft))
 
 
+def _build_drafts_remove_event(draft_id: int) -> DraftsRemoveEvent:
+    native = _build_prepared_draft_remove_event
+    if native is not None:
+        return cast(DraftsRemoveEvent, native(draft_id, DraftsRemoveEvent))
+    return DraftsRemoveEvent(draft_id=draft_id)
+
+
 def do_create_drafts(drafts: list[DraftData], user_profile: UserProfile) -> list[Draft]:
     """Create drafts in bulk for a given user based on the DraftData objects. Since
     currently, the only place this method is being used (apart from tests) is from
@@ -501,5 +511,5 @@ def do_delete_draft(draft_id: int, user_profile: UserProfile) -> None:
     draft_id = draft_object.id
     draft_object.delete()
 
-    event = DraftsRemoveEvent(draft_id=draft_id)
+    event = _build_drafts_remove_event(draft_id)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])

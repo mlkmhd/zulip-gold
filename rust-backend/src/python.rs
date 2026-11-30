@@ -627,6 +627,7 @@ mod _zulip_backend {
         module.add("PREPARED_DRAFT_CREATE_MODELS_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_draft_event, module)?)?;
         module.add("PREPARED_DRAFT_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_draft_remove_event, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_draft_create_result,
             module
@@ -3242,6 +3243,16 @@ mod _zulip_backend {
         } else {
             kwargs.set_item("draft", select_fields.call1((source,))?)?;
         }
+        event.call((), Some(&kwargs))
+    }
+
+    #[pyfunction]
+    fn build_prepared_draft_remove_event<'py>(
+        draft_id: &Bound<'py, PyAny>,
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let kwargs = PyDict::new(draft_id.py());
+        kwargs.set_item("draft_id", draft_id)?;
         event.call((), Some(&kwargs))
     }
 

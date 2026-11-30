@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from zerver.lib import drafts
+from zerver.lib.event_types import DraftsRemoveEvent
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import Draft
 
@@ -42,3 +43,17 @@ class DraftEventsRustTest(ZulipTestCase):
         with patch.object(drafts, "_build_prepared_draft_event", wraps=native) as build:
             self.assertEqual(render(), expected)
             self.assertEqual(build.call_count, 3)
+
+    def test_remove_uses_the_saved_id_and_same_event_model(self) -> None:
+        native = drafts._build_prepared_draft_remove_event
+        if native is None:
+            self.skipTest("Native draft removal event assembler is unavailable")
+
+        for draft_id in (1, 2**63 - 1, 2**80):
+            expected = {"type": "drafts", "op": "remove", "draft_id": draft_id}
+            with (
+                self.subTest(draft_id=draft_id),
+                patch.object(drafts, "_build_prepared_draft_remove_event", wraps=native) as build,
+            ):
+                self.assertEqual(drafts._build_drafts_remove_event(draft_id).model_dump(), expected)
+                build.assert_called_once_with(draft_id, DraftsRemoveEvent)
