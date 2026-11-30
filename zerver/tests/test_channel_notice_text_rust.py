@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.topic_link_util import get_stream_link_syntax
 from zerver.views import streams
 
 
@@ -42,3 +43,47 @@ class ChannelNoticeTextRustTest(ZulipTestCase):
         ):
             streams.format_channel_notification_message(actor, {"test"}, "{unknown}", "")
         mention.assert_called_once_with(actor)
+
+    def test_created_channel_announcement_preserves_link_order_and_errors(self) -> None:
+        native = streams._format_prepared_channel_announcement
+        if native is None:
+            self.skipTest("Native channel announcement formatter is unavailable")
+        actor = self.example_user("cordelia")
+        beta = self.make_stream("B ☃", realm=actor.realm)
+        alpha = self.make_stream("A", realm=actor.realm)
+        channels = [beta, alpha]
+        template = "{new_channels} : {user_name} {{news}}"
+        with patch.object(streams, "_format_prepared_channel_announcement", None):
+            expected = streams._format_created_channel_announcement(template, actor, channels)
+        with patch.object(
+            streams, "_format_prepared_channel_announcement", wraps=native
+        ) as formatter:
+            actual = streams._format_created_channel_announcement(template, actor, channels)
+        formatter.assert_called_once()
+        self.assertEqual(actual, expected)
+        self.assertLess(
+            actual.index(get_stream_link_syntax(beta.id, beta.name)),
+            actual.index(get_stream_link_syntax(alpha.id, alpha.name)),
+        )
+        log: list[str] = []
+
+        def mention() -> str:
+            log.append("actor")
+            return "actor"
+
+        def failing_link(_channel_id: int, name: str) -> str:
+            log.append(name)
+            raise ValueError
+
+        for backend in (None, native):
+            log.clear()
+            with (
+                patch.object(streams, "_format_prepared_channel_announcement", backend),
+                patch.object(
+                    streams, "silent_mention_syntax_for_user", side_effect=lambda _: mention()
+                ),
+                patch.object(streams, "get_stream_link_syntax", side_effect=failing_link),
+                self.assertRaises(ValueError),
+            ):
+                streams._format_created_channel_announcement(template, actor, channels)
+            self.assertEqual(log, ["actor", "B ☃"])

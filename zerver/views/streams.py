@@ -629,6 +629,35 @@ _format_prepared_channel_notice_text = getattr(
 )
 
 
+_channel_announcement_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CHANNEL_ANNOUNCEMENT", "PREPARED_CHANNEL_ANNOUNCEMENT_API"
+)
+_format_prepared_channel_announcement = getattr(
+    _channel_announcement_backend, "format_prepared_channel_announcement", None
+)
+
+
+def _format_created_channel_announcement(
+    template: str, acting_user: UserProfile, channels: list[Stream]
+) -> str:
+    native = _format_prepared_channel_announcement
+
+    def link(channel: Stream) -> str:
+        return f"{get_stream_link_syntax(channel.id, channel.name)}"
+
+    if native is not None:
+        result = cast(
+            "str | None",
+            native(template, channels, silent_mention_syntax_for_user, acting_user, link),
+        )
+        if result is not None:
+            return result
+    return template.format(
+        user_name=silent_mention_syntax_for_user(acting_user),
+        new_channels=", ".join(link(channel) for channel in channels),
+    )
+
+
 def format_channel_notification_message(
     acting_user: UserProfile,
     channel_names: set[str],
@@ -1137,12 +1166,7 @@ def send_user_subscribed_and_new_channel_notifications(
                 ):
                     topic_name = ""
 
-            content = content.format(
-                user_name=silent_mention_syntax_for_user(user_profile),
-                new_channels=", ".join(
-                    f"{get_stream_link_syntax(s.id, s.name)}" for s in created_streams
-                ),
-            )
+            content = _format_created_channel_announcement(content, user_profile, created_streams)
 
             sender = get_system_bot(
                 settings.NOTIFICATION_BOT, new_stream_announcements_stream.realm_id

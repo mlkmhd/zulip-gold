@@ -521,6 +521,7 @@ mod _zulip_backend {
         module.add("SELECTED_SEARCH_HIGHLIGHTS_API", 1)?;
         module.add("PREPARED_NARROW_MATCH_RESPONSE_API", 1)?;
         module.add("PREPARED_CHANNEL_NOTICE_TEXT_API", 1)?;
+        module.add("PREPARED_CHANNEL_ANNOUNCEMENT_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4409,6 +4410,33 @@ mod _zulip_backend {
             return Ok(Some(formatted.call_method1("__add__", (suffix,))?));
         }
         Ok(Some(formatted))
+    }
+
+    #[pyfunction]
+    fn format_prepared_channel_announcement<'py>(
+        py: Python<'py>,
+        template: &Bound<'py, PyAny>,
+        channels: &Bound<'py, PyAny>,
+        mention: &Bound<'py, PyAny>,
+        actor: &Bound<'py, PyAny>,
+        link: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Ok(channels) = channels.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        if !template.is_exact_instance_of::<PyString>() {
+            return Ok(None);
+        }
+        let actor_name = mention.call1((actor,))?;
+        let links = PyList::empty(py);
+        for channel in channels.as_any().try_iter()? {
+            links.append(link.call1((channel?,))?)?;
+        }
+        let links = PyString::new(py, ", ").call_method1("join", (links,))?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("user_name", actor_name)?;
+        kwargs.set_item("new_channels", links)?;
+        Ok(Some(template.call_method("format", (), Some(&kwargs))?))
     }
 
     #[pyfunction]
