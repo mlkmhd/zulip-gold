@@ -632,6 +632,8 @@ mod _zulip_backend {
         module.add("PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API", 1)?;
         module.add("CLIENT_EMPTY_TOPIC_FALLBACK_API", 1)?;
         module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
+        module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
+        module.add_function(wrap_pyfunction!(strip_client_user_group_marker, module)?)?;
         module.add_function(wrap_pyfunction!(
             strip_client_archived_channel_marker,
             module
@@ -7604,7 +7606,22 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn strip_client_user_group_marker<'py>(
+        event: &Bound<'py, PyDict>,
+        field: &str,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, bool)>> {
+        strip_prepared_client_boolean_marker(event, field)
+    }
+
+    #[pyfunction]
     fn strip_client_archived_channel_marker<'py>(
+        event: &Bound<'py, PyDict>,
+        field: &str,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, bool)>> {
+        strip_prepared_client_boolean_marker(event, field)
+    }
+
+    fn strip_prepared_client_boolean_marker<'py>(
         event: &Bound<'py, PyDict>,
         field: &str,
     ) -> PyResult<Option<(Bound<'py, PyDict>, bool)>> {

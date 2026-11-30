@@ -1743,13 +1743,24 @@ def maybe_enqueue_notifications_for_message_update(
     )
 
 
+def prepare_client_user_group_marker(
+    event: Mapping[str, Any], marker: str
+) -> tuple[dict[str, Any], Any]:
+    native = native_event_queue.client_user_group_marker(event, marker)
+    if native is not None:
+        return native
+    client_event = dict(event)
+    return client_event, client_event.pop(marker, False)
+
+
 def process_user_group_creation_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    group_creation_event = dict(event)
     # 'for_reactivation' field is no longer needed and can be popped, as we now
     # know whether this event was sent for creating the group or reactivating
     # the group and we can avoid sending the reactivation event to client with
     # `include_deactivated_groups` client capability set to true.
-    event_for_reactivation = group_creation_event.pop("for_reactivation", False)
+    group_creation_event, event_for_reactivation = prepare_client_user_group_marker(
+        event, "for_reactivation"
+    )
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
             if client.accepts_event(group_creation_event):
@@ -1759,12 +1770,13 @@ def process_user_group_creation_event(event: Mapping[str, Any], users: Iterable[
 
 
 def process_user_group_name_update_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    user_group_event = dict(event)
     # 'deactivated' field is no longer needed and can be popped, as we now
     # know whether the group that was renamed is deactivated or not and can
     # avoid sending the event to client with 'include_deactivated_groups'
     # client capability set to false.
-    event_for_deactivated_group = user_group_event.pop("deactivated", False)
+    user_group_event, event_for_deactivated_group = prepare_client_user_group_marker(
+        event, "deactivated"
+    )
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):
             if client.accepts_event(user_group_event):

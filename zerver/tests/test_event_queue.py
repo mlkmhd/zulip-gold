@@ -45,6 +45,8 @@ from zerver.tornado.event_queue import (
     process_stream_creation_event,
     process_stream_deletion_event,
     process_stream_typing_notification_event,
+    process_user_group_creation_event,
+    process_user_group_name_update_event,
     process_user_topic_event,
     receiver_is_off_zulip,
 )
@@ -1333,6 +1335,41 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_group_markers_keep_capability_polarity(self) -> None:
+        for field, dispatch, suppress_modern in [
+            ("for_reactivation", process_user_group_creation_event, True),
+            ("deactivated", process_user_group_name_update_event, False),
+        ]:
+            for marker in [None, False, True, "legacy truthiness"]:
+                with self.subTest(field=field, marker=marker):
+                    modern = mock.Mock(include_deactivated_groups=True)
+                    legacy = mock.Mock(include_deactivated_groups=False)
+                    rejected = mock.Mock(include_deactivated_groups=False)
+                    rejected.accepts_event.return_value = False
+                    shared = {"sample": ["نمونه"]}
+                    public_event = {"type": "user_group", "shared": shared}
+                    event = public_event | ({field: marker} if marker is not None else {})
+                    with mock.patch(
+                        "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                        return_value=[modern, legacy, rejected],
+                    ) as get_clients:
+                        dispatch(event, [123])
+                    get_clients.assert_called_once_with(123)
+                    actual = modern.accepts_event.call_args.args[0]
+                    self.assertEqual(list(actual.items()), list(public_event.items()))
+                    self.assertIsNot(actual, event)
+                    self.assertIs(actual["shared"], shared)
+                    if marker is not None:
+                        self.assertIs(event[field], marker)
+                    self.assertIs(legacy.accepts_event.call_args.args[0], actual)
+                    self.assertIs(rejected.accepts_event.call_args.args[0], actual)
+                    rejected.add_event.assert_not_called()
+                    for client, modern_capability in [(modern, True), (legacy, False)]:
+                        if marker and modern_capability == suppress_modern:
+                            client.add_event.assert_not_called()
+                        else:
+                            self.assertIs(client.add_event.call_args.args[0], actual)
+
     def test_prepared_stream_archive_markers_keep_client_capabilities(self) -> None:
         for field, op, dispatch in [
             ("for_unarchiving", "create", process_stream_creation_event),

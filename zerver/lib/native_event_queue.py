@@ -109,6 +109,24 @@ def client_archived_channel_marker(
     return None
 
 
+_user_group_marker_backend = load_native_contract(
+    "ZULIP_RUST_CLIENT_USER_GROUP_MARKER", "CLIENT_USER_GROUP_MARKER_API"
+)
+_strip_client_user_group_marker = getattr(
+    _user_group_marker_backend, "strip_client_user_group_marker", None
+)
+
+
+def client_user_group_marker(
+    event: Mapping[str, Any], field: str
+) -> tuple[dict[str, Any], bool] | None:
+    if type(event) is dict and callable(_strip_client_user_group_marker):
+        return cast(
+            tuple[dict[str, Any], bool] | None, _strip_client_user_group_marker(event, field)
+        )
+    return None
+
+
 def classify(event: object) -> str | None:
     backend = _backend if _legacy_requested else _classification_backend
     native = getattr(backend, "classify_queued_event", None)
