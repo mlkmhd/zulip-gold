@@ -1,5 +1,5 @@
 import time
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import orjson
 from django.conf import settings
@@ -98,6 +98,32 @@ def get_max_summary_length(conversation_length: int) -> int:
     return min(6, 4 + int((conversation_length - 10) / 10))
 
 
+_summary_receipts_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUMMARY_RECEIPTS", "PREPARED_SUMMARY_RECEIPTS_API"
+)
+_project_prepared_summary_receipts = getattr(
+    _summary_receipts_backend, "project_prepared_summary_receipts", None
+)
+
+
+def _prepare_summary_receipts(
+    rows: list[tuple[Any, ...]],
+) -> tuple[list[int], dict[int, list[str]]]:
+    native = _project_prepared_summary_receipts
+    if native is not None:
+        result = cast("tuple[list[int], dict[int, list[str]]] | None", native(rows))
+        if result is not None:
+            return result
+    ordered_ids: list[int] = []
+    user_message_flags: dict[int, list[str]] = {}
+    for row in rows:
+        message_id = row[0]
+        ordered_ids.append(message_id)
+        # We skip populating flags, since they would be ignored below anyway.
+        user_message_flags[message_id] = []
+    return ordered_ids, user_message_flags
+
+
 def do_summarize_narrow(
     user_profile: UserProfile,
     narrow: list[NarrowParameter] | None,
@@ -125,13 +151,7 @@ def do_summarize_narrow(
     if len(query_info.rows) == 0:  # nocoverage
         return None
 
-    result_message_ids: list[int] = []
-    user_message_flags: dict[int, list[str]] = {}
-    for row in query_info.rows:
-        message_id = row[0]
-        result_message_ids.append(message_id)
-        # We skip populating flags, since they would be ignored below anyway.
-        user_message_flags[message_id] = []
+    result_message_ids, user_message_flags = _prepare_summary_receipts(query_info.rows)
 
     message_list = messages_for_ids(
         message_ids=result_message_ids,

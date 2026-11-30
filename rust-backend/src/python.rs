@@ -527,6 +527,7 @@ mod _zulip_backend {
         module.add("PREPARED_OPEN_GRAPH_METADATA_API", 1)?;
         module.add("PREPARED_GENERIC_LINK_TEXT_API", 1)?;
         module.add("PREPARED_SUMMARY_MESSAGES_API", 1)?;
+        module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4635,6 +4636,33 @@ mod _zulip_backend {
             output.append(row)?;
         }
         Ok(Some(output))
+    }
+
+    #[pyfunction]
+    fn project_prepared_summary_receipts<'py>(
+        py: Python<'py>,
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<(Bound<'py, PyList>, Bound<'py, PyDict>)>> {
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let ids = PyList::empty(py);
+        let flags = PyDict::new(py);
+        for row in rows.iter() {
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.is_empty() {
+                return Ok(None);
+            }
+            let id = row.get_item(0)?;
+            if !id.is_exact_instance_of::<PyInt>() {
+                return Ok(None);
+            }
+            ids.append(&id)?;
+            flags.set_item(id, PyList::empty(py))?;
+        }
+        Ok(Some((ids, flags)))
     }
 
     #[pyfunction]
