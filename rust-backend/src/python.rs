@@ -543,6 +543,7 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_RECIPIENT_HYDRATION_API", 1)?;
         module.add("PREPARED_MESSAGE_RECIPIENT_BATCH_API", 1)?;
         module.add("PREPARED_MESSAGE_SENDER_BATCH_API", 1)?;
+        module.add("PREPARED_WIDE_MESSAGE_BATCH_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4913,6 +4914,32 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_wide_message_batch<'py>(
+        encoded: &Bound<'py, PyAny>,
+        dm_user_ids: &Bound<'py, PyAny>,
+        decode: &Bound<'py, PyAny>,
+        hydrate_senders: &Bound<'py, PyAny>,
+        hydrate_recipients: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Ok(encoded) = encoded.cast_exact::<PyDict>() else {
+            return Ok(None);
+        };
+        let py = encoded.py();
+        let rows = PyList::empty(py);
+        for (_, raw) in encoded.iter() {
+            rows.append(decode.call1((raw,))?)?;
+        }
+        hydrate_senders.call1((&rows,))?;
+        hydrate_recipients.call1((&rows, dm_user_ids))?;
+        let id_key = pyo3::intern!(py, "id");
+        let result = PyDict::new(py);
+        for row in rows.iter() {
+            result.set_item(row.get_item(id_key)?, row)?;
+        }
+        Ok(Some(result))
     }
 
     #[pyfunction]

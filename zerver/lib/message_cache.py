@@ -109,6 +109,14 @@ def _get_selected_sender_rows(sender_ids: list[int]) -> Iterable[Mapping[str, An
     return query_for_ids(query, sender_ids, "zerver_userprofile.id")
 
 
+_wide_message_batch_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_WIDE_MESSAGE_BATCH", "PREPARED_WIDE_MESSAGE_BATCH_API"
+)
+_build_prepared_wide_message_batch = getattr(
+    _wide_message_batch_backend, "build_prepared_wide_message_batch", None
+)
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -251,6 +259,18 @@ class MessageDict:
         recipient_dm_user_ids: Mapping[int, set[int]],
     ) -> dict[int, dict[str, Any]]:
         encoded_messages = update_message_cache(messages, realm_id)
+        native = _build_prepared_wide_message_batch
+        if native is not None:
+            result = native(
+                encoded_messages,
+                recipient_dm_user_ids,
+                extract_message_dict,
+                MessageDict.bulk_hydrate_sender_info,
+                MessageDict.bulk_hydrate_recipient_info,
+            )
+            if result is not None:
+                return cast(dict[int, dict[str, Any]], result)
+
         objs = [
             extract_message_dict(encoded_message) for encoded_message in encoded_messages.values()
         ]
