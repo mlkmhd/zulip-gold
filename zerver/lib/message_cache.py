@@ -86,6 +86,29 @@ _hydrate_prepared_message_recipient_batch = getattr(
 )
 
 
+_message_sender_batch_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_SENDER_BATCH", "PREPARED_MESSAGE_SENDER_BATCH_API"
+)
+_hydrate_prepared_message_sender_batch = getattr(
+    _message_sender_batch_backend, "hydrate_prepared_message_sender_batch", None
+)
+
+
+def _get_selected_sender_rows(sender_ids: list[int]) -> Iterable[Mapping[str, Any]]:
+    query = UserProfile.objects.values(
+        "id",
+        "full_name",
+        "delivery_email",
+        "email",
+        "realm__string_id",
+        "avatar_source",
+        "avatar_version",
+        "is_mirror_dummy",
+        "email_address_visibility",
+    )
+    return query_for_ids(query, sender_ids, "zerver_userprofile.id")
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -618,27 +641,18 @@ class MessageDict:
 
     @staticmethod
     def bulk_hydrate_sender_info(objs: list[dict[str, Any]]) -> None:
-        sender_ids = list({obj["sender_id"] for obj in objs})
-
-        if not sender_ids:
+        native = _hydrate_prepared_message_sender_batch
+        if (
+            native is not None
+            and _hydrate_prepared_message_senders is not None
+            and native(objs, _get_selected_sender_rows, _hydrate_selected_message_senders)
+        ):
             return
 
-        query = UserProfile.objects.values(
-            "id",
-            "full_name",
-            "delivery_email",
-            "email",
-            "realm__string_id",
-            "avatar_source",
-            "avatar_version",
-            "is_mirror_dummy",
-            "email_address_visibility",
-        )
-
-        rows = query_for_ids(query, sender_ids, "zerver_userprofile.id")
-
-        sender_dict = {row["id"]: row for row in rows}
-
+        sender_ids = list({obj["sender_id"] for obj in objs})
+        if not sender_ids:
+            return
+        sender_dict = {row["id"]: row for row in _get_selected_sender_rows(sender_ids)}
         _hydrate_selected_message_senders(objs, sender_dict)
 
     @staticmethod

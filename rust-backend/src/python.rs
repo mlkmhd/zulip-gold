@@ -542,6 +542,7 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_SENDER_HYDRATION_API", 1)?;
         module.add("PREPARED_MESSAGE_RECIPIENT_HYDRATION_API", 1)?;
         module.add("PREPARED_MESSAGE_RECIPIENT_BATCH_API", 1)?;
+        module.add("PREPARED_MESSAGE_SENDER_BATCH_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4912,6 +4913,41 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn hydrate_prepared_message_sender_batch<'py>(
+        messages: &Bound<'py, PyAny>,
+        fetch: &Bound<'py, PyAny>,
+        fallback: &Bound<'py, PyAny>,
+    ) -> PyResult<bool> {
+        let Ok(rows) = messages.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        if rows.iter().any(|row| !row.is_exact_instance_of::<PyDict>()) {
+            return Ok(false);
+        }
+        if rows.is_empty() {
+            return Ok(true);
+        }
+        let py = rows.py();
+        let key = pyo3::intern!(py, "sender_id");
+        let ids = pyo3::types::PySet::empty(py)?;
+        for row in rows.iter() {
+            ids.add(row.get_item(key)?)?;
+        }
+        let ids = PyList::new(py, ids.iter())?;
+        let source = fetch.call1((ids,))?;
+        let senders = PyDict::new(py);
+        let id_key = pyo3::intern!(py, "id");
+        for row in source.try_iter()? {
+            let row = row?;
+            senders.set_item(row.get_item(id_key)?, row)?;
+        }
+        if !hydrate_prepared_message_senders(messages, senders.as_any())? {
+            fallback.call1((messages, senders))?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]
