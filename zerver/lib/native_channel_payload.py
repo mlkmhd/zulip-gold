@@ -8,7 +8,7 @@ from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING, TypeAlias, cast
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 if TYPE_CHECKING:
     from zerver.lib.types import (
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         SubscriptionStreamDict,
         UserGroupMembersData,
     )
+    from zerver.models import Stream
 
 OwnSubscriptionInput: TypeAlias = tuple["RawSubscriptionDict", "APIStreamDict", int | None]
 
@@ -54,6 +55,10 @@ _never_subscribed_backend = load_native_contract(
 
 _channel_api_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_CHANNEL_API_ROW", "PREPARED_CHANNEL_API_ROW_API"
+)
+
+_spectator_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SPECTATOR_CHANNEL_ROW", "PREPARED_SPECTATOR_CHANNEL_ROW_API"
 )
 
 
@@ -128,4 +133,21 @@ def assemble_channel_api_row(
     return cast(
         "APIStreamDict | None",
         native(raw, recent_traffic, anonymous_membership, admins_policy, callbacks),
+    )
+
+
+def assemble_spectator_row(
+    stream: Stream,
+    anonymous_membership: dict[int, UserGroupMembersData],
+    admins_policy: int,
+    callbacks: tuple[Callable[..., object], ...],
+) -> SubscriptionStreamDict | None:
+    from zerver.models import Stream
+
+    native = getattr(_spectator_backend, "assemble_prepared_spectator_channel_row", None)
+    if not callable(native) or not is_exact_runtime_type(stream, Stream):
+        return None
+    return cast(
+        "SubscriptionStreamDict | None",
+        native(stream, anonymous_membership, admins_policy, callbacks),
     )

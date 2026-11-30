@@ -391,3 +391,106 @@ pub(crate) fn assemble_prepared_channel_api_row<'py>(
     )?;
     Ok(Some(output))
 }
+
+#[pyfunction]
+pub(crate) fn assemble_prepared_spectator_channel_row<'py>(
+    py: Python<'py>,
+    stream: &Bound<'py, PyAny>,
+    anonymous_membership: &Bound<'py, PyAny>,
+    admins_policy: &Bound<'py, PyAny>,
+    callbacks: &Bound<'py, PyTuple>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if callbacks.len() != 7 {
+        return Ok(None);
+    }
+    let values = PyDict::new(py);
+    let setting = callbacks.get_item(0)?;
+    for field in PREPARED_CHANNEL_GROUP_FIELDS {
+        let id = stream.getattr(format!("{field}_id"))?;
+        values.set_item(field, setting.call1((id, anonymous_membership))?)?;
+    }
+    values.set_item("creator_id", stream.getattr("creator_id")?)?;
+    let date = callbacks
+        .get_item(1)?
+        .call1((stream.getattr("date_created")?,))?;
+    values.set_item("date_created", date)?;
+    for field in [
+        "default_push_notifications",
+        "description",
+        "first_message_id",
+        "folder_id",
+        "history_public_to_subscribers",
+        "invite_only",
+    ] {
+        values.set_item(field, stream.getattr(field)?)?;
+    }
+    values.set_item("is_archived", stream.getattr("deactivated")?)?;
+    for field in [
+        "is_recently_active",
+        "is_web_public",
+        "message_retention_days",
+        "name",
+        "rendered_description",
+    ] {
+        values.set_item(field, stream.getattr(field)?)?;
+    }
+    values.set_item("stream_id", stream.getattr("id")?)?;
+    let policy = callbacks
+        .get_item(2)?
+        .call1((stream.getattr("can_send_message_group")?,))?;
+    let topics_policy = stream.getattr("topics_policy")?;
+    values.set_item("is_announcement_only", policy.eq(admins_policy)?)?;
+    values.set_item("stream_post_policy", policy)?;
+    values.set_item("color", callbacks.get_item(3)?.call0()?)?;
+    values.set_item(
+        "stream_weekly_traffic",
+        callbacks.get_item(4)?.call1((
+            stream.getattr("id")?,
+            stream.getattr("date_created")?,
+            PyDict::new(py),
+        ))?,
+    )?;
+
+    for field in [
+        "audible_notifications",
+        "desktop_notifications",
+        "email_notifications",
+        "in_home_view",
+        "push_notifications",
+        "wildcard_mentions_notify",
+    ] {
+        values.set_item(field, true)?;
+    }
+    values.set_item("is_muted", false)?;
+    values.set_item("pin_to_top", false)?;
+
+    let output = PyDict::new(py);
+    for field in SUBSCRIPTION_FIELDS {
+        match field {
+            "is_recently_active" => continue, // Spectator rows have a different key order.
+            "icon_url" => {
+                output.set_item(
+                    field,
+                    callbacks
+                        .get_item(5)?
+                        .call1((stream.getattr("id")?, stream.getattr("icon_key")?))?,
+                )?;
+            }
+            "subscriber_count" => output.set_item(field, stream.getattr(field)?)?,
+            "topics_policy" => {
+                let policy = callbacks.get_item(6)?.call1((&topics_policy,))?;
+                output.set_item(field, policy.getattr("name")?)?;
+            }
+            _ => {
+                output.set_item(field, prepared_channel_field(&values, field)?)?;
+                if field == "is_muted" {
+                    output.set_item(
+                        "is_recently_active",
+                        prepared_channel_field(&values, "is_recently_active")?,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(Some(output))
+}

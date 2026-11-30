@@ -65,6 +65,24 @@ def get_web_public_subs(
     )
 
     for stream in streams:
+        native = native_channel_payload.assemble_spectator_row(
+            stream,
+            anonymous_group_membership,
+            Stream.STREAM_POST_POLICY_ADMINS,
+            (
+                get_group_setting_value_for_register_api,
+                datetime_to_timestamp,
+                get_stream_post_policy_value_based_on_group_setting,
+                get_next_color,
+                get_average_weekly_stream_traffic,
+                channel_icon_url,
+                StreamTopicsPolicyEnum,
+            ),
+        )
+        if native is not None:
+            subscribed.append(native)
+            continue
+
         # Add Stream fields.
         can_add_subscribers_group = get_group_setting_value_for_register_api(
             stream.can_add_subscribers_group_id, anonymous_group_membership
