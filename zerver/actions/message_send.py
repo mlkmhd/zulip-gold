@@ -1107,6 +1107,74 @@ def get_message_url_and_link(
     return url, link
 
 
+_send_event_frame_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SEND_EVENT_FRAME", "PREPARED_SEND_EVENT_FRAME_API"
+)
+_build_prepared_send_event_frame = getattr(
+    _send_event_frame_backend, "build_prepared_send_event_frame", None
+)
+_SEND_EVENT_LIST_FIELDS = (
+    "online_push_user_ids",
+    "dm_mention_push_disabled_user_ids",
+    "dm_mention_email_disabled_user_ids",
+    "stream_push_user_ids",
+    "stream_email_user_ids",
+    "topic_wildcard_mention_user_ids",
+    "stream_wildcard_mention_user_ids",
+    "followed_topic_push_user_ids",
+    "followed_topic_email_user_ids",
+    "topic_wildcard_mention_in_followed_topic_user_ids",
+    "stream_wildcard_mention_in_followed_topic_user_ids",
+    "muted_sender_user_ids",
+    "all_bot_user_ids",
+    "push_device_registered_user_ids",
+)
+
+
+def _build_send_event_frame(
+    send_request: SendMessageRequest,
+    wide_message_dict: dict[str, Any],
+    presence_idle_user_ids_by_message_id: dict[int, list[int]],
+) -> InternalMessageEvent:
+    native = _build_prepared_send_event_frame
+    if native is not None:
+        return cast(
+            InternalMessageEvent,
+            native(
+                send_request,
+                wide_message_dict,
+                presence_idle_user_ids_by_message_id,
+                _SEND_EVENT_LIST_FIELDS,
+                InternalMessageEvent,
+            ),
+        )
+    return InternalMessageEvent(
+        message=send_request.message.id,
+        message_dict=wide_message_dict,
+        presence_idle_user_ids=presence_idle_user_ids_by_message_id[send_request.message.id],
+        online_push_user_ids=list(send_request.online_push_user_ids),
+        dm_mention_push_disabled_user_ids=list(send_request.dm_mention_push_disabled_user_ids),
+        dm_mention_email_disabled_user_ids=list(send_request.dm_mention_email_disabled_user_ids),
+        stream_push_user_ids=list(send_request.stream_push_user_ids),
+        stream_email_user_ids=list(send_request.stream_email_user_ids),
+        topic_wildcard_mention_user_ids=list(send_request.topic_wildcard_mention_user_ids),
+        stream_wildcard_mention_user_ids=list(send_request.stream_wildcard_mention_user_ids),
+        followed_topic_push_user_ids=list(send_request.followed_topic_push_user_ids),
+        followed_topic_email_user_ids=list(send_request.followed_topic_email_user_ids),
+        topic_wildcard_mention_in_followed_topic_user_ids=list(
+            send_request.topic_wildcard_mention_in_followed_topic_user_ids
+        ),
+        stream_wildcard_mention_in_followed_topic_user_ids=list(
+            send_request.stream_wildcard_mention_in_followed_topic_user_ids
+        ),
+        muted_sender_user_ids=list(send_request.muted_sender_user_ids),
+        all_bot_user_ids=list(send_request.all_bot_user_ids),
+        push_device_registered_user_ids=list(send_request.push_device_registered_user_ids),
+        disable_external_notifications=send_request.disable_external_notifications,
+        realm_host=send_request.realm.host,
+    )
+
+
 class SendEventUserData(TypedDict):
     id: int
     flags: list[str]
@@ -1424,32 +1492,8 @@ def do_send_messages(
             ) in send_request.recipients_for_user_creation_events.items():
                 notify_created_user(new_accessible_user, list(notify_user_ids))
 
-        event = InternalMessageEvent(
-            message=send_request.message.id,
-            message_dict=wide_message_dict,
-            presence_idle_user_ids=presence_idle_user_ids_by_message_id[send_request.message.id],
-            online_push_user_ids=list(send_request.online_push_user_ids),
-            dm_mention_push_disabled_user_ids=list(send_request.dm_mention_push_disabled_user_ids),
-            dm_mention_email_disabled_user_ids=list(
-                send_request.dm_mention_email_disabled_user_ids
-            ),
-            stream_push_user_ids=list(send_request.stream_push_user_ids),
-            stream_email_user_ids=list(send_request.stream_email_user_ids),
-            topic_wildcard_mention_user_ids=list(send_request.topic_wildcard_mention_user_ids),
-            stream_wildcard_mention_user_ids=list(send_request.stream_wildcard_mention_user_ids),
-            followed_topic_push_user_ids=list(send_request.followed_topic_push_user_ids),
-            followed_topic_email_user_ids=list(send_request.followed_topic_email_user_ids),
-            topic_wildcard_mention_in_followed_topic_user_ids=list(
-                send_request.topic_wildcard_mention_in_followed_topic_user_ids
-            ),
-            stream_wildcard_mention_in_followed_topic_user_ids=list(
-                send_request.stream_wildcard_mention_in_followed_topic_user_ids
-            ),
-            muted_sender_user_ids=list(send_request.muted_sender_user_ids),
-            all_bot_user_ids=list(send_request.all_bot_user_ids),
-            push_device_registered_user_ids=list(send_request.push_device_registered_user_ids),
-            disable_external_notifications=send_request.disable_external_notifications,
-            realm_host=send_request.realm.host,
+        event = _build_send_event_frame(
+            send_request, wide_message_dict, presence_idle_user_ids_by_message_id
         )
 
         if send_request.message.is_channel_message:

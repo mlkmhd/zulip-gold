@@ -552,6 +552,8 @@ mod _zulip_backend {
         module.add("PREPARED_SEND_REALM_BATCHES_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_send_event_users, module)?)?;
         module.add("PREPARED_SEND_EVENT_USERS_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_send_event_frame, module)?)?;
+        module.add("PREPARED_SEND_EVENT_FRAME_API", 1)?;
         module.add("PREPARED_MESSAGE_INTERNAL_FIELDS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
@@ -4923,6 +4925,37 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_send_event_frame<'py>(
+        request: &Bound<'py, PyAny>,
+        message_dict: &Bound<'py, PyAny>,
+        idle_users: &Bound<'py, PyAny>,
+        list_fields: &Bound<'py, PyTuple>,
+        frame: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = request.py();
+        let fields = PyDict::new(py);
+        fields.set_item("message", request.getattr("message")?.getattr("id")?)?;
+        fields.set_item("message_dict", message_dict)?;
+        fields.set_item(
+            "presence_idle_user_ids",
+            idle_users.get_item(request.getattr("message")?.getattr("id")?)?,
+        )?;
+        for field in list_fields.iter() {
+            let values = PyList::empty(py);
+            for value in request.getattr(field.cast::<PyString>()?)?.try_iter()? {
+                values.append(value?)?;
+            }
+            fields.set_item(field, values)?;
+        }
+        fields.set_item(
+            "disable_external_notifications",
+            request.getattr("disable_external_notifications")?,
+        )?;
+        fields.set_item("realm_host", request.getattr("realm")?.getattr("host")?)?;
+        frame.call((), Some(&fields))
     }
 
     #[pyfunction]
