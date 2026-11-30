@@ -1,4 +1,4 @@
-from typing import IO
+from typing import IO, cast
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -13,13 +13,47 @@ from zerver.lib.internal_event_types import (
     InternalRealmEmojiUpdateOneEvent,
 )
 from zerver.lib.mime_types import INLINE_MIME_TYPES, bare_content_type
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.thumbnail import THUMBNAIL_ACCEPT_IMAGE_TYPES, BadImageError
 from zerver.lib.upload import upload_emoji_image
 from zerver.models import Realm, RealmAuditLog, RealmEmoji, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
-from zerver.models.realm_emoji import emoji_as_emojiinfo, get_all_custom_emoji_for_realm
+from zerver.models.realm_emoji import EmojiInfo, emoji_as_emojiinfo, get_all_custom_emoji_for_realm
 from zerver.models.users import active_user_ids
 from zerver.tornado.django_api import send_event_on_commit
+
+_realm_emoji_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_EMOJI_EVENT", "PREPARED_REALM_EMOJI_EVENT_API"
+)
+_build_prepared_realm_emoji_event = getattr(
+    _realm_emoji_event_backend, "build_prepared_realm_emoji_event", None
+)
+
+
+def _build_realm_emoji_add_event(
+    emoji: EmojiInfo, realm_emoji: dict[str, EmojiInfo]
+) -> InternalRealmEmojiAddEvent:
+    native = _build_prepared_realm_emoji_event
+    if native is not None:
+        return cast(
+            InternalRealmEmojiAddEvent,
+            native(emoji, realm_emoji, False, InternalRealmEmojiAddEvent),
+        )
+    return InternalRealmEmojiAddEvent.model_validate(dict(emoji=emoji, realm_emoji=realm_emoji))
+
+
+def _build_realm_emoji_deactivate_event(
+    emoji_id: int, realm_emoji: dict[str, EmojiInfo]
+) -> InternalRealmEmojiUpdateOneEvent:
+    native = _build_prepared_realm_emoji_event
+    if native is not None:
+        return cast(
+            InternalRealmEmojiUpdateOneEvent,
+            native(emoji_id, realm_emoji, True, InternalRealmEmojiUpdateOneEvent),
+        )
+    return InternalRealmEmojiUpdateOneEvent.model_validate(
+        dict(emoji_id=str(emoji_id), data=dict(deactivated=True), realm_emoji=realm_emoji)
+    )
 
 
 @transaction.atomic(durable=True)
@@ -64,9 +98,7 @@ def check_add_realm_emoji(
     # TODO/compatibility: Remove realm_emoji_dict once we can require that clients support
     # the individual_emoji_changes client capability.
     realm_emoji_dict = get_all_custom_emoji_for_realm(realm.id)
-    event = InternalRealmEmojiAddEvent.model_validate(
-        dict(emoji=new_emoji, realm_emoji=realm_emoji_dict)
-    )
+    event = _build_realm_emoji_add_event(new_emoji, realm_emoji_dict)
     send_event_on_commit(realm, event, active_user_ids(realm.id))
     return realm_emoji
 
@@ -91,11 +123,5 @@ def do_remove_realm_emoji(realm: Realm, name: str, *, acting_user: UserProfile |
     # TODO/compatibility: Remove realm_emoji_dict once we can require that clients support
     # the individual_emoji_changes client capability.
     realm_emoji_dict = get_all_custom_emoji_for_realm(realm.id)
-    event = InternalRealmEmojiUpdateOneEvent.model_validate(
-        dict(
-            emoji_id=str(realm_emoji.id),
-            data=dict(deactivated=True),
-            realm_emoji=realm_emoji_dict,
-        )
-    )
+    event = _build_realm_emoji_deactivate_event(realm_emoji.id, realm_emoji_dict)
     send_event_on_commit(realm, event, active_user_ids(realm.id))

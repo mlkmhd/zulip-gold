@@ -535,6 +535,7 @@ mod _zulip_backend {
         module.add("PREPARED_REACTION_EVENT_API", 1)?;
         module.add("PREPARED_SCHEDULED_EVENT_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_EVENT_API", 1)?;
+        module.add("PREPARED_REALM_EMOJI_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4905,6 +4906,27 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_emoji_event<'py>(
+        value: &Bound<'py, PyAny>,
+        realm_emoji: &Bound<'py, PyAny>,
+        deactivate: bool,
+        event_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = value.py();
+        let fields = PyDict::new(py);
+        if deactivate {
+            fields.set_item(pyo3::intern!(py, "emoji_id"), value.str()?)?;
+            let data = PyDict::new(py);
+            data.set_item(pyo3::intern!(py, "deactivated"), true)?;
+            fields.set_item(pyo3::intern!(py, "data"), data)?;
+        } else {
+            fields.set_item(pyo3::intern!(py, "emoji"), value)?;
+        }
+        fields.set_item(pyo3::intern!(py, "realm_emoji"), realm_emoji)?;
+        event_type.call_method1("model_validate", (fields,))
     }
 
     #[pyfunction]
