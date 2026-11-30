@@ -69,7 +69,7 @@ from zerver.lib.subscription_info import (
 )
 from zerver.lib.test_classes import ZulipTestCase, get_topic_messages
 from zerver.lib.test_helpers import cache_tries_captured, most_recent_message
-from zerver.lib.types import UserGroupMembersData
+from zerver.lib.types import SubscriptionStreamDict, UserGroupMembersData
 from zerver.lib.user_groups import UserGroupMembershipDetails, get_group_setting_value_for_api
 from zerver.models import (
     Attachment,
@@ -4232,6 +4232,15 @@ class SubscriptionAPITest(ZulipTestCase):
         self.assertIs(entry["in_home_view"], False)
         self.assertEqual(entry["stream_weekly_traffic"], 120)
         self.assertNotIn("recipient_id", entry)
+
+    def test_prepared_own_subscription_envelope_retains_empty_list(self) -> None:
+        subscriptions: list[SubscriptionStreamDict] = []
+        actual = native_channel_payload.own_subscriptions_response(subscriptions)
+        with mock.patch.object(native_channel_payload, "_prepared_own_backend", None):
+            reference = native_channel_payload.own_subscriptions_response(subscriptions)
+        self.assertEqual(actual, reference)
+        self.assertEqual(actual, {"subscriptions": []})
+        self.assertIs(actual["subscriptions"], subscriptions)
 
     def test_prepared_own_subscriptions_keeps_api_and_session_response_bytes(self) -> None:
         user = self.test_user

@@ -61,6 +61,7 @@ from zerver.lib.exceptions import (
 from zerver.lib.mention import MentionBackend, silent_mention_syntax_for_user
 from zerver.lib.message import bulk_access_stream_messages_query
 from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_channel_payload import own_subscriptions_response
 from zerver.lib.response import json_success
 from zerver.lib.retention import STREAM_MESSAGE_BATCH_SIZE as RETENTION_STREAM_MESSAGE_BATCH_SIZE
 from zerver.lib.retention import parse_message_retention_days
@@ -557,7 +558,7 @@ def list_subscriptions_backend(
         include_subscribers=parse_include_subscribers(include_subscribers),
         assemble_active_with_rust=True,
     )
-    return json_success(request, data={"subscriptions": subscribed})
+    return json_success(request, data=own_subscriptions_response(subscribed))
 
 
 class AddSubscriptionData(BaseModel):

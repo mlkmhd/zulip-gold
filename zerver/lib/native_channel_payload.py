@@ -71,6 +71,15 @@ def own_subscriptions_available(*, prepared: bool = False) -> bool:
     return callable(getattr(backend, "assemble_own_subscription_batch", None))
 
 
+def own_subscriptions_response(
+    rows: list[SubscriptionStreamDict],
+) -> dict[str, list[SubscriptionStreamDict]]:
+    native = getattr(_prepared_own_backend, "build_prepared_own_subscriptions_response", None)
+    if callable(native):
+        return native(rows)
+    return {"subscriptions": rows}
+
+
 def assemble_own_subscriptions(
     rows: list[OwnSubscriptionInput],
     *,

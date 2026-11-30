@@ -767,6 +767,10 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_LINK_FIELDS_API", 1)?;
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_own_subscriptions_response,
+            module
+        )?)?;
         module.add("PREPARED_NEVER_SUBSCRIBED_CHANNEL_API", 1)?;
         module.add("PREPARED_CHANNEL_API_ROW_API", 1)?;
         module.add("PREPARED_SPECTATOR_CHANNEL_ROW_API", 1)?;
@@ -6223,6 +6227,13 @@ mod _zulip_backend {
             output.set_item(item.getattr("id")?.str()?, rendered)?;
         }
         Ok(output)
+    }
+
+    #[pyfunction]
+    fn build_prepared_own_subscriptions_response<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(rows, "subscriptions")
     }
 
     #[pyfunction]
