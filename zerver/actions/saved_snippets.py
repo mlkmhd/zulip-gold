@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from django.db import transaction
 from django.utils.timezone import now as timezone_now
@@ -39,9 +39,7 @@ def do_create_saved_snippet(
         extra_data={"saved_snippet_id": saved_snippet.id},
     )
 
-    event = SavedSnippetsAddEvent(
-        saved_snippet=_saved_snippet_event_fields(saved_snippet),
-    )
+    event = _saved_snippet_change_event(saved_snippet, SavedSnippetsAddEvent)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
     return saved_snippet
@@ -69,9 +67,7 @@ def do_edit_saved_snippet(
     with transaction.atomic(durable=True):
         saved_snippet.save(update_fields=update_fields)
 
-        event = SavedSnippetsUpdateEvent(
-            saved_snippet=_saved_snippet_event_fields(saved_snippet),
-        )
+        event = _saved_snippet_change_event(saved_snippet, SavedSnippetsUpdateEvent)
         send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
     return saved_snippet
@@ -106,6 +102,34 @@ def _saved_snippet_event_fields(snippet: SavedSnippet) -> SavedSnippetFields:
         # Reuse the values already read when a string has custom behavior.
         return SavedSnippetFields(id=row[0], title=row[1], content=row[2], date_created=row[3])
     return SavedSnippetFields(**snippet.to_api_dict())
+
+
+_native_saved_snippet_event = load_native_contract(
+    "ZULIP_RUST_PREPARED_SAVED_SNIPPET_EVENT", "PREPARED_SAVED_SNIPPET_EVENT_API"
+)
+_build_prepared_saved_snippet_event = getattr(
+    _native_saved_snippet_event, "build_prepared_saved_snippet_event", None
+)
+SavedSnippetChangeEventT = TypeVar(
+    "SavedSnippetChangeEventT", SavedSnippetsAddEvent, SavedSnippetsUpdateEvent
+)
+
+
+def _saved_snippet_change_event(
+    snippet: SavedSnippet, event: type[SavedSnippetChangeEventT]
+) -> SavedSnippetChangeEventT:
+    fields = _saved_snippet_event_fields(snippet)
+    native = _build_prepared_saved_snippet_event
+    if native is not None:
+        return cast(SavedSnippetChangeEventT, native(fields, False, event))
+    return event(saved_snippet=fields)
+
+
+def _saved_snippet_removal_event(snippet_id: int) -> SavedSnippetsRemoveEvent:
+    native = _build_prepared_saved_snippet_event
+    if native is not None:
+        return cast(SavedSnippetsRemoveEvent, native(snippet_id, True, SavedSnippetsRemoveEvent))
+    return SavedSnippetsRemoveEvent(saved_snippet_id=snippet_id)
 
 
 def do_get_saved_snippets(
@@ -152,5 +176,5 @@ def do_delete_saved_snippet(
         raise ResourceNotFoundError(_("Saved snippet does not exist."))
     saved_snippet.delete()
 
-    event = SavedSnippetsRemoveEvent(saved_snippet_id=saved_snippet_id)
+    event = _saved_snippet_removal_event(saved_snippet_id)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])

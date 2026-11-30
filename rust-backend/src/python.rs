@@ -451,6 +451,11 @@ mod _zulip_backend {
         module.add("ANALYTICS_TIME_BUCKETS_API", 1)?;
         module.add("ANALYTICS_CHART_TIMESTAMP_API", 1)?;
         module.add("SAVED_SNIPPET_DISPLAY_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_saved_snippet_event,
+            module
+        )?)?;
+        module.add("PREPARED_SAVED_SNIPPET_EVENT_API", 1)?;
         module.add("NAVIGATION_VIEW_DISPLAY_API", 1)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
@@ -4373,6 +4378,22 @@ mod _zulip_backend {
             },
             |snippet| snippet.call_method0("to_api_dict"),
         )
+    }
+
+    #[pyfunction]
+    fn build_prepared_saved_snippet_event<'py>(
+        value: &Bound<'py, PyAny>,
+        removal: bool,
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let kwargs = PyDict::new(value.py());
+        let field = if removal {
+            "saved_snippet_id"
+        } else {
+            "saved_snippet"
+        };
+        kwargs.set_item(field, value)?;
+        event.call((), Some(&kwargs))
     }
 
     #[pyfunction]
