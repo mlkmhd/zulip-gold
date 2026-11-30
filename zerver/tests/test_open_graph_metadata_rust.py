@@ -1,0 +1,37 @@
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.url_preview.parsers import open_graph
+from zerver.lib.url_preview.types import UrlEmbedData
+
+
+class OpenGraphMetadataRustTest(ZulipTestCase):
+    def test_prepared_metadata_preserves_last_valid_values_and_validation_order(self) -> None:
+        native = open_graph._collect_prepared_open_graph_metadata
+        if native is None:
+            self.skipTest("Native Open Graph projector is unavailable")
+        html = (
+            '<meta property="og:title" content="old">'
+            '<meta property="og:description" content="سلام">'
+            '<meta property="og:image" content="/img/old.png">'
+            '<meta name="description" content="ignored">'
+            '<meta property="og:title" content="new &amp; final">'
+            '<meta property="og:image" content="/img/final.png">'
+            '<meta property="og:image" content="http://[">'
+            '<meta property="og:title">'
+        ).encode()
+        for formatter in (None, native):
+            with (
+                patch.object(open_graph, "_collect_prepared_open_graph_metadata", formatter),
+                patch.object(open_graph, "urlsplit", wraps=urlsplit) as validate,
+            ):
+                result = open_graph.OpenGraphParser(html, "text/html; charset=utf-8").extract_data()
+            self.assertEqual(
+                result,
+                UrlEmbedData(title="new & final", description="سلام", image="/img/final.png"),
+            )
+            self.assertEqual(
+                [call.args[0] for call in validate.call_args_list],
+                ["/img/old.png", "/img/final.png", "http://["],
+            )

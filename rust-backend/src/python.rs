@@ -524,6 +524,7 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_ANNOUNCEMENT_API", 1)?;
         module.add("PREPARED_CHANNEL_INTRO_TEXT_API", 1)?;
         module.add("PREPARED_INVITATION_LIST_API", 1)?;
+        module.add("PREPARED_OPEN_GRAPH_METADATA_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
@@ -4530,6 +4531,36 @@ mod _zulip_backend {
             result.append(row)?;
         }
         Ok(Some(result))
+    }
+
+    #[pyfunction]
+    fn collect_prepared_open_graph_metadata<'py>(
+        tags: &Bound<'py, PyAny>,
+        constructor: &Bound<'py, PyAny>,
+        image_is_parseable: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let result = constructor.call0()?;
+        for tag in tags.try_iter()? {
+            let tag = tag?;
+            if !tag.call_method1("has_attr", ("property",))?.is_truthy()?
+                || !tag.call_method1("has_attr", ("content",))?.is_truthy()?
+            {
+                continue;
+            }
+
+            if tag.get_item("property")?.eq("og:title")? {
+                result.setattr("title", tag.get_item("content")?)?;
+            } else if tag.get_item("property")?.eq("og:description")? {
+                result.setattr("description", tag.get_item("content")?)?;
+            } else if tag.get_item("property")?.eq("og:image")?
+                && image_is_parseable
+                    .call1((tag.get_item("content")?,))?
+                    .is_truthy()?
+            {
+                result.setattr("image", tag.get_item("content")?)?;
+            }
+        }
+        Ok(result)
     }
 
     #[pyfunction]
