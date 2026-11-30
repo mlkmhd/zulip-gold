@@ -627,6 +627,11 @@ mod _zulip_backend {
         )?)?;
         module.add("PREPARED_PRESENCE_ROWS_API", 1)?;
         module.add("PREPARED_PRESENCE_REPLAY_API", 1)?;
+        module.add("PREPARED_INTERNAL_PRESENCE_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_internal_presence_event,
+            module
+        )?)?;
         module.add("PREPARED_PRESENCE_CURSOR_API", 1)?;
         module.add("PREPARED_PRESENCE_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(
@@ -7573,6 +7578,26 @@ mod _zulip_backend {
         fields.set_item("topic_name", topic_name)?;
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
+        event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_internal_presence_event<'py>(
+        email: &Bound<'py, PyAny>,
+        user_id: &Bound<'py, PyAny>,
+        server_timestamp: &Bound<'py, PyAny>,
+        legacy_presence: &Bound<'py, PyAny>,
+        modern_presence: &Bound<'py, PyAny>,
+        event_model: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let legacy = PyDict::new(email.py());
+        legacy.set_item(legacy_presence.getattr("client")?, legacy_presence)?;
+        let fields = PyDict::new(email.py());
+        fields.set_item("email", email)?;
+        fields.set_item("user_id", user_id)?;
+        fields.set_item("server_timestamp", server_timestamp)?;
+        fields.set_item("legacy_presence", legacy)?;
+        fields.set_item("modern_presence", modern_presence)?;
         event_model.call((), Some(&fields))
     }
 

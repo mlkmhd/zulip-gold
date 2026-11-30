@@ -8,9 +8,11 @@ from django.db import connection
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
+from zerver.actions import presence as presence_actions
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
 from zerver.lib import native_presence
+from zerver.lib.event_types import LegacyPresence, ModernPresence
 from zerver.lib.presence import format_legacy_presence_dict, get_presence_dict_by_realm
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import make_client, reset_email_visibility_to_everyone_in_zulip_realm
@@ -880,6 +882,22 @@ class SingleUserPresenceTests(ZulipTestCase):
 
 
 class UserPresenceAggregationTests(ZulipTestCase):
+    def test_prepared_internal_presence_keeps_typed_payload(self) -> None:
+        for client in ("website", "وب"):
+            with self.subTest(client=client):
+                legacy = LegacyPresence(status="idle", timestamp=0, client=client, pushable=False)
+                modern = ModernPresence(active_timestamp=0, idle_timestamp=1)
+                args = ("test@example.test", 8, 20.25, legacy, modern)
+                actual = presence_actions.build_internal_presence_event(*args)
+                with mock.patch.object(
+                    presence_actions, "_build_prepared_internal_presence_event", None
+                ):
+                    expected = presence_actions.build_internal_presence_event(*args)
+                self.assertEqual(actual.model_dump_json(), expected.model_dump_json())
+                self.assertEqual(list(actual.legacy_presence), [client])
+                self.assertIs(actual.legacy_presence[client], legacy)
+                self.assertIs(actual.modern_presence, modern)
+
     def _send_presence_for_aggregated_tests(
         self, user: UserProfile, status: str, validate_time: datetime
     ) -> dict[str, dict[str, Any]]:

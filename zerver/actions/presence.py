@@ -1,6 +1,7 @@
 import logging
 import time
 from datetime import datetime, timedelta
+from typing import cast
 
 from django.conf import settings
 from django.db import connection, transaction
@@ -9,6 +10,7 @@ from psycopg2 import sql
 from zerver.actions.user_activity import update_user_activity_interval
 from zerver.lib.event_types import LegacyPresence, ModernPresence
 from zerver.lib.internal_event_types import InternalPresenceEvent
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.presence import (
     format_legacy_presence_dict,
     get_modern_user_presence_info,
@@ -21,6 +23,41 @@ from zerver.models.users import active_user_ids
 from zerver.tornado.django_api import send_event_rollback_unsafe
 
 logger = logging.getLogger(__name__)
+
+_internal_presence_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_INTERNAL_PRESENCE_EVENT", "PREPARED_INTERNAL_PRESENCE_EVENT_API"
+)
+_build_prepared_internal_presence_event = getattr(
+    _internal_presence_event_backend, "build_prepared_internal_presence_event", None
+)
+
+
+def build_internal_presence_event(
+    email: str,
+    user_id: int,
+    server_timestamp: float,
+    legacy_presence: LegacyPresence,
+    modern_presence: ModernPresence,
+) -> InternalPresenceEvent:
+    if callable(_build_prepared_internal_presence_event):
+        return cast(
+            InternalPresenceEvent,
+            _build_prepared_internal_presence_event(
+                email,
+                user_id,
+                server_timestamp,
+                legacy_presence,
+                modern_presence,
+                InternalPresenceEvent,
+            ),
+        )
+    return InternalPresenceEvent(
+        email=email,
+        user_id=user_id,
+        server_timestamp=server_timestamp,
+        legacy_presence={legacy_presence.client: legacy_presence},
+        modern_presence=modern_presence,
+    )
 
 
 def send_presence_changed(
@@ -72,12 +109,8 @@ def send_presence_changed(
     modern_presence = ModernPresence(
         **get_modern_user_presence_info(last_active_time, last_connected_time)
     )
-    event = InternalPresenceEvent(
-        email=user_profile.email,
-        user_id=user_profile.id,
-        server_timestamp=time.time(),
-        legacy_presence={legacy_presence.client: legacy_presence},
-        modern_presence=modern_presence,
+    event = build_internal_presence_event(
+        user_profile.email, user_profile.id, time.time(), legacy_presence, modern_presence
     )
     send_event_rollback_unsafe(user_profile.realm, event, user_ids)
 
