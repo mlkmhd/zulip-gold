@@ -138,6 +138,21 @@ _build_prepared_scheduled_update_event = getattr(
 )
 
 
+_scheduled_result_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SCHEDULED_RESPONSE", "PREPARED_SCHEDULED_RESPONSE_API"
+)
+_collect_prepared_scheduled_ids = getattr(
+    _scheduled_result_backend, "collect_prepared_scheduled_ids", None
+)
+
+
+def _scheduled_ids(jobs: Sequence[tuple[ScheduledMessage, object]]) -> list[int]:
+    native = _collect_prepared_scheduled_ids
+    if native is not None:
+        return cast(list[int], native(jobs))
+    return [job.id for job, request in jobs]
+
+
 def _new_scheduled_event(jobs: list[ScheduledMessage], *, reminder: bool) -> BaseEvent:
     native = _build_prepared_scheduled_add_event
     if native is not None:
@@ -258,7 +273,7 @@ def do_schedule_messages(
                 notify_new_reminder(sender, scheduled_message_objects)
             else:
                 notify_new_scheduled_message(sender, scheduled_message_objects)
-    return [scheduled_message.id for scheduled_message, ignored in scheduled_messages]
+    return _scheduled_ids(scheduled_messages)
 
 
 def notify_update_scheduled_message(

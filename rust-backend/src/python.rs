@@ -686,6 +686,7 @@ mod _zulip_backend {
         module.add("CLIENT_READ_DEFAULTS_API", 1)?;
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(collect_prepared_scheduled_ids, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_scheduled_create_result,
             module
@@ -6479,6 +6480,19 @@ mod _zulip_backend {
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(rows, field)
+    }
+
+    #[pyfunction]
+    fn collect_prepared_scheduled_ids<'py>(
+        jobs: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = jobs.py();
+        let result = PyList::empty(py);
+        let id = pyo3::intern!(py, "id");
+        for row in jobs.try_iter()? {
+            result.append(row?.get_item(0)?.getattr(id)?)?;
+        }
+        Ok(result)
     }
 
     #[pyfunction]
