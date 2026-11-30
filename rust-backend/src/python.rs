@@ -534,6 +534,7 @@ mod _zulip_backend {
         module.add("PREPARED_COMPOSE_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_REACTION_EVENT_API", 1)?;
         module.add("PREPARED_SCHEDULED_EVENT_API", 1)?;
+        module.add("PREPARED_REALM_DOMAIN_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4904,6 +4905,27 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_realm_domain_event<'py>(
+        domain: &Bound<'py, PyAny>,
+        allow_subdomains: &Bound<'py, PyAny>,
+        row_type: &Bound<'py, PyAny>,
+        event_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = domain.py();
+        let fields = PyDict::new(py);
+        if allow_subdomains.is_none() {
+            fields.set_item(pyo3::intern!(py, "domain"), domain)?;
+        } else {
+            let row_fields = PyDict::new(py);
+            row_fields.set_item(pyo3::intern!(py, "domain"), domain)?;
+            row_fields.set_item(pyo3::intern!(py, "allow_subdomains"), allow_subdomains)?;
+            let row = row_type.call((), Some(&row_fields))?;
+            fields.set_item(pyo3::intern!(py, "realm_domain"), row)?;
+        }
+        event_type.call((), Some(&fields))
     }
 
     #[pyfunction]
