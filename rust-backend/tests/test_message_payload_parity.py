@@ -44,10 +44,28 @@ def load_bridge(*, enabled: bool) -> ModuleType:
 def load_cache(bridge: ModuleType, replies: ModuleType) -> ModuleType:
     path = ROOT / "zerver/lib/message_cache.py"
     tree = ast.parse(path.read_text(), filename=str(path))
-    methods = {"sew_messages_and_reactions", "sew_messages_and_submessages"}
+    methods = {
+        "_strip_message_internal_fields",
+        "sew_messages_and_reactions",
+        "sew_messages_and_submessages",
+    }
     outer = [
         node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in methods
     ]
+    internal_fields = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_MESSAGE_INTERNAL_FIELDS"
+            for target in node.targets
+        )
+    )
+    native_strip = (
+        getattr(import_module("_zulip_backend"), "strip_prepared_message_internal_fields", None)
+        if bridge.is_enabled()
+        else None
+    )
     cls = next(
         node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MessageDict"
     )
@@ -79,9 +97,11 @@ def set_sender_avatar(obj, gravatar, visible):
         reply_links=replies,
         plain_reply_link_fields=replies.plain_reply_link_fields,
         _REFERENCE_REPLY_FIELDS=replies.plain_reply_link_fields,
+        _strip_prepared_message_internal_fields=native_strip,
     )
-    # The only compiled code is the selected functions from the checked-out file.
-    exec(compile(ast.Module([*outer, cls], []), str(path), "exec"), vars(module))  # noqa: S102
+    # Use the checked-out helper and field list on both sides, but keep the reference Python-only.
+    selected = ast.Module([internal_fields, *outer, cls], [])
+    exec(compile(selected, str(path), "exec"), vars(module))  # noqa: S102
     return module
 
 
