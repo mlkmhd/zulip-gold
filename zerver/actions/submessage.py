@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.utils.translation import gettext as _
 
 from zerver.actions.user_topics import do_set_user_topic_visibility_policy
@@ -9,6 +11,7 @@ from zerver.lib.message import (
     should_change_visibility_policy,
     visibility_policy_for_participation,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.streams import access_stream_by_id
 from zerver.models import Realm, SubMessage, UserProfile
 from zerver.tornado.django_api import send_event_on_commit
@@ -36,6 +39,32 @@ def verify_submessage_sender(
         return
 
     raise JsonableError(_("You cannot attach a submessage to this message."))
+
+
+_submessage_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBMESSAGE_EVENT", "PREPARED_SUBMESSAGE_EVENT_API"
+)
+_build_prepared_submessage_event = getattr(
+    _submessage_event_backend, "build_prepared_submessage_event", None
+)
+
+
+def _build_submessage_event(
+    msg_type: str, message_id: int, submessage_id: int, sender_id: int, content: str
+) -> SubmessageEvent:
+    native = _build_prepared_submessage_event
+    if native is not None:
+        return cast(
+            SubmessageEvent,
+            native(msg_type, message_id, submessage_id, sender_id, content, SubmessageEvent),
+        )
+    return SubmessageEvent(
+        msg_type=msg_type,
+        message_id=message_id,
+        submessage_id=submessage_id,
+        sender_id=sender_id,
+        content=content,
+    )
 
 
 def do_add_submessage(
@@ -83,13 +112,7 @@ def do_add_submessage(
                     visibility_policy=new_visibility_policy,
                 )
 
-    event = SubmessageEvent(
-        msg_type=msg_type,
-        message_id=message_id,
-        submessage_id=submessage.id,
-        sender_id=sender_id,
-        content=content,
-    )
+    event = _build_submessage_event(msg_type, message_id, submessage.id, sender_id, content)
     target_user_ids = event_recipient_ids_for_action_on_messages(
         [submessage.message.id], submessage.message.is_channel_message
     )

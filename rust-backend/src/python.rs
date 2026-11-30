@@ -537,6 +537,7 @@ mod _zulip_backend {
         module.add("PREPARED_REALM_DOMAIN_EVENT_API", 1)?;
         module.add("PREPARED_REALM_EMOJI_EVENT_API", 1)?;
         module.add("PREPARED_DM_PIN_EVENT_API", 1)?;
+        module.add("PREPARED_SUBMESSAGE_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4907,6 +4908,25 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_submessage_event<'py>(
+        msg_type: &Bound<'py, PyAny>,
+        message_id: &Bound<'py, PyAny>,
+        submessage_id: &Bound<'py, PyAny>,
+        sender_id: &Bound<'py, PyAny>,
+        content: &Bound<'py, PyAny>,
+        constructor: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = msg_type.py();
+        let fields = PyDict::new(py);
+        fields.set_item(pyo3::intern!(py, "msg_type"), msg_type)?;
+        fields.set_item(pyo3::intern!(py, "message_id"), message_id)?;
+        fields.set_item(pyo3::intern!(py, "submessage_id"), submessage_id)?;
+        fields.set_item(pyo3::intern!(py, "sender_id"), sender_id)?;
+        fields.set_item(pyo3::intern!(py, "content"), content)?;
+        constructor.call((), Some(&fields))
     }
 
     #[pyfunction]
