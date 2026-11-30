@@ -1488,8 +1488,15 @@ def process_deletion_event(event: Mapping[str, Any], users: Iterable[int]) -> No
 
             deletion_event = event
             if deletion_event.get("topic") == "" and not client.empty_topic_name:
-                deletion_event = dict(event)
-                deletion_event["topic"] = Message.EMPTY_TOPIC_FALLBACK_NAME
+                fallback_topic = Message.EMPTY_TOPIC_FALLBACK_NAME
+                native = native_event_queue.client_delete_empty_topic_fallback(
+                    event, fallback_topic
+                )
+                if native is None:
+                    deletion_event = dict(event)
+                    deletion_event["topic"] = fallback_topic
+                else:
+                    deletion_event = native
 
             # For clients which support message deletion in bulk, we
             # send a list of msgs_ids together, otherwise we send a

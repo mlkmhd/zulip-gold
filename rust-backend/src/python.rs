@@ -631,6 +631,7 @@ mod _zulip_backend {
         module.add("PREPARED_CLIENT_REALM_EMOJI_EVENTS_API", 1)?;
         module.add("PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API", 1)?;
         module.add("CLIENT_EMPTY_TOPIC_FALLBACK_API", 1)?;
+        module.add("CLIENT_DELETE_EMPTY_TOPIC_FALLBACK_API", 1)?;
         module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
@@ -7751,8 +7752,14 @@ mod _zulip_backend {
     fn build_client_empty_topic_fallback<'py>(
         event: &Bound<'py, PyDict>,
         field: &str,
-        fallback: &str,
+        fallback: &Bound<'py, PyString>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if !event
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(None);
+        }
         let Some(value) = event.get_item(field)? else {
             return Ok(None);
         };

@@ -1348,6 +1348,59 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_real_delete_event_empty_topic_and_client_capabilities(self) -> None:
+        user = self.example_user("iago")
+        stream = self.make_stream("Delete empty topic")
+        self.subscribe(user, stream.name)
+        first = self.send_stream_message(user, stream.name)
+        deleting = self.send_stream_message(user, stream.name, topic_name="")
+
+        def allocate(*, modern_topic: bool, bulk: bool) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="ZulipFlutter",
+                    event_types=["delete_message"],
+                    empty_topic_name=modern_topic,
+                    bulk_message_deletion=bulk,
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=user.realm_id,
+                    user_profile_id=user.id,
+                )
+            )
+
+        modern = allocate(modern_topic=True, bulk=True)
+        old_topic = allocate(modern_topic=False, bulk=True)
+        legacy = allocate(modern_topic=False, bulk=False)
+        with self.capture_send_event_calls(expected_num_events=1) as notices:
+            result = self.api_delete(user, f"/api/v1/messages/{deleting}")
+        self.assert_json_success(result)
+        self.assertFalse(Message.objects.filter(id=deleting).exists())
+        self.assertTrue(Message.objects.filter(id=first).exists())
+        process_notification(notices[0])
+        self.assert_length(modern.event_queue.contents(), 1)
+        self.assert_length(old_topic.event_queue.contents(), 1)
+        self.assert_length(legacy.event_queue.contents(), 1)
+        original = modern.event_queue.contents()[0]
+        self.assertEqual(original["message_ids"], [deleting])
+        self.assertEqual(original["topic"], "")
+        expected_bulk = original | {"topic": Message.EMPTY_TOPIC_FALLBACK_NAME}
+        self.assertEqual(old_topic.event_queue.contents()[0], expected_bulk)
+        expected_single = expected_bulk | {"message_id": deleting}
+        del expected_single["message_ids"]
+        self.assertEqual(legacy.event_queue.contents()[0], expected_single)
+        self.assertEqual(notices[0]["event"]["topic"], "")
+        with mock.patch.object(
+            native_event_queue, "_build_client_delete_empty_topic_fallback", None
+        ):
+            self.assertIsNone(
+                native_event_queue.client_delete_empty_topic_fallback(
+                    notices[0]["event"], Message.EMPTY_TOPIC_FALLBACK_NAME
+                )
+            )
+
     def test_prepared_single_message_deletion_matches_client_contract(self) -> None:
         payload: dict[str, object] = {
             "type": "delete_message",
