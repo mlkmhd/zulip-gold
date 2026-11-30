@@ -461,6 +461,8 @@ mod _zulip_backend {
             module
         )?)?;
         module.add("NAVIGATION_VIEW_DISPLAY_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_navigation_event, module)?)?;
+        module.add("PREPARED_NAVIGATION_EVENT_API", 1)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
         module.add("PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API", 1)?;
@@ -4392,6 +4394,24 @@ mod _zulip_backend {
         id: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(id, "saved_snippet_id")
+    }
+
+    #[pyfunction]
+    fn build_prepared_navigation_event<'py>(
+        fragment: &Bound<'py, PyAny>,
+        fields: &Bound<'py, PyAny>,
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let kwargs = PyDict::new(fragment.py());
+        if fragment.is_none() {
+            kwargs.set_item("navigation_view", fields)?;
+        } else {
+            kwargs.set_item("fragment", fragment)?;
+            if !fields.is_none() {
+                kwargs.set_item("data", fields)?;
+            }
+        }
+        event.call((), Some(&kwargs))
     }
 
     #[pyfunction]

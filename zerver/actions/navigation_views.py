@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.db import transaction
 from django.utils.timezone import now as timezone_now
 
@@ -8,6 +10,7 @@ from zerver.lib.event_types import (
     NavigationViewRemoveEvent,
     NavigationViewUpdateEvent,
 )
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.navigation_views import (
     get_navigation_add_event_dict,
     get_navigation_update_event_dict,
@@ -15,6 +18,36 @@ from zerver.lib.navigation_views import (
 from zerver.models import NavigationView, RealmAuditLog, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.tornado.django_api import send_event_on_commit
+
+_rust_navigation_event = load_native_contract(
+    "ZULIP_RUST_PREPARED_NAVIGATION_EVENT", "PREPARED_NAVIGATION_EVENT_API"
+)
+_build_prepared_navigation_event = getattr(
+    _rust_navigation_event, "build_prepared_navigation_event", None
+)
+
+
+def _navigation_add_event(fields: NavigationViewFields) -> NavigationViewAddEvent:
+    native = _build_prepared_navigation_event
+    if native is not None:
+        return cast(NavigationViewAddEvent, native(None, fields, NavigationViewAddEvent))
+    return NavigationViewAddEvent(navigation_view=fields)
+
+
+def _navigation_update_event(
+    fragment: str, fields: NavigationViewFieldsForUpdate
+) -> NavigationViewUpdateEvent:
+    native = _build_prepared_navigation_event
+    if native is not None and type(fragment) is str:
+        return cast(NavigationViewUpdateEvent, native(fragment, fields, NavigationViewUpdateEvent))
+    return NavigationViewUpdateEvent(fragment=fragment, data=fields)
+
+
+def _navigation_remove_event(fragment: str) -> NavigationViewRemoveEvent:
+    native = _build_prepared_navigation_event
+    if native is not None and type(fragment) is str:
+        return cast(NavigationViewRemoveEvent, native(fragment, None, NavigationViewRemoveEvent))
+    return NavigationViewRemoveEvent(fragment=fragment)
 
 
 @transaction.atomic(durable=True)
@@ -40,8 +73,8 @@ def do_add_navigation_view(
         extra_data={"fragment": fragment},
     )
 
-    event = NavigationViewAddEvent(
-        navigation_view=NavigationViewFields(**get_navigation_add_event_dict(navigation_view)),
+    event = _navigation_add_event(
+        NavigationViewFields(**get_navigation_add_event_dict(navigation_view)),
     )
     send_event_on_commit(user.realm, event, [user.id])
     return navigation_view
@@ -95,9 +128,9 @@ def do_update_navigation_view(
             extra_data=audit_log_extra_data,
         )
 
-    event = NavigationViewUpdateEvent(
-        fragment=navigation_view.fragment,
-        data=NavigationViewFieldsForUpdate(**get_navigation_update_event_dict(name, is_pinned)),
+    event = _navigation_update_event(
+        navigation_view.fragment,
+        NavigationViewFieldsForUpdate(**get_navigation_update_event_dict(name, is_pinned)),
     )
     send_event_on_commit(user.realm, event, [user.id])
 
@@ -119,5 +152,5 @@ def do_remove_navigation_view(
         extra_data={"fragment": fragment},
     )
 
-    event = NavigationViewRemoveEvent(fragment=navigation_view.fragment)
+    event = _navigation_remove_event(navigation_view.fragment)
     send_event_on_commit(user.realm, event, [user.id])
