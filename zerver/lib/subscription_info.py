@@ -392,6 +392,21 @@ def build_stream_dict_for_never_sub(
     recent_traffic: dict[int, int] | None,
     anonymous_group_membership: dict[int, UserGroupMembersData],
 ) -> NeverSubscribedStreamDict:
+    native = native_channel_payload.assemble_never_subscribed(
+        raw_stream_dict,
+        recent_traffic,
+        anonymous_group_membership,
+        Stream.STREAM_POST_POLICY_ADMINS,
+        (
+            datetime_to_timestamp,
+            get_average_weekly_stream_traffic,
+            get_group_setting_value_for_register_api,
+            channel_icon_url,
+        ),
+    )
+    if native is not None:
+        return native
+
     creator_id = raw_stream_dict["creator_id"]
     date_created = datetime_to_timestamp(raw_stream_dict["date_created"])
     default_push_notifications = raw_stream_dict["default_push_notifications"]

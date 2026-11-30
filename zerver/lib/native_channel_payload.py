@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING, TypeAlias, cast
@@ -10,7 +11,14 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 from zerver.lib.native_backend import load_native_contract
 
 if TYPE_CHECKING:
-    from zerver.lib.types import APIStreamDict, RawSubscriptionDict, SubscriptionStreamDict
+    from zerver.lib.types import (
+        APIStreamDict,
+        NeverSubscribedStreamDict,
+        RawStreamDict,
+        RawSubscriptionDict,
+        SubscriptionStreamDict,
+        UserGroupMembersData,
+    )
 
 OwnSubscriptionInput: TypeAlias = tuple["RawSubscriptionDict", "APIStreamDict", int | None]
 
@@ -33,6 +41,10 @@ _prepared_own_backend = load_native_contract(
 )
 _traffic_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_CHANNEL_TRAFFIC", "PREPARED_CHANNEL_TRAFFIC_API"
+)
+
+_never_subscribed_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_NEVER_SUBSCRIBED_CHANNEL", "PREPARED_NEVER_SUBSCRIBED_CHANNEL_API"
 )
 
 
@@ -75,3 +87,19 @@ def average_weekly_traffic(
     if native is None:
         return None
     return cast("tuple[int | None] | None", native(age_days, count))
+
+
+def assemble_never_subscribed(
+    raw: RawStreamDict,
+    recent_traffic: dict[int, int] | None,
+    anonymous_membership: dict[int, UserGroupMembersData],
+    admins_policy: int,
+    callbacks: tuple[Callable[..., object], ...],
+) -> NeverSubscribedStreamDict | None:
+    native = getattr(_never_subscribed_backend, "assemble_prepared_never_subscribed_channel", None)
+    if not callable(native):
+        return None
+    return cast(
+        "NeverSubscribedStreamDict | None",
+        native(raw, recent_traffic, anonymous_membership, admins_policy, callbacks),
+    )
