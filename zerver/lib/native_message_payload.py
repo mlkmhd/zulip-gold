@@ -41,6 +41,22 @@ _cached_frame_backend = load_native_contract(
 )
 
 
+_legacy_message_topic_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_LEGACY_MESSAGE_TOPIC", "PREPARED_LEGACY_MESSAGE_TOPIC_API"
+)
+_apply_prepared_legacy_message_topic = getattr(
+    _legacy_message_topic_backend, "apply_prepared_legacy_message_topic", None
+)
+
+
+def apply_prepared_legacy_message_topic(obj: dict[str, object], fallback: str) -> bool:
+    return (
+        type(obj) is dict
+        and callable(_apply_prepared_legacy_message_topic)
+        and (_apply_prepared_legacy_message_topic(obj, fallback) is True)
+    )
+
+
 def is_enabled() -> bool:
     return _backend is not None
 

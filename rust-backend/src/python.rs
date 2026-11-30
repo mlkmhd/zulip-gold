@@ -632,6 +632,11 @@ mod _zulip_backend {
         module.add("PREPARED_CLIENT_PROFILE_FIELDS_EVENT_API", 1)?;
         module.add("CLIENT_EMPTY_TOPIC_FALLBACK_API", 1)?;
         module.add("CLIENT_DELETE_EMPTY_TOPIC_FALLBACK_API", 1)?;
+        module.add("PREPARED_LEGACY_MESSAGE_TOPIC_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            apply_prepared_legacy_message_topic,
+            module
+        )?)?;
         module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
@@ -7619,6 +7624,30 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn apply_prepared_legacy_message_topic<'py>(
+        event: &Bound<'py, PyDict>,
+        fallback: &Bound<'py, PyString>,
+    ) -> PyResult<bool> {
+        if !event
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(false);
+        }
+        let Some(subject) = event.get_item("subject")? else {
+            return Ok(false);
+        };
+        let Ok(subject) = subject.cast_exact::<PyString>() else {
+            return Ok(false);
+        };
+        if !subject.eq("") {
+            return Ok(false);
+        }
+        event.set_item("subject", fallback)?;
+        Ok(true)
     }
 
     #[pyfunction]

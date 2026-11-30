@@ -37,6 +37,7 @@ def load_bridge(*, enabled: bool) -> ModuleType:
             _annotation_backend=None,
             _mobile_event_backend=None,
             _cached_frame_backend=None,
+            _apply_prepared_legacy_message_topic=None,
         )
     return module
 

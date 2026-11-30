@@ -421,6 +421,9 @@ class MessageDict:
             obj["recipient_type"] == Recipient.STREAM
             and obj["subject"] == ""
             and not allow_empty_topic_name
+            and not native_message_payload.apply_prepared_legacy_message_topic(
+                obj, Message.EMPTY_TOPIC_FALLBACK_NAME
+            )
         ):
             obj["subject"] = Message.EMPTY_TOPIC_FALLBACK_NAME
 
