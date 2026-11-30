@@ -69,6 +69,10 @@ _rust_django_draft_input = load_native_contract(
 _rust_draft_create_models = load_native_contract(
     "ZULIP_RUST_PREPARED_DRAFT_CREATE_MODELS", "PREPARED_DRAFT_CREATE_MODELS_API"
 )
+_rust_draft_event = load_native_contract(
+    "ZULIP_RUST_PREPARED_DRAFT_EVENT", "PREPARED_DRAFT_EVENT_API"
+)
+_build_prepared_draft_event = getattr(_rust_draft_event, "build_prepared_draft_event", None)
 _rust_draft_channel_access = (
     import_module("_zulip_backend")
     if os.environ.get("ZULIP_RUST_DRAFT_CHANNEL_ACCESS") == "1"
@@ -399,6 +403,24 @@ def _prepare_draft_create_models(drafts: list[DraftData], user_profile: UserProf
     return draft_objects
 
 
+def _draft_event_fields(draft: Draft) -> DraftFields:
+    return DraftFields(**draft.to_dict(rust_display_for_event=True))
+
+
+def _build_drafts_add_event(drafts: list[Draft]) -> DraftsAddEvent:
+    native = _build_prepared_draft_event
+    if native is not None:
+        return cast(DraftsAddEvent, native(drafts, True, _draft_event_fields, DraftsAddEvent))
+    return DraftsAddEvent(drafts=[_draft_event_fields(draft) for draft in drafts])
+
+
+def _build_drafts_update_event(draft: Draft) -> DraftsUpdateEvent:
+    native = _build_prepared_draft_event
+    if native is not None:
+        return cast(DraftsUpdateEvent, native(draft, False, _draft_event_fields, DraftsUpdateEvent))
+    return DraftsUpdateEvent(draft=_draft_event_fields(draft))
+
+
 def do_create_drafts(drafts: list[DraftData], user_profile: UserProfile) -> list[Draft]:
     """Create drafts in bulk for a given user based on the DraftData objects. Since
     currently, the only place this method is being used (apart from tests) is from
@@ -427,11 +449,7 @@ def do_create_drafts(drafts: list[DraftData], user_profile: UserProfile) -> list
                 draft._state.adding = False
                 draft._state.db = connection.alias
 
-        event = DraftsAddEvent(
-            drafts=[
-                DraftFields(**draft.to_dict(rust_display_for_event=True)) for draft in draft_objects
-            ]
-        )
+        event = _build_drafts_add_event(draft_objects)
         send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
     return draft_objects
@@ -468,9 +486,7 @@ def do_edit_draft(draft_id: int, draft: DraftData, user_profile: UserProfile) ->
             if not updated:
                 raise DatabaseError("Save with update_fields did not affect any rows.")
 
-        event = DraftsUpdateEvent(
-            draft=DraftFields(**draft_object.to_dict(rust_display_for_event=True))
-        )
+        event = _build_drafts_update_event(draft_object)
         send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 

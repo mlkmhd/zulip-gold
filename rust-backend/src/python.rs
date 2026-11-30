@@ -625,6 +625,8 @@ mod _zulip_backend {
         module.add("DRAFT_TIMESTAMP_API", 1)?;
         module.add("PREPARED_DJANGO_DRAFT_INPUT_API", 1)?;
         module.add("PREPARED_DRAFT_CREATE_MODELS_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_draft_event, module)?)?;
+        module.add("PREPARED_DRAFT_EVENT_API", 1)?;
         module.add("CHANNEL_FOLDER_REPLAY_API", 1)?;
         module.add("DRAFT_REPLAY_API", 1)?;
         module.add("PERSONAL_LIST_REPLAY_API", 1)?;
@@ -3200,6 +3202,27 @@ mod _zulip_backend {
                     .collect()
             })
             .transpose()
+    }
+
+    #[pyfunction]
+    fn build_prepared_draft_event<'py>(
+        source: &Bound<'py, PyAny>,
+        multiple: bool,
+        select_fields: &Bound<'py, PyAny>,
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = source.py();
+        let kwargs = PyDict::new(py);
+        if multiple {
+            let drafts = PyList::empty(py);
+            for draft in source.try_iter()? {
+                drafts.append(select_fields.call1((draft?,))?)?;
+            }
+            kwargs.set_item("drafts", drafts)?;
+        } else {
+            kwargs.set_item("draft", select_fields.call1((source,))?)?;
+        }
+        event.call((), Some(&kwargs))
     }
 
     #[pyfunction]
