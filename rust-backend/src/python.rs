@@ -467,6 +467,7 @@ mod _zulip_backend {
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
         module.add("PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(channel_folder_create_envelope, module)?)?;
         module.add("DOCUMENTATION_DISPLAY_TITLE_API", 1)?;
         module.add("GONG_DISPLAY_API", 1)?;
         module.add("NEWRELIC_DISPLAY_LIST_API", 1)?;
@@ -4906,6 +4907,11 @@ mod _zulip_backend {
         keys.set_item("creator_id", folder.getattr("creator_id")?)?;
         keys.set_item("is_archived", folder.getattr("is_archived")?)?;
         make_data.call((), Some(&keys))
+    }
+
+    #[pyfunction]
+    fn channel_folder_create_envelope<'py>(id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(id, "channel_folder_id")
     }
 
     #[pyfunction]

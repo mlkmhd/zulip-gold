@@ -27,6 +27,21 @@ from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models.channel_folders import ChannelFolder
 from zerver.models.users import UserProfile
 
+_native_folder_response = load_native_contract(
+    "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_RESPONSE_API"
+)
+_channel_folder_get_envelope = getattr(_native_folder_response, "channel_folder_get_envelope", None)
+
+_channel_folder_create_envelope = getattr(
+    _native_folder_response, "channel_folder_create_envelope", None
+)
+
+
+def _get_channel_folder_create_envelope(folder_id: int) -> dict[str, int]:
+    if callable(_channel_folder_create_envelope):
+        return _channel_folder_create_envelope(folder_id)
+    return {"channel_folder_id": folder_id}
+
 
 @require_realm_admin
 @typed_endpoint
@@ -41,13 +56,7 @@ def create_channel_folder(
     check_channel_folder_name(name, realm)
     channel_folder = check_add_channel_folder(realm, name, description, acting_user=user_profile)
 
-    return json_success(request, data={"channel_folder_id": channel_folder.id})
-
-
-_native_folder_response = load_native_contract(
-    "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_RESPONSE_API"
-)
-_channel_folder_get_envelope = getattr(_native_folder_response, "channel_folder_get_envelope", None)
+    return json_success(request, data=_get_channel_folder_create_envelope(channel_folder.id))
 
 
 def _get_channel_folder_envelope(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
