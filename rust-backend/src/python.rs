@@ -531,6 +531,7 @@ mod _zulip_backend {
         module.add("PREPARED_SUMMARY_MESSAGES_API", 1)?;
         module.add("PREPARED_EXPORT_CONSENT_ROWS_API", 1)?;
         module.add("PREPARED_EDIT_TYPING_EVENT_API", 1)?;
+        module.add("PREPARED_COMPOSE_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4901,6 +4902,53 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_compose_typing_event<'py>(
+        operator: &Bound<'py, PyAny>,
+        sender: &Bound<'py, PyAny>,
+        recipients: &Bound<'py, PyAny>,
+        stream: &Bound<'py, PyAny>,
+        topic: &Bound<'py, PyAny>,
+        constructors: &Bound<'py, PyTuple>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = operator.py();
+        let person = constructors.get_item(0)?;
+        let typing_person = |profile: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            let fields = PyDict::new(py);
+            fields.set_item(pyo3::intern!(py, "user_id"), profile.getattr("id")?)?;
+            fields.set_item(pyo3::intern!(py, "email"), profile.getattr("email")?)?;
+            person.call((), Some(&fields))
+        };
+        let fields = PyDict::new(py);
+        let sender = typing_person(sender)?;
+        if stream.is_none() {
+            let list = PyList::empty(py);
+            for profile in recipients.try_iter()? {
+                list.append(typing_person(&profile?)?)?;
+            }
+            let index = if operator.eq(pyo3::intern!(py, "start"))? {
+                1
+            } else {
+                2
+            };
+            fields.set_item(pyo3::intern!(py, "message_type"), "direct")?;
+            fields.set_item(pyo3::intern!(py, "sender"), sender)?;
+            fields.set_item(pyo3::intern!(py, "recipients"), list)?;
+            constructors.get_item(index)?.call((), Some(&fields))
+        } else {
+            let index = if operator.eq(pyo3::intern!(py, "start"))? {
+                1
+            } else {
+                2
+            };
+            fields.set_item(pyo3::intern!(py, "message_type"), "stream")?;
+            fields.set_item(pyo3::intern!(py, "sender"), sender)?;
+            fields.set_item(pyo3::intern!(py, "stream_id"), stream.getattr("id")?)?;
+            fields.set_item(pyo3::intern!(py, "topic"), topic)?;
+            constructors.get_item(index)?.call((), Some(&fields))
+        }
     }
 
     #[pyfunction]

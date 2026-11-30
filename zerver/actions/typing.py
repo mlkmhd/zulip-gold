@@ -21,6 +21,39 @@ from zerver.models import Realm, Stream, UserProfile
 from zerver.models.users import get_user_by_id_in_realm_including_cross_realm
 from zerver.tornado.django_api import send_event_rollback_unsafe
 
+_compose_typing_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_COMPOSE_TYPING_EVENT", "PREPARED_COMPOSE_TYPING_EVENT_API"
+)
+_build_prepared_compose_typing_event = getattr(
+    _compose_typing_event_backend, "build_prepared_compose_typing_event", None
+)
+_compose_typing_constructors = (TypingPerson, TypingStartEvent, TypingStopEvent)
+
+
+def _build_compose_typing_event(
+    operator: Literal["start", "stop"],
+    sender: UserProfile,
+    recipients: list[UserProfile],
+    *,
+    stream: Stream | None = None,
+    topic: str | None = None,
+) -> BaseEvent:
+    native = _build_prepared_compose_typing_event
+    if native is not None:
+        return cast(
+            BaseEvent,
+            native(operator, sender, recipients, stream, topic, _compose_typing_constructors),
+        )
+
+    sender_person = TypingPerson(user_id=sender.id, email=sender.email)
+    if stream is None:
+        # The recipients in the body identify the direct message conversation.
+        recipient_persons = [TypingPerson(user_id=p.id, email=p.email) for p in recipients]
+        event = TypingStartEvent if operator == "start" else TypingStopEvent
+        return event(message_type="direct", sender=sender_person, recipients=recipient_persons)
+    event = TypingStartEvent if operator == "start" else TypingStopEvent
+    return event(message_type="stream", sender=sender_person, stream_id=stream.id, topic=topic)
+
 
 def do_send_typing_notification(
     realm: Realm,
@@ -28,25 +61,7 @@ def do_send_typing_notification(
     recipient_user_profiles: list[UserProfile],
     operator: Literal["start", "stop"],
 ) -> None:
-    sender_typing_person = TypingPerson(user_id=sender.id, email=sender.email)
-
-    # Include a list of recipients in the event body to help identify where the typing is happening
-    recipient_typing_persons = [
-        TypingPerson(user_id=profile.id, email=profile.email) for profile in recipient_user_profiles
-    ]
-    event: BaseEvent
-    if operator == "start":
-        event = TypingStartEvent(
-            message_type="direct",
-            sender=sender_typing_person,
-            recipients=recipient_typing_persons,
-        )
-    else:
-        event = TypingStopEvent(
-            message_type="direct",
-            sender=sender_typing_person,
-            recipients=recipient_typing_persons,
-        )
+    event = _build_compose_typing_event(operator, sender, recipient_user_profiles)
 
     # Only deliver the notification to active user recipients
     user_ids_to_notify = [
@@ -97,23 +112,7 @@ def check_send_typing_notification(
 def do_send_stream_typing_notification(
     sender: UserProfile, operator: Literal["start", "stop"], stream: Stream, topic_name: str
 ) -> None:
-    sender_typing_person = TypingPerson(user_id=sender.id, email=sender.email)
-
-    event: BaseEvent
-    if operator == "start":
-        event = TypingStartEvent(
-            message_type="stream",
-            sender=sender_typing_person,
-            stream_id=stream.id,
-            topic=topic_name,
-        )
-    else:
-        event = TypingStopEvent(
-            message_type="stream",
-            sender=sender_typing_person,
-            stream_id=stream.id,
-            topic=topic_name,
-        )
+    event = _build_compose_typing_event(operator, sender, [], stream=stream, topic=topic_name)
 
     subscriptions_query = get_active_subscriptions_for_stream_id(
         stream.id, include_deactivated_users=False
