@@ -633,6 +633,11 @@ mod _zulip_backend {
         module.add("CLIENT_EMPTY_TOPIC_FALLBACK_API", 1)?;
         module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
+        module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            rewrite_prepared_unread_stream_topics,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(strip_client_user_group_marker, module)?)?;
         module.add_function(wrap_pyfunction!(
             strip_client_archived_channel_marker,
@@ -7603,6 +7608,52 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn rewrite_prepared_unread_stream_topics<'py>(
+        details: &Bound<'py, PyAny>,
+        fallback: &Bound<'py, PyString>,
+    ) -> PyResult<bool> {
+        let Ok(details) = details.cast_exact::<PyDict>() else {
+            return Ok(false);
+        };
+        let mut rewrite = Vec::new();
+        // Preflight the complete prepared copy before modifying any row.
+        for (message_id, detail) in details.iter() {
+            if message_id.cast_exact::<PyString>().is_err() {
+                return Ok(false);
+            }
+            let Ok(detail) = detail.cast_exact::<PyDict>() else {
+                return Ok(false);
+            };
+            if !detail
+                .iter()
+                .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+            {
+                return Ok(false);
+            }
+            let Some(message_type) = detail.get_item("type")? else {
+                return Ok(false);
+            };
+            let Ok(message_type) = message_type.cast_exact::<PyString>() else {
+                return Ok(false);
+            };
+            if message_type.eq("stream")
+                && let Some(topic) = detail.get_item("topic")?
+            {
+                let Ok(topic) = topic.cast_exact::<PyString>() else {
+                    return Ok(false);
+                };
+                if topic.eq("") {
+                    rewrite.push(detail.clone());
+                }
+            }
+        }
+        for detail in rewrite {
+            detail.set_item("topic", fallback)?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]

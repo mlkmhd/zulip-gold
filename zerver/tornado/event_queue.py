@@ -1845,11 +1845,14 @@ def process_stream_typing_notification_event(
 
 def process_mark_message_unread_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
     empty_topic_name_fallback_event = copy.deepcopy(dict(event))
-    for message_id, message_detail in empty_topic_name_fallback_event["message_details"].items():
-        if message_detail["type"] == "stream" and message_detail.get("topic") == "":
-            empty_topic_name_fallback_event["message_details"][message_id]["topic"] = (
-                Message.EMPTY_TOPIC_FALLBACK_NAME
-            )
+    details = empty_topic_name_fallback_event["message_details"]
+    fallback_topic = Message.EMPTY_TOPIC_FALLBACK_NAME
+    if not native_event_queue.rewrite_prepared_unread_stream_topics(details, fallback_topic):
+        for message_id, message_detail in details.items():
+            if message_detail["type"] == "stream" and message_detail.get("topic") == "":
+                empty_topic_name_fallback_event["message_details"][message_id]["topic"] = (
+                    fallback_topic
+                )
 
     for user_profile_id in users:
         for client in get_client_descriptors_for_user(user_profile_id):

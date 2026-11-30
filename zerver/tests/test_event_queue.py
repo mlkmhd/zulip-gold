@@ -42,6 +42,8 @@ from zerver.tornado.event_queue import (
     maybe_enqueue_notifications,
     missedmessage_hook,
     persistent_queue_filename,
+    process_mark_message_unread_event,
+    process_notification,
     process_stream_creation_event,
     process_stream_deletion_event,
     process_stream_typing_notification_event,
@@ -1335,6 +1337,78 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_unread_stream_topics_keep_nested_identity(self) -> None:
+        class LegacyTopic(str):
+            __slots__ = ()
+
+        for unusual in [False, True]:
+            with self.subTest(unusual=unusual):
+                shared: dict[str, object] = {"type": "stream", "topic": "", "extra": ["سلام"]}
+                rows: dict[str, object] = {
+                    "20": shared,
+                    "3": {"type": "private", "topic": ""},
+                    "1": {"type": "stream", "topic": "موضوع"},
+                    "100": shared,
+                    "5": {"type": "stream"},
+                }
+                if unusual:
+                    rows["last"] = {"type": "stream", "topic": LegacyTopic("")}
+                    self.assertFalse(
+                        native_event_queue.rewrite_prepared_unread_stream_topics(
+                            rows, Message.EMPTY_TOPIC_FALLBACK_NAME
+                        )
+                    )
+                    self.assertEqual(shared["topic"], "")
+                event = {"message_details": rows}
+                modern = mock.Mock(empty_topic_name=True)
+                legacy = mock.Mock(empty_topic_name=False)
+                with mock.patch(
+                    "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                    return_value=[modern, legacy],
+                ):
+                    process_mark_message_unread_event(event, [123])
+                self.assertIs(modern.add_event.call_args.args[0], event)
+                result = legacy.add_event.call_args.args[0]["message_details"]
+                self.assertEqual(list(result), list(rows))
+                self.assertIs(result["20"], result["100"])
+                self.assertIsNot(result["20"], shared)
+                self.assertIsNot(result["20"]["extra"], shared["extra"])
+                self.assertIs(result["20"]["topic"], Message.EMPTY_TOPIC_FALLBACK_NAME)
+                self.assertEqual(shared["topic"], "")
+                self.assertEqual(result["3"]["topic"], "")
+                self.assertEqual(result["1"]["topic"], "موضوع")
+                self.assertNotIn("topic", result["5"])
+                if unusual:
+                    self.assertIs(result["last"]["topic"], Message.EMPTY_TOPIC_FALLBACK_NAME)
+
+    def test_real_unread_event_empty_topic_legacy_fallback(self) -> None:
+        user = self.example_user("hamlet")
+        stream = self.make_stream("Unread empty topic")
+        self.subscribe(user, stream.name)
+        message_id = self.send_stream_message(user, stream.name, topic_name="")
+        modern = mock.Mock(empty_topic_name=True)
+        legacy = mock.Mock(empty_topic_name=False)
+        with self.capture_send_event_calls(expected_num_events=1) as events:
+            result = self.api_post(
+                user,
+                "/api/v1/messages/flags",
+                {"messages": orjson.dumps([message_id]).decode(), "op": "remove", "flag": "read"},
+            )
+        self.assert_json_success(result)
+        with mock.patch(
+            "zerver.tornado.event_queue.get_client_descriptors_for_user",
+            return_value=[modern, legacy],
+        ) as get_clients:
+            process_notification(events[0])
+        get_clients.assert_called_once_with(user.id)
+        modern_event = modern.add_event.call_args.args[0]
+        legacy_event = legacy.add_event.call_args.args[0]
+        self.assertEqual(modern_event["message_details"][str(message_id)]["topic"], "")
+        self.assertEqual(
+            legacy_event["message_details"][str(message_id)]["topic"],
+            Message.EMPTY_TOPIC_FALLBACK_NAME,
+        )
+
     def test_prepared_group_markers_keep_capability_polarity(self) -> None:
         for field, dispatch, suppress_modern in [
             ("for_reactivation", process_user_group_creation_event, True),

@@ -127,6 +127,20 @@ def client_user_group_marker(
     return None
 
 
+_unread_stream_topics_backend = load_native_contract(
+    "ZULIP_RUST_CLIENT_UNREAD_STREAM_TOPICS", "CLIENT_UNREAD_STREAM_TOPICS_API"
+)
+_rewrite_prepared_unread_stream_topics = getattr(
+    _unread_stream_topics_backend, "rewrite_prepared_unread_stream_topics", None
+)
+
+
+def rewrite_prepared_unread_stream_topics(details: object, fallback: str) -> bool:
+    return callable(_rewrite_prepared_unread_stream_topics) and (
+        _rewrite_prepared_unread_stream_topics(details, fallback) is True
+    )
+
+
 def classify(event: object) -> str | None:
     backend = _backend if _legacy_requested else _classification_backend
     native = getattr(backend, "classify_queued_event", None)
