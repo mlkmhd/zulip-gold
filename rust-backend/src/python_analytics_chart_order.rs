@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PyList, PyString};
+use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
 
 use crate::python_text_bytes::python_string_bytes;
 
@@ -63,4 +63,28 @@ pub(crate) fn order_analytics_chart_clients<'py>(
     }
     ranks.sort_by_key(|(rank, _)| *rank);
     Some(ranks.into_iter().map(|(_, label)| label).collect())
+}
+
+#[pyfunction]
+pub(crate) fn finish_prepared_analytics_chart_payload(
+    data: &Bound<'_, PyDict>,
+    groups: &Bound<'_, PyAny>,
+    sort_labels: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let py = data.py();
+    for group in groups.try_iter()? {
+        let group = group?.cast_into::<PyTuple>()?;
+        let series = PyDict::new(py);
+        data.set_item(group.get_item(0)?, &series)?;
+        for values in group.get_item(1)?.try_iter()? {
+            let values = values?.cast_into::<PyDict>()?;
+            series.update(values.as_mapping())?;
+        }
+    }
+    let order = if sort_labels.is_none() {
+        py.None().into_bound(py)
+    } else {
+        sort_labels.call1((data,))?
+    };
+    data.set_item(pyo3::intern!(py, "display_order"), order)
 }

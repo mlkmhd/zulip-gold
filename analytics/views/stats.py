@@ -1,5 +1,6 @@
 import logging
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Optional, TypeAlias, TypeVar
 
@@ -107,6 +108,32 @@ except ImportError:
 _rust_truncate_chart_timestamp_display = getattr(
     _rust_chart_timestamp_display, "truncate_chart_timestamp_display", None
 )
+
+
+_chart_payload_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_ANALYTICS_CHART_PAYLOAD", "PREPARED_ANALYTICS_CHART_PAYLOAD_API"
+)
+_finish_prepared_analytics_chart_payload = getattr(
+    _chart_payload_backend, "finish_prepared_analytics_chart_payload", None
+)
+
+
+def _fill_chart_payload(
+    data: dict[str, Any],
+    groups: Iterable[tuple[str, Iterable[dict[str, list[int]]]]],
+    sort_labels: Callable[[dict[str, Any]], list[str]] | None,
+) -> None:
+    if _finish_prepared_analytics_chart_payload is not None:
+        _finish_prepared_analytics_chart_payload(data, groups, sort_labels)
+        return
+
+    for label, values in groups:
+        series: dict[str, list[int]] = {}
+        data[label] = series
+        for value in values:
+            series.update(value)
+
+    data["display_order"] = None if sort_labels is None else sort_labels(data)
 
 
 def is_analytics_ready(realm: Realm) -> bool:
@@ -635,24 +662,22 @@ def do_get_chart_data(
         if remote_realm_id is not None:
             id_value[RemoteRealmCount] = remote_realm_id
 
-    for table in tables:
-        data[aggregation_level[table]] = {}
+    def table_series(table: type[BaseCount]) -> Iterator[dict[str, list[int]]]:
         for stat in stats:
-            data[aggregation_level[table]].update(
-                get_time_series_by_subgroup(
-                    stat,
-                    table,
-                    id_value[table],
-                    end_times,
-                    subgroup_to_label[stat],
-                    include_empty_subgroups,
-                )
+            yield get_time_series_by_subgroup(
+                stat,
+                table,
+                id_value[table],
+                end_times,
+                subgroup_to_label[stat],
+                include_empty_subgroups,
             )
 
-    if labels_sort_function is not None:
-        data["display_order"] = labels_sort_function(data)
-    else:
-        data["display_order"] = None
+    _fill_chart_payload(
+        data,
+        ((aggregation_level[table], table_series(table)) for table in tables),
+        labels_sort_function,
+    )
     return json_success(request, data=data)
 
 

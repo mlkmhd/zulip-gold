@@ -446,6 +446,7 @@ mod _zulip_backend {
         module.add("DIGEST_TRAFFIC_API", 1)?;
         module.add("ANALYTICS_CLIENT_SERIES_API", 1)?;
         module.add("ANALYTICS_CHART_ORDER_API", 1)?;
+        module.add("PREPARED_ANALYTICS_CHART_PAYLOAD_API", 1)?;
         module.add("ANALYTICS_SUBGROUP_PROJECTION_API", 1)?;
         module.add("ANALYTICS_TIME_BUCKETS_API", 1)?;
         module.add("ANALYTICS_CHART_TIMESTAMP_API", 1)?;
@@ -1419,7 +1420,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_analytics_chart_order::{
-        order_analytics_chart_clients, order_analytics_chart_totals,
+        finish_prepared_analytics_chart_payload, order_analytics_chart_clients,
+        order_analytics_chart_totals,
     };
 
     #[pymodule_export]
