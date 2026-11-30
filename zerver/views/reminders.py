@@ -5,7 +5,11 @@ from zerver.actions.reminders import do_delete_reminder, schedule_reminder_for_m
 from zerver.lib.reminders import access_reminder
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
-from zerver.lib.scheduled_messages import ScheduledJobInteger, validate_scheduled_delivery_time
+from zerver.lib.scheduled_messages import (
+    ScheduledJobInteger,
+    scheduled_create_result,
+    validate_scheduled_delivery_time,
+)
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models import UserProfile
 
@@ -31,7 +35,7 @@ def create_reminders_message_backend(
         deliver_at,
         note=note or "",
     )
-    return json_success(request, data={"reminder_id": reminder_id})
+    return json_success(request, data=scheduled_create_result(reminder_id, reminder=True))
 
 
 @typed_endpoint

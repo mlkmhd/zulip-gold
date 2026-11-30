@@ -20,6 +20,7 @@ from zerver.lib.scheduled_messages import (
     get_undelivered_reminders,
     get_undelivered_scheduled_messages,
     parse_scheduled_message_recipient,
+    scheduled_create_result,
     validate_scheduled_delivery_time,
 )
 from zerver.lib.typed_endpoint import (
@@ -196,4 +197,4 @@ def create_scheduled_message_backend(
         realm=user_profile.realm,
         read_by_sender=read_by_sender,
     )
-    return json_success(request, data={"scheduled_message_id": scheduled_message_id})
+    return json_success(request, data=scheduled_create_result(scheduled_message_id, reminder=False))

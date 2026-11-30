@@ -53,6 +53,9 @@ _rust_prepared_scheduled_response = load_native_contract(
 _serialize_prepared_scheduled_rows = getattr(
     _rust_prepared_scheduled_response, "serialize_prepared_scheduled_rows", None
 )
+_build_prepared_scheduled_create_result = getattr(
+    _rust_prepared_scheduled_response, "build_prepared_scheduled_create_result", None
+)
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _REFERENCE_TIMESTAMP_CONVERTER = timestamp_to_datetime
 
@@ -63,6 +66,13 @@ _scheduled_event_backend = load_native_contract(
 _build_prepared_scheduled_remove_event = getattr(
     _scheduled_event_backend, "build_prepared_scheduled_remove_event", None
 )
+
+
+def scheduled_create_result(job_id: int, *, reminder: bool) -> dict[str, int]:
+    native = _build_prepared_scheduled_create_result
+    if native is not None:
+        return cast(dict[str, int], native(job_id, reminder))
+    return {"reminder_id" if reminder else "scheduled_message_id": job_id}
 
 
 def build_scheduled_remove_event(

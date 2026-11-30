@@ -686,6 +686,10 @@ mod _zulip_backend {
         module.add("CLIENT_READ_DEFAULTS_API", 1)?;
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_scheduled_create_result,
+            module
+        )?)?;
         module.add("PREPARED_USER_TOPIC_PRESENTATION_API", 1)?;
         module.add("PREPARED_MUTED_USER_PRESENTATION_API", 1)?;
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
@@ -6475,6 +6479,19 @@ mod _zulip_backend {
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(rows, field)
+    }
+
+    #[pyfunction]
+    fn build_prepared_scheduled_create_result<'py>(
+        id: &Bound<'py, PyAny>,
+        reminder: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let field = if reminder {
+            "reminder_id"
+        } else {
+            "scheduled_message_id"
+        };
+        prepared_get_envelope(id, field)
     }
 
     #[pyfunction]
