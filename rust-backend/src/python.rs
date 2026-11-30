@@ -540,6 +540,7 @@ mod _zulip_backend {
         module.add("PREPARED_SUBMESSAGE_EVENT_API", 1)?;
         module.add("PREPARED_MESSAGE_CACHE_MAP_API", 1)?;
         module.add("PREPARED_MESSAGE_SENDER_HYDRATION_API", 1)?;
+        module.add("PREPARED_MESSAGE_RECIPIENT_HYDRATION_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4910,6 +4911,72 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn hydrate_prepared_message_recipient<'py>(
+        message: &Bound<'py, PyAny>,
+        existing: &Bound<'py, PyAny>,
+        stream_type: &Bound<'py, PyAny>,
+        direct_type: &Bound<'py, PyAny>,
+    ) -> PyResult<bool> {
+        let Ok(message) = message.cast_exact::<PyDict>() else {
+            return Ok(false);
+        };
+        let row = message.as_any();
+        let recipient_type = row.get_item("recipient_type")?;
+        if !recipient_type.is_exact_instance_of::<PyInt>() {
+            return Ok(false);
+        }
+        let recipient_type_id = row.get_item("recipient_type_id")?;
+        let mirror = row.get_item("sender_is_mirror_dummy")?;
+        let email = row.get_item("sender_email")?;
+        let name = row.get_item("sender_full_name")?;
+        let sender_id = row.get_item("sender_id")?;
+        let py = row.py();
+        let mut display = existing.clone();
+        let display_type = if recipient_type.eq(stream_type)? {
+            "stream"
+        } else if recipient_type.eq(direct_type)? {
+            let Ok(rows) = existing.cast_exact::<PyList>() else {
+                return Ok(false);
+            };
+            if rows.len() == 1 {
+                let other = rows.get_item(0)?;
+                if !other.is_exact_instance_of::<PyDict>()
+                    || !email.is_exact_instance_of::<PyString>()
+                {
+                    return Ok(false);
+                }
+                let other_email = other.get_item("email")?;
+                if !other_email.is_exact_instance_of::<PyString>() {
+                    return Ok(false);
+                }
+                let sender_first = email.lt(&other_email)?;
+                if sender_first || email.gt(&other_email)? {
+                    let sender = PyDict::new(py);
+                    sender.set_item("email", email)?;
+                    sender.set_item("full_name", name)?;
+                    sender.set_item("id", sender_id)?;
+                    sender.set_item("is_mirror_dummy", mirror)?;
+                    let sender = sender.into_any();
+                    display = if sender_first {
+                        PyList::new(py, [sender, other])?.into_any()
+                    } else {
+                        PyList::new(py, [other, sender])?.into_any()
+                    };
+                }
+            }
+            "private"
+        } else {
+            return Ok(false);
+        };
+        message.set_item("display_recipient", display)?;
+        message.set_item("type", display_type)?;
+        if display_type == "stream" {
+            message.set_item("stream_id", recipient_type_id)?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]

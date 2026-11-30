@@ -70,6 +70,14 @@ def _hydrate_selected_message_senders(
         obj["sender_email_address_visibility"] = user_row["email_address_visibility"]
 
 
+_message_recipient_hydration_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_RECIPIENT_HYDRATION", "PREPARED_MESSAGE_RECIPIENT_HYDRATION_API"
+)
+_hydrate_prepared_message_recipient = getattr(
+    _message_recipient_hydration_backend, "hydrate_prepared_message_recipient", None
+)
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -633,6 +641,12 @@ class MessageDict:
         our clients should be able to hyrdrate these fields
         themselves with info they already have on users.
         """
+
+        native = _hydrate_prepared_message_recipient
+        if native is not None and native(
+            obj, display_recipient, Recipient.STREAM, Recipient.DIRECT_MESSAGE_GROUP
+        ):
+            return
 
         recipient_type = obj["recipient_type"]
         recipient_type_id = obj["recipient_type_id"]
