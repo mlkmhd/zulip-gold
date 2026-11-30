@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, cast
 
 from django.conf import settings
 from django.utils.translation import gettext as _
@@ -14,6 +14,7 @@ from zerver.lib.event_types import (
     TypingStopEvent,
 )
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.recipient_users import check_sender_can_access_recipients
 from zerver.lib.stream_subscription import get_active_subscriptions_for_stream_id
 from zerver.models import Realm, Stream, UserProfile
@@ -133,6 +134,43 @@ def do_send_stream_typing_notification(
     send_event_rollback_unsafe(sender.realm, event, user_ids_to_notify)
 
 
+_edit_typing_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_EDIT_TYPING_EVENT", "PREPARED_EDIT_TYPING_EVENT_API"
+)
+_build_prepared_edit_typing_event = getattr(
+    _edit_typing_event_backend, "build_prepared_edit_typing_event", None
+)
+
+
+def _build_edit_typing_event(
+    operator: Literal["start", "stop"],
+    sender_id: int,
+    message_id: int,
+    recipient: RecipientFieldForTypingEditChannelMessage | RecipientFieldForTypingEditDirectMessage,
+) -> BaseEvent:
+    native = _build_prepared_edit_typing_event
+    if native is not None:
+        return cast(
+            BaseEvent,
+            native(
+                operator,
+                sender_id,
+                message_id,
+                recipient,
+                TypingEditMessageStartEvent,
+                TypingEditMessageStopEvent,
+            ),
+        )
+
+    if operator == "start":
+        return TypingEditMessageStartEvent(
+            sender_id=sender_id, message_id=message_id, recipient=recipient
+        )
+    return TypingEditMessageStopEvent(
+        sender_id=sender_id, message_id=message_id, recipient=recipient
+    )
+
+
 def do_send_stream_message_edit_typing_notification(
     sender: UserProfile,
     channel_id: int,
@@ -143,19 +181,7 @@ def do_send_stream_message_edit_typing_notification(
     recipient = RecipientFieldForTypingEditChannelMessage(
         type="channel", channel_id=channel_id, topic=topic_name
     )
-    event: BaseEvent
-    if operator == "start":
-        event = TypingEditMessageStartEvent(
-            sender_id=sender.id,
-            message_id=message_id,
-            recipient=recipient,
-        )
-    else:
-        event = TypingEditMessageStopEvent(
-            sender_id=sender.id,
-            message_id=message_id,
-            recipient=recipient,
-        )
+    event = _build_edit_typing_event(operator, sender.id, message_id, recipient)
 
     subscriptions_query = get_active_subscriptions_for_stream_id(
         channel_id, include_deactivated_users=False
@@ -196,18 +222,6 @@ def do_send_direct_message_edit_typing_notification(
     ]
 
     recipient = RecipientFieldForTypingEditDirectMessage(type="direct", user_ids=user_ids_to_notify)
-    event: BaseEvent
-    if operator == "start":
-        event = TypingEditMessageStartEvent(
-            sender_id=sender.id,
-            message_id=message_id,
-            recipient=recipient,
-        )
-    else:
-        event = TypingEditMessageStopEvent(
-            sender_id=sender.id,
-            message_id=message_id,
-            recipient=recipient,
-        )
+    event = _build_edit_typing_event(operator, sender.id, message_id, recipient)
 
     send_event_rollback_unsafe(sender.realm, event, user_ids_to_notify)

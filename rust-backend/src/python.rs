@@ -530,6 +530,7 @@ mod _zulip_backend {
         module.add("PREPARED_GENERIC_LINK_TEXT_API", 1)?;
         module.add("PREPARED_SUMMARY_MESSAGES_API", 1)?;
         module.add("PREPARED_EXPORT_CONSENT_ROWS_API", 1)?;
+        module.add("PREPARED_EDIT_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4900,6 +4901,28 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_edit_typing_event<'py>(
+        operator: &Bound<'py, PyAny>,
+        sender_id: &Bound<'py, PyAny>,
+        message_id: &Bound<'py, PyAny>,
+        recipient: &Bound<'py, PyAny>,
+        start: &Bound<'py, PyAny>,
+        stop: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = operator.py();
+        let constructor = if operator.eq(pyo3::intern!(py, "start"))? {
+            start
+        } else {
+            stop
+        };
+        let fields = PyDict::new(py);
+        fields.set_item(pyo3::intern!(py, "sender_id"), sender_id)?;
+        fields.set_item(pyo3::intern!(py, "message_id"), message_id)?;
+        fields.set_item(pyo3::intern!(py, "recipient"), recipient)?;
+        constructor.call((), Some(&fields))
     }
 
     #[pyfunction]
