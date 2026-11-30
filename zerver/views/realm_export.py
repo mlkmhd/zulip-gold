@@ -11,6 +11,7 @@ from zerver.actions.realm_export import do_delete_realm_export, notify_realm_exp
 from zerver.decorator import require_realm_admin
 from zerver.lib.exceptions import JsonableError, OrganizationOwnerRequiredError
 from zerver.lib.export import get_realm_exports_serialized
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.queue import high_latency_queue_name, queue_event_on_commit
 from zerver.lib.response import json_success
 from zerver.lib.send_email import FromAddress
@@ -140,19 +141,31 @@ def delete_realm_export(request: HttpRequest, user: UserProfile, export_id: int)
     return json_success(request)
 
 
+_export_consent_rows_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_EXPORT_CONSENT_ROWS", "PREPARED_EXPORT_CONSENT_ROWS_API"
+)
+_render_prepared_export_consent_rows = getattr(
+    _export_consent_rows_backend, "render_prepared_export_consent_rows", None
+)
+
+
 @require_realm_admin
 def get_users_export_consents(request: HttpRequest, user: UserProfile) -> HttpResponse:
-    rows = UserProfile.objects.filter(realm=user.realm, is_active=True, is_bot=False).values(
+    rows = UserProfile.objects.filter(realm=user.realm, is_active=True, is_bot=False).values_list(
         "id",
         "allow_private_data_export",
         "email_address_visibility",
     )
-    export_consents = [
-        {
-            "user_id": row["id"],
-            "consented": row["allow_private_data_export"],
-            "email_address_visibility": row["email_address_visibility"],
-        }
-        for row in rows
-    ]
+    native = _render_prepared_export_consent_rows
+    if native is not None:
+        export_consents = native(list(rows))
+    else:
+        export_consents = [
+            {
+                "user_id": user_id,
+                "consented": consented,
+                "email_address_visibility": email_address_visibility,
+            }
+            for user_id, consented, email_address_visibility in rows
+        ]
     return json_success(request, data={"export_consents": export_consents})

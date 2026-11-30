@@ -527,6 +527,7 @@ mod _zulip_backend {
         module.add("PREPARED_OPEN_GRAPH_METADATA_API", 1)?;
         module.add("PREPARED_GENERIC_LINK_TEXT_API", 1)?;
         module.add("PREPARED_SUMMARY_MESSAGES_API", 1)?;
+        module.add("PREPARED_EXPORT_CONSENT_ROWS_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4894,6 +4895,25 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn render_prepared_export_consent_rows<'py>(
+        rows: &Bound<'py, PyList>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        let user_id = pyo3::intern!(py, "user_id");
+        let consented = pyo3::intern!(py, "consented");
+        let email_visibility = pyo3::intern!(py, "email_address_visibility");
+        for values in rows.iter() {
+            let row = PyDict::new(py);
+            row.set_item(user_id, values.get_item(0)?)?;
+            row.set_item(consented, values.get_item(1)?)?;
+            row.set_item(email_visibility, values.get_item(2)?)?;
+            output.append(row)?;
+        }
+        Ok(output)
     }
 
     #[pyfunction]
