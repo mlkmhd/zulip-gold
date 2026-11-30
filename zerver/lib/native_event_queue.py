@@ -141,6 +141,27 @@ def rewrite_prepared_unread_stream_topics(details: object, fallback: str) -> boo
     )
 
 
+_message_update_topics_backend = load_native_contract(
+    "ZULIP_RUST_CLIENT_MESSAGE_UPDATE_TOPICS", "CLIENT_MESSAGE_UPDATE_TOPICS_API"
+)
+_rewrite_prepared_message_update_topics = getattr(
+    _message_update_topics_backend, "rewrite_prepared_message_update_topics", None
+)
+
+
+def rewrite_prepared_message_update_topics(
+    event: dict[str, Any], original_field: str, updated_field: str, fallback: str
+) -> bool:
+    return (
+        type(event) is dict
+        and callable(_rewrite_prepared_message_update_topics)
+        and (
+            _rewrite_prepared_message_update_topics(event, original_field, updated_field, fallback)
+            is True
+        )
+    )
+
+
 def classify(event: object) -> str | None:
     backend = _backend if _legacy_requested else _classification_backend
     native = getattr(backend, "classify_queued_event", None)

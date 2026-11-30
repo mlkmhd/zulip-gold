@@ -634,6 +634,11 @@ mod _zulip_backend {
         module.add("CLIENT_ARCHIVED_CHANNEL_MARKER_API", 1)?;
         module.add("CLIENT_USER_GROUP_MARKER_API", 1)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
+        module.add("CLIENT_MESSAGE_UPDATE_TOPICS_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            rewrite_prepared_message_update_topics,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             rewrite_prepared_unread_stream_topics,
             module
@@ -7608,6 +7613,37 @@ mod _zulip_backend {
         fields.set_item("last_updated", updated_timestamp)?;
         fields.set_item("visibility_policy", visibility_policy)?;
         event_model.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn rewrite_prepared_message_update_topics<'py>(
+        event: &Bound<'py, PyDict>,
+        original_field: &str,
+        updated_field: &str,
+        fallback: &Bound<'py, PyString>,
+    ) -> PyResult<bool> {
+        if !event
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(false);
+        }
+        let fields = [original_field, updated_field];
+        let mut rewrite = [false; 2];
+        for (i, field) in fields.iter().enumerate() {
+            if let Some(topic) = event.get_item(field)? {
+                let Ok(topic) = topic.cast_exact::<PyString>() else {
+                    return Ok(false);
+                };
+                rewrite[i] = topic.eq("");
+            }
+        }
+        for (field, needs_fallback) in fields.into_iter().zip(rewrite) {
+            if needs_fallback {
+                event.set_item(field, fallback)?;
+            }
+        }
+        Ok(true)
     }
 
     #[pyfunction]

@@ -20,6 +20,7 @@ from zerver.lib import native_event_queue, native_presence
 from zerver.lib.cache import cache_delete, get_muting_users_cache_key
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import HostRequestMock, dummy_handler, mock_queue_publish
+from zerver.lib.topic import ORIG_TOPIC, TOPIC_NAME
 from zerver.models import (
     Device,
     Message,
@@ -51,6 +52,7 @@ from zerver.tornado.event_queue import (
     missedmessage_hook,
     persistent_queue_filename,
     process_mark_message_unread_event,
+    process_message_update_event,
     process_notification,
     process_stream_creation_event,
     process_stream_deletion_event,
@@ -1345,6 +1347,50 @@ class PruneInternalDataTest(ZulipTestCase):
 
 
 class EventQueueTest(ZulipTestCase):
+    def test_prepared_message_update_topics_per_client(self) -> None:
+        class LegacyTopic(str):
+            __slots__ = ()
+
+        combinations: list[dict[str, object]] = [
+            {ORIG_TOPIC: "", TOPIC_NAME: ""},
+            {ORIG_TOPIC: "موضوع"},
+            {TOPIC_NAME: ""},
+            {ORIG_TOPIC: "", TOPIC_NAME: LegacyTopic("")},
+            {ORIG_TOPIC: None, TOPIC_NAME: "عنوان"},
+        ]
+        for incoming_topics in combinations:
+            with self.subTest(topics=incoming_topics):
+                modern = mock.Mock(empty_topic_name=True)
+                legacy = mock.Mock(empty_topic_name=False)
+                another_legacy = mock.Mock(empty_topic_name=False)
+                shared = {"sample": ["نمونه"]}
+                original = {"type": "update_message", "message_id": 45, "shared": shared}
+                event = original | incoming_topics
+                with mock.patch(
+                    "zerver.tornado.event_queue.get_client_descriptors_for_user",
+                    return_value=[modern, legacy, another_legacy],
+                ):
+                    process_message_update_event(event, [{"id": 123, "flags": ["read"]}])
+                modern_event = modern.add_event.call_args.args[0]
+                legacy_event = legacy.add_event.call_args.args[0]
+                self.assertEqual(
+                    list(modern_event.items()), list((event | {"flags": ["read"]}).items())
+                )
+                expected = modern_event.copy()
+                for key in (ORIG_TOPIC, TOPIC_NAME):
+                    if expected.get(key) == "":
+                        expected[key] = Message.EMPTY_TOPIC_FALLBACK_NAME
+                self.assertEqual(list(legacy_event.items()), list(expected.items()))
+                self.assertIs(modern_event["shared"], shared)
+                self.assertIs(legacy_event["shared"], shared)
+                for client in (modern, legacy, another_legacy):
+                    self.assertIs(
+                        client.accepts_event.call_args.args[0], client.add_event.call_args.args[0]
+                    )
+                self.assertEqual(another_legacy.add_event.call_args.args[0], legacy_event)
+                self.assertIsNot(another_legacy.add_event.call_args.args[0], legacy_event)
+                self.assertEqual(event, original | incoming_topics)
+
     def test_prepared_unread_stream_topics_keep_nested_identity(self) -> None:
         class LegacyTopic(str):
             __slots__ = ()

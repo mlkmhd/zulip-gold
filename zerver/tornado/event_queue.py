@@ -1632,11 +1632,15 @@ def process_message_update_event(
         for client in get_client_descriptors_for_user(user_profile_id):
             user_event_copy = user_event.copy()
             if not client.empty_topic_name:
-                if user_event_copy.get(ORIG_TOPIC) == "":
-                    user_event_copy[ORIG_TOPIC] = Message.EMPTY_TOPIC_FALLBACK_NAME
+                fallback_topic = Message.EMPTY_TOPIC_FALLBACK_NAME
+                if not native_event_queue.rewrite_prepared_message_update_topics(
+                    user_event_copy, ORIG_TOPIC, TOPIC_NAME, fallback_topic
+                ):
+                    if user_event_copy.get(ORIG_TOPIC) == "":
+                        user_event_copy[ORIG_TOPIC] = fallback_topic
 
-                if user_event_copy.get(TOPIC_NAME) == "":
-                    user_event_copy[TOPIC_NAME] = Message.EMPTY_TOPIC_FALLBACK_NAME
+                    if user_event_copy.get(TOPIC_NAME) == "":
+                        user_event_copy[TOPIC_NAME] = fallback_topic
 
             if client.accepts_event(user_event_copy):
                 # We need to do another shallow copy, or we risk
