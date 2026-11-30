@@ -24,6 +24,11 @@ _render_prepared_realm_playground_row = getattr(
 )
 
 
+_render_prepared_removed_playground = getattr(
+    _playground_presentation, "render_prepared_removed_playground", None
+)
+
+
 def _make_realm_playgrounds_event(
     realm_playgrounds: list[RealmPlaygroundDict],
 ) -> RealmPlaygroundsEvent:
@@ -47,6 +52,16 @@ def _added_playground_data(playground: RealmPlayground) -> RealmPlaygroundDict:
         pygments_language=playground.pygments_language,
         url_template=playground.url_template,
     )
+
+
+def _removed_playground_data(playground: RealmPlayground) -> dict[str, str]:
+    if callable(_render_prepared_removed_playground):
+        return _render_prepared_removed_playground(playground)
+    return {
+        "name": playground.name,
+        "pygments_language": playground.pygments_language,
+        "url_template": playground.url_template,
+    }
 
 
 def notify_realm_playgrounds(realm: Realm, realm_playgrounds: list[RealmPlaygroundDict]) -> None:
@@ -97,11 +112,7 @@ def check_add_realm_playground(
 def do_remove_realm_playground(
     realm: Realm, realm_playground: RealmPlayground, *, acting_user: UserProfile | None
 ) -> None:
-    removed_playground = {
-        "name": realm_playground.name,
-        "pygments_language": realm_playground.pygments_language,
-        "url_template": realm_playground.url_template,
-    }
+    removed_playground = _removed_playground_data(realm_playground)
 
     realm_playground.delete()
     realm_playgrounds = get_realm_playgrounds(realm)

@@ -13,6 +13,20 @@ from zerver.models.realms import get_realm
 
 
 class RealmPlaygroundTests(ZulipTestCase):
+    def test_removed_playground_snapshot_excludes_id(self) -> None:
+        playground = RealmPlayground(
+            id=123,
+            name="نمونه 🧪",
+            pygments_language="Rust",
+            url_template="https://code.example.test/{code}",
+        )
+        actual = playground_actions._removed_playground_data(playground)
+        with patch.object(playground_actions, "_render_prepared_removed_playground", None):
+            reference = playground_actions._removed_playground_data(playground)
+        self.assertEqual(actual, reference)
+        self.assertEqual(list(actual), ["name", "pygments_language", "url_template"])
+        self.assertEqual(actual["name"], "نمونه 🧪")
+
     def test_playground_event_projection_preserves_typed_data(self) -> None:
         rows: list[RealmPlaygroundDict] = [
             {

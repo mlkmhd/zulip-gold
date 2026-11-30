@@ -697,6 +697,10 @@ mod _zulip_backend {
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add_function(wrap_pyfunction!(
+            render_prepared_removed_playground,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(
             render_prepared_realm_playground_row,
             module
         )?)?;
@@ -6246,8 +6250,25 @@ mod _zulip_backend {
     fn render_prepared_realm_playground_row<'py>(
         row: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
+        render_prepared_playground_fields(row, true)
+    }
+
+    #[pyfunction]
+    fn render_prepared_removed_playground<'py>(
+        row: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        render_prepared_playground_fields(row, false)
+    }
+
+    fn render_prepared_playground_fields<'py>(
+        row: &Bound<'py, PyAny>,
+        include_id: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
         let output = PyDict::new(row.py());
-        for key in ["id", "name", "pygments_language", "url_template"] {
+        if include_id {
+            output.set_item("id", row.getattr("id")?)?;
+        }
+        for key in ["name", "pygments_language", "url_template"] {
             output.set_item(key, row.getattr(key)?)?;
         }
         Ok(output)
