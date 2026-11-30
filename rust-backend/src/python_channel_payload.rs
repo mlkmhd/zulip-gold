@@ -180,7 +180,7 @@ const SUBSCRIPTION_FIELDS: [&str; 41] = [
     "wildcard_mentions_notify",
 ];
 
-const NEVER_SUB_PERMISSIONS: [&str; 11] = [
+const PREPARED_CHANNEL_GROUP_FIELDS: [&str; 11] = [
     "can_add_subscribers_group",
     "can_administer_channel_group",
     "can_create_topic_group",
@@ -203,6 +203,52 @@ pub(crate) fn assemble_prepared_never_subscribed_channel<'py>(
     admins_policy: &Bound<'py, PyAny>,
     callbacks: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(raw) = prepared_channel_source(raw, callbacks)? else {
+        return Ok(None);
+    };
+
+    let snapshot = raw.copy()?;
+    let field = |key: &str| {
+        snapshot
+            .get_item(key)?
+            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(key.to_owned()))
+    };
+    let stream_id = field("id")?;
+    let created = field("date_created")?;
+    let date_created = callbacks.get_item(0)?.call1((&created,))?;
+    let weekly = if recent_traffic.is_none() {
+        py.None().into_bound(py)
+    } else {
+        callbacks
+            .get_item(1)?
+            .call1((&stream_id, &created, recent_traffic))?
+    };
+    let setting = callbacks.get_item(2)?;
+    let output = PyDict::new(py);
+    for name in PREPARED_CHANNEL_GROUP_FIELDS {
+        output.set_item(
+            name,
+            setting.call1((field(&format!("{name}_id"))?, anonymous_membership))?,
+        )?;
+    }
+    let policy = field("stream_post_policy")?;
+    let announcement = policy.eq(admins_policy)?;
+    append_prepared_channel_fields(
+        &output,
+        &snapshot,
+        field("creator_id")?,
+        date_created,
+        weekly,
+        announcement,
+        &callbacks.get_item(3)?,
+    )?;
+    Ok(Some(output))
+}
+
+fn prepared_channel_source<'a, 'py>(
+    raw: &'a Bound<'py, PyAny>,
+    callbacks: &Bound<'py, PyTuple>,
+) -> PyResult<Option<&'a Bound<'py, PyDict>>> {
     let Some(raw) = plain_row(raw) else {
         return Ok(None);
     };
@@ -235,39 +281,34 @@ pub(crate) fn assemble_prepared_never_subscribed_channel<'py>(
             return Ok(None);
         }
     }
-    for setting in NEVER_SUB_PERMISSIONS {
+    for setting in PREPARED_CHANNEL_GROUP_FIELDS {
         if !raw.contains(format!("{setting}_id"))? {
             return Ok(None);
         }
     }
 
-    let snapshot = raw.copy()?;
-    let field = |key: &str| {
-        snapshot
-            .get_item(key)?
-            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(key.to_owned()))
-    };
-    let stream_id = field("id")?;
-    let created = field("date_created")?;
-    let date_created = callbacks.get_item(0)?.call1((&created,))?;
-    let weekly = if recent_traffic.is_none() {
-        py.None().into_bound(py)
-    } else {
-        callbacks
-            .get_item(1)?
-            .call1((&stream_id, &created, recent_traffic))?
-    };
-    let setting = callbacks.get_item(2)?;
-    let output = PyDict::new(py);
-    for name in NEVER_SUB_PERMISSIONS {
-        output.set_item(
-            name,
-            setting.call1((field(&format!("{name}_id"))?, anonymous_membership))?,
-        )?;
-    }
-    let policy = field("stream_post_policy")?;
-    let announcement = policy.eq(admins_policy)?;
-    output.set_item("creator_id", field("creator_id")?)?;
+    Ok(Some(raw))
+}
+
+fn prepared_channel_field<'py>(
+    raw: &Bound<'py, PyDict>,
+    name: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    raw.get_item(name)?
+        .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(name.to_owned()))
+}
+
+fn append_prepared_channel_fields<'py>(
+    output: &Bound<'py, PyDict>,
+    raw: &Bound<'py, PyDict>,
+    creator_id: Bound<'py, PyAny>,
+    date_created: Bound<'py, PyAny>,
+    weekly: Bound<'py, PyAny>,
+    announcement: bool,
+    icon: &Bound<'py, PyAny>,
+) -> PyResult<()> {
+    let field = |name| prepared_channel_field(raw, name);
+    output.set_item("creator_id", creator_id)?;
     output.set_item("date_created", date_created)?;
     for key in [
         "default_push_notifications",
@@ -277,12 +318,7 @@ pub(crate) fn assemble_prepared_never_subscribed_channel<'py>(
     ] {
         output.set_item(key, field(key)?)?;
     }
-    output.set_item(
-        "icon_url",
-        callbacks
-            .get_item(3)?
-            .call1((&stream_id, field("icon_key")?))?,
-    )?;
+    output.set_item("icon_url", icon.call1((field("id")?, field("icon_key")?))?)?;
     for key in ["history_public_to_subscribers", "invite_only"] {
         output.set_item(key, field(key)?)?;
     }
@@ -297,10 +333,61 @@ pub(crate) fn assemble_prepared_never_subscribed_channel<'py>(
     ] {
         output.set_item(key, field(key)?)?;
     }
-    output.set_item("stream_id", stream_id)?;
-    output.set_item("stream_post_policy", policy)?;
+    output.set_item("stream_id", field("id")?)?;
+    output.set_item("stream_post_policy", field("stream_post_policy")?)?;
     output.set_item("stream_weekly_traffic", weekly)?;
     output.set_item("subscriber_count", field("subscriber_count")?)?;
     output.set_item("topics_policy", field("topics_policy")?)?;
+    Ok(())
+}
+
+#[pyfunction]
+pub(crate) fn assemble_prepared_channel_api_row<'py>(
+    py: Python<'py>,
+    raw: &Bound<'py, PyAny>,
+    recent_traffic: &Bound<'py, PyAny>,
+    anonymous_membership: &Bound<'py, PyAny>,
+    admins_policy: &Bound<'py, PyAny>,
+    callbacks: &Bound<'py, PyTuple>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(raw) = prepared_channel_source(raw, callbacks)? else {
+        return Ok(None);
+    };
+    let field = |name: &str| prepared_channel_field(raw, name);
+    let weekly = if recent_traffic.is_none() {
+        py.None().into_bound(py)
+    } else {
+        callbacks
+            .get_item(1)?
+            .call1((field("id")?, field("date_created")?, recent_traffic))?
+    };
+    let announcement = field("stream_post_policy")?.eq(admins_policy)?;
+    let get_setting = callbacks.get_item(2)?;
+    let mut settings = Vec::new();
+    for name in PREPARED_CHANNEL_GROUP_FIELDS {
+        settings.push((
+            name,
+            get_setting.call1((field(&format!("{name}_id"))?, anonymous_membership))?,
+        ));
+    }
+    // The API's field order differs from the never-subscribed register row;
+    // Django still resolves both settings in the same order before rendering.
+    let count = settings.len();
+    settings.swap(count - 2, count - 1);
+    let output = PyDict::new(py);
+    for (key, value) in settings {
+        output.set_item(key, value)?;
+    }
+    let creator_id = field("creator_id")?;
+    let date = callbacks.get_item(0)?.call1((field("date_created")?,))?;
+    append_prepared_channel_fields(
+        &output,
+        raw,
+        creator_id,
+        date,
+        weekly,
+        announcement,
+        &callbacks.get_item(3)?,
+    )?;
     Ok(Some(output))
 }

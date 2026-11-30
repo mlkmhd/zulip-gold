@@ -202,6 +202,21 @@ def build_stream_api_dict(
     recent_traffic: dict[int, int] | None,
     anonymous_group_membership: dict[int, UserGroupMembersData],
 ) -> APIStreamDict:
+    native = native_channel_payload.assemble_channel_api_row(
+        raw_stream_dict,
+        recent_traffic,
+        anonymous_group_membership,
+        Stream.STREAM_POST_POLICY_ADMINS,
+        (
+            datetime_to_timestamp,
+            get_average_weekly_stream_traffic,
+            get_group_setting_value_for_register_api,
+            channel_icon_url,
+        ),
+    )
+    if native is not None:
+        return native
+
     # Add a few computed fields not directly from the data models.
     if recent_traffic is not None:
         stream_weekly_traffic = get_average_weekly_stream_traffic(

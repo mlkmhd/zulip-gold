@@ -52,6 +52,10 @@ _never_subscribed_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_NEVER_SUBSCRIBED_CHANNEL", "PREPARED_NEVER_SUBSCRIBED_CHANNEL_API"
 )
 
+_channel_api_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CHANNEL_API_ROW", "PREPARED_CHANNEL_API_ROW_API"
+)
+
 
 def own_subscriptions_available(*, prepared: bool = False) -> bool:
     backend = _prepared_own_backend if prepared and _own_backend is None else _own_backend
@@ -107,5 +111,21 @@ def assemble_never_subscribed(
         return None
     return cast(
         "NeverSubscribedStreamDict | None",
+        native(raw, recent_traffic, anonymous_membership, admins_policy, callbacks),
+    )
+
+
+def assemble_channel_api_row(
+    raw: RawStreamDict,
+    recent_traffic: dict[int, int] | None,
+    anonymous_membership: dict[int, UserGroupMembersData],
+    admins_policy: int,
+    callbacks: tuple[Callable[..., object], ...],
+) -> APIStreamDict | None:
+    native = getattr(_channel_api_backend, "assemble_prepared_channel_api_row", None)
+    if not callable(native):
+        return None
+    return cast(
+        "APIStreamDict | None",
         native(raw, recent_traffic, anonymous_membership, admins_policy, callbacks),
     )
