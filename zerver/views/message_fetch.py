@@ -430,6 +430,29 @@ def get_messages_backend(
     return json_success(request, data=ret)
 
 
+_match_response_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_NARROW_MATCH_RESPONSE", "PREPARED_NARROW_MATCH_RESPONSE_API"
+)
+_format_prepared_narrow_matches = getattr(
+    _match_response_backend, "format_prepared_narrow_matches", None
+)
+
+
+def format_narrow_matches(
+    fields_by_id: dict[int, dict[str, str]], *, use_mobile_links: bool
+) -> dict[str, dict[str, str]]:
+    renderer = render_plain_reply_links if use_mobile_links else None
+    native = _format_prepared_narrow_matches
+    if native is not None:
+        result = cast("dict[str, dict[str, str]] | None", native(fields_by_id, renderer))
+        if result is not None:
+            return result
+    if renderer is not None:
+        for fields in fields_by_id.values():
+            fields["match_content"] = renderer(fields["match_content"])
+    return {str(message_id): fields for message_id, fields in fields_by_id.items()}
+
+
 def _all_plain_matches_rendered(
     rows: list[tuple[int, str, str | None]],
 ) -> TypeGuard[list[tuple[int, str, str]]]:
@@ -513,9 +536,9 @@ def messages_in_narrow_backend(
             )
         else:
             fields_by_id = native_fields
-    if needs_plain_reply_links(RequestNotes.get_notes(request).client_name):
-        for fields in fields_by_id.values():
-            fields["match_content"] = render_plain_reply_links(fields["match_content"])
-    search_fields = {str(message_id): fields for message_id, fields in fields_by_id.items()}
+    search_fields = format_narrow_matches(
+        fields_by_id,
+        use_mobile_links=needs_plain_reply_links(RequestNotes.get_notes(request).client_name),
+    )
 
     return json_success(request, data={"messages": search_fields})

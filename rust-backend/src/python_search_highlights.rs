@@ -189,6 +189,38 @@ pub(crate) fn assemble_unhighlighted_narrow_matches<'py>(
     Some(result)
 }
 
+#[pyfunction]
+pub(crate) fn format_prepared_narrow_matches<'py>(
+    py: Python<'py>,
+    fields_by_id: &Bound<'py, PyAny>,
+    render_mobile: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Ok(fields_by_id) = fields_by_id.cast_exact::<PyDict>() else {
+        return Ok(None);
+    };
+    if fields_by_id.iter().any(|(id, fields)| {
+        !id.is_exact_instance_of::<PyInt>() || !fields.is_exact_instance_of::<PyDict>()
+    }) {
+        return Ok(None);
+    }
+
+    if !render_mobile.is_none() {
+        let content_key = pyo3::intern!(py, "match_content");
+        // Match the order of the Python views, including an earlier value already updated
+        // if the renderer raises on a later value.
+        for fields in fields_by_id.as_any().call_method0("values")?.try_iter()? {
+            let fields = fields?;
+            let content = fields.get_item(content_key)?;
+            fields.set_item(content_key, render_mobile.call1((content,))?)?;
+        }
+    }
+    let result = PyDict::new(py);
+    for (id, fields) in fields_by_id.iter() {
+        result.set_item(id.str()?, fields)?;
+    }
+    Ok(Some(result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::highlight as highlight_bytes;

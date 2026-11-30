@@ -519,6 +519,7 @@ mod _zulip_backend {
         module.add("MOBILE_ORDERED_LIST_API", 1)?;
         module.add("SEARCH_HIGHLIGHTS_API", 1)?;
         module.add("SELECTED_SEARCH_HIGHLIGHTS_API", 1)?;
+        module.add("PREPARED_NARROW_MATCH_RESPONSE_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
         module.add("FENCED_CODE_HIGHLIGHT_API", 1)?;
         module.add("FENCED_CODE_ESCAPE_API", 1)?;
@@ -779,7 +780,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_search_highlights::{
         assemble_search_highlights, assemble_selected_search_highlights,
-        assemble_unhighlighted_narrow_matches,
+        assemble_unhighlighted_narrow_matches, format_prepared_narrow_matches,
     };
 
     #[pymodule_export]
