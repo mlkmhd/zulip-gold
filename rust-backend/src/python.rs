@@ -541,6 +541,7 @@ mod _zulip_backend {
         module.add("PREPARED_MESSAGE_CACHE_MAP_API", 1)?;
         module.add("PREPARED_MESSAGE_SENDER_HYDRATION_API", 1)?;
         module.add("PREPARED_MESSAGE_RECIPIENT_HYDRATION_API", 1)?;
+        module.add("PREPARED_MESSAGE_RECIPIENT_BATCH_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4911,6 +4912,46 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn hydrate_prepared_message_recipient_batch<'py>(
+        messages: &Bound<'py, PyAny>,
+        dm_user_ids: &Bound<'py, PyAny>,
+        fetch: &Bound<'py, PyAny>,
+        fallback: &Bound<'py, PyAny>,
+        stream_type: &Bound<'py, PyAny>,
+        direct_type: &Bound<'py, PyAny>,
+    ) -> PyResult<bool> {
+        let Ok(rows) = messages.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        if rows.iter().any(|row| !row.is_exact_instance_of::<PyDict>()) {
+            return Ok(false);
+        }
+        let py = rows.py();
+        let recipient_id = pyo3::intern!(py, "recipient_id");
+        let recipient_type = pyo3::intern!(py, "recipient_type");
+        let recipient_type_id = pyo3::intern!(py, "recipient_type_id");
+        let recipients = pyo3::types::PySet::empty(py)?;
+        for row in rows.iter() {
+            recipients.add(PyTuple::new(
+                py,
+                [
+                    row.get_item(recipient_id)?,
+                    row.get_item(recipient_type)?,
+                    row.get_item(recipient_type_id)?,
+                ],
+            )?)?;
+        }
+        let displays = fetch.call1((recipients, dm_user_ids))?;
+        for row in rows.iter() {
+            let display = displays.get_item(row.get_item(recipient_id)?)?;
+            if !hydrate_prepared_message_recipient(&row, &display, stream_type, direct_type)? {
+                fallback.call1((row, display))?;
+            }
+        }
+        Ok(true)
     }
 
     #[pyfunction]

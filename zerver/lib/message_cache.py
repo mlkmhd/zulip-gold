@@ -78,6 +78,14 @@ _hydrate_prepared_message_recipient = getattr(
 )
 
 
+_message_recipient_batch_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_RECIPIENT_BATCH", "PREPARED_MESSAGE_RECIPIENT_BATCH_API"
+)
+_hydrate_prepared_message_recipient_batch = getattr(
+    _message_recipient_batch_backend, "hydrate_prepared_message_recipient_batch", None
+)
+
+
 def sew_messages_and_reactions(
     messages: list[dict[str, Any]], reactions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -686,6 +694,22 @@ class MessageDict:
         objs: list[dict[str, Any]],
         recipient_dm_user_ids: Mapping[int, set[int]] = {},
     ) -> None:
+        native = _hydrate_prepared_message_recipient_batch
+        if (
+            native is not None
+            and _hydrate_prepared_message_recipient is not None
+            and MessageDict.hydrate_recipient_info is _REFERENCE_HYDRATE_RECIPIENT_INFO
+            and native(
+                objs,
+                recipient_dm_user_ids,
+                bulk_fetch_display_recipients,
+                MessageDict.hydrate_recipient_info,
+                Recipient.STREAM,
+                Recipient.DIRECT_MESSAGE_GROUP,
+            )
+        ):
+            return
+
         recipient_tuples = {  # We use set to eliminate duplicate tuples.
             (
                 obj["recipient_id"],
@@ -722,3 +746,6 @@ class MessageDict:
             medium=False,
             client_gravatar=client_gravatar,
         )
+
+
+_REFERENCE_HYDRATE_RECIPIENT_INFO = MessageDict.hydrate_recipient_info
