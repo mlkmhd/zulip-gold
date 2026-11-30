@@ -697,6 +697,8 @@ mod _zulip_backend {
         module.add("PREPARED_CUSTOM_PROFILE_FIELDS_API", 1)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LINKIFIER_DISPLAY_API", 1)?;
+        module.add_function(wrap_pyfunction!(build_prepared_linkifier_list, module)?)?;
+        module.add_function(wrap_pyfunction!(build_prepared_linkifier_result, module)?)?;
         module.add("PREPARED_REALM_EMOJI_DISPLAY_API", 1)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
@@ -6141,6 +6143,20 @@ mod _zulip_backend {
             output.set_item(item.getattr("id")?.str()?, rendered)?;
         }
         Ok(output)
+    }
+
+    #[pyfunction]
+    fn build_prepared_linkifier_list<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(rows, "linkifiers")
+    }
+
+    #[pyfunction]
+    fn build_prepared_linkifier_result<'py>(
+        id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        prepared_get_envelope(id, "id")
     }
 
     #[pyfunction]

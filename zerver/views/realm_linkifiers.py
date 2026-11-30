@@ -11,16 +11,40 @@ from zerver.actions.realm_linkifiers import (
 )
 from zerver.decorator import require_realm_admin
 from zerver.lib.exceptions import JsonableError, ValidationFailureError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
+from zerver.lib.types import LinkifierDict
 from zerver.models import RealmFilter, UserProfile
 from zerver.models.linkifiers import linkifiers_for_realm
+
+_linkifier_response_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_REALM_LINKIFIER_DISPLAY", "PREPARED_REALM_LINKIFIER_DISPLAY_API"
+)
+_build_prepared_linkifier_list = getattr(
+    _linkifier_response_backend, "build_prepared_linkifier_list", None
+)
+_build_prepared_linkifier_result = getattr(
+    _linkifier_response_backend, "build_prepared_linkifier_result", None
+)
+
+
+def _linkifier_list_response(rows: list[LinkifierDict]) -> dict[str, list[LinkifierDict]]:
+    if callable(_build_prepared_linkifier_list):
+        return _build_prepared_linkifier_list(rows)
+    return {"linkifiers": rows}
+
+
+def _linkifier_create_response(linkifier_id: int) -> dict[str, int]:
+    if callable(_build_prepared_linkifier_result):
+        return _build_prepared_linkifier_result(linkifier_id)
+    return {"id": linkifier_id}
 
 
 # Custom realm linkifiers
 def list_linkifiers(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
     linkifiers = linkifiers_for_realm(user_profile.realm_id)
-    return json_success(request, data={"linkifiers": linkifiers})
+    return json_success(request, data=_linkifier_list_response(linkifiers))
 
 
 @require_realm_admin
@@ -45,7 +69,7 @@ def create_linkifier(
             alternative_url_templates=alternative_url_templates,
             acting_user=user_profile,
         )
-        return json_success(request, data={"id": linkifier_id})
+        return json_success(request, data=_linkifier_create_response(linkifier_id))
     except ValidationError as e:
         raise ValidationFailureError(e)
 
