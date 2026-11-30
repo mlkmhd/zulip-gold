@@ -536,6 +536,7 @@ mod _zulip_backend {
         module.add("PREPARED_SCHEDULED_EVENT_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_EVENT_API", 1)?;
         module.add("PREPARED_REALM_EMOJI_EVENT_API", 1)?;
+        module.add("PREPARED_DM_PIN_EVENT_API", 1)?;
         module.add("PREPARED_SUMMARY_RECEIPTS_API", 1)?;
         module.add("PREPARED_LEGACY_NARROW_MATCHES_API", 1)?;
         module.add("FENCED_CODE_HEADER_API", 1)?;
@@ -4906,6 +4907,36 @@ mod _zulip_backend {
         fields.set_item("description", description)?;
         fields.set_item("rendered_description", rendered)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn build_prepared_dm_pin_event<'py>(
+        member_ids: &Bound<'py, PyAny>,
+        own_id: &Bound<'py, PyAny>,
+        pinned: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Ok(member_ids) = member_ids.cast_exact::<pyo3::types::PySet>() else {
+            return Ok(None);
+        };
+        if !own_id.is_exact_instance_of::<PyInt>() {
+            return Ok(None);
+        }
+        let py = member_ids.py();
+        let users = PyList::empty(py);
+        for id in member_ids.iter() {
+            if !id.is_exact_instance_of::<PyInt>() {
+                return Ok(None);
+            }
+            if !id.eq(own_id)? {
+                users.append(id)?;
+            }
+        }
+        users.call_method0("sort")?;
+        let event = PyDict::new(py);
+        event.set_item(pyo3::intern!(py, "type"), "direct_message_conversation")?;
+        event.set_item(pyo3::intern!(py, "user_ids"), users)?;
+        event.set_item(pyo3::intern!(py, "pinned"), pinned)?;
+        Ok(Some(event))
     }
 
     #[pyfunction]
