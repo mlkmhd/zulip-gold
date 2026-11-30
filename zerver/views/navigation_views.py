@@ -57,7 +57,7 @@ def get_navigation_views(
     """
     Fetch navigation views for the specified user.
     """
-    navigation_views = get_navigation_views_for_user(user_profile, rust_display_for_get=True)
+    navigation_views = get_navigation_views_for_user(user_profile)
     return json_success(request, data=_navigation_get_envelope(navigation_views))
 
 

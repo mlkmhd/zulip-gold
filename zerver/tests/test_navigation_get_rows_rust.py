@@ -24,12 +24,13 @@ class NavigationGetRowsRustTest(TestCase):
         self.assertIs(result[0]["name"], name)
         self.assertIsNot(result[0], result[1])
 
-    def test_new_adapter_is_not_used_for_non_get_read(self) -> None:
+    def test_old_extension_uses_the_model_projection(self) -> None:
         user = Mock()
         view = NavigationView(fragment="inbox", is_pinned=True, name=None)
         with (
             patch.object(NavigationView.objects, "filter", return_value=[view]),
-            patch.object(app, "_render_prepared_navigation_get_rows") as render,
+            patch.object(app, "_render_prepared_navigation_get_rows", None),
+            patch.object(app, "_render_navigation_view_display_rows") as render,
         ):
             self.assertEqual(
                 app.get_navigation_views_for_user(user),

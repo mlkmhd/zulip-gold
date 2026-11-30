@@ -67,7 +67,7 @@ class NavigationViewDisplayRustTest(TestCase):
         self.parts = [(row.fragment, row.is_pinned, row.name) for row in self.rows]
         self.expected = [display.get_navigation_view_dict(row) for row in self.rows]
 
-    def test_real_get_and_unchanged_bootstrap_display(self) -> None:
+    def test_both_read_entry_points_use_the_same_projection(self) -> None:
         native = display._render_navigation_view_display_rows
         enabled = os.environ.get("ZULIP_RUST_NAVIGATION_VIEW_DISPLAY") == "1" or (
             supports_default_rust_backend()
@@ -77,14 +77,16 @@ class NavigationViewDisplayRustTest(TestCase):
         self.assertEqual(callable(native), enabled)
         with (
             patch.object(NavigationView.objects, "filter", return_value=self.rows) as query,
-            patch.object(display, "_render_navigation_view_display_rows", wraps=native)
-            if enabled
-            else patch.object(display, "_render_navigation_view_display_rows", None) as dispatch,
+            patch.object(display, "_render_navigation_view_display_rows", wraps=native) as dispatch,
         ):
             self.assertEqual(display.get_navigation_views_for_user(self.user), self.expected)
             payload = navigation_views.get_navigation_views(self.request, self.user)
-            if dispatch is not None:
-                dispatch.assert_called_once_with(self.parts)
+            if display._render_prepared_navigation_get_rows is not None:
+                self.assertEqual(dispatch.call_count, 2)
+                for invocation in dispatch.call_args_list:
+                    self.assertEqual(invocation.args, (self.parts,))
+            else:
+                dispatch.assert_not_called()
         self.assertEqual(payload.status_code, 200)
         self.assertEqual(json.loads(payload.content)["navigation_views"], self.expected)
         self.assertEqual(query.call_count, 2)
@@ -93,6 +95,8 @@ class NavigationViewDisplayRustTest(TestCase):
             self.assertEqual(kwargs, {"user": self.user})
 
     def test_real_get_decline_and_malformed_preserve_exact_original(self) -> None:
+        if display._render_prepared_navigation_get_rows is None:
+            self.skipTest("Native navigation list projection is unavailable")
         for result in (None, (), [], [0, 0, 0]):
             with (
                 patch.object(NavigationView.objects, "filter", return_value=iter(self.rows)),
@@ -106,7 +110,10 @@ class NavigationViewDisplayRustTest(TestCase):
             self.assertEqual(actual, self.expected)
             self.assertEqual([list(row) for row in actual], [list(row) for row in self.expected])
 
-    def test_unsupported_values_and_noncanonical_rows_keep_original(self) -> None:
+    def test_unsupported_native_values_keep_original(self) -> None:
+        if display._render_prepared_navigation_get_rows is None:
+            self.skipTest("Native navigation list projection is unavailable")
+
         class Derived(str):
             __slots__ = ()
 
@@ -118,10 +125,11 @@ class NavigationViewDisplayRustTest(TestCase):
                 display, "_render_navigation_view_display_rows", return_value=None
             ) as native,
         ):
-            result = display.get_navigation_views_for_user(self.user, rust_display_for_get=True)
+            result = display.get_navigation_views_for_user(self.user)
             native.assert_called_once_with([(fragment, True, None)])
         self.assertIs(result[0]["fragment"], fragment)
 
+    def test_noncanonical_rows_use_the_model_projection(self) -> None:
         equivalent = NavigationView(fragment="prepared", is_pinned=False, name="")
         with (
             patch.object(NavigationView.objects, "filter", return_value=[object()]),
@@ -132,7 +140,7 @@ class NavigationViewDisplayRustTest(TestCase):
             ),
             patch.object(display, "_render_navigation_view_display_rows") as native,
         ):
-            actual = display.get_navigation_views_for_user(self.user, rust_display_for_get=True)
+            actual = display.get_navigation_views_for_user(self.user)
         native.assert_not_called()
         self.assertEqual(actual, [{"fragment": "prepared", "is_pinned": False, "name": ""}])
 
