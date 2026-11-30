@@ -16,13 +16,13 @@ from zerver.lib.compose_reply import (
     MESSAGE_QUOTE_BODY,
 )
 from zerver.lib.display_recipient import get_display_recipient
-from zerver.lib.event_types import RemindersRemoveEvent
 from zerver.lib.exceptions import JsonableError, ResourceNotFoundError
 from zerver.lib.markdown.fenced_code import get_unused_fence
 from zerver.lib.mention import silent_mention_syntax_for_user
 from zerver.lib.message import access_message, format_sorted_user_mentions, truncate_content
 from zerver.lib.message_cache import MessageDict
 from zerver.lib.native_backend import load_native_contract
+from zerver.lib.scheduled_messages import build_scheduled_remove_event
 from zerver.lib.topic_link_util import (
     TOPIC_LINK_SYNTAX_FOR_DISPLAY,
     escape_invalid_stream_topic_characters,
@@ -395,5 +395,5 @@ def access_reminder(user_profile: UserProfile, reminder_id: int) -> ScheduledMes
 
 
 def notify_remove_reminder(user_profile: UserProfile, reminder_id: int) -> None:
-    event = RemindersRemoveEvent(reminder_id=reminder_id)
+    event = build_scheduled_remove_event(reminder_id, reminder=True)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])

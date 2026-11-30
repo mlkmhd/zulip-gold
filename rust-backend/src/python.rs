@@ -4907,6 +4907,23 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn build_prepared_scheduled_remove_event<'py>(
+        id: &Bound<'py, PyAny>,
+        reminder: bool,
+        scheduled_type: &Bound<'py, PyAny>,
+        reminder_type: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (key, constructor) = if reminder {
+            ("reminder_id", reminder_type)
+        } else {
+            ("scheduled_message_id", scheduled_type)
+        };
+        let fields = PyDict::new(id.py());
+        fields.set_item(key, id)?;
+        constructor.call((), Some(&fields))
+    }
+
+    #[pyfunction]
     fn build_prepared_scheduled_add_event<'py>(
         jobs: &Bound<'py, PyList>,
         reminder: bool,

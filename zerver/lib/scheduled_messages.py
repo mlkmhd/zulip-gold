@@ -1,12 +1,13 @@
 import os
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 from pydantic import Json, ValidatorFunctionWrapHandler, WrapValidator
 
+from zerver.lib.event_types import RemindersRemoveEvent, ScheduledMessagesRemoveEvent
 from zerver.lib.exceptions import DeliveryTimeNotInFutureError, JsonableError, ResourceNotFoundError
 from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
@@ -54,6 +55,28 @@ _serialize_prepared_scheduled_rows = getattr(
 )
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _REFERENCE_TIMESTAMP_CONVERTER = timestamp_to_datetime
+
+
+_scheduled_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SCHEDULED_EVENT", "PREPARED_SCHEDULED_EVENT_API"
+)
+_build_prepared_scheduled_remove_event = getattr(
+    _scheduled_event_backend, "build_prepared_scheduled_remove_event", None
+)
+
+
+def build_scheduled_remove_event(
+    job_id: int, *, reminder: bool
+) -> ScheduledMessagesRemoveEvent | RemindersRemoveEvent:
+    native = _build_prepared_scheduled_remove_event
+    if native is not None:
+        return cast(
+            ScheduledMessagesRemoveEvent | RemindersRemoveEvent,
+            native(job_id, reminder, ScheduledMessagesRemoveEvent, RemindersRemoveEvent),
+        )
+    if reminder:
+        return RemindersRemoveEvent(reminder_id=job_id)
+    return ScheduledMessagesRemoveEvent(scheduled_message_id=job_id)
 
 
 def parse_scheduled_job_argument(

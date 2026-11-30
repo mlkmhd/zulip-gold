@@ -25,7 +25,6 @@ from zerver.lib.event_types import (
     RemindersAddEvent,
     ScheduledMessageFields,
     ScheduledMessagesAddEvent,
-    ScheduledMessagesRemoveEvent,
     ScheduledMessagesUpdateEvent,
 )
 from zerver.lib.exceptions import (
@@ -43,6 +42,7 @@ from zerver.lib.reminders import (
 )
 from zerver.lib.scheduled_messages import (
     access_scheduled_message,
+    build_scheduled_remove_event,
     parse_scheduled_message_recipient,
 )
 from zerver.lib.string_validation import check_stream_topic
@@ -424,7 +424,7 @@ def edit_scheduled_message(
 
 
 def notify_remove_scheduled_message(user_profile: UserProfile, scheduled_message_id: int) -> None:
-    event = ScheduledMessagesRemoveEvent(scheduled_message_id=scheduled_message_id)
+    event = build_scheduled_remove_event(scheduled_message_id, reminder=False)
     send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 
