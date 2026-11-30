@@ -22,7 +22,7 @@ _rust_draft_get_display = load_native_contract(
     "ZULIP_RUST_DRAFT_GET_DISPLAY", "DRAFT_GET_DISPLAY_API"
 )
 _render_prepared_draft = getattr(_rust_draft_get_display, "render_prepared_draft", None)
-_serialize_prepared_registration_draft_rows = getattr(
+_serialize_prepared_draft_list_rows = getattr(
     _rust_draft_get_display, "serialize_prepared_draft_list_rows", None
 )
 
@@ -87,7 +87,7 @@ class Draft(models.Model):
         }
 
 
-def serialize_draft_registration_rows(drafts: models.QuerySet[Draft]) -> list[dict[str, Any]]:
-    if callable(_serialize_prepared_registration_draft_rows):
-        return cast("list[dict[str, Any]]", _serialize_prepared_registration_draft_rows(drafts))
-    return [draft.to_dict() for draft in drafts]
+def serialize_draft_list_rows(drafts: models.QuerySet[Draft]) -> list[dict[str, Any]]:
+    if callable(_serialize_prepared_draft_list_rows):
+        return cast("list[dict[str, Any]]", _serialize_prepared_draft_list_rows(drafts))
+    return [draft.to_dict(rust_display_for_get=True) for draft in drafts]

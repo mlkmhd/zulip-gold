@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
 
-from zerver.views import drafts
+from zerver.models import drafts
 
 
 class DraftListRowsRustTest(TestCase):
@@ -25,9 +25,11 @@ class DraftListRowsRustTest(TestCase):
         rows = MagicMock()
         rows.__iter__.side_effect = lambda: iter([row, row])
         with patch.object(drafts, "_serialize_prepared_draft_list_rows", None):
-            reference = drafts._serialize_draft_list_rows(rows)
-        result = drafts._serialize_draft_list_rows(rows)
+            reference = drafts.serialize_draft_list_rows(rows)
+        result = drafts.serialize_draft_list_rows(rows)
         self.assertEqual(result, reference)
         self.assertIs(result[0], body)
         self.assertIs(result[1], body)
         self.assertEqual(row.to_dict.call_count, 4)
+        for invocation in row.to_dict.call_args_list:
+            self.assertEqual(invocation.kwargs, {"rust_display_for_get": True})
