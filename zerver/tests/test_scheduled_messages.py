@@ -1414,6 +1414,46 @@ class ScheduledMessageTest(ZulipTestCase):
             )
         self.assertEqual(ScheduledMessage.objects.get(id=job_id).to_dict(), original)
 
+    def test_scheduled_patch_native_header_keeps_error_order(self) -> None:
+        from zerver.views import scheduled_messages as scheduled_view
+
+        stream_id = self.get_stream_id("Verona")
+        created = self.do_schedule_message(
+            "channel", stream_id, "Original", int(time.time()) + 86400
+        )
+        job_id = self.assert_json_success(created)["scheduled_message_id"]
+        endpoint = f"/json/scheduled_messages/{job_id}"
+        native = scheduled_view._classify_prepared_scheduled_patch
+        cases: list[tuple[dict[str, str], str]] = [
+            ({}, "Nothing to change"),
+            ({"type": "channel"}, "Recipient required when updating type of scheduled message."),
+            (
+                {"type": "channel", "to": str(stream_id)},
+                "Topic required when updating scheduled message type to channel.",
+            ),
+            ({"type": "channel", "to": str(stream_id), "topic": "Test topic"}, ""),
+        ]
+        for data, error in cases:
+            with self.subTest(data=data):
+                with mock.patch.object(scheduled_view, "_classify_prepared_scheduled_patch", None):
+                    reference = self.client_patch(endpoint, data)
+                if error:
+                    self.assert_json_error(reference, error)
+                else:
+                    self.assert_json_success(reference)
+                if native is None:
+                    continue
+                witness = mock.Mock(wraps=native)
+                with mock.patch.object(
+                    scheduled_view, "_classify_prepared_scheduled_patch", witness
+                ):
+                    result = self.client_patch(endpoint, data)
+                witness.assert_called_once()
+                self.assertIsNotNone(native(*witness.call_args.args))
+                self.assertEqual(result.status_code, reference.status_code)
+                self.assertEqual(result.content, reference.content)
+        self.assertEqual(ScheduledMessage.objects.get(id=job_id).content, "Original")
+
     def test_edit_schedule_message(self) -> None:
         content = "Original test message"
         scheduled_delivery_timestamp = int(time.time() + 86400)

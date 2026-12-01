@@ -37,6 +37,46 @@ pub(crate) fn classify_recipient(
     }
 }
 
+#[cfg(feature = "python")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PatchHeaderError {
+    NothingToChange,
+    RecipientRequired,
+    TopicRequired,
+}
+
+/// Classify the presence of already parsed edit fields, not recipient ownership or shape.
+#[cfg(feature = "python")]
+pub(crate) fn classify_patch_header(
+    message_type: Option<&str>,
+    has_recipient: bool,
+    has_topic: bool,
+    has_content: bool,
+    has_delivery_time: bool,
+) -> Option<Result<Option<RecipientKind>, PatchHeaderError>> {
+    let Some(message_type) = message_type else {
+        return Some(
+            if has_recipient || has_topic || has_content || has_delivery_time {
+                Ok(None)
+            } else {
+                Err(PatchHeaderError::NothingToChange)
+            },
+        );
+    };
+    let kind = match message_type {
+        "channel" | "stream" => RecipientKind::Channel,
+        "direct" | "private" => RecipientKind::Direct,
+        _ => return None,
+    };
+    Some(if !has_recipient {
+        Err(PatchHeaderError::RecipientRequired)
+    } else if kind == RecipientKind::Channel && !has_topic {
+        Err(PatchHeaderError::TopicRequired)
+    } else {
+        Ok(Some(kind))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +132,40 @@ mod tests {
         assert_eq!(
             classify_recipient("Direct", Some(1)),
             Err(RecipientError::InvalidType)
+        );
+    }
+
+    #[cfg(feature = "python")]
+    #[test]
+    fn keeps_patch_header_error_precedence_and_aliases() {
+        use PatchHeaderError::*;
+        assert_eq!(
+            classify_patch_header(None, false, false, false, false),
+            Some(Err(NothingToChange))
+        );
+        assert_eq!(
+            classify_patch_header(None, false, false, true, false),
+            Some(Ok(None))
+        );
+        assert_eq!(
+            classify_patch_header(Some("channel"), false, false, false, false),
+            Some(Err(RecipientRequired))
+        );
+        assert_eq!(
+            classify_patch_header(Some("stream"), true, false, false, false),
+            Some(Err(TopicRequired))
+        );
+        assert_eq!(
+            classify_patch_header(Some("channel"), true, true, false, false),
+            Some(Ok(Some(RecipientKind::Channel)))
+        );
+        assert_eq!(
+            classify_patch_header(Some("direct"), true, false, false, false),
+            Some(Ok(Some(RecipientKind::Direct)))
+        );
+        assert_eq!(
+            classify_patch_header(Some("unknown"), true, true, false, false),
+            None
         );
     }
 }

@@ -11768,3 +11768,12 @@ rows in a single native call, without assembling an intermediate ordered
 Python list. The event, spectator and individual payload paths still use
 their own appropriate helpers. Both API and web responses retain the same
 field order, stable ties and inclusion of archives when requested.
+
+### Scheduled-message edit field validation
+
+Rust checks the presence of already parsed PATCH fields and normalizes
+the channel/direct aliases. The existing localized errors are produced in
+the same order: empty change, missing recipient, then missing channel
+topic. Django still parses the request, checks actual ownership and
+recipient permissions, validates delivery time, and owns writes and
+notifications. Missing or older extensions keep the previous behavior.

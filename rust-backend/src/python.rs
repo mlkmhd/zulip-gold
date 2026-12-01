@@ -757,6 +757,7 @@ mod _zulip_backend {
         module.add("DRAFT_REPLAY_API", 1)?;
         module.add("PERSONAL_LIST_REPLAY_API", 1)?;
         module.add("SCHEDULED_RECIPIENT_SHAPE_API", 1)?;
+        module.add("SCHEDULED_PATCH_HEADER_API", 1)?;
         module.add("SCHEDULED_DELIVERY_COMPARISON_API", 1)?;
         module.add("SCHEDULED_LIST_REPLAY_API", 1)?;
         module.add("RECENT_DM_RESPONSE_API", 1)?;
@@ -4650,6 +4651,39 @@ mod _zulip_backend {
     #[pyfunction]
     fn scheduled_delivery_time_is_future(timestamp: &Bound<'_, PyAny>, now: i64) -> Option<bool> {
         scheduled_validation::delivery_time_is_future(timestamp.extract::<i64>().ok()?, now)
+    }
+
+    #[pyfunction]
+    fn classify_prepared_scheduled_patch(
+        message_type: &Bound<'_, PyAny>,
+        has_recipient: bool,
+        has_topic: bool,
+        has_content: bool,
+        has_delivery_time: bool,
+    ) -> Option<(Option<&'static str>, Option<&'static str>)> {
+        use scheduled_validation::PatchHeaderError;
+
+        let kind = if message_type.is_none() {
+            None
+        } else {
+            Some(message_type.cast_exact::<PyString>().ok()?.to_str().ok()?)
+        };
+        Some(
+            match scheduled_validation::classify_patch_header(
+                kind,
+                has_recipient,
+                has_topic,
+                has_content,
+                has_delivery_time,
+            )? {
+                Ok(Some(RecipientKind::Channel)) => (Some("stream"), None),
+                Ok(Some(RecipientKind::Direct)) => (Some("private"), None),
+                Ok(None) => (None, None),
+                Err(PatchHeaderError::NothingToChange) => (None, Some("nothing_to_change")),
+                Err(PatchHeaderError::RecipientRequired) => (None, Some("recipient_required")),
+                Err(PatchHeaderError::TopicRequired) => (None, Some("topic_required")),
+            },
+        )
     }
 
     #[pyfunction]

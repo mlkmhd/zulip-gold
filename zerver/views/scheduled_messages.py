@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from django.http import HttpRequest, HttpResponse
 from django.utils.translation import gettext as _
@@ -88,6 +88,57 @@ def delete_scheduled_messages(
     return json_success(request)
 
 
+_scheduled_patch_header_backend = load_native_contract(
+    "ZULIP_RUST_SCHEDULED_PATCH_HEADER", "SCHEDULED_PATCH_HEADER_API"
+)
+_classify_prepared_scheduled_patch = getattr(
+    _scheduled_patch_header_backend, "classify_prepared_scheduled_patch", None
+)
+
+
+def _classify_scheduled_patch_header(
+    req_type: str | None,
+    *,
+    has_recipient: bool,
+    has_topic: bool,
+    has_content: bool,
+    has_delivery_time: bool,
+) -> str | None:
+    native = _classify_prepared_scheduled_patch
+    if native is not None:
+        result = cast(
+            "tuple[str | None, str | None] | None",
+            native(req_type, has_recipient, has_topic, has_content, has_delivery_time),
+        )
+        if result is not None:
+            recipient_type, error = result
+            if error == "nothing_to_change":
+                raise JsonableError(_("Nothing to change"))
+            if error == "recipient_required":
+                raise JsonableError(
+                    _("Recipient required when updating type of scheduled message.")
+                )
+            if error == "topic_required":
+                raise JsonableError(
+                    _("Topic required when updating scheduled message type to channel.")
+                )
+            return recipient_type
+
+    if req_type is None and not (has_recipient or has_topic or has_content or has_delivery_time):
+        raise JsonableError(_("Nothing to change"))
+
+    if not req_type:
+        return None
+    if not has_recipient:
+        raise JsonableError(_("Recipient required when updating type of scheduled message."))
+
+    # Stored scheduled jobs still use the legacy aliases.
+    recipient_type = "stream" if req_type == "channel" else req_type
+    if recipient_type == "stream" and not has_topic:
+        raise JsonableError(_("Topic required when updating scheduled message type to channel."))
+    return "private" if recipient_type == "direct" else recipient_type
+
+
 @typed_endpoint
 def update_scheduled_message_backend(
     request: HttpRequest,
@@ -103,36 +154,13 @@ def update_scheduled_message_backend(
     to: ScheduledJobRecipients | None = None,
     topic_name: OptionalTopic = None,
 ) -> HttpResponse:
-    if (
-        req_type is None
-        and to is None
-        and topic_name is None
-        and message_content is None
-        and scheduled_delivery_timestamp is None
-    ):
-        raise JsonableError(_("Nothing to change"))
-
-    recipient_type_name = None
-    if req_type:
-        if to is None:
-            raise JsonableError(_("Recipient required when updating type of scheduled message."))
-        else:
-            recipient_type_name = req_type
-
-    if recipient_type_name is not None and recipient_type_name == "channel":
-        # For now, use "stream" from Message.API_RECIPIENT_TYPES.
-        # TODO: Use "channel" here, as well as in events and
-        # message (created, scheduled, drafts) objects/dicts.
-        recipient_type_name = "stream"
-
-    if recipient_type_name is not None and recipient_type_name == "stream" and topic_name is None:
-        raise JsonableError(_("Topic required when updating scheduled message type to channel."))
-
-    if recipient_type_name is not None and recipient_type_name == "direct":
-        # For now, use "private" from Message.API_RECIPIENT_TYPES.
-        # TODO: Use "direct" here, as well as in events and
-        # scheduled message objects/dicts.
-        recipient_type_name = "private"
+    recipient_type_name = _classify_scheduled_patch_header(
+        req_type,
+        has_recipient=to is not None,
+        has_topic=topic_name is not None,
+        has_content=message_content is not None,
+        has_delivery_time=scheduled_delivery_timestamp is not None,
+    )
 
     message_to = None
     if to is not None:
