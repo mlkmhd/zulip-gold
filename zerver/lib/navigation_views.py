@@ -1,9 +1,10 @@
 from typing import TypedDict, cast
 
+from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
 from zerver.lib.exceptions import ResourceNotFoundError
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import NavigationView, UserProfile
 
 
@@ -52,6 +53,19 @@ _render_prepared_navigation_update_fields = getattr(
 )
 
 
+try:
+    _navigation_values_backend = load_native_contract(
+        "ZULIP_RUST_NAVIGATION_VIEW_DISPLAY", "NAVIGATION_VIEW_VALUES_API"
+    )
+except ImportError:
+    _navigation_values_backend = None
+
+_render_projected_navigation_view_rows = getattr(
+    _navigation_values_backend, "render_projected_navigation_view_rows", None
+)
+_reference_navigation_view_dict = get_navigation_view_dict
+
+
 class NavigationViewUpdateDict(TypedDict, total=False):
     name: str
     is_pinned: bool
@@ -84,6 +98,21 @@ def get_navigation_update_event_dict(
 
 def get_navigation_views_for_user(user: UserProfile) -> list[NavigationViewDict]:
     views = NavigationView.objects.filter(user=user)
+    render_values = _render_projected_navigation_view_rows
+    if (
+        render_values is not None
+        and is_exact_runtime_type(views, QuerySet)
+        and get_navigation_view_dict is _reference_navigation_view_dict
+    ):
+        fields = views.values_list("fragment", "is_pinned", "name")
+        projected = cast("list[NavigationViewDict] | None", render_values(fields))
+        if projected is not None:
+            return projected
+        return [
+            NavigationViewDict(fragment=fragment, is_pinned=is_pinned, name=name)
+            for fragment, is_pinned, name in fields
+        ]
+
     prepare = _render_prepared_navigation_get_rows
     render = _render_navigation_view_display_rows
     if prepare is not None and callable(render):

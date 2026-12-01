@@ -11786,3 +11786,12 @@ request beside it. Model defaults and topic helpers are unchanged. The
 existing transaction, database insert, attachment claims and event
 delivery remain untouched. Unavailable native code and custom request
 sequences use the previous preparation path.
+
+### Navigation views from three selected values
+
+The authenticated navigation list and initial state still filter to the
+same user in Django. The supported Rust path reads only fragment, pinned
+and name from that query and shapes the list directly, without first
+building Django models. API field order, rows and number of queries are
+unchanged. Older extensions and other query objects keep the previous
+path; this does not add an independent HTTP route.

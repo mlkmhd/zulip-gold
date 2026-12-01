@@ -146,6 +146,7 @@ class NavigationViewDisplayRustTest(TestCase):
 
 
 class NavigationViewNativeGetIsolationTest(ZulipTestCase):
+    @patch.object(display, "_render_projected_navigation_view_rows", None)
     def test_register_navigation_snapshot_and_queued_update_match_display(self) -> None:
         user = self.example_user("hamlet")
         other = self.example_user("cordelia")
@@ -178,6 +179,7 @@ class NavigationViewNativeGetIsolationTest(ZulipTestCase):
         if render is not None:
             render.assert_called_once_with([(own.fragment, True, own.name)])
 
+    @patch.object(display, "_render_projected_navigation_view_rows", None)
     def test_matching_wheel_renders_only_the_current_users_views(self) -> None:
         if not supports_default_rust_backend() or os.environ.get(
             "ZULIP_RUST_NAVIGATION_VIEW_DISPLAY"

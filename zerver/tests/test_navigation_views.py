@@ -1,10 +1,12 @@
 import os
 from base64 import b64encode
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import skipUnless
+from typing import Any
+from unittest import mock, skipUnless
 from urllib.parse import quote, urlencode, urlsplit
 
 import orjson
@@ -742,6 +744,60 @@ class NavigationViewTests(ZulipTestCase):
         self.assert_length(response_dict["navigation_views"], 1)
         self.assertEqual(response_dict["navigation_views"][0]["fragment"], "inbox")
         self.assertEqual(response_dict["navigation_views"][0]["is_pinned"], True)
+
+    def test_navigation_values_keep_api_and_initial_state_parity(self) -> None:
+        from zerver.lib import navigation_views
+        from zerver.lib.events import fetch_initial_state_data
+
+        user = self.example_user("hamlet")
+        other = self.example_user("othello")
+        self.login_user(user)
+        self.create_example_navigation_view(user, fragment="inbox", is_pinned=True)
+        self.create_example_navigation_view(
+            user, fragment="narrow/is/starred", is_pinned=False, name="نشان"
+        )
+        self.create_example_navigation_view(other, fragment="feed", is_pinned=True)
+        native = navigation_views._render_projected_navigation_view_rows
+        target = "/api/v1/navigation_views"
+        executed: list[str] = []
+
+        def capture(
+            execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
+        ) -> Any:
+            executed.append(sql)
+            return execute(sql, params, many, context)
+
+        with (
+            mock.patch.object(navigation_views, "_render_projected_navigation_view_rows", None),
+            connection.execute_wrapper(capture),
+        ):
+            baseline_rows = get_navigation_views_for_user(user)
+        old_queries = executed.copy()
+        executed.clear()
+        with mock.patch.object(navigation_views, "_render_projected_navigation_view_rows", None):
+            reference = self.api_get(user, target)
+
+        witness = mock.Mock(wraps=native) if native is not None else None
+        with mock.patch.object(navigation_views, "_render_projected_navigation_view_rows", witness):
+            with connection.execute_wrapper(capture):
+                actual_rows = get_navigation_views_for_user(user)
+            actual = self.api_get(user, target)
+            initial = fetch_initial_state_data(
+                user, realm=user.realm, event_types=["navigation_views"]
+            )
+        self.assertEqual(actual_rows, baseline_rows)
+        self.assertEqual(actual.content, reference.content)
+        self.assertEqual(initial["navigation_views"], baseline_rows)
+        self.assertCountEqual(
+            [row["fragment"] for row in actual_rows], ["inbox", "narrow/is/starred"]
+        )
+        self.assert_length(old_queries, 1)
+        self.assert_length(executed, 1)
+        if witness is not None:
+            self.assertEqual(witness.call_count, 3)
+            select = executed[0].split(" FROM ", 1)[0]
+            self.assertNotIn('"zerver_navigationview"."id"', select)
+            self.assertNotIn('"zerver_navigationview"."user_id"', select)
 
     def test_add_navigation_view(self) -> None:
         """Tests creation of navigation views."""

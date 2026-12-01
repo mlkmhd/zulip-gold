@@ -54,6 +54,21 @@ pub(crate) fn render_navigation_view_display_rows<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn render_projected_navigation_view_rows<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let output = PyList::empty(py);
+    for value in values.try_iter()? {
+        let Some(row) = Row::parse(&value?) else {
+            return Ok(None);
+        };
+        output.append(row.render(py)?)?;
+    }
+    Ok(Some(output))
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_navigation_add_row<'py>(
     py: Python<'py>,
     row: &Bound<'py, PyAny>,

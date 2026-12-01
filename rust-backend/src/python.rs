@@ -483,6 +483,7 @@ mod _zulip_backend {
             module
         )?)?;
         module.add("NAVIGATION_VIEW_DISPLAY_API", 1)?;
+        module.add("NAVIGATION_VIEW_VALUES_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_navigation_event, module)?)?;
         module.add("PREPARED_NAVIGATION_EVENT_API", 1)?;
         module.add("PREPARED_NAVIGATION_AUDIT_API", 1)?;
@@ -1793,7 +1794,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_navigation_view_display::{
         render_navigation_view_display_rows, render_prepared_navigation_add_row,
-        render_prepared_navigation_update_fields,
+        render_prepared_navigation_update_fields, render_projected_navigation_view_rows,
     };
 
     #[pymodule_export]
