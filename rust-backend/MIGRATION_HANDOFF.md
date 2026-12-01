@@ -11863,3 +11863,10 @@ selected columns, using Django's configured upload backend to build URLs.
 Pending uploads remain excluded, archived emoji remain visible where
 already included, and only animated emoji get a still image URL.
 Caching, access and image writes are unchanged.
+
+### Default channel groups with a shared member query
+
+Django still selects the same channel groups and sorts members by database
+name, but fetches those members together. Rust builds and sorts the
+response rows and keeps the existing member IDs and stable group order.
+Writes, guest visibility and event recipients remain unchanged.

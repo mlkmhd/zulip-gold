@@ -2,13 +2,15 @@ from collections.abc import Iterable
 from typing import Any, cast
 
 from django.db import transaction
+from django.db.models import Prefetch, QuerySet
 from django.utils.translation import gettext as _
 
 from zerver.lib.default_streams import get_default_stream_ids_for_realm
 from zerver.lib.event_types import DefaultStreamGroupsEvent, DefaultStreamsEvent, StreamGroup
 from zerver.lib.exceptions import JsonableError
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import DefaultStream, DefaultStreamGroup, Realm, Stream
+from zerver.models import streams as stream_models
 from zerver.models.streams import get_default_stream_groups
 from zerver.models.users import active_non_guest_user_ids
 from zerver.tornado.django_api import send_event_on_commit
@@ -203,9 +205,34 @@ _build_prepared_default_stream_group_events = getattr(
 )
 
 
+_render_projected_default_stream_groups = getattr(
+    _default_stream_group_display_backend, "render_projected_default_stream_groups", None
+)
+_reference_group_to_dict = DefaultStreamGroup.to_dict
+_reference_group_display = stream_models._render_prepared_default_stream_group_row
+
+
 def default_stream_groups_to_dicts_sorted(
     groups: Iterable[DefaultStreamGroup],
 ) -> list[dict[str, Any]]:
+    render = _render_projected_default_stream_groups
+    if (
+        callable(render)
+        and DefaultStreamGroup.to_dict is _reference_group_to_dict
+        and stream_models._render_prepared_default_stream_group_row is _reference_group_display
+        and isinstance(groups, QuerySet)
+        and is_exact_runtime_type(groups, QuerySet)
+    ):
+        prepared = groups.prefetch_related(
+            Prefetch(
+                "streams",
+                queryset=Stream.objects.only("id", "name").order_by("name"),
+                to_attr="_display_streams",
+            )
+        )
+        projected = cast("list[dict[str, Any]] | None", render(prepared, DefaultStreamGroup))
+        if projected is not None:
+            return projected
     rows = [group.to_dict() for group in groups]
     native = _sort_prepared_default_stream_group_rows
     if callable(native):

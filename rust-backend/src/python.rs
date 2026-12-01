@@ -6473,6 +6473,32 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_projected_default_stream_groups<'py>(
+        groups: &Bound<'py, PyAny>,
+        group_type: &Bound<'py, pyo3::types::PyType>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let py = groups.py();
+        let rows = PyList::empty(py);
+        for group in groups.try_iter()? {
+            let group = group?;
+            if !group.get_type().is(group_type) {
+                return Ok(None);
+            }
+            let streams = PyList::empty(py);
+            for item in group.getattr("_display_streams")?.try_iter()? {
+                streams.append(item?.getattr("id")?)?;
+            }
+            rows.append(render_prepared_default_stream_group_row(
+                &group.getattr("name")?,
+                &group.getattr("id")?,
+                &group.getattr("description")?,
+                streams.as_any(),
+            )?)?;
+        }
+        sorted_prepared_name_rows(&rows)
+    }
+
+    #[pyfunction]
     fn build_prepared_default_stream_group_events<'py>(
         rows: &Bound<'py, PyList>,
         event_data: &Bound<'py, PyAny>,
