@@ -12,6 +12,7 @@ from zerver.lib.compatibility import (
     version_lt,
 )
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.views import compatibility as compatibility_view
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as TestHttpResponse
@@ -148,6 +149,36 @@ class CompatibilityTest(ZulipTestCase):
         result = self.request_compatibility({**french, "Cookie": "django_language=pt"})
         self.assert_json_error(result, "Cabeçalho User-Agent em falta no pedido")
         self.assertEqual(result["Content-Language"], "pt")
+
+    def test_django_compatibility_with_and_without_native(self) -> None:
+        native = compatibility_view._classify_compatibility
+        cases = [
+            *(agent for _, agent in self.data),
+            "ZulipMobile/16.2 (Android 9)",
+            "ZulipMobile/16.2-dev (Android 9)",
+            "ZulipMobile/16.2.095 (Android 9)",
+            "ZulipMobile/16.2.096 (Android 9)",
+            "ZulipMobile/16.2.96-rc1 (Android 9)",
+            "ZulipMobile/16.1 (Androidish 9)",
+            "ZulipMobile/16.1 (Android téléphone)",
+        ]
+        for agent in cases:
+            for method in ("GET", "HEAD"):
+                with self.subTest(agent=agent, method=method):
+                    with mock.patch.object(compatibility_view, "_classify_compatibility", None):
+                        expected = self.client.generic(
+                            method, "/compatibility", HTTP_USER_AGENT=agent
+                        )
+                    witness = mock.Mock(wraps=native) if native is not None else None
+                    with mock.patch.object(compatibility_view, "_classify_compatibility", witness):
+                        actual = self.client.generic(
+                            method, "/compatibility", HTTP_USER_AGENT=agent
+                        )
+                    self.assertEqual(actual.status_code, expected.status_code)
+                    self.assertEqual(actual.content, expected.content)
+                    self.assertEqual(dict(actual.headers), dict(expected.headers))
+                    if witness is not None:
+                        witness.assert_called_once()
 
     def test_compatibility_head(self) -> None:
         result = self.request_compatibility({"User-Agent": "ZulipMobile/20.0.103"}, method="HEAD")

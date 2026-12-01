@@ -1,38 +1,10 @@
-use std::{cmp::Ordering, sync::LazyLock};
-
+use super::{locale::Locales, user_agent};
+use crate::global_compatibility::rejects_client;
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use regex::Regex;
-
-use super::{locale::Locales, user_agent};
-
-static ANDROID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bAndroid\b").unwrap());
-static NUMERALS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([0-9]+(?:\.[0-9]+)*)(.*)").unwrap());
-
-// Android 16.2.96 fixed broken notifications when the server removes an old notification.
-fn older_android_version(version: &str) -> bool {
-    let Some(captures) = NUMERALS.captures(version) else {
-        return false;
-    };
-    let mut parts = captures[1].split('.');
-    for minimum in ["16", "2", "96"] {
-        let Some(part) = parts.next() else {
-            // Decoration makes a comparison with missing numeric parts ambiguous.
-            return captures[2].is_empty();
-        };
-        let part = part.trim_start_matches('0');
-        match part.len().cmp(&minimum.len()).then(part.cmp(minimum)) {
-            Ordering::Less => return true,
-            Ordering::Greater => return false,
-            Ordering::Equal => {}
-        }
-    }
-    false
-}
 
 pub(super) async fn get(State(locales): State<Locales>, headers: HeaderMap) -> Response {
     let language = Locales::for_request(&headers);
@@ -43,16 +15,14 @@ pub(super) async fn get(State(locales): State<Locales>, headers: HeaderMap) -> R
             let Some(parts) = user_agent::parse(&user_agent) else {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             };
-            match &parts["name"] {
-                "ZulipInvalid" => error("Client is too old"),
-                "ZulipMobile" if ANDROID.is_match(&user_agent) => match parts.name("version") {
-                    Some(version) if older_android_version(version.as_str()) => {
-                        error("Client is too old")
-                    }
-                    Some(_) => success(),
-                    None => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-                },
-                _ => success(),
+            match rejects_client(
+                &user_agent,
+                &parts["name"],
+                parts.name("version").map(|version| version.as_str()),
+            ) {
+                Some(true) => error("Client is too old"),
+                Some(false) => success(),
+                None => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             }
         }
     };

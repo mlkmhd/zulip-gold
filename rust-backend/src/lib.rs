@@ -31,6 +31,9 @@ pub mod http;
 mod user_agent;
 
 #[cfg(any(feature = "http", feature = "python"))]
+mod global_compatibility;
+
+#[cfg(any(feature = "http", feature = "python"))]
 mod own_profile_payload;
 
 #[cfg(feature = "python")]

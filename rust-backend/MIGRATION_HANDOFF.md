@@ -11666,3 +11666,13 @@ English/French GET and HEAD and verifies safe-method rejection for both
 existing aliases against 46 real Django responses, including language-cookie
 precedence. No listener registration,
 host handling, policy provisioning or production routing is included.
+
+### Shared mobile compatibility decision
+
+Django and the existing standalone compatibility handler use one Rust
+decision for ordinary mobile User-Agent values and the original Android
+version boundary. Django retains error localization and legacy spelling;
+unsupported user agents and old or absent wheels keep the existing path.
+Exact Django GET/HEAD responses and the existing direct listener contract
+were verified with a private localhost fixture. No route or default
+deployment setting changes.

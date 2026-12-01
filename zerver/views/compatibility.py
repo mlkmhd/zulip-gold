@@ -3,6 +3,7 @@ from django.utils.translation import gettext as _
 
 from zerver.lib.compatibility import find_mobile_os, version_lt
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.user_agent import parse_user_agent
 
@@ -12,6 +13,13 @@ from zerver.lib.user_agent import parse_user_agent
 # enabled on the user's Zulip server.
 android_min_app_version = "16.2.96"
 
+_reference_find_mobile_os = find_mobile_os
+_reference_version_lt = version_lt
+_compatibility_backend = load_native_contract(
+    "ZULIP_RUST_GLOBAL_MOBILE_COMPATIBILITY", "GLOBAL_MOBILE_COMPATIBILITY_API"
+)
+_classify_compatibility = getattr(_compatibility_backend, "rejects_prepared_mobile_client", None)
+
 
 def check_global_compatibility(request: HttpRequest) -> HttpResponse:
     if "User-Agent" not in request.headers:
@@ -20,11 +28,22 @@ def check_global_compatibility(request: HttpRequest) -> HttpResponse:
     # This string should not be tagged for translation, since old
     # clients are checking for an extra string.
     legacy_compatibility_error_message = "Client is too old"
-    user_agent = parse_user_agent(request.headers["User-Agent"])
-    if user_agent["name"] == "ZulipInvalid":
+    value = request.headers["User-Agent"]
+    user_agent = parse_user_agent(value)
+    rejected = None
+    if (
+        _classify_compatibility is not None
+        and find_mobile_os is _reference_find_mobile_os
+        and version_lt is _reference_version_lt
+        and android_min_app_version == "16.2.96"
+    ):
+        rejected = _classify_compatibility(value, user_agent["name"], user_agent["version"])
+    if rejected is None:
+        rejected = user_agent["name"] == "ZulipInvalid" or (
+            user_agent["name"] == "ZulipMobile"
+            and find_mobile_os(value) == "android"
+            and version_lt(user_agent["version"], android_min_app_version)
+        )
+    if rejected:
         raise JsonableError(legacy_compatibility_error_message)
-    if user_agent["name"] == "ZulipMobile":
-        user_os = find_mobile_os(request.headers["User-Agent"])
-        if user_os == "android" and version_lt(user_agent["version"], android_min_app_version):
-            raise JsonableError(legacy_compatibility_error_message)
     return json_success(request)
