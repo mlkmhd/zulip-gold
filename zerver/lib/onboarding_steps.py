@@ -1,6 +1,6 @@
 # See https://zulip.readthedocs.io/en/latest/subsystems/onboarding-steps.html
 # for documentation on this subsystem.
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TypedDict, cast
 
 from django.conf import settings
@@ -86,6 +86,11 @@ _render_prepared_onboarding_step_rows = getattr(
 )
 
 
+_render_unseen_onboarding_step_rows = getattr(
+    _onboarding_backend, "render_unseen_onboarding_step_rows", None
+)
+
+
 class OnboardingStepRow(TypedDict):
     type: str
     name: str
@@ -106,12 +111,7 @@ _NOTICE_TO_DICT = OneTimeNotice.to_dict
 _ACTION_TO_DICT = OneTimeAction.to_dict
 
 
-def get_next_onboarding_steps(user: UserProfile) -> list[APIOnboardingStep]:
-    # If a Zulip server has disabled the tutorial, never send any
-    # onboarding steps.
-    if not settings.TUTORIAL_ENABLED:
-        return []
-
+def _seen_onboarding_steps(user: UserProfile) -> list[str]:
     seen_onboarding_steps: list[str] = list(
         OnboardingStep.objects.filter(user=user).values_list("onboarding_step", flat=True)
     )
@@ -119,16 +119,30 @@ def get_next_onboarding_steps(user: UserProfile) -> list[APIOnboardingStep]:
         # Server admin disabled navigation tour video, treat it as seen.
         seen_onboarding_steps.append("navigation_tour_video")
 
-    if (
-        callable(_rust_select_unseen_onboarding_steps)
-        and OneTimeNotice.to_dict is _NOTICE_TO_DICT
+    return seen_onboarding_steps
+
+
+def _can_render_onboarding_steps_natively() -> bool:
+    return (
+        OneTimeNotice.to_dict is _NOTICE_TO_DICT
         and OneTimeAction.to_dict is _ACTION_TO_DICT
         and type(ALL_ONBOARDING_STEPS) is list
         and all(
             type(step) in (OneTimeNotice, OneTimeAction) and "to_dict" not in vars(step)
             for step in ALL_ONBOARDING_STEPS
         )
-    ):
+    )
+
+
+def get_next_onboarding_steps(user: UserProfile) -> list[APIOnboardingStep]:
+    if not settings.TUTORIAL_ENABLED:
+        return []
+
+    return _get_next_onboarding_steps(_seen_onboarding_steps(user))
+
+
+def _get_next_onboarding_steps(seen_onboarding_steps: list[str]) -> list[APIOnboardingStep]:
+    if callable(_rust_select_unseen_onboarding_steps) and _can_render_onboarding_steps_natively():
         selected = _rust_select_unseen_onboarding_steps(
             [step.name for step in ALL_ONBOARDING_STEPS], seen_onboarding_steps
         )
@@ -144,6 +158,27 @@ def get_next_onboarding_steps(user: UserProfile) -> list[APIOnboardingStep]:
         onboarding_steps.append(onboarding_step.to_dict())
 
     return onboarding_steps
+
+
+def get_next_onboarding_step_rows(user: UserProfile) -> list[OnboardingStepRow]:
+    if not settings.TUTORIAL_ENABLED:
+        return []
+
+    seen = _seen_onboarding_steps(user)
+    native = _render_unseen_onboarding_step_rows
+    if native is not None and _can_render_onboarding_steps_natively():
+        rows = cast(
+            "list[OnboardingStepRow] | None",
+            native(ALL_ONBOARDING_STEPS, seen, OneTimeNotice, OneTimeAction),
+        )
+        if rows is not None:
+            return rows
+
+    steps = _get_next_onboarding_steps(seen)
+    rendered = render_native_onboarding_step_rows(steps)
+    if rendered is not None:
+        return rendered
+    return [cast(OnboardingStepRow, asdict(step)) for step in steps]
 
 
 def copy_onboarding_steps(source_profile: UserProfile, target_profile: UserProfile) -> None:

@@ -196,6 +196,56 @@ pub(crate) fn select_unseen_onboarding_steps(
 }
 
 #[pyfunction]
+pub(crate) fn render_unseen_onboarding_step_rows<'py>(
+    ordered_steps: &Bound<'py, PyAny>,
+    seen_names: &Bound<'py, PyAny>,
+    notice_type: &Bound<'py, PyType>,
+    action_type: &Bound<'py, PyType>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let (Ok(steps), Ok(seen_names)) = (
+        ordered_steps.cast_exact::<PyList>(),
+        seen_names.cast_exact::<PyList>(),
+    ) else {
+        return Ok(None);
+    };
+    let mut seen = std::collections::HashSet::with_capacity(seen_names.len());
+    for name in seen_names.iter() {
+        let Ok(name) = name.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        let Some(name) = python_string_bytes(name) else {
+            return Ok(None);
+        };
+        seen.insert(name.into_owned());
+    }
+    let rows = PyList::empty(steps.py());
+    for step in steps.iter() {
+        let step_type = step.get_type();
+        let kind = if step_type.is(notice_type) {
+            "one_time_notice"
+        } else if step_type.is(action_type) {
+            "one_time_action"
+        } else {
+            return Ok(None);
+        };
+        let name = step.getattr("name")?;
+        let Ok(text) = name.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        let Some(text) = python_string_bytes(text) else {
+            return Ok(None);
+        };
+        if !seen.contains(text.as_ref()) {
+            let row = PyDict::new(steps.py());
+            row.set_item("type", kind)?;
+            row.set_item("name", name)?;
+            rows.append(row)?;
+        }
+    }
+    Ok(Some(rows))
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_onboarding_step_rows<'py>(
     steps: &Bound<'py, PyAny>,
     step_type: &Bound<'py, PyType>,

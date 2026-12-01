@@ -81,6 +81,29 @@ class TestGetNextOnboardingSteps(ZulipTestCase):
             )
         )
 
+    def test_initial_rows_preserve_seen_steps_and_tutorial_settings(self) -> None:
+        do_mark_onboarding_step_as_read(self.user, "intro_inbox_view_modal")
+        native = onboarding_steps_module._render_unseen_onboarding_step_rows
+        for enabled, video in (
+            (True, None),
+            (True, "https://video.example.test/intro"),
+            (False, None),
+        ):
+            with self.settings(TUTORIAL_ENABLED=enabled, NAVIGATION_TOUR_VIDEO_URL=video):
+                expected = [asdict(step) for step in get_next_onboarding_steps(self.user)]
+                with (
+                    patch.object(
+                        onboarding_steps_module,
+                        "_render_unseen_onboarding_step_rows",
+                        side_effect=native or (lambda *args: None),
+                    ) as witness,
+                    self.assert_database_query_count(int(enabled)),
+                ):
+                    self.assertEqual(
+                        onboarding_steps_module.get_next_onboarding_step_rows(self.user), expected
+                    )
+                self.assertEqual(witness.call_count, int(enabled))
+
     def test_some_done_some_not(self) -> None:
         # "visibility_policy_banner" is already marked as read for a new user.
         onboarding_step = OnboardingStep.objects.get(user=self.user)

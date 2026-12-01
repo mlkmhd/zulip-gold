@@ -11827,3 +11827,11 @@ Rust shapes the legacy channel-name, topic-name, and timestamp rows
 directly from the same user-scoped Django query. The newer topic
 preferences display only selects channel names when requested. Ownership,
 visibility policy, archived-channel filtering and write paths are unchanged.
+
+### Initial onboarding steps in one Rust pass
+
+Rust now filters already seen tutorial steps and emits the same response
+rows directly, without intermediate Python response objects. Django
+still queries only the user’s steps and honors server tutorial and tour
+video settings. Ordering, empty results and unseen names are unchanged.
+The typed steps path remains for other consumers and unusual inputs.
