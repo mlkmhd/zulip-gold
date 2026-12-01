@@ -1806,9 +1806,10 @@ def apply_event(
             )
 
         elif event["op"] == "update":
-            for sub in state["subscriptions"]:
-                if sub["stream_id"] == event["stream_id"]:
-                    sub[event["property"]] = event["value"]
+            if not native_subscription_replay.replay_update(state, event):
+                for sub in state["subscriptions"]:
+                    if sub["stream_id"] == event["stream_id"]:
+                        sub[event["property"]] = event["value"]
         elif event["op"] == "peer_add":
             # The replay may already count these subscribers, so leave
             # subscriber_count untouched.

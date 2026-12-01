@@ -68,3 +68,13 @@ _peer_backend = load_native_contract(
 def replay_peers(state: dict[str, object], event: dict[str, object], *, add: bool) -> bool:
     native = getattr(_peer_backend, "replay_prepared_subscription_peers", None)
     return callable(native) and native(state, event, add) is True
+
+
+_update_backend = load_native_contract(
+    "ZULIP_RUST_SUBSCRIPTION_UPDATE_REPLAY", "SUBSCRIPTION_UPDATE_REPLAY_API"
+)
+
+
+def replay_update(state: dict[str, object], event: dict[str, object]) -> bool:
+    native = getattr(_update_backend, "replay_prepared_subscription_update", None)
+    return callable(native) and native(state, event) is True

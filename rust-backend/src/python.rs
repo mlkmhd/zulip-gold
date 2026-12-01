@@ -778,6 +778,7 @@ mod _zulip_backend {
         module.add("SUBSCRIPTION_REMOVAL_PARTITION_API", 1)?;
         module.add("SUBSCRIPTION_ADDITION_PARTITION_API", 1)?;
         module.add("SUBSCRIPTION_PEER_REPLAY_API", 1)?;
+        module.add("SUBSCRIPTION_UPDATE_REPLAY_API", 1)?;
         module.add("PREPARED_USER_GROUP_REPLAY_API", 1)?;
         module.add("PRIVATE_UNREAD_ARRIVAL_API", 1)?;
         module.add("CLIENT_READ_DEFAULTS_API", 1)?;
@@ -1875,6 +1876,9 @@ mod _zulip_backend {
         partition_prepared_added_subscriptions, partition_prepared_removed_subscriptions,
         replay_prepared_subscription_peers, without_prepared_added_subscriptions,
     };
+
+    #[pymodule_export]
+    use crate::python_subscription_replay::replay_prepared_subscription_update;
 
     #[pymodule_export]
     use crate::python_user_group_replay::apply_prepared_user_group_event;

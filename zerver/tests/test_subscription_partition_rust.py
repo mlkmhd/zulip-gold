@@ -214,3 +214,65 @@ class SubscriptionPartitionRustTest(ZulipTestCase):
         self.assertIs(backend.replay_prepared_subscription_peers(state, event, True), False)
         self.assertEqual(first["subscribers"], [9])
         self.assertEqual(invalid["subscribers"], [True])
+
+    def test_prepared_subscription_update_follows_active_snapshot(self) -> None:
+        backend = native_subscription_replay._update_backend
+        user = self.example_user("hamlet")
+        for selected in (None, backend) if backend is not None else (None,):
+            for value in (True, False, None, "خاکستری"):
+                with self.subTest(native=selected is not None, value=value):
+                    first = {"stream_id": 25, "custom": False}
+                    unaffected = {"stream_id": 21}
+                    duplicate = {"stream_id": 25}
+                    former = {"stream_id": 25, "custom": False}
+                    rows = [first, unaffected, duplicate]
+                    state: dict[str, object] = {
+                        "subscriptions": rows,
+                        "unsubscribed": [former],
+                    }
+                    event: dict[str, object] = {
+                        "type": "subscription",
+                        "op": "update",
+                        "stream_id": 25,
+                        "property": "custom",
+                        "value": value,
+                    }
+                    with patch.object(native_subscription_replay, "_update_backend", selected):
+                        with patch.object(
+                            native_subscription_replay,
+                            "replay_update",
+                            wraps=native_subscription_replay.replay_update,
+                        ) as witness:
+                            apply_event(
+                                user,
+                                state=state,
+                                event=event,
+                                client_gravatar=False,
+                                slim_presence=False,
+                                include_subscribers=False,
+                                linkifier_url_template=False,
+                                user_list_incomplete=False,
+                                include_deactivated_groups=False,
+                            )
+                        witness.assert_called_once_with(state, event)
+                    self.assertIs(state["subscriptions"], rows)
+                    self.assertIs(rows[0], first)
+                    self.assertIs(first["custom"], value)
+                    self.assertIs(duplicate["custom"], value)
+                    self.assertEqual(unaffected, {"stream_id": 21})
+                    self.assertIs(former["custom"], False)
+
+    def test_native_subscription_update_declines_invalid_row_before_edit(self) -> None:
+        backend = native_subscription_replay._update_backend
+        if backend is None:
+            self.skipTest("Native subscription update replay is unavailable")
+        first = {"stream_id": 25}
+        untouched = {"stream_id": True}
+        state: dict[str, object] = {"subscriptions": [first, untouched]}
+        event: dict[str, object] = {"stream_id": 25, "property": "color", "value": "#eee"}
+        self.assertIs(backend.replay_prepared_subscription_update(state, event), False)
+        self.assertEqual(first, {"stream_id": 25})
+        self.assertIs(
+            backend.replay_prepared_subscription_update({"subscriptions": [first]}, event), True
+        )
+        self.assertEqual(first, {"stream_id": 25, "color": "#eee"})

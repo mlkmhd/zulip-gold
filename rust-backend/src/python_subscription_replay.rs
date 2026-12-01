@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyList, PySet};
+use pyo3::types::{PyInt, PyList, PySet, PyString};
 
 use crate::python_schedule_replay::{fields, int_field};
 
@@ -223,6 +223,46 @@ pub(crate) fn replay_prepared_subscription_peers<'py>(
     }
     for (row, key, updated) in pending {
         row.set_item(key, updated)?;
+    }
+    Ok(true)
+}
+
+#[pyfunction]
+pub(crate) fn replay_prepared_subscription_update(
+    state: &Bound<'_, PyAny>,
+    event: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let (Some(state), Some(data)) = (fields(state), fields(event)) else {
+        return Ok(false);
+    };
+    let (Some(target), Some(property), Some(value), Some(rows)) = (
+        int_field(event, "stream_id"),
+        data.get_item("property")?,
+        data.get_item("value")?,
+        state.get_item("subscriptions")?,
+    ) else {
+        return Ok(false);
+    };
+    let (Ok(property), Ok(rows)) = (
+        property.cast_exact::<PyString>(),
+        rows.cast_exact::<PyList>(),
+    ) else {
+        return Ok(false);
+    };
+    let mut matching = Vec::new();
+    for row in rows.iter() {
+        let Some(sub) = fields(&row) else {
+            return Ok(false);
+        };
+        let Some(id) = sub.get_item("stream_id")?.as_ref().and_then(exact_id) else {
+            return Ok(false);
+        };
+        if id == target {
+            matching.push(sub.clone());
+        }
+    }
+    for sub in matching {
+        sub.set_item(property, &value)?;
     }
     Ok(true)
 }
