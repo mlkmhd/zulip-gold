@@ -16,9 +16,8 @@ from zerver.decorator import require_realm_admin
 from zerver.lib.channel_folders import (
     check_channel_folder_in_use,
     check_channel_folder_name,
-    format_channel_folder_payloads,
     get_channel_folder_by_id,
-    get_channel_folders_in_realm,
+    get_channel_folder_payloads_in_realm,
 )
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.native_backend import load_native_contract
@@ -72,11 +71,8 @@ def get_channel_folders(
     *,
     include_archived: Json[bool] = False,
 ) -> HttpResponse:
-    channel_folders = get_channel_folders_in_realm(user_profile.realm, include_archived)
-    return json_success(
-        request,
-        data=_get_channel_folder_envelope(format_channel_folder_payloads(channel_folders)),
-    )
+    channel_folders = get_channel_folder_payloads_in_realm(user_profile.realm, include_archived)
+    return json_success(request, data=_get_channel_folder_envelope(channel_folders))
 
 
 @require_realm_admin

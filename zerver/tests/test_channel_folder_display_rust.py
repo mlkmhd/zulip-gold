@@ -171,6 +171,7 @@ class ChannelFolderDisplayRustTest(TestCase):
 
 
 class ChannelFolderDefaultNativeDisplayTest(ZulipTestCase):
+    @patch.object(display, "_assemble_ordered_channel_folder_payloads", None)
     def test_realm_and_spectator_dispatch_after_existing_selection(self) -> None:
         if not supports_default_rust_backend() or os.environ.get(
             "ZULIP_RUST_CHANNEL_FOLDER_DISPLAY"

@@ -11762,3 +11762,9 @@ Member reads continue to use display order and spectator reads use IDs.
 Tied keys retain the existing order. Unusual values and older extensions
 can use the previous path. Selection, archives, payload and routes are
 unchanged; there is no increase in independent route coverage.
+
+The authenticated folder list now formats and orders its already selected
+rows in a single native call, without assembling an intermediate ordered
+Python list. The event, spectator and individual payload paths still use
+their own appropriate helpers. Both API and web responses retain the same
+field order, stable ties and inclusion of archives when requested.

@@ -53,37 +53,74 @@ pub(crate) fn assemble_channel_folder_payloads<'py>(
     };
     let mut payloads = Vec::with_capacity(folders.len());
     for folder in folders.iter() {
-        if !folder.get_type().is(folder_type) {
+        let Some(payload) = channel_folder_payload(&folder, folder_type)? else {
             return Ok(None);
-        }
-        let payload = PyDict::new(folder.py());
-        for field in [
-            "id",
-            "name",
-            "description",
-            "rendered_description",
-            "order",
-            "creator_id",
-            "date_created",
-            "is_archived",
-        ] {
-            let value = folder.getattr(field)?;
-            let ordinary = match field {
-                "name" | "description" | "rendered_description" => {
-                    value.is_exact_instance_of::<PyString>()
-                }
-                "is_archived" => value.is_exact_instance_of::<PyBool>(),
-                "creator_id" => value.is_none() || value.is_exact_instance_of::<PyInt>(),
-                _ => value.is_exact_instance_of::<PyInt>(),
-            };
-            if !ordinary {
-                return Ok(None);
-            }
-            payload.set_item(field, value)?;
-        }
+        };
         payloads.push(payload);
     }
     Ok(Some(payloads))
+}
+
+fn channel_folder_payload<'py>(
+    folder: &Bound<'py, PyAny>,
+    folder_type: &Bound<'py, PyType>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if !folder.get_type().is(folder_type) {
+        return Ok(None);
+    }
+    let payload = PyDict::new(folder.py());
+    for field in [
+        "id",
+        "name",
+        "description",
+        "rendered_description",
+        "order",
+        "creator_id",
+        "date_created",
+        "is_archived",
+    ] {
+        let value = folder.getattr(field)?;
+        let ordinary = match field {
+            "name" | "description" | "rendered_description" => {
+                value.is_exact_instance_of::<PyString>()
+            }
+            "is_archived" => value.is_exact_instance_of::<PyBool>(),
+            "creator_id" => value.is_none() || value.is_exact_instance_of::<PyInt>(),
+            _ => value.is_exact_instance_of::<PyInt>(),
+        };
+        if !ordinary {
+            return Ok(None);
+        }
+        payload.set_item(field, value)?;
+    }
+    Ok(Some(payload))
+}
+
+#[pyfunction]
+pub(crate) fn assemble_ordered_channel_folder_payloads<'py>(
+    folders: &Bound<'py, PyAny>,
+    folder_type: &Bound<'py, PyType>,
+) -> PyResult<Option<Vec<Bound<'py, PyDict>>>> {
+    let Ok(folders) = folders.cast_exact::<PyList>() else {
+        return Ok(None);
+    };
+    let mut ranked = Vec::with_capacity(folders.len());
+    for (position, folder) in folders.iter().enumerate() {
+        let Some(payload) = channel_folder_payload(&folder, folder_type)? else {
+            return Ok(None);
+        };
+        let Some(rank) = payload
+            .get_item("order")?
+            .and_then(|value| value.extract::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        ranked.push((rank, position, payload));
+    }
+    ranked.sort_unstable_by_key(|(rank, position, _)| (*rank, *position));
+    Ok(Some(
+        ranked.into_iter().map(|(_, _, payload)| payload).collect(),
+    ))
 }
 
 #[pyfunction]

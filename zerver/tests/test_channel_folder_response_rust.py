@@ -7,6 +7,7 @@ from zerver.models import ChannelFolder
 
 
 class ChannelFolderResponseRustTest(ZulipTestCase):
+    @patch.object(channel_folders, "_assemble_ordered_channel_folder_payloads", None)
     def test_real_member_folder_response_is_byte_identical(self) -> None:
         backend = channel_folders._channel_folder_response_backend
         if backend is None or not hasattr(backend, "assemble_channel_folder_payloads"):
@@ -29,6 +30,56 @@ class ChannelFolderResponseRustTest(ZulipTestCase):
             self.assertEqual(actual.content, expected.content)
             witness.assert_called_once()
             self.assertNotContains(actual, "Another realm")
+
+    def test_combined_folder_payload_matches_api_and_web_for_archive_modes(self) -> None:
+        user = self.example_user("hamlet")
+        realm = user.realm
+        second = ChannelFolder.objects.create(realm=realm, name="فارسی", order=2)
+        first = ChannelFolder.objects.create(realm=realm, name="Earlier", order=-1)
+        tied = ChannelFolder.objects.create(realm=realm, name="Tied", order=2)
+        archived = ChannelFolder.objects.create(
+            realm=realm, name="Archived", order=1, is_archived=True
+        )
+        ChannelFolder.objects.create(realm=self.mit_user("sipbtest").realm, name="Another realm")
+        self.login_user(user)
+        native = channel_folders._assemble_ordered_channel_folder_payloads
+        for send in (
+            lambda query: self.client_get("/json/channel_folders", query),
+            lambda query: self.api_get(user, "/api/v1/channel_folders", query),
+        ):
+            for include_archived in (False, True):
+                with self.subTest(include_archived=include_archived):
+                    query = {"include_archived": "true"} if include_archived else {}
+                    with patch.object(
+                        channel_folders, "_assemble_ordered_channel_folder_payloads", None
+                    ):
+                        reference = send(query)
+                    expected = (
+                        [first.id, archived.id, second.id, tied.id]
+                        if include_archived
+                        else [first.id, second.id, tied.id]
+                    )
+                    refs = self.assert_json_success(reference)["channel_folders"]
+                    self.assertCountEqual([row["id"] for row in refs], expected)
+                    self.assertEqual(
+                        [row["order"] for row in refs],
+                        [-1, 1, 2, 2] if include_archived else [-1, 2, 2],
+                    )
+                    if native is None:
+                        continue
+                    with (
+                        patch.object(
+                            channel_folders,
+                            "_assemble_ordered_channel_folder_payloads",
+                            wraps=native,
+                        ) as witness,
+                        patch.object(
+                            channel_folders, "_order_realm_folder_rows", side_effect=AssertionError
+                        ),
+                    ):
+                        actual = send(query)
+                    self.assertEqual(actual.content, reference.content)
+                    witness.assert_called_once()
 
     def test_payloads_preserve_order_and_decline_non_plain_fields(self) -> None:
         backend = channel_folders._channel_folder_response_backend

@@ -50,6 +50,12 @@ class ChannelFolderData:
 _channel_folder_response_backend = load_native_contract(
     "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_RESPONSE_API"
 )
+_channel_folder_ordered_payloads_backend = load_native_contract(
+    "ZULIP_RUST_CHANNEL_FOLDER_RESPONSE", "CHANNEL_FOLDER_ORDERED_PAYLOADS_API"
+)
+_assemble_ordered_channel_folder_payloads = getattr(
+    _channel_folder_ordered_payloads_backend, "assemble_ordered_channel_folder_payloads", None
+)
 _build_prepared_channel_folder_data = getattr(
     _channel_folder_response_backend, "build_prepared_channel_folder_data", None
 )
@@ -139,18 +145,37 @@ def _native_channel_folder_order_for_display(
     return ordered
 
 
-def get_channel_folders_in_realm(
-    realm: Realm, include_archived: bool = False
-) -> list[ChannelFolderData]:
+def _load_realm_folder_rows(realm: Realm, include_archived: bool) -> list[ChannelFolderData]:
     folders = ChannelFolder.objects.filter(realm=realm)
     if not include_archived:
         folders = folders.exclude(is_archived=True)
 
-    channel_folders = [get_channel_folder_data(channel_folder) for channel_folder in folders]
+    return [get_channel_folder_data(channel_folder) for channel_folder in folders]
+
+
+def _order_realm_folder_rows(channel_folders: list[ChannelFolderData]) -> list[ChannelFolderData]:
     projected = _native_channel_folder_order_for_display(channel_folders, "order")
     if projected is not None:
         return projected
     return sorted(channel_folders, key=lambda folder: folder.order)
+
+
+def get_channel_folders_in_realm(
+    realm: Realm, include_archived: bool = False
+) -> list[ChannelFolderData]:
+    return _order_realm_folder_rows(_load_realm_folder_rows(realm, include_archived))
+
+
+def get_channel_folder_payloads_in_realm(
+    realm: Realm, include_archived: bool
+) -> list[dict[str, Any]]:
+    folders = _load_realm_folder_rows(realm, include_archived)
+    native = _assemble_ordered_channel_folder_payloads
+    if native is not None:
+        payloads = cast("list[dict[str, Any]] | None", native(folders, ChannelFolderData))
+        if payloads is not None:
+            return payloads
+    return format_channel_folder_payloads(_order_realm_folder_rows(folders))
 
 
 def get_channel_folder_by_id(channel_folder_id: int, realm: Realm) -> ChannelFolder:
