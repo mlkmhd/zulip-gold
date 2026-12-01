@@ -1780,7 +1780,15 @@ def get_recent_private_conversations(
         "recipient_id", "user_profile_id", "pin_to_top"
     )
     rows: Iterable[tuple[int, int, bool]] = subscriptions
-    if native_recent_conversations.assembly_available():
+    if native_recent_conversations.projected_assembly_available():
+        # Iterating the QuerySet fills its normal result cache. If Rust
+        # declines a row, the Python path reuses exactly the same SQL result.
+        native = native_recent_conversations.assemble_projected(
+            user_profile.id, recipient_to_max_message_id, subscriptions
+        )
+        if native is not None:
+            return native
+    elif native_recent_conversations.assembly_available():
         materialized = list(subscriptions)
         native = native_recent_conversations.assemble(
             user_profile.id, recipient_to_max_message_id, materialized

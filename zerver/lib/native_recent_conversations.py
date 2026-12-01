@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from importlib import import_module
 from typing import TYPE_CHECKING, TypedDict, cast
 
@@ -38,6 +39,22 @@ except ModuleNotFoundError as error:
 def assembly_available() -> bool:
     backend = _assembly_backend or _backend
     return getattr(backend, "assemble_recent_conversations", None) is not None
+
+
+def projected_assembly_available() -> bool:
+    return callable(getattr(_assembly_backend, "assemble_projected_recent_conversations", None))
+
+
+def assemble_projected(
+    me: int, recent: dict[int, int], subscriptions: Iterable[tuple[int, int, bool]]
+) -> dict[frozenset[int], RecentPrivateConversationDict] | None:
+    native = getattr(_assembly_backend, "assemble_projected_recent_conversations", None)
+    if not callable(native):
+        return None
+    return cast(
+        "dict[frozenset[int], RecentPrivateConversationDict] | None",
+        native(me, recent, subscriptions),
+    )
 
 
 def assemble(

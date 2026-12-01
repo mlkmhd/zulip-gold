@@ -7,6 +7,9 @@ from unittest import SkipTest
 from unittest.mock import Mock, patch
 
 import orjson
+from django.db import connection
+from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
 
 from zerver.lib import native_recent_conversation_replay, native_recent_conversations
 from zerver.lib.events import apply_events
@@ -96,6 +99,46 @@ class RecentConversationReplayRustTest(ZulipTestCase):
             self.assertIsNone(native_recent_conversations.finalize(malformed))
             self.assertIsNone(native_recent_conversations.assemble(1, {101: 2**100}, subscriptions))
 
+    def test_projected_assembly_reuses_selected_query_on_decline(self) -> None:
+        backend = extension()
+        native = getattr(backend, "assemble_projected_recent_conversations", None)
+        if not callable(native):
+            self.skipTest("Rust extension lacks projected recent-conversation assembly")
+        owner = self.example_user("hamlet")
+        peer = self.example_user("cordelia")
+        other = self.example_user("othello")
+        self.send_group_direct_message(owner, [peer, other])
+
+        def decline(me: int, recent: dict[int, int], rows: QuerySet[Any]) -> None:
+            self.assertIsInstance(rows, QuerySet)
+            self.assertIsNotNone(next(iter(rows), None))
+
+        with (
+            patch.object(native_recent_conversations, "_assembly_backend", None),
+            patch.object(native_recent_conversations, "_backend", None),
+            CaptureQueriesContext(connection) as reference,
+        ):
+            expected = get_recent_private_conversations(owner)
+        with (
+            patch.object(native_recent_conversations, "_assembly_backend", backend),
+            patch.object(
+                backend, "assemble_projected_recent_conversations", wraps=native
+            ) as project,
+            CaptureQueriesContext(connection) as current,
+        ):
+            self.assertEqual(get_recent_private_conversations(owner), expected)
+            project.assert_called_once()
+            self.assertIsInstance(project.call_args.args[2], QuerySet)
+        with (
+            patch.object(native_recent_conversations, "_assembly_backend", backend),
+            patch.object(backend, "assemble_projected_recent_conversations", side_effect=decline),
+            CaptureQueriesContext(connection) as declined,
+        ):
+            self.assertEqual(get_recent_private_conversations(owner), expected)
+        expected_sql = [query["sql"] for query in reference]
+        self.assertEqual([query["sql"] for query in current], expected_sql)
+        self.assertEqual([query["sql"] for query in declined], expected_sql)
+
     def test_register_assembly_and_replay_preserve_both_real_routes(self) -> None:
         backend = extension()
         if not all(
@@ -113,6 +156,11 @@ class RecentConversationReplayRustTest(ZulipTestCase):
         )
         pin_enabled = replay_enabled or native_recent_conversation_replay._pin_backend is backend
         self.assertEqual(native_recent_conversations.assembly_available(), assembly_enabled)
+        assembly_name = (
+            "assemble_projected_recent_conversations"
+            if native_recent_conversations.projected_assembly_available()
+            else "assemble_recent_conversations"
+        )
         finalize_enabled = (
             legacy_flag_enabled or native_recent_conversations._finalize_backend is backend
         )
@@ -202,9 +250,7 @@ class RecentConversationReplayRustTest(ZulipTestCase):
                 )
                 with (
                     patch.object(
-                        backend,
-                        "assemble_recent_conversations",
-                        wraps=backend.assemble_recent_conversations,
+                        backend, assembly_name, wraps=getattr(backend, assembly_name)
                     ) as assembly,
                     patch.object(
                         backend,

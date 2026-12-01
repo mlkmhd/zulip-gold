@@ -21,11 +21,20 @@ pub(crate) fn assemble_recent_conversations<'py>(
     recent: &Bound<'py, PyAny>,
     subscriptions: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
-    let (Some(me), Ok(recent), Ok(subscriptions)) = (
-        integer(me),
-        recent.cast_exact::<PyDict>(),
-        subscriptions.cast_exact::<PyList>(),
-    ) else {
+    if !subscriptions.is_exact_instance_of::<PyList>() {
+        return Ok(None);
+    }
+    assemble_projected_recent_conversations(py, me, recent, subscriptions)
+}
+
+#[pyfunction]
+pub(crate) fn assemble_projected_recent_conversations<'py>(
+    py: Python<'py>,
+    me: &Bound<'py, PyAny>,
+    recent: &Bound<'py, PyAny>,
+    subscriptions: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let (Some(me), Ok(recent)) = (integer(me), recent.cast_exact::<PyDict>()) else {
         return Ok(None);
     };
     #[derive(Default)]
@@ -34,7 +43,8 @@ pub(crate) fn assemble_recent_conversations<'py>(
         pinned: bool,
     }
     let mut recipients = HashMap::<i64, Recipient<'py>>::with_capacity(recent.len());
-    for row in subscriptions.iter() {
+    for row in subscriptions.try_iter()? {
+        let row = row?;
         let Ok(row) = row.cast_exact::<PyTuple>() else {
             return Ok(None);
         };

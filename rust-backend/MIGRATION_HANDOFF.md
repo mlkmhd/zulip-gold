@@ -11899,3 +11899,10 @@ Rust builds the existing direct and channel list rows, sharing the
 isolated serialization path with reminders. Django supplies the same
 time conversion and recipient resolver. Sorting, failure visibility,
 ownership, and scheduling or delivery writes are unchanged.
+
+### Recent direct conversation rows from the selected QuerySet
+
+The Rust assembly reads the existing subscription QuerySet directly, with
+no copied Python list. Django keeps query ownership and caches the selected
+rows so a native decline adds no database query. The previous list binding,
+conversation ordering, pins and event replay remain unchanged.
