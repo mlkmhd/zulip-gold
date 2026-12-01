@@ -11710,3 +11710,9 @@ address when preparing remote-server custom email, with the established
 billing default and an explicit override. The fix remains in Django;
 the existing Rust subject/header helpers and delivery policy are unchanged.
 Synthetic command tests use only the in-memory mailbox and verify dry run.
+
+Upstream `ca3ac7a4d8bdb4423801c1ad665837f16d32c56b` adds a remote-server
+only option for notices that do not concern Terms of Service. The default
+footer, deactivation link, and unsubscribe header remain unchanged. The
+explicit opt-out does not create a deactivation record and is rejected for
+local recipients. Django owns this behavior; no real mail was sent.
