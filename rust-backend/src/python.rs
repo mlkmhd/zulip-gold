@@ -7498,6 +7498,35 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_projected_user_topic_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        include_name: bool,
+        timestamp: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != 4 + usize::from(include_name) {
+                return Ok(None);
+            }
+            let item = PyDict::new(py);
+            item.set_item("stream_id", row.get_item(0)?)?;
+            item.set_item("topic_name", row.get_item(1)?)?;
+            item.set_item("visibility_policy", row.get_item(3)?)?;
+            item.set_item("last_updated", timestamp.call1((row.get_item(2)?,))?)?;
+            if include_name {
+                item.set_item("stream__name", row.get_item(4)?)?;
+            }
+            output.append(item)?;
+        }
+        Ok(Some(output))
+    }
+
+    #[pyfunction]
     fn render_projected_muted_topic_rows<'py>(
         rows: &Bound<'py, PyAny>,
         convert_date: &Bound<'py, PyAny>,

@@ -11913,3 +11913,10 @@ The existing Rust batch formatter now reads the already selected status
 rows without an intermediate Python list. Django still decides which rows
 are visible and serves the same rows on a native decline. The previous
 list binding and status writes are unchanged.
+
+### Current user topic preferences from selected tuples
+
+Rust formats the existing topic preference query's tuple projection,
+avoiding an intermediate Python dictionary for each row. Django still
+owns user/policy/deactivation selection and timestamp conversion.
+The mapping-based formatter and older mute display are unchanged.

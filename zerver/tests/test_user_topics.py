@@ -721,6 +721,70 @@ class UnmutedTopicsTests(ZulipTestCase):
 
 
 class UserTopicsTests(ZulipTestCase):
+    def test_projected_topic_preferences_keep_output_and_query_count(self) -> None:
+        user = self.example_user("hamlet")
+        other = self.example_user("cordelia")
+        stream = get_stream("Verona", user.realm)
+        native = user_topics._render_projected_user_topic_rows
+        UserTopic.objects.filter(user_profile__in=[user, other]).delete()
+        recipient_id = stream.recipient_id
+        assert recipient_id is not None
+        for actor, topic, policy in (
+            (user, "موضوع", UserTopic.VisibilityPolicy.MUTED),
+            (user, "", UserTopic.VisibilityPolicy.FOLLOWED),
+            (other, "Other", UserTopic.VisibilityPolicy.MUTED),
+        ):
+            UserTopic.objects.create(
+                user_profile=actor,
+                stream=stream,
+                recipient_id=recipient_id,
+                topic_name=topic,
+                visibility_policy=policy,
+            )
+
+        for deactivated in (False, True):
+            if deactivated:
+                do_deactivate_stream(stream, acting_user=None)
+            for include_name in (False, True):
+                for include_deactivated in (False, True):
+                    for policy_filter in (None, UserTopic.VisibilityPolicy.MUTED):
+                        with self.subTest(
+                            deactivated=deactivated,
+                            include_name=include_name,
+                            include_deactivated=include_deactivated,
+                            policy_filter=policy_filter,
+                        ):
+                            with (
+                                patch.object(
+                                    user_topics, "_render_projected_user_topic_rows", None
+                                ),
+                                self.assert_database_query_count(1),
+                            ):
+                                expected = user_topics.get_user_topics(
+                                    user, include_deactivated, include_name, policy_filter
+                                )
+                            with self.assert_database_query_count(1):
+                                actual = user_topics.get_user_topics(
+                                    user, include_deactivated, include_name, policy_filter
+                                )
+                            self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
+                            topics = {row["topic_name"] for row in actual}
+                            if deactivated and not include_deactivated:
+                                self.assertEqual(topics, set())
+                            elif policy_filter is not None:
+                                self.assertEqual(topics, {"موضوع"})
+                            else:
+                                self.assertEqual(topics, {"موضوع", ""})
+                            self.assertTrue(
+                                all(("stream__name" in row) == include_name for row in actual)
+                            )
+        if callable(native):
+            with patch.object(
+                user_topics, "_render_projected_user_topic_rows", wraps=native
+            ) as render:
+                user_topics.get_user_topics(user, include_deactivated=True)
+            render.assert_called_once()
+
     def test_invalid_visibility_policy(self) -> None:
         user = self.example_user("hamlet")
         self.login_user(user)

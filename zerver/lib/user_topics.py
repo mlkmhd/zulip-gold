@@ -19,6 +19,9 @@ from zerver.models.streams import get_stream
 _native_topic_preference_display = load_native_contract(
     "ZULIP_RUST_PREPARED_USER_TOPIC_PRESENTATION", "PREPARED_USER_TOPIC_PRESENTATION_API"
 )
+_render_projected_user_topic_rows = getattr(
+    _native_topic_preference_display, "render_projected_user_topic_rows", None
+)
 _render_prepared_user_topic_rows = getattr(
     _native_topic_preference_display, "render_prepared_user_topic_rows", None
 )
@@ -65,6 +68,15 @@ def get_user_topics(
     fields: tuple[str, ...] = ("stream_id", "topic_name", "last_updated", "visibility_policy")
     if include_stream_name:
         fields = (*fields, "stream__name")
+    if callable(_render_projected_user_topic_rows):
+        projected = cast(
+            "list[UserTopicDict] | None",
+            _render_projected_user_topic_rows(
+                query.values_list(*fields), include_stream_name, datetime_to_timestamp
+            ),
+        )
+        if projected is not None:
+            return projected
     rows = query.values(*fields)
 
     if _render_prepared_user_topic_rows is not None:
