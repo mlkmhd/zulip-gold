@@ -124,7 +124,6 @@ from zerver.lib.utils import optional_bytes_to_mib
 from zerver.models import (
     ChannelFolder,
     Client,
-    Draft,
     Message,
     NamedUserGroup,
     Realm,
@@ -142,7 +141,7 @@ from zerver.models.custom_profile_fields import (
     custom_profile_fields_for_realm,
     downgrade_pronouns_profile_field_types,
 )
-from zerver.models.drafts import serialize_draft_list_rows
+from zerver.models.drafts import draft_query_for_display, serialize_draft_list_rows
 from zerver.models.linkifiers import linkifiers_for_realm
 from zerver.models.realm_emoji import get_all_custom_emoji_for_realm
 from zerver.models.realm_playgrounds import get_realm_playgrounds
@@ -377,9 +376,9 @@ def fetch_initial_state_data(
             # their old drafts stored on the server will be deleted and
             # simply retained in local storage. In which case user_drafts
             # would just be an empty queryset.
-            user_draft_objects = Draft.objects.filter(user_profile=user_profile).order_by(
-                "-last_edit_time"
-            )[: settings.MAX_DRAFTS_IN_REGISTER_RESPONSE]
+            user_draft_objects = draft_query_for_display(user_profile, newest_first=True)[
+                : settings.MAX_DRAFTS_IN_REGISTER_RESPONSE
+            ]
             state["drafts"] = serialize_draft_list_rows(user_draft_objects)
 
     if want("scheduled_messages"):

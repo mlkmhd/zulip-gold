@@ -11803,3 +11803,12 @@ only select ID, title, content and creation time for the native renderer.
 Rust formats the list without constructing snippet models. The same
 Python datetime timestamp conversion and truncation handle legacy values.
 Ownership, events, payload order and independent routes do not change.
+
+### Draft list rendering and recipient fetch
+
+The native display path uses one query to load a user's drafts and their
+recipient records. Rust builds the existing output rows without sending
+each row through the Python model formatter; Django still resolves the
+recipient IDs and retains its date conversion. Registration keeps its
+newest-first limit; list responses keep their original count and order.
+Permissions, storage and independent routes are unchanged.

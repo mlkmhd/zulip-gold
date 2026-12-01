@@ -15,7 +15,7 @@ from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import PathOnly, typed_endpoint
 from zerver.models import Draft, UserProfile
-from zerver.models.drafts import serialize_draft_list_rows
+from zerver.models.drafts import draft_query_for_display, serialize_draft_list_rows
 
 _rust_draft_create_result = load_native_contract(
     "ZULIP_RUST_PREPARED_DRAFT_CREATE_RESULT", "PREPARED_DRAFT_CREATE_RESULT_API"
@@ -50,7 +50,7 @@ def _draft_list_envelope(
 
 @draft_endpoint
 def fetch_drafts(request: HttpRequest, user_profile: UserProfile) -> HttpResponse:
-    user_drafts = Draft.objects.filter(user_profile=user_profile).order_by("last_edit_time")
+    user_drafts = draft_query_for_display(user_profile)
     draft_dicts = serialize_draft_list_rows(user_drafts)
     return json_success(request, data=_draft_list_envelope(user_drafts, draft_dicts))
 

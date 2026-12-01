@@ -1,7 +1,7 @@
 //! Assemble the display of a draft after Django resolves the recipient and time.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple, PyType};
 
 #[pyfunction]
 pub(crate) fn render_prepared_draft<'py>(
@@ -37,4 +37,47 @@ pub(crate) fn render_prepared_draft<'py>(
     row.set_item("content", content)?;
     row.set_item("timestamp", timestamp)?;
     Ok(Some(row))
+}
+
+#[pyfunction]
+pub(crate) fn render_projected_draft_list_rows<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyType>,
+    recipient_ids: &Bound<'py, PyAny>,
+    as_int: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let output = PyList::empty(py);
+    for value in rows.try_iter()? {
+        let draft = value?;
+        if !draft.get_type().is(model) {
+            return Ok(None);
+        }
+        let resolved = recipient_ids.call1((
+            draft.getattr("recipient")?,
+            draft.getattr("user_profile_id")?,
+        ))?;
+        let Ok(resolved) = resolved.cast_exact::<PyTuple>() else {
+            return Ok(None);
+        };
+        if resolved.len() != 2 {
+            return Ok(None);
+        }
+        let fields = PyTuple::new(
+            py,
+            [
+                draft.getattr("id")?,
+                resolved.get_item(1)?,
+                resolved.get_item(0)?,
+                draft.getattr("topic")?,
+                draft.getattr("content")?,
+                as_int.call1((draft.getattr("last_edit_time")?.call_method0("timestamp")?,))?,
+            ],
+        )?;
+        let Some(rendered) = render_prepared_draft(py, fields.as_any())? else {
+            return Ok(None);
+        };
+        output.append(rendered)?;
+    }
+    Ok(Some(output))
 }

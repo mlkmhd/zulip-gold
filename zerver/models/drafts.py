@@ -6,7 +6,7 @@ from django.db import models
 from typing_extensions import override
 
 from zerver.lib.display_recipient import get_display_recipient, get_recipient_ids
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models.constants import MAX_TOPIC_NAME_LENGTH
 from zerver.models.recipients import Recipient
 from zerver.models.users import UserProfile
@@ -24,6 +24,14 @@ _rust_draft_get_display = load_native_contract(
 _render_prepared_draft = getattr(_rust_draft_get_display, "render_prepared_draft", None)
 _serialize_prepared_draft_list_rows = getattr(
     _rust_draft_get_display, "serialize_prepared_draft_list_rows", None
+)
+
+
+_draft_model_projection_backend = load_native_contract(
+    "ZULIP_RUST_DRAFT_MODEL_PROJECTION", "DRAFT_MODEL_PROJECTION_API"
+)
+_render_projected_draft_list_rows = getattr(
+    _draft_model_projection_backend, "render_projected_draft_list_rows", None
 )
 
 
@@ -87,7 +95,33 @@ class Draft(models.Model):
         }
 
 
+_reference_draft_to_dict = Draft.to_dict
+_reference_draft_renderer = _render_prepared_draft
+
+
+def draft_query_for_display(
+    user_profile: UserProfile, *, newest_first: bool = False
+) -> models.QuerySet[Draft]:
+    query = Draft.objects.filter(user_profile=user_profile).order_by(
+        "-last_edit_time" if newest_first else "last_edit_time"
+    )
+    if _render_projected_draft_list_rows is not None:
+        return query.select_related("recipient")
+    return query
+
+
 def serialize_draft_list_rows(drafts: models.QuerySet[Draft]) -> list[dict[str, Any]]:
+    native = _render_projected_draft_list_rows
+    if (
+        native is not None
+        and _rust_draft_serialization is None
+        and Draft.to_dict is _reference_draft_to_dict
+        and _render_prepared_draft is _reference_draft_renderer
+        and is_exact_runtime_type(drafts, models.QuerySet)
+    ):
+        result = cast("list[dict[str, Any]] | None", native(drafts, Draft, get_recipient_ids, int))
+        if result is not None:
+            return result
     if callable(_serialize_prepared_draft_list_rows):
         return cast("list[dict[str, Any]]", _serialize_prepared_draft_list_rows(drafts))
     return [draft.to_dict(rust_display_for_get=True) for draft in drafts]

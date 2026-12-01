@@ -1,6 +1,7 @@
 import os
 import time
 from base64 import b64encode
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
@@ -1119,6 +1120,71 @@ class DraftDeleteTests(ZulipTestCase):
 
 
 class DraftFetchTest(ZulipTestCase):
+    def test_projected_drafts_keep_response_and_avoid_extra_recipient_queries(self) -> None:
+        from zerver.lib.events import fetch_initial_state_data
+        from zerver.models import drafts as draft_models
+        from zerver.models.streams import get_stream
+
+        owner = self.example_user("hamlet")
+        other = self.example_user("othello")
+        stream = get_stream("Verona", owner.realm)
+        assert stream.recipient is not None
+        start = datetime.now(timezone.utc)
+        for position in range(3):
+            Draft.objects.create(
+                user_profile=owner,
+                recipient=stream.recipient,
+                topic=f"Topic {position}",
+                content=f"متن {position}",
+                last_edit_time=start + timedelta(seconds=position),
+            )
+        Draft.objects.create(
+            user_profile=other,
+            recipient=stream.recipient,
+            topic="Other",
+            content="Other owner",
+            last_edit_time=start,
+        )
+        target = "/api/v1/drafts"
+        native = draft_models._render_projected_draft_list_rows
+        executed: list[str] = []
+
+        def capture(
+            execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
+        ) -> Any:
+            executed.append(sql)
+            return execute(sql, params, many, context)
+
+        with patch.object(draft_models, "_render_projected_draft_list_rows", None):
+            with connection.execute_wrapper(capture):
+                rows = draft_models.serialize_draft_list_rows(
+                    draft_models.draft_query_for_display(owner)
+                )
+            reference = self.api_get(owner, target)
+        old_queries = executed.copy()
+        executed.clear()
+        if native is None:
+            self.assertEqual(self.assert_json_success(reference)["count"], 3)
+            return
+
+        with patch.object(
+            draft_models, "_render_projected_draft_list_rows", wraps=native
+        ) as witness:
+            with connection.execute_wrapper(capture):
+                actual_rows = draft_models.serialize_draft_list_rows(
+                    draft_models.draft_query_for_display(owner)
+                )
+            result = self.api_get(owner, target)
+            initial = fetch_initial_state_data(owner, realm=owner.realm, event_types=["drafts"])
+        self.assertEqual(actual_rows, rows)
+        self.assertEqual(result.content, reference.content)
+        self.assertEqual(initial["drafts"], list(reversed(rows)))
+        self.assertEqual(self.assert_json_success(result)["count"], 3)
+        self.assertEqual(witness.call_count, 3)
+        self.assert_length(old_queries, 4)
+        self.assert_length(executed, 1)
+        self.assertIn('JOIN "zerver_recipient"', executed[0])
+
     def test_require_enable_drafts_synchronization(self) -> None:
         hamlet = self.example_user("hamlet")
         hamlet.enable_drafts_synchronization = False

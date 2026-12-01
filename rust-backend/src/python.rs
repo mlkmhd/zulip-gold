@@ -490,6 +490,7 @@ mod _zulip_backend {
         module.add("PREPARED_NAVIGATION_AUDIT_API", 1)?;
         module.add_function(wrap_pyfunction!(build_prepared_navigation_audit, module)?)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
+        module.add("DRAFT_MODEL_PROJECTION_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ROWS_API", 1)?;
         module.add("CHANNEL_FOLDER_ORDERED_PAYLOADS_API", 1)?;
@@ -1800,7 +1801,7 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_draft_display::render_prepared_draft;
+    use crate::python_draft_display::{render_prepared_draft, render_projected_draft_list_rows};
 
     #[pymodule_export]
     use crate::python_gong_display::{format_gong_duration_display, join_gong_topic_display};
