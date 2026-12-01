@@ -365,6 +365,7 @@ mod _zulip_backend {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
         module.add("GLOBAL_MOBILE_COMPATIBILITY_API", 1)?;
+        module.add("DESKTOP_COMPATIBILITY_STATUS_API", 1)?;
         module.add("REALM_SUBDOMAIN_AVAILABILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
@@ -3972,6 +3973,18 @@ mod _zulip_backend {
             topic.to_str().ok()?,
             url,
         ))
+    }
+
+    #[pyfunction]
+    fn classify_prepared_desktop_client(
+        name: &str,
+        version: Option<&str>,
+        minimum: &Bound<'_, PyAny>,
+        warning: &Bound<'_, PyAny>,
+    ) -> Option<(bool, bool, bool)> {
+        let minimum = minimum.cast_exact::<PyString>().ok()?.to_str().ok()?;
+        let warning = warning.cast_exact::<PyString>().ok()?.to_str().ok()?;
+        crate::global_compatibility::desktop_status(name, version, minimum, warning)
     }
 
     #[pyfunction]

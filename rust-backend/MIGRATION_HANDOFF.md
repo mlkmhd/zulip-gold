@@ -11676,3 +11676,9 @@ unsupported user agents and old or absent wheels keep the existing path.
 Exact Django GET/HEAD responses and the existing direct listener contract
 were verified with a private localhost fixture. No route or default
 deployment setting changes.
+
+The desktop compatibility status also uses Rust for numeric versions.
+The existing minimum and warning values are read on every call, and the
+Python comparator still handles nonnumeric and version-suffix cases. The
+homepage continues to apply the original warning and blocking decisions.
+No access policy, client threshold, or HTTP route changed.

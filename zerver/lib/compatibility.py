@@ -119,9 +119,37 @@ def find_mobile_os(user_agent: str) -> str | None:
     return None
 
 
+_reference_version_lt = version_lt
+_desktop_compatibility_backend = load_native_contract(
+    "ZULIP_RUST_DESKTOP_COMPATIBILITY_STATUS", "DESKTOP_COMPATIBILITY_STATUS_API"
+)
+_classify_desktop_compatibility = getattr(
+    _desktop_compatibility_backend, "classify_prepared_desktop_client", None
+)
+
+
 def is_outdated_desktop_app(user_agent_str: str) -> tuple[bool, bool, bool]:
     # Returns (insecure, banned, auto_update_broken)
     user_agent = parse_user_agent(user_agent_str)
+    classify = _classify_desktop_compatibility
+    if (
+        classify is not None
+        and version_lt is _reference_version_lt
+        and pop_numerals is _reference_pop_numerals
+        and re.search is _reference_re_search
+    ):
+        status = cast(
+            "tuple[bool, bool, bool] | None",
+            classify(
+                user_agent["name"],
+                user_agent["version"],
+                DESKTOP_MINIMUM_VERSION,
+                DESKTOP_WARNING_VERSION,
+            ),
+        )
+        if status is not None:
+            return status
+
     if user_agent["name"] == "ZulipDesktop":
         # The deprecated QT/webkit based desktop app, last updated in ~2016.
         return (True, True, True)

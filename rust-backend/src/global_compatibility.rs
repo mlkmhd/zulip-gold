@@ -34,3 +34,28 @@ pub(crate) fn rejects_client(user_agent: &str, name: &str, version: Option<&str>
         _ => Some(false),
     }
 }
+
+#[cfg(feature = "python")]
+pub(crate) fn desktop_status(
+    name: &str,
+    version: Option<&str>,
+    minimum: &str,
+    warning: &str,
+) -> Option<(bool, bool, bool)> {
+    use crate::user_agent::numeric_version_lt;
+
+    match name {
+        "ZulipDesktop" => Some((true, true, true)),
+        "ZulipElectron" => {
+            let version = version?;
+            if numeric_version_lt(version, "4.0.0")? {
+                return Some((true, true, true));
+            }
+            if numeric_version_lt(version, minimum)? {
+                return Some((true, true, false));
+            }
+            Some((numeric_version_lt(version, warning)?, false, false))
+        }
+        _ => Some((false, false, false)),
+    }
+}

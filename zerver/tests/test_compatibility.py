@@ -5,6 +5,7 @@ from unittest import mock
 
 from django.http import HttpResponse
 
+from zerver.lib import compatibility
 from zerver.lib.compatibility import (
     find_mobile_os,
     is_outdated_desktop_app,
@@ -12,6 +13,7 @@ from zerver.lib.compatibility import (
     version_lt,
 )
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.user_agent import parse_user_agent
 from zerver.views import compatibility as compatibility_view
 
 if TYPE_CHECKING:
@@ -234,6 +236,41 @@ class CompatibilityTest(ZulipTestCase):
         )
 
         self.assertEqual(is_outdated_desktop_app(""), (False, False, False))
+
+    def test_desktop_rust_compatibility_respects_current_thresholds(self) -> None:
+        native = compatibility._classify_desktop_compatibility
+        cases = (
+            ("ZulipDesktop/0.5.2", (True, True, True), True),
+            ("ZulipElectron/3.99.99", (True, True, True), True),
+            ("ZulipElectron/4.0.0", (True, True, False), True),
+            ("ZulipElectron/5.0.0", (True, False, False), True),
+            ("ZulipElectron/5.1.99", (True, False, False), True),
+            ("ZulipElectron/5.2.0", (False, False, False), True),
+            ("ZulipElectron/5.2.1", (False, False, False), True),
+            ("ZulipElectron/5.0.0-rc1", (True, False, False), False),
+            ("ZulipMobile/3.0", (False, False, False), True),
+        )
+        with (
+            mock.patch.object(compatibility, "DESKTOP_MINIMUM_VERSION", "5.0.0"),
+            mock.patch.object(compatibility, "DESKTOP_WARNING_VERSION", "5.2.0"),
+        ):
+            for agent, expected, supported in cases:
+                with self.subTest(agent=agent):
+                    with mock.patch.object(compatibility, "_classify_desktop_compatibility", None):
+                        self.assertEqual(is_outdated_desktop_app(agent), expected)
+                    if native is None:
+                        continue
+                    witness = mock.Mock(wraps=native)
+                    with mock.patch.object(
+                        compatibility, "_classify_desktop_compatibility", witness
+                    ):
+                        self.assertEqual(is_outdated_desktop_app(agent), expected)
+                    witness.assert_called_once()
+                    user_agent = parse_user_agent(agent)
+                    self.assertEqual(
+                        native(user_agent["name"], user_agent["version"], "5.0.0", "5.2.0"),
+                        expected if supported else None,
+                    )
 
     def test_is_pronouns_field_type_supported(self) -> None:
         self.assertEqual(
