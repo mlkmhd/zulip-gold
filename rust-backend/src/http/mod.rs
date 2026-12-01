@@ -42,6 +42,8 @@ mod rate_limit;
 mod read_receipts;
 mod realm_domains;
 mod realm_emoji;
+#[doc(hidden)]
+pub mod realm_subdomain_response;
 mod saved_snippets;
 mod scheduled_messages;
 mod session;

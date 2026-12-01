@@ -1,8 +1,12 @@
 #![cfg(all(feature = "http", unix))]
 
 use std::collections::HashSet;
-use std::env;
+use std::{env, fs, path::Path};
 
+use axum::http::{HeaderMap, Method, header};
+use serde::Deserialize;
+
+use _zulip_backend::http::realm_subdomain_response::SubdomainResponses;
 use _zulip_backend::realm_subdomain::{ReservationInputs, read_availability};
 use tokio_postgres::{Config, NoTls};
 
@@ -69,6 +73,8 @@ async fn public_subdomain_availability_uses_current_database() {
             "{name}"
         );
     }
+    compare_http_reference(&client, &inputs).await;
+
     inputs.root_landing_page = true;
     inputs.corporate = true;
     for (name, expected) in [("", "unavailable"), ("my-kandra-team", "reserved")] {
@@ -84,4 +90,55 @@ async fn public_subdomain_availability_uses_current_database() {
 
     drop(client);
     driver.await.unwrap().unwrap();
+}
+
+#[derive(Deserialize)]
+struct HttpCase {
+    method: String,
+    language: String,
+    cookie: Option<String>,
+    name: String,
+    path: String,
+    status: u16,
+    body: String,
+    headers: std::collections::BTreeMap<String, Option<String>>,
+}
+
+async fn compare_http_reference(client: &tokio_postgres::Client, inputs: &ReservationInputs<'_>) {
+    let source = env::var("ZULGOLD_SUBDOMAIN_HTTP_REFERENCE").unwrap();
+    let locale = env::var("ZULGOLD_SUBDOMAIN_LOCALE").unwrap();
+    let replies = SubdomainResponses::from_catalogs(Path::new(&locale)).unwrap();
+    let cases: Vec<HttpCase> = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    assert_eq!(cases.len(), 46);
+    assert!(cases.iter().any(|case| {
+        case.language == "fr"
+            && case.name == "zulip"
+            && case.method == "GET"
+            && !case.body.contains("already in use")
+    }));
+    for case in cases {
+        let method = Method::from_bytes(case.method.as_bytes()).unwrap();
+        let mut request_headers = HeaderMap::new();
+        request_headers.insert(header::ACCEPT_LANGUAGE, case.language.parse().unwrap());
+        if let Some(cookie) = case.cookie {
+            request_headers.insert(header::COOKIE, cookie.parse().unwrap());
+        }
+        let reply = replies
+            .read(client, &method, &request_headers, &case.name, inputs)
+            .await
+            .unwrap();
+        let description = format!("{method} {} [{}]", case.path, case.language);
+        assert_eq!(reply.status().as_u16(), case.status, "{description}");
+        assert_eq!(&reply.body()[..], case.body.as_bytes(), "{description}");
+        for (key, value) in case.headers {
+            assert_eq!(
+                reply
+                    .headers()
+                    .get(&key)
+                    .map(|header| header.to_str().unwrap()),
+                value.as_deref(),
+                "{description}: {key}"
+            );
+        }
+    }
 }

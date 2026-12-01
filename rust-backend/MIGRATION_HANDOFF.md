@@ -11659,3 +11659,10 @@ case, with reserved facts provided explicitly by the test. This is a staged
 data-provider prerequisite, not a listener or independent HTTP operation.
 A standalone rollout still needs parity for runtime policy provisioning,
 Django host/method/locale semantics and HTTP responses.
+
+The unregistered response layer consumes the same result and authoritative
+Django translation catalogs. The private fixture compares byte-exact
+English/French GET and HEAD and verifies safe-method rejection for both
+existing aliases against 46 real Django responses, including language-cookie
+precedence. No listener registration,
+host handling, policy provisioning or production routing is included.
