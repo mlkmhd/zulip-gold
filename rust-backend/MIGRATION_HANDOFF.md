@@ -11645,3 +11645,9 @@ The check remains read-only. Older or absent modules retain the existing
 validator. Builds and HTTP tests compare syntax, current occupation,
 configuration-driven reservations, management override and query counts.
 The HTTP listener and independent coverage are unchanged.
+
+The native reservation check reuses the same two authoritative Python sets
+without copying their names. It evaluates only the three existing named
+deployment controls and keeps plural and branded-name precedence. The tests
+change settings inside one process to verify current values, not snapshots.
+Database lookups and policy values still come from Django.

@@ -14,6 +14,7 @@ from zerver import forms
 from zerver.actions.create_realm import do_change_realm_subdomain
 from zerver.actions.create_user import do_create_user
 from zerver.forms import check_subdomain_available
+from zerver.lib import name_restrictions
 from zerver.lib.streams import create_stream_if_needed
 from zerver.lib.subdomains import is_root_domain_available
 from zerver.lib.test_classes import ZulipTestCase
@@ -1143,6 +1144,31 @@ class RealmCreationTest(ZulipTestCase):
                     self.assertEqual(forms._subdomain_availability("", False), "unavailable")
                 if validator is not None:
                     self.assertEqual(validator.call_count, 13)
+
+    def test_subdomain_reservations_follow_live_settings(self) -> None:
+        native = name_restrictions._native_is_reserved_subdomain
+        modes = (None, Mock(wraps=native)) if native is not None else (None,)
+        for validator in modes:
+            with (
+                self.subTest(native=validator is not None),
+                patch.object(name_restrictions, "_native_is_reserved_subdomain", validator),
+                self.settings(
+                    SOCIAL_AUTH_SUBDOMAIN="current-auth",
+                    SELF_HOSTING_MANAGEMENT_SUBDOMAIN="current-hosting",
+                    CORPORATE_ENABLED=False,
+                ),
+            ):
+                check = name_restrictions.is_reserved_subdomain
+                for name in ("current-auth", "current-hosting", "stream", "streams"):
+                    self.assertTrue(check(name))
+                for name in ("synthetic-project", "synthetic-projects", "my-kandra-team"):
+                    self.assertFalse(check(name))
+                with self.settings(SOCIAL_AUTH_SUBDOMAIN="new-auth", CORPORATE_ENABLED=True):
+                    self.assertFalse(check("current-auth"))
+                    self.assertTrue(check("new-auth"))
+                    self.assertTrue(check("my-kandra-team"))
+                if validator is not None:
+                    self.assertEqual(validator.call_count, 10)
 
     def test_subdomain_http_with_and_without_native(self) -> None:
         native = forms._check_native_subdomain_availability

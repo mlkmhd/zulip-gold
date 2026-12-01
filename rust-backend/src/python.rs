@@ -365,6 +365,7 @@ mod _zulip_backend {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
         module.add("REALM_SUBDOMAIN_AVAILABILITY_API", 1)?;
+        module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_topic_history_response,
@@ -1882,7 +1883,9 @@ mod _zulip_backend {
     use crate::python_topic_history::format_visible_topic_history;
 
     #[pymodule_export]
-    use crate::python_realm_subdomain::check_prepared_subdomain_availability;
+    use crate::python_realm_subdomain::{
+        check_prepared_subdomain_availability, is_prepared_subdomain_reserved,
+    };
 
     #[pymodule_export]
     use crate::python_user_topic_replay::apply_user_topic_event;

@@ -1,8 +1,25 @@
 from disposable_email_domains import blocklist
 from django.conf import settings
 
+from zerver.lib.native_backend import load_native_contract
+
+_subdomain_reservations_backend = load_native_contract(
+    "ZULIP_RUST_REALM_SUBDOMAIN_RESERVATIONS", "REALM_SUBDOMAIN_RESERVATIONS_API"
+)
+_native_is_reserved_subdomain = getattr(
+    _subdomain_reservations_backend, "is_prepared_subdomain_reserved", None
+)
+
 
 def is_reserved_subdomain(subdomain: str) -> bool:
+    native = _native_is_reserved_subdomain
+    if native is not None:
+        reserved = native(
+            subdomain, settings, ZULIP_RESERVED_SUBDOMAINS, GENERIC_RESERVED_SUBDOMAINS
+        )
+        if isinstance(reserved, bool):
+            return reserved
+
     if subdomain == settings.SOCIAL_AUTH_SUBDOMAIN:
         return True
     if subdomain == settings.SELF_HOSTING_MANAGEMENT_SUBDOMAIN:
