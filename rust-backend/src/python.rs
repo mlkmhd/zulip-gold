@@ -1155,6 +1155,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_attachment_display::{
         project_prepared_attachment_fields, serialize_prepared_attachment_models,
+        serialize_projected_attachment_models,
     };
 
     #[pymodule_export]

@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from django.db.models import QuerySet
 
 from zerver.lib import attachments
 from zerver.lib.test_classes import ZulipTestCase
@@ -78,6 +80,7 @@ class AttachmentDisplayRustTest(ZulipTestCase):
         first.messages.add(self.send_personal_message(user, other, "attachment fixture"))
         with (
             patch.object(attachments, "_serialize_prepared_attachment_models", None),
+            patch.object(attachments, "_serialize_projected_attachment_models", None),
             self.assertNumQueries(2),
         ):
             expected = attachments.user_attachments(user)
@@ -85,6 +88,7 @@ class AttachmentDisplayRustTest(ZulipTestCase):
             patch.object(
                 attachments, "_serialize_prepared_attachment_models", wraps=native
             ) as serializer,
+            patch.object(attachments, "_serialize_projected_attachment_models", None),
             self.assertNumQueries(2),
         ):
             actual = attachments.user_attachments(user)
@@ -95,3 +99,31 @@ class AttachmentDisplayRustTest(ZulipTestCase):
         self.assertEqual({row["id"] for row in actual}, {first.id, second.id})
         self.assertNotIn(unrelated.id, [row["id"] for row in actual])
         self.assertEqual(native([], Attachment, None, int), [])
+        projected = attachments._serialize_projected_attachment_models
+        if not callable(projected):
+            return
+        with (
+            patch.object(
+                attachments, "_serialize_projected_attachment_models", wraps=projected
+            ) as project,
+            patch.object(attachments, "_serialize_prepared_attachment_models", wraps=native) as old,
+            self.assertNumQueries(2),
+        ):
+            self.assertEqual(attachments.user_attachments(user), expected)
+        project.assert_called_once()
+        old.assert_not_called()
+        self.assertIsInstance(project.call_args.args[0], QuerySet)
+        formatter = Mock()
+        self.assertIsNone(projected(iter([first]), QuerySet, Attachment, formatter, int))
+        formatter.assert_not_called()
+
+        def decline(models: QuerySet[Attachment], *unused: object) -> None:
+            self.assertIsNotNone(next(iter(models), None))
+
+        with (
+            patch.object(
+                attachments, "_serialize_projected_attachment_models", side_effect=decline
+            ),
+            self.assertNumQueries(2),
+        ):
+            self.assertEqual(attachments.user_attachments(user), expected)

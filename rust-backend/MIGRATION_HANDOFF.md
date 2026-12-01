@@ -11920,3 +11920,10 @@ Rust formats the existing topic preference query's tuple projection,
 avoiding an intermediate Python dictionary for each row. Django still
 owns user/policy/deactivation selection and timestamp conversion.
 The mapping-based formatter and older mute display are unchanged.
+
+### Owner attachment lists without a copied model list
+
+Rust consumes the original owner-filtered Django QuerySet and its
+prefetched messages. The formatter preflights model types before calling
+the existing timestamp and display adapters; the legacy list binding
+is retained unchanged. Attachment access and file mutations are unchanged.

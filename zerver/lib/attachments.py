@@ -1,7 +1,7 @@
 import time
 from datetime import timedelta
 from importlib import import_module
-from typing import Any
+from typing import Any, cast
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
@@ -31,6 +31,9 @@ from zerver.models import (
 _attachment_list_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_ATTACHMENT_LIST", "PREPARED_ATTACHMENT_LIST_API"
 )
+_serialize_projected_attachment_models = getattr(
+    _attachment_list_backend, "serialize_projected_attachment_models", None
+)
 _serialize_prepared_attachment_models = getattr(
     _attachment_list_backend, "serialize_prepared_attachment_models", None
 )
@@ -38,6 +41,14 @@ _serialize_prepared_attachment_models = getattr(
 
 def user_attachments(user_profile: UserProfile) -> list[dict[str, Any]]:
     attachments = Attachment.objects.filter(owner=user_profile).prefetch_related("messages")
+    projected = _serialize_projected_attachment_models
+    if callable(projected):
+        wire = cast(
+            "list[dict[str, Any]] | None",
+            projected(attachments, QuerySet, Attachment, time.mktime, int),
+        )
+        if wire is not None:
+            return wire
     native = _serialize_prepared_attachment_models
     if native is not None:
         return native(list(attachments), Attachment, time.mktime, int)

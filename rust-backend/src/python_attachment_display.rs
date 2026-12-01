@@ -34,15 +34,42 @@ pub(crate) fn serialize_prepared_attachment_models<'py>(
     mktime: &Bound<'py, PyAny>,
     as_int: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyList>> {
+    serialize_attachment_rows(models.as_any(), model_type, mktime, as_int)
+}
+
+#[pyfunction]
+pub(crate) fn serialize_projected_attachment_models<'py>(
+    models: &Bound<'py, PyAny>,
+    queryset_type: &Bound<'py, PyAny>,
+    model_type: &Bound<'py, PyAny>,
+    mktime: &Bound<'py, PyAny>,
+    as_int: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    if !models.get_type().is(queryset_type) {
+        return Ok(None);
+    }
+    serialize_attachment_rows(models, model_type, mktime, as_int).map(Some)
+}
+
+fn serialize_attachment_rows<'py>(
+    models: &Bound<'py, PyAny>,
+    model_type: &Bound<'py, PyAny>,
+    mktime: &Bound<'py, PyAny>,
+    as_int: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
     let py = models.py();
     let output = PyList::empty(py);
-    if models.iter().any(|item| !item.get_type().is(model_type)) {
-        for item in models.iter() {
-            output.append(item.call_method0("to_dict")?)?;
+    // Preflight model types before invoking any date or display callbacks.
+    for item in models.try_iter()? {
+        if !item?.get_type().is(model_type) {
+            for item in models.try_iter()? {
+                output.append(item?.call_method0("to_dict")?)?;
+            }
+            return Ok(output);
         }
-        return Ok(output);
     }
-    for item in models.iter() {
+    for item in models.try_iter()? {
+        let item = item?;
         let id = item.getattr("id")?;
         let name = item.getattr("file_name")?;
         let path_id = item.getattr("path_id")?;
