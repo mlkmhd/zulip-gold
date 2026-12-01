@@ -11732,3 +11732,7 @@ their latest update ID together. Empty reads retain the client cursor
 Django still selects the visible rows and history window. Modern and
 legacy ordering, filtered/empty responses and the old path are tested.
 This is not a new independent HTTP route.
+
+The standalone parity loader includes the shared presence row guard as well
+as the formatters it calls. It runs the same checked-out formatter and
+archived extension without needing Django; the production path is unchanged.

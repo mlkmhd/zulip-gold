@@ -92,6 +92,7 @@ def load_formatters(backend: PresenceBridge, *, source_root: Path = ROOT) -> Pre
     source = source_root / "zerver/lib/presence.py"
     timestamp_source = source_root / "zerver/lib/timestamp.py"
     funcs = {
+        "_can_format_presence_rows",
         "_is_exact_presence_bool",
         "get_presence_dicts_for_rows",
         "get_modern_user_presence_info",
