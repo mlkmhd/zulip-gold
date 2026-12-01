@@ -58,3 +58,13 @@ def without_added(
         if remaining is not None:
             return remaining
     return [row for row in rows if row["stream_id"] not in added_ids]
+
+
+_peer_backend = load_native_contract(
+    "ZULIP_RUST_SUBSCRIPTION_PEER_REPLAY", "SUBSCRIPTION_PEER_REPLAY_API"
+)
+
+
+def replay_peers(state: dict[str, object], event: dict[str, object], *, add: bool) -> bool:
+    native = getattr(_peer_backend, "replay_prepared_subscription_peers", None)
+    return callable(native) and native(state, event, add) is True

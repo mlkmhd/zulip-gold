@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from unittest.mock import patch
 
 from zerver.lib import native_subscription_replay
@@ -108,3 +109,108 @@ class SubscriptionPartitionRustTest(ZulipTestCase):
                         self.assertEqual(active[1:], [{"stream_id": 23}, {"stream_id": 23}])
                     self.assertEqual(first["subscribers"], [user.id])
                     self.assertEqual(repeated["partial_subscribers"], [user.id])
+
+    def test_peer_replay_preserves_roster_shapes_counts_and_order(self) -> None:
+        backend = native_subscription_replay._peer_backend
+        user = self.example_user("hamlet")
+
+        def apply(state: dict[str, object], *, op: str, include: bool) -> None:
+            event: dict[str, object] = {
+                "type": "subscription",
+                "op": op,
+                "stream_ids": [23, 24, 23],
+                "user_ids": [3, 5, 3],
+            }
+            apply_event(
+                user,
+                state=state,
+                event=event,
+                client_gravatar=False,
+                slim_presence=False,
+                include_subscribers=include,
+                linkifier_url_template=False,
+                user_list_incomplete=False,
+                include_deactivated_groups=False,
+            )
+
+        for selected in (None, backend) if backend is not None else (None,):
+            for op in ("peer_add", "peer_remove"):
+                for include in (False, True):
+                    with self.subTest(native=selected is not None, op=op, include=include):
+                        full = [7, 3, 7, 1]
+                        partial = [8, 5, 2, 8]
+                        subscribed = {
+                            "stream_id": 23,
+                            "subscribers": full,
+                            "partial_subscribers": [99],
+                            "subscriber_count": 41,
+                        }
+                        former = {"stream_id": 24, "partial_subscribers": partial}
+                        other = {"stream_id": 30}
+                        state: dict[str, object] = {
+                            "subscriptions": [subscribed],
+                            "unsubscribed": [former],
+                            "never_subscribed": [other],
+                        }
+                        with patch.object(native_subscription_replay, "_peer_backend", selected):
+                            combine = native_subscription_replay.replay_peers
+
+                            def verify(
+                                state: dict[str, object],
+                                event: dict[str, object],
+                                *,
+                                add: bool,
+                                require_native: bool = selected is not None,
+                                replay: Callable[..., bool] = combine,
+                            ) -> bool:
+                                entered = replay(state, event, add=add)
+                                if require_native:
+                                    assert entered
+                                return entered
+
+                            with patch.object(
+                                native_subscription_replay, "replay_peers", side_effect=verify
+                            ) as witness:
+                                apply(state, op=op, include=include)
+                        if include:
+                            witness.assert_called_once_with(
+                                state,
+                                {
+                                    "type": "subscription",
+                                    "op": op,
+                                    "stream_ids": [23, 24, 23],
+                                    "user_ids": [3, 5, 3],
+                                },
+                                add=op == "peer_add",
+                            )
+                            self.assertEqual(
+                                subscribed["subscribers"],
+                                [1, 3, 5, 7] if op == "peer_add" else [7, 7, 1],
+                            )
+                            self.assertEqual(
+                                former["partial_subscribers"],
+                                [2, 3, 5, 8] if op == "peer_add" else [8, 2, 8],
+                            )
+                        else:
+                            witness.assert_not_called()
+                            self.assertIs(subscribed["subscribers"], full)
+                            self.assertIs(former["partial_subscribers"], partial)
+                        self.assertEqual(subscribed["subscriber_count"], 41)
+                        self.assertEqual(subscribed["partial_subscribers"], [99])
+                        self.assertEqual(state["never_subscribed"], [{"stream_id": 30}])
+
+    def test_native_peer_replay_declines_unusual_row_before_any_edit(self) -> None:
+        backend = native_subscription_replay._peer_backend
+        if backend is None:
+            self.skipTest("Native subscription peer replay is unavailable")
+        first = {"stream_id": 23, "subscribers": [9]}
+        invalid = {"stream_id": 23, "subscribers": [True]}
+        state: dict[str, object] = {
+            "subscriptions": [first],
+            "unsubscribed": [invalid],
+            "never_subscribed": [],
+        }
+        event: dict[str, object] = {"stream_ids": [23], "user_ids": [1]}
+        self.assertIs(backend.replay_prepared_subscription_peers(state, event, True), False)
+        self.assertEqual(first["subscribers"], [9])
+        self.assertEqual(invalid["subscribers"], [True])

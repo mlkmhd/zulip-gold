@@ -1,6 +1,6 @@
 //! Partition already selected subscription rows for Django replay.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyList, PySet};
@@ -145,4 +145,84 @@ pub(crate) fn without_prepared_added_subscriptions<'py>(
         }
     }
     Ok(Some(PyList::new(py, remaining)?))
+}
+
+fn id_set(list: &Bound<'_, PyAny>) -> Option<HashSet<i64>> {
+    list.cast_exact::<PyList>()
+        .ok()?
+        .iter()
+        .map(|value| exact_id(&value))
+        .collect()
+}
+
+#[pyfunction]
+pub(crate) fn replay_prepared_subscription_peers<'py>(
+    py: Python<'py>,
+    state: &Bound<'py, PyAny>,
+    event: &Bound<'py, PyAny>,
+    add: bool,
+) -> PyResult<bool> {
+    let (Some(state), Some(event)) = (fields(state), fields(event)) else {
+        return Ok(false);
+    };
+    let (Some(streams), Some(users)) = (
+        event.get_item("stream_ids")?.as_ref().and_then(id_set),
+        event.get_item("user_ids")?.as_ref().and_then(id_set),
+    ) else {
+        return Ok(false);
+    };
+    let mut pending = Vec::new();
+    for state_key in ["subscriptions", "unsubscribed", "never_subscribed"] {
+        let Some(rows) = state.get_item(state_key)? else {
+            return Ok(false);
+        };
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        for row in rows.iter() {
+            let Some(data) = fields(&row) else {
+                return Ok(false);
+            };
+            let Some(id) = data.get_item("stream_id")?.as_ref().and_then(exact_id) else {
+                return Ok(false);
+            };
+            if !streams.contains(&id) {
+                continue;
+            }
+            let key = if data.contains("subscribers")? {
+                "subscribers"
+            } else {
+                "partial_subscribers"
+            };
+            let Some(current) = data.get_item(key)? else {
+                return Ok(false);
+            };
+            let Ok(current) = current.cast_exact::<PyList>() else {
+                return Ok(false);
+            };
+            let Some(ids): Option<Vec<_>> =
+                current.iter().map(|member| exact_id(&member)).collect()
+            else {
+                return Ok(false);
+            };
+            let updated = if add {
+                // Add normalizes to sorted unique IDs. Remove only filters.
+                let mut merged = ids.into_iter().collect::<BTreeSet<_>>();
+                merged.extend(users.iter().copied());
+                PyList::new(py, merged)?
+            } else {
+                let remaining: Vec<_> = current
+                    .iter()
+                    .zip(ids)
+                    .filter_map(|(member, id)| (!users.contains(&id)).then_some(member))
+                    .collect();
+                PyList::new(py, remaining)?
+            };
+            pending.push((data.clone(), key, updated));
+        }
+    }
+    for (row, key, updated) in pending {
+        row.set_item(key, updated)?;
+    }
+    Ok(true)
 }
