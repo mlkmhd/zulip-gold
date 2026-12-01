@@ -11688,3 +11688,8 @@ fields and the canonical name sets from Django, then compares the same
 46 cases over real TCP through a loopback-only integration-test router.
 The test refuses an unrelated host/path; it does not define the
 deployment's host policy. The production listener remains unmodified.
+
+The compatibility view now sends an ordinary complete User-Agent to Rust
+once, avoiding a Python dictionary round trip. The same parser and decision
+keep the direct listener's behavior unchanged. The view falls back for
+unsupported forms or when it uses a nondefault parser or threshold.

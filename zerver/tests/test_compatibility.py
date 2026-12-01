@@ -180,7 +180,13 @@ class CompatibilityTest(ZulipTestCase):
                     self.assertEqual(actual.content, expected.content)
                     self.assertEqual(dict(actual.headers), dict(expected.headers))
                     if witness is not None:
-                        witness.assert_called_once()
+                        witness.assert_called_once_with(agent)
+                        assert native is not None
+                        result = native(agent)
+                        if agent.isascii():
+                            self.assertIs(result, expected.status_code == 400)
+                        else:
+                            self.assertIsNone(result)
 
     def test_compatibility_head(self) -> None:
         result = self.request_compatibility({"User-Agent": "ZulipMobile/20.0.103"}, method="HEAD")

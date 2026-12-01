@@ -364,7 +364,7 @@ mod _zulip_backend {
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
-        module.add("GLOBAL_MOBILE_COMPATIBILITY_API", 1)?;
+        module.add("RAW_GLOBAL_MOBILE_COMPATIBILITY_API", 1)?;
         module.add("DESKTOP_COMPATIBILITY_STATUS_API", 1)?;
         module.add("REALM_SUBDOMAIN_AVAILABILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
@@ -3988,19 +3988,17 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
-    fn rejects_prepared_mobile_client(
-        user_agent: &str,
-        name: &str,
-        version: Option<&str>,
-    ) -> Option<bool> {
+    fn rejects_mobile_user_agent(user_agent: &str) -> Option<bool> {
         // Preserve the Python parser/comparator for nonstandard inputs.
-        if !user_agent.is_ascii()
-            || user_agent.bytes().any(|byte| byte.is_ascii_control())
-            || version.is_some_and(|version| version.len() > 128)
-        {
+        if !user_agent.is_ascii() || user_agent.bytes().any(|byte| byte.is_ascii_control()) {
             return None;
         }
-        crate::global_compatibility::rejects_client(user_agent, name, version)
+        let parts = crate::user_agent::parse(user_agent)?;
+        let version = parts.name("version").map(|version| version.as_str());
+        if version.is_some_and(|version| version.len() > 128) {
+            return None;
+        }
+        crate::global_compatibility::rejects_client(user_agent, &parts["name"], version)
     }
 
     #[pyfunction]
