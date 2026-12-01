@@ -11892,3 +11892,10 @@ Rust groups existing realm alert word rows by user ID, preserving
 word order, duplicates and exact spelling. Django still selects the same
 realm and active users and controls caching and invalidation. The
 matcher, writes and notification delivery are unchanged.
+
+### Undelivered scheduled messages with joined recipients
+
+Rust builds the existing direct and channel list rows, sharing the
+isolated serialization path with reminders. Django supplies the same
+time conversion and recipient resolver. Sorting, failure visibility,
+ownership, and scheduling or delivery writes are unchanged.

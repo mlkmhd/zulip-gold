@@ -43,7 +43,9 @@ from zerver.actions.streams import (
 )
 from zerver.actions.user_groups import check_add_user_group
 from zerver.actions.users import change_user_is_active, do_change_user_role
+from zerver.lib import scheduled_messages as message_display
 from zerver.lib.addressee import Addressee
+from zerver.lib.events import fetch_initial_state_data
 from zerver.lib.message import is_message_to_self
 from zerver.lib.test_classes import ZulipTestCase, ZulipTransactionTestCase
 from zerver.lib.test_helpers import most_recent_message
@@ -1661,6 +1663,59 @@ class ScheduledMessageTest(ZulipTestCase):
             scheduled_message.scheduled_timestamp,
             timestamp_to_datetime(new_scheduled_delivery_timestamp),
         )
+
+    def test_scheduled_list_matches_initial_state_and_reference(self) -> None:
+        user = self.example_user("hamlet")
+        other = self.example_user("othello")
+        stream_id = self.get_stream_id("Verona")
+        timestamp = int(time.time() + 86400)
+        self.assertEqual(message_display.get_undelivered_scheduled_messages(user), [])
+        self.assert_json_success(self.do_schedule_message("direct", [other.id], "سلام", timestamp))
+        direct = self.last_scheduled_message()
+        self.assert_json_success(
+            self.do_schedule_message("channel", stream_id, "Later", timestamp + 60)
+        )
+        channel = self.last_scheduled_message()
+        self.assert_json_success(
+            self.do_schedule_message("direct", [other.id], "Sent", timestamp + 120)
+        )
+        delivered = self.last_scheduled_message()
+        self.assert_json_success(
+            self.do_schedule_message("direct", [other.id], "Other", timestamp + 180)
+        )
+        another_owner = self.last_scheduled_message()
+        channel.failed = True
+        channel.save(update_fields=["failed"])
+        delivered.delivered = True
+        delivered.save(update_fields=["delivered"])
+        another_owner.sender = other
+        another_owner.save(update_fields=["sender"])
+
+        message_display.get_undelivered_scheduled_messages(user)
+        native = message_display._render_projected_send_later_rows
+        with (
+            mock.patch.object(message_display, "_render_projected_send_later_rows", None),
+            CaptureQueriesContext(connection) as old_queries,
+        ):
+            expected = message_display.get_undelivered_scheduled_messages(user)
+        with CaptureQueriesContext(connection) as new_queries:
+            actual = message_display.get_undelivered_scheduled_messages(user)
+        self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
+        self.assertEqual([row["scheduled_message_id"] for row in actual], [direct.id, channel.id])
+        self.assertEqual([row["failed"] for row in actual], [False, True])
+        self.assertEqual([row["to"] for row in actual], [[other.id], stream_id])
+        self.assertNotIn("topic", actual[0])
+        self.assertEqual(actual[1].get("topic"), "Test topic")
+        if callable(native):
+            self.assertLessEqual(len(new_queries), len(old_queries) - 4)
+
+        response = self.api_get(user, "/api/v1/scheduled_messages")
+        self.assert_json_success(response)
+        self.assertEqual(response.json()["scheduled_messages"], expected)
+        initial = fetch_initial_state_data(
+            user, realm=user.realm, event_types=["scheduled_messages"]
+        )
+        self.assertEqual(initial["scheduled_messages"], expected)
 
     def test_fetch_scheduled_messages(self) -> None:
         self.login("hamlet")

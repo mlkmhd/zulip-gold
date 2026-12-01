@@ -802,6 +802,7 @@ mod _zulip_backend {
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(render_projected_reminder_rows, module)?)?;
+        module.add_function(wrap_pyfunction!(render_projected_send_later_rows, module)?)?;
         module.add_function(wrap_pyfunction!(collect_prepared_scheduled_ids, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_scheduled_create_result,
@@ -7556,31 +7557,69 @@ mod _zulip_backend {
         resolve_recipient: &Bound<'py, PyAny>,
         convert_date: &Bound<'py, PyAny>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
+        render_projected_scheduled_list_rows(rows, resolve_recipient, convert_date, None)
+    }
+
+    #[pyfunction]
+    fn render_projected_send_later_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        resolve_recipient: &Bound<'py, PyAny>,
+        convert_date: &Bound<'py, PyAny>,
+        dm_topic: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        render_projected_scheduled_list_rows(rows, resolve_recipient, convert_date, Some(dm_topic))
+    }
+
+    fn render_projected_scheduled_list_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        resolve_recipient: &Bound<'py, PyAny>,
+        convert_date: &Bound<'py, PyAny>,
+        dm_topic: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
         let py = rows.py();
         let result = PyList::empty(py);
         for row in rows.try_iter()? {
             let row = row?;
-            let target = row.getattr("reminder_target_message_id")?;
-            if target.is_none() {
-                return Ok(None);
-            }
+            let target = if dm_topic.is_none() {
+                let target = row.getattr("reminder_target_message_id")?;
+                if target.is_none() {
+                    return Ok(None);
+                }
+                target
+            } else {
+                py.None().into_bound(py)
+            };
             let recipient =
                 resolve_recipient.call1((row.getattr("recipient")?, row.getattr("sender_id")?))?;
             let recipient = recipient.cast::<PyTuple>()?;
             let kind = recipient.get_item(1)?;
-            if !kind.eq("private")? {
+            let to = recipient.get_item(0)?;
+            let (to, topic) = if kind.eq("private")? {
+                if let Some(dm_topic) = dm_topic
+                    && !row.getattr("subject")?.eq(dm_topic)?
+                {
+                    return Ok(None);
+                }
+                (to, py.None().into_bound(py))
+            } else if dm_topic.is_some() && kind.eq("stream")? {
+                let to = to.cast::<PyList>()?;
+                if to.len() != 1 {
+                    return Ok(None);
+                }
+                (to.get_item(0)?, row.getattr("subject")?)
+            } else {
                 return Ok(None);
-            }
+            };
             let timestamp = convert_date.call1((row.getattr("scheduled_timestamp")?,))?;
             let fields = PyTuple::new(
                 py,
                 [
                     row.getattr("id")?,
-                    recipient.get_item(0)?,
+                    to,
                     kind,
                     row.getattr("content")?,
                     row.getattr("rendered_content")?,
-                    py.None().into_bound(py),
+                    topic,
                     timestamp,
                     row.getattr("failed")?,
                     target,

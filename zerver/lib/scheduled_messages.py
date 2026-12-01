@@ -14,7 +14,7 @@ from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.recipient_parsing import extract_direct_message_recipient_ids, extract_stream_id
 from zerver.lib.timestamp import datetime_to_timestamp, timestamp_to_datetime
-from zerver.models import ScheduledMessage, UserProfile
+from zerver.models import Message, ScheduledMessage, UserProfile
 from zerver.models.scheduled_jobs import (
     APIReminderDirectMessageDict,
     APIScheduledDirectMessageDict,
@@ -53,6 +53,9 @@ _rust_prepared_scheduled_response = load_native_contract(
 )
 _serialize_prepared_scheduled_rows = getattr(
     _rust_prepared_scheduled_response, "serialize_prepared_scheduled_rows", None
+)
+_render_projected_send_later_rows = getattr(
+    _rust_prepared_scheduled_response, "render_projected_send_later_rows", None
 )
 _render_projected_reminder_rows = getattr(
     _rust_prepared_scheduled_response, "render_projected_reminder_rows", None
@@ -239,6 +242,15 @@ def get_undelivered_scheduled_messages(
         delivered=False,
         delivery_type=ScheduledMessage.SEND_LATER,
     ).order_by("scheduled_timestamp")
+    render = _render_projected_send_later_rows
+    if callable(render):
+        rows = scheduled_messages.select_related("recipient")
+        wire = cast(
+            "list[APIScheduledDirectMessageDict | APIScheduledStreamMessageDict] | None",
+            render(rows, get_recipient_ids, datetime_to_timestamp, Message.DM_TOPIC),
+        )
+        if wire is not None:
+            return wire
     if _serialize_prepared_scheduled_rows is not None:
         return _serialize_prepared_scheduled_rows(scheduled_messages, "to_dict")
     scheduled_message_dicts: list[APIScheduledDirectMessageDict | APIScheduledStreamMessageDict] = [
