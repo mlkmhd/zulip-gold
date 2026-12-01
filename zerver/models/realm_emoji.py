@@ -27,6 +27,11 @@ _index_prepared_active_realm_emoji_rows = getattr(
 )
 
 
+_render_projected_realm_emoji_rows = getattr(
+    _emoji_display_backend, "render_projected_realm_emoji_rows", None
+)
+
+
 class EmojiInfo(TypedDict):
     id: str
     name: str
@@ -119,6 +124,10 @@ def emoji_as_emojiinfo(realm_emoji: RealmEmoji) -> EmojiInfo:
     return emoji_dict
 
 
+_reference_emoji_as_emojiinfo = emoji_as_emojiinfo
+_reference_emoji_row_renderer = _render_prepared_realm_emoji_row
+
+
 def get_all_custom_emoji_for_realm_uncached(realm_id: int) -> dict[str, EmojiInfo]:
     # RealmEmoji objects with file_name=None are still in the process
     # of being uploaded, and we expect to be cleaned up by a
@@ -126,6 +135,20 @@ def get_all_custom_emoji_for_realm_uncached(realm_id: int) -> dict[str, EmojiInf
     # exclude them.
     query = RealmEmoji.objects.filter(realm_id=realm_id).exclude(file_name=None)
 
+    native = _render_projected_realm_emoji_rows
+    if (
+        callable(native)
+        and emoji_as_emojiinfo is _reference_emoji_as_emojiinfo
+        and _render_prepared_realm_emoji_row is _reference_emoji_row_renderer
+    ):
+        from zerver.lib.upload import get_emoji_url
+
+        selected = query.values_list(
+            "id", "name", "file_name", "realm_id", "is_animated", "deactivated", "author_id"
+        ).iterator()
+        projected = cast("dict[str, EmojiInfo] | None", native(selected, get_emoji_url))
+        if projected is not None:
+            return projected
     rows = query.iterator()
     if callable(_index_prepared_realm_emoji_rows):
         return cast(

@@ -177,7 +177,8 @@ class RealmEmojiTest(ZulipTestCase):
 
         render = emoji_model._render_prepared_realm_emoji_row
         index = emoji_model._index_prepared_realm_emoji_rows
-        if not callable(render) or not callable(index):
+        projected = emoji_model._render_projected_realm_emoji_rows
+        if not callable(render) or not callable(index) or not callable(projected):
             self.skipTest("Rust realm emoji payload renderer is unavailable")
         author = self.example_user("iago")
         animated = RealmEmoji.objects.create(
@@ -212,6 +213,15 @@ class RealmEmojiTest(ZulipTestCase):
                 actual = emoji_model.get_all_custom_emoji_for_realm_uncached(realm_id)
             index_call.assert_called_once()
             self.assertEqual(render_call.call_count, len(expected))
+            with (
+                patch.object(
+                    emoji_model, "_render_projected_realm_emoji_rows", wraps=projected
+                ) as projected_call,
+                self.assert_database_query_count(1),
+            ):
+                compact = emoji_model.get_all_custom_emoji_for_realm_uncached(realm_id)
+            projected_call.assert_called_once()
+            self.assertEqual(orjson.dumps(compact), orjson.dumps(expected))
 
         self.assertEqual(actual, expected)
         self.assertEqual(list(actual), list(expected))

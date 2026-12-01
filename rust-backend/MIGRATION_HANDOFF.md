@@ -11855,3 +11855,11 @@ compatibility are unchanged; pattern validation and conversion are untouched.
 Rust builds the same definitions from the four columns in the existing
 realm-scoped read, using the same projected-row helper as linkifiers.
 Definition setup, templates, validation and events are unchanged.
+
+### Custom emoji payloads from selected columns
+
+Rust indexes the same cached realm emoji payload directly from the
+selected columns, using Django's configured upload backend to build URLs.
+Pending uploads remain excluded, archived emoji remain visible where
+already included, and only animated emoji get a still image URL.
+Caching, access and image writes are unchanged.

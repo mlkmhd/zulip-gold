@@ -6676,6 +6676,49 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_projected_realm_emoji_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        get_url: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let py = rows.py();
+        let output = PyDict::new(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != 7 {
+                return Ok(None);
+            }
+            let id = row.get_item(0)?.str()?;
+            let name = row.get_item(1)?;
+            let filename = row.get_item(2)?;
+            let realm = row.get_item(3)?;
+            let animated = row.get_item(4)?.is_truthy()?;
+            let deactivated = row.get_item(5)?;
+            let author = row.get_item(6)?;
+            let source = get_url.call1((&filename, &realm))?;
+            let payload = render_prepared_realm_emoji_row(
+                id.as_any(),
+                &name,
+                &source,
+                &deactivated,
+                &author,
+            )?;
+            if animated {
+                let fields = PyDict::new(py);
+                fields.set_item("still", true)?;
+                payload.set_item(
+                    "still_url",
+                    get_url.call((&filename, &realm), Some(&fields))?,
+                )?;
+            }
+            output.set_item(id, payload)?;
+        }
+        Ok(Some(output))
+    }
+
+    #[pyfunction]
     fn index_prepared_realm_emoji_rows<'py>(
         rows: &Bound<'py, PyAny>,
         render_row: &Bound<'py, PyAny>,
