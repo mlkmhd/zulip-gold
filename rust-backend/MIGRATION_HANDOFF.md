@@ -11651,3 +11651,11 @@ without copying their names. It evaluates only the three existing named
 deployment controls and keeps plural and branded-name precedence. The tests
 change settings inside one process to verify current values, not snapshots.
 Database lookups and policy values still come from Django.
+
+The availability and reservation rules are shared by PyO3 and the standalone
+Rust library. A read-only local PostgreSQL integration test verifies current
+organization occupancy on a disposable Django fixture, including the root
+case, with reserved facts provided explicitly by the test. This is a staged
+data-provider prerequisite, not a listener or independent HTTP operation.
+A standalone rollout still needs parity for runtime policy provisioning,
+Django host/method/locale semantics and HTTP responses.
