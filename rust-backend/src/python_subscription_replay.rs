@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyList, PySet, PyString};
+use pyo3::types::{PyBool, PyInt, PyList, PySet, PyString};
 
 use crate::python_schedule_replay::{fields, int_field};
 
@@ -265,4 +265,63 @@ pub(crate) fn replay_prepared_subscription_update(
         sub.set_item(property, &value)?;
     }
     Ok(true)
+}
+
+type SettingField<'py> = (Bound<'py, PyString>, Bound<'py, PyAny>);
+type SettingWrite<'py> = (
+    Bound<'py, PyString>,
+    Bound<'py, PyAny>,
+    Vec<SettingField<'py>>,
+);
+
+#[pyfunction]
+pub(crate) fn prepare_subscription_setting_write<'py>(
+    py: Python<'py>,
+    property: &Bound<'py, PyAny>,
+    value: &Bound<'py, PyAny>,
+) -> Option<SettingWrite<'py>> {
+    let field = property.cast_exact::<PyString>().ok()?;
+    let field_name = field.to_str().ok()?;
+    match field_name {
+        "in_home_view" | "is_muted" => {
+            let input = value.cast_exact::<PyBool>().ok()?.is_true();
+            let legacy_key = pyo3::intern!(py, "in_home_view");
+            let database_key = pyo3::intern!(py, "is_muted");
+            let muted = if field_name == "in_home_view" {
+                !input
+            } else {
+                input
+            };
+            let database_value = PyBool::new(py, muted).to_owned().into_any();
+            let legacy_value = PyBool::new(py, !muted).to_owned().into_any();
+            Some((
+                database_key.clone(),
+                database_value.clone(),
+                vec![
+                    (legacy_key.clone(), legacy_value),
+                    (database_key.clone(), database_value),
+                ],
+            ))
+        }
+        "color" if value.is_exact_instance_of::<PyString>() => Some((
+            field.clone(),
+            value.clone(),
+            vec![(field.clone(), value.clone())],
+        )),
+        "desktop_notifications"
+        | "audible_notifications"
+        | "push_notifications"
+        | "email_notifications"
+        | "pin_to_top"
+        | "wildcard_mentions_notify"
+            if value.is_exact_instance_of::<PyBool>() =>
+        {
+            Some((
+                field.clone(),
+                value.clone(),
+                vec![(field.clone(), value.clone())],
+            ))
+        }
+        _ => None,
+    }
 }

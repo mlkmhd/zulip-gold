@@ -39,6 +39,7 @@ from zerver.lib.event_types import (
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.mention import silent_mention_syntax_for_user, silent_mention_syntax_for_user_group
 from zerver.lib.message import get_last_message_id
+from zerver.lib.native_channel_payload import prepare_subscription_setting_write
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.stream_color import pick_colors
 from zerver.lib.stream_subscription import (
@@ -1200,15 +1201,14 @@ def do_change_subscription_property(
     *,
     acting_user: UserProfile | None,
 ) -> None:
-    database_property_name = property_name
-    database_value = value
-
-    # For this property, is_muted is used in the database, but
-    # in_home_view is still in the API, since we haven't fully
-    # migrated to the new name yet.
-    if property_name == "in_home_view":
-        database_property_name = "is_muted"
-        database_value = not value
+    prepared = prepare_subscription_setting_write(property_name, value)
+    if prepared is not None:
+        database_property_name, database_value, _ = prepared
+    elif property_name == "in_home_view":
+        # The deprecated API field is the inverse of the persisted field.
+        database_property_name, database_value = "is_muted", not value
+    else:
+        database_property_name, database_value = property_name, value
 
     old_value = getattr(sub, database_property_name)
     setattr(sub, database_property_name, database_value)
@@ -1228,25 +1228,22 @@ def do_change_subscription_property(
         },
     )
 
-    # This first in_home_view event is deprecated and will be removed
-    # once clients are migrated to handle the subscription update event
-    # with is_muted as the property name.
-    if database_property_name == "is_muted":
-        event_value = not database_value
-        in_home_view_event = SubscriptionUpdateEvent(
-            property="in_home_view",
+    if prepared is not None:
+        events = prepared[2]
+    else:
+        events = []
+        # The deprecated event precedes the modern one for old clients.
+        if database_property_name == "is_muted":
+            events.append(("in_home_view", not database_value))
+        events.append((database_property_name, database_value))
+
+    for event_property, event_value in events:
+        event = SubscriptionUpdateEvent(
+            property=event_property,
             value=event_value,
             stream_id=stream.id,
         )
-
-        send_event_on_commit(user_profile.realm, in_home_view_event, [user_profile.id])
-
-    event = SubscriptionUpdateEvent(
-        property=database_property_name,
-        value=database_value,
-        stream_id=stream.id,
-    )
-    send_event_on_commit(user_profile.realm, event, [user_profile.id])
+        send_event_on_commit(user_profile.realm, event, [user_profile.id])
 
 
 def send_change_stream_permission_notification(

@@ -1,9 +1,13 @@
+from unittest import mock
+
 import orjson
 
+from zerver.lib import native_channel_payload
 from zerver.lib.subscription_info import gather_subscriptions, gather_subscriptions_helper
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import get_subscription
-from zerver.models import Recipient, Subscription
+from zerver.models import RealmAuditLog, Recipient, Subscription
+from zerver.models.realm_audit_logs import AuditLogEventType
 
 
 class SubscriptionPropertiesTest(ZulipTestCase):
@@ -198,6 +202,68 @@ class SubscriptionPropertiesTest(ZulipTestCase):
         self.assert_json_success(result)
         updated_sub = get_subscription(sub["name"], user)
         self.assertEqual(updated_sub.pin_to_top, not new_pin_to_top)
+
+    def test_prepared_setting_write_persists_audit_and_legacy_event_order(self) -> None:
+        user = self.example_user("hamlet")
+        native = native_channel_payload._prepare_subscription_setting_write
+
+        def proof(field: str, value: object) -> object:
+            assert native is not None
+            result = native(field, value)
+            assert result is not None
+            return result
+
+        for use_native in (False, True) if native is not None else (False,):
+            with self.subTest(use_native=use_native):
+                channel = self.subscribe(user, f"Subscription write {use_native}")
+                witness = mock.Mock(side_effect=proof) if use_native else None
+                with (
+                    mock.patch.object(
+                        native_channel_payload, "_prepare_subscription_setting_write", witness
+                    ),
+                    self.capture_send_event_calls(expected_num_events=2) as events,
+                ):
+                    result = self.api_patch(
+                        user,
+                        f"/api/v1/users/me/subscriptions/{channel.id}",
+                        {"property": "in_home_view", "value": "false"},
+                    )
+                self.assert_json_success(result)
+                if witness is not None:
+                    witness.assert_called_once_with("in_home_view", False)
+                self.assertIs(get_subscription(channel.name, user).is_muted, True)
+                audit = RealmAuditLog.objects.get(
+                    event_type=AuditLogEventType.SUBSCRIPTION_PROPERTY_CHANGED,
+                    modified_stream=channel,
+                    modified_user=user,
+                    acting_user=user,
+                )
+                self.assertEqual(
+                    audit.extra_data,
+                    {
+                        "property": "is_muted",
+                        RealmAuditLog.OLD_VALUE: False,
+                        RealmAuditLog.NEW_VALUE: True,
+                    },
+                )
+                self.assertEqual(
+                    [(e["event"]["property"], e["event"]["value"]) for e in events],
+                    [("in_home_view", False), ("is_muted", True)],
+                )
+
+    def test_native_setting_write_declines_nonstandard_values(self) -> None:
+        native = native_channel_payload._prepare_subscription_setting_write
+        if native is None:
+            self.skipTest("Native subscription setting preparation is unavailable")
+        self.assertIsNone(native("in_home_view", None))
+        self.assertIsNone(native("is_muted", 1))
+        self.assertIsNone(native("color", False))
+        self.assertIsNone(native("unknown", True))
+        self.assertEqual(native("color", "#aabbcc"), ("color", "#aabbcc", [("color", "#aabbcc")]))
+        self.assertEqual(
+            native("is_muted", False),
+            ("is_muted", False, [("in_home_view", True), ("is_muted", False)]),
+        )
 
     def test_change_is_muted(self) -> None:
         test_user = self.example_user("hamlet")

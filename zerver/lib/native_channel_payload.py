@@ -148,6 +148,23 @@ def order_subscription_lists(
     never.sort(key=lambda row: row["name"])
 
 
+_subscription_setting_write_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_SETTING_WRITE", "PREPARED_SUBSCRIPTION_SETTING_WRITE_API"
+)
+_prepare_subscription_setting_write = getattr(
+    _subscription_setting_write_backend, "prepare_subscription_setting_write", None
+)
+
+
+def prepare_subscription_setting_write(
+    field: str, value: object
+) -> tuple[str, bool | str, list[tuple[str, bool | str]]] | None:
+    native = _prepare_subscription_setting_write
+    if native is None:
+        return None
+    return cast("tuple[str, bool | str, list[tuple[str, bool | str]]] | None", native(field, value))
+
+
 _subscriber_rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_SUBSCRIBER_ROWS", "PREPARED_SUBSCRIBER_ROWS_API"
 )
