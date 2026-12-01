@@ -11682,3 +11682,9 @@ The existing minimum and warning values are read on every call, and the
 Python comparator still handles nonnumeric and version-suffix cases. The
 homepage continues to apply the original warning and blocking decisions.
 No access policy, client threshold, or HTTP route changed.
+
+The subdomain test now captures the explicitly allowed synthetic policy
+fields and the canonical name sets from Django, then compares the same
+46 cases over real TCP through a loopback-only integration-test router.
+The test refuses an unrelated host/path; it does not define the
+deployment's host policy. The production listener remains unmodified.
