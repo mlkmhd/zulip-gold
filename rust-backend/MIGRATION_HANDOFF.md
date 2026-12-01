@@ -11877,3 +11877,11 @@ Rust assembles the registration catalog from the existing ordered account
 definitions. Django continues resolving each lazy label under the active
 request language. Account validation, profile updates and URL templates are
 unchanged.
+
+### Undelivered reminder lists with joined recipients
+
+Rust builds the existing reminder list rows without calling the model
+serializer for each row. Django joins the recipient, uses the selected
+sender ID, and retains the existing recipient resolver and timestamp
+conversion. Ownership, failure visibility and scheduled order do not
+change. Delivery, scheduling writes and event routing are unchanged.

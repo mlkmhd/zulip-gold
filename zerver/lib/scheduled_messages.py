@@ -7,12 +7,13 @@ from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 from pydantic import Json, ValidatorFunctionWrapHandler, WrapValidator
 
+from zerver.lib.display_recipient import get_recipient_ids
 from zerver.lib.event_types import RemindersRemoveEvent, ScheduledMessagesRemoveEvent
 from zerver.lib.exceptions import DeliveryTimeNotInFutureError, JsonableError, ResourceNotFoundError
 from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.recipient_parsing import extract_direct_message_recipient_ids, extract_stream_id
-from zerver.lib.timestamp import timestamp_to_datetime
+from zerver.lib.timestamp import datetime_to_timestamp, timestamp_to_datetime
 from zerver.models import ScheduledMessage, UserProfile
 from zerver.models.scheduled_jobs import (
     APIReminderDirectMessageDict,
@@ -52,6 +53,9 @@ _rust_prepared_scheduled_response = load_native_contract(
 )
 _serialize_prepared_scheduled_rows = getattr(
     _rust_prepared_scheduled_response, "serialize_prepared_scheduled_rows", None
+)
+_render_projected_reminder_rows = getattr(
+    _rust_prepared_scheduled_response, "render_projected_reminder_rows", None
 )
 _build_prepared_scheduled_create_result = getattr(
     _rust_prepared_scheduled_response, "build_prepared_scheduled_create_result", None
@@ -254,6 +258,15 @@ def get_undelivered_reminders(
         delivered=False,
         delivery_type=ScheduledMessage.REMIND,
     ).order_by("scheduled_timestamp")
+    render = _render_projected_reminder_rows
+    if callable(render):
+        rows = reminders.select_related("recipient")
+        wire = cast(
+            "list[APIReminderDirectMessageDict] | None",
+            render(rows, get_recipient_ids, datetime_to_timestamp),
+        )
+        if wire is not None:
+            return wire
     if _serialize_prepared_scheduled_rows is not None:
         return _serialize_prepared_scheduled_rows(reminders, "to_reminder_dict")
     reminder_dicts: list[APIReminderDirectMessageDict] = [

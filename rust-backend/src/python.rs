@@ -801,6 +801,7 @@ mod _zulip_backend {
         module.add("CLIENT_READ_DEFAULTS_API", 1)?;
         module.add("EXACT_CHANNEL_TOPIC_API", 1)?;
         module.add("PREPARED_SCHEDULED_RESPONSE_API", 1)?;
+        module.add_function(wrap_pyfunction!(render_projected_reminder_rows, module)?)?;
         module.add_function(wrap_pyfunction!(collect_prepared_scheduled_ids, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_scheduled_create_result,
@@ -7545,6 +7546,50 @@ mod _zulip_backend {
             result.append(row?.call_method0(serializer)?)?;
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn render_projected_reminder_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        resolve_recipient: &Bound<'py, PyAny>,
+        convert_date: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let py = rows.py();
+        let result = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let target = row.getattr("reminder_target_message_id")?;
+            if target.is_none() {
+                return Ok(None);
+            }
+            let recipient =
+                resolve_recipient.call1((row.getattr("recipient")?, row.getattr("sender_id")?))?;
+            let recipient = recipient.cast::<PyTuple>()?;
+            let kind = recipient.get_item(1)?;
+            if !kind.eq("private")? {
+                return Ok(None);
+            }
+            let timestamp = convert_date.call1((row.getattr("scheduled_timestamp")?,))?;
+            let fields = PyTuple::new(
+                py,
+                [
+                    row.getattr("id")?,
+                    recipient.get_item(0)?,
+                    kind,
+                    row.getattr("content")?,
+                    row.getattr("rendered_content")?,
+                    py.None().into_bound(py),
+                    timestamp,
+                    row.getattr("failed")?,
+                    target,
+                ],
+            )?;
+            let Some(payload) = format_prepared_scheduled_response(py, fields.as_any())? else {
+                return Ok(None);
+            };
+            result.append(payload)?;
+        }
+        Ok(Some(result))
     }
 
     #[pyfunction]

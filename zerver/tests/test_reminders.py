@@ -4,7 +4,10 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import orjson
 import time_machine
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from typing_extensions import override
 
 from zerver.actions.realm_settings import do_deactivate_realm
@@ -14,6 +17,8 @@ from zerver.actions.scheduled_messages import (
 )
 from zerver.actions.streams import do_change_stream_group_based_setting
 from zerver.actions.users import change_user_is_active
+from zerver.lib import scheduled_messages
+from zerver.lib.events import fetch_initial_state_data
 from zerver.lib.message import get_user_mentions_for_display
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import most_recent_message
@@ -157,6 +162,45 @@ class RemindersTest(ZulipTestCase):
             message_id,
         )
         self.assertEqual(scheduled_message.topic_name(), Message.DM_TOPIC)
+
+    def test_read_reminders_matches_initial_state_and_reference(self) -> None:
+        user = self.example_user("hamlet")
+        other_user = self.example_user("othello")
+        native = scheduled_messages._render_projected_reminder_rows
+        self.assertEqual(scheduled_messages.get_undelivered_reminders(user), [])
+        last = self.create_reminder("later")
+        first = self.create_reminder("زودتر")
+        done = self.create_reminder("already delivered")
+        other = self.create_reminder("another owner")
+        first.scheduled_timestamp = last.scheduled_timestamp - datetime.timedelta(hours=1)
+        first.failed = True
+        first.save(update_fields=["scheduled_timestamp", "failed"])
+        done.delivered = True
+        done.save(update_fields=["delivered"])
+        other.sender = other_user
+        other.save(update_fields=["sender"])
+
+        # Keep cache warm before comparing only the two list queries.
+        scheduled_messages.get_undelivered_reminders(user)
+        with (
+            mock.patch.object(scheduled_messages, "_render_projected_reminder_rows", None),
+            CaptureQueriesContext(connection) as old_queries,
+        ):
+            expected = scheduled_messages.get_undelivered_reminders(user)
+        with CaptureQueriesContext(connection) as new_queries:
+            actual = scheduled_messages.get_undelivered_reminders(user)
+        self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
+        self.assertEqual([row["reminder_id"] for row in actual], [first.id, last.id])
+        self.assertEqual([row["failed"] for row in actual], [True, False])
+        self.assertEqual([row["to"] for row in actual], [[user.id], [user.id]])
+        if callable(native):
+            self.assertLessEqual(len(new_queries), len(old_queries) - 4)
+
+        response = self.api_get(user, "/api/v1/reminders")
+        self.assert_json_success(response)
+        self.assertEqual(response.json()["reminders"], expected)
+        initial = fetch_initial_state_data(user, realm=user.realm, event_types=["reminders"])
+        self.assertEqual(initial["reminders"], expected)
 
     def test_schedule_reminder_with_bad_timestamp(self) -> None:
         self.login("hamlet")
