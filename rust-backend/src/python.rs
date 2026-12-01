@@ -6265,12 +6265,13 @@ mod _zulip_backend {
     fn sorted_prepared_name_rows<'py>(
         rows: &Bound<'py, PyList>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let name_key = pyo3::intern!(rows.py(), "name");
         let mut keyed_rows = Vec::with_capacity(rows.len());
         for row in rows.iter() {
             let Some(fields) = crate::python_schedule_replay::fields(&row) else {
                 return Ok(None);
             };
-            let Some(name) = fields.get_item("name")? else {
+            let Some(name) = fields.get_item(name_key)? else {
                 return Ok(None);
             };
             let Ok(name) = name.cast_exact::<PyString>() else {
@@ -6462,6 +6463,8 @@ mod _zulip_backend {
     ) -> PyResult<Option<(Bound<'py, PyDict>, Bound<'py, PyDict>)>> {
         let by_recipient = PyDict::new(rows.py());
         let by_id = PyDict::new(rows.py());
+        let recipient_key = pyo3::intern!(rows.py(), "recipient_id");
+        let id_key = pyo3::intern!(rows.py(), "id");
         for row in rows.iter() {
             let Ok(row) = row.cast_exact::<PyDict>() else {
                 return Ok(None);
@@ -6472,7 +6475,7 @@ mod _zulip_backend {
             {
                 return Ok(None);
             }
-            let (Some(recipient), Some(id)) = (row.get_item("recipient_id")?, row.get_item("id")?)
+            let (Some(recipient), Some(id)) = (row.get_item(recipient_key)?, row.get_item(id_key)?)
             else {
                 return Ok(None);
             };
@@ -6501,6 +6504,8 @@ mod _zulip_backend {
             return Ok(None);
         }
         let py = rows.py();
+        let recipient_key = pyo3::intern!(py, "recipient_id");
+        let active_key = pyo3::intern!(py, "active");
         let selected = PyList::empty(py);
         let all_ids = PySet::empty(py)?;
         let active_ids = PySet::empty(py)?;
@@ -6508,7 +6513,7 @@ mod _zulip_backend {
             let Some(data) = crate::python_schedule_replay::fields(&row) else {
                 return Ok(None);
             };
-            let Some(recipient) = data.get_item("recipient_id")? else {
+            let Some(recipient) = data.get_item(recipient_key)? else {
                 return Ok(None);
             };
             let Ok(recipient) = recipient.cast_exact::<PyInt>() else {
@@ -6521,7 +6526,7 @@ mod _zulip_backend {
                 continue;
             }
             if collect_active {
-                let Some(active) = data.get_item("active")? else {
+                let Some(active) = data.get_item(active_key)? else {
                     return Ok(None);
                 };
                 let Ok(active) = active.cast_exact::<PyBool>() else {
@@ -6604,6 +6609,9 @@ mod _zulip_backend {
         } else {
             None
         };
+        let id_key = pyo3::intern!(rows.py(), "stream_id");
+        let partial_key = pyo3::intern!(rows.py(), "partial_subscribers");
+        let full_key = pyo3::intern!(rows.py(), "subscribers");
         let mut prepared = Vec::with_capacity(rows.len());
         for row in rows.iter() {
             let Ok(row) = row.cast_into_exact::<PyDict>() else {
@@ -6615,7 +6623,7 @@ mod _zulip_backend {
             {
                 return Ok(false);
             }
-            let Some(id) = row.get_item("stream_id")? else {
+            let Some(id) = row.get_item(id_key)? else {
                 return Ok(false);
             };
             let Ok(id) = id.cast_exact::<PyInt>() else {
@@ -6628,11 +6636,7 @@ mod _zulip_backend {
                 Some(index) => index.contains(id)?,
                 None => partial_ids.contains(id)?,
             };
-            let field = if partial {
-                "partial_subscribers"
-            } else {
-                "subscribers"
-            };
+            let field = if partial { partial_key } else { full_key };
             prepared.push((row, field, roster));
         }
         for (row, field, roster) in prepared {
