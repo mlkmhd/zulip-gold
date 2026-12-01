@@ -11795,3 +11795,11 @@ and name from that query and shapes the list directly, without first
 building Django models. API field order, rows and number of queries are
 unchanged. Older extensions and other query objects keep the previous
 path; this does not add an independent HTTP route.
+
+### Saved snippets from their four response fields
+
+The list and initial-state reads still use Django's per-user filter, but
+only select ID, title, content and creation time for the native renderer.
+Rust formats the list without constructing snippet models. The same
+Python datetime timestamp conversion and truncation handle legacy values.
+Ownership, events, payload order and independent routes do not change.

@@ -1,6 +1,7 @@
 from typing import Any, TypeVar, cast
 
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 
@@ -11,7 +12,7 @@ from zerver.lib.event_types import (
     SavedSnippetsUpdateEvent,
 )
 from zerver.lib.exceptions import ResourceNotFoundError
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import RealmAuditLog, SavedSnippet, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.tornado.django_api import send_event_on_commit
@@ -94,6 +95,18 @@ try:
 except ImportError:
     _rust_saved_snippet_display = None
 
+try:
+    _saved_snippet_projected_rows_backend = load_native_contract(
+        "ZULIP_RUST_SAVED_SNIPPET_DISPLAY", "SAVED_SNIPPET_PROJECTED_ROWS_API"
+    )
+except ImportError:
+    _saved_snippet_projected_rows_backend = None
+
+_render_projected_saved_snippet_rows = getattr(
+    _saved_snippet_projected_rows_backend, "render_projected_saved_snippet_rows", None
+)
+_reference_saved_snippet_dict = SavedSnippet.to_api_dict
+
 _render_saved_snippet_display_rows = getattr(
     _rust_saved_snippet_display, "render_saved_snippet_display_rows", None
 )
@@ -148,6 +161,21 @@ def _saved_snippet_removal_event(snippet_id: int) -> SavedSnippetsRemoveEvent:
 
 def do_get_saved_snippets(user_profile: UserProfile) -> list[dict[str, Any]]:
     saved_snippets = SavedSnippet.objects.filter(user_profile=user_profile)
+    render_projected = _render_projected_saved_snippet_rows
+    if (
+        render_projected is not None
+        and is_exact_runtime_type(saved_snippets, QuerySet)
+        and SavedSnippet.to_api_dict is _reference_saved_snippet_dict
+    ):
+        fields = saved_snippets.values_list("id", "title", "content", "date_created")
+        rows = cast("list[dict[str, Any]] | None", render_projected(fields, int))
+        if rows is not None:
+            return rows
+        return [
+            {"id": id, "title": title, "content": content, "date_created": int(date.timestamp())}
+            for id, title, content, date in fields
+        ]
+
     prepare = _render_prepared_saved_snippet_get_rows
     render = _render_saved_snippet_display_rows
     if prepare is not None and callable(render):

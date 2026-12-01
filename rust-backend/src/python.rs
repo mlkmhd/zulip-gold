@@ -468,6 +468,7 @@ mod _zulip_backend {
         module.add("ANALYTICS_TIME_BUCKETS_API", 1)?;
         module.add("ANALYTICS_CHART_TIMESTAMP_API", 1)?;
         module.add("SAVED_SNIPPET_DISPLAY_API", 1)?;
+        module.add("SAVED_SNIPPET_PROJECTED_ROWS_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_saved_snippet_event,
             module
@@ -1788,7 +1789,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_saved_snippet_display::{
-        render_prepared_saved_snippet_event_row, render_saved_snippet_display_rows,
+        render_prepared_saved_snippet_event_row, render_projected_saved_snippet_rows,
+        render_saved_snippet_display_rows,
     };
 
     #[pymodule_export]

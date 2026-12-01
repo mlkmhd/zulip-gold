@@ -53,6 +53,45 @@ pub(crate) fn render_saved_snippet_display_rows<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn render_projected_saved_snippet_rows<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyAny>,
+    as_int: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let output = PyList::empty(py);
+    for value in values.try_iter()? {
+        let value = value?;
+        let Ok(fields) = value.cast_exact::<PyTuple>() else {
+            return Ok(None);
+        };
+        if fields.len() != 4 {
+            return Ok(None);
+        }
+        let (Ok(id), Ok(title), Ok(content)) = (
+            fields.get_item(0)?.cast_into_exact::<PyInt>(),
+            fields.get_item(1)?.cast_into_exact::<PyString>(),
+            fields.get_item(2)?.cast_into_exact::<PyString>(),
+        ) else {
+            return Ok(None);
+        };
+        let date = as_int.call1((fields.get_item(3)?.call_method0("timestamp")?,))?;
+        let Ok(date) = date.cast_into_exact::<PyInt>() else {
+            return Ok(None);
+        };
+        output.append(
+            Row {
+                id,
+                title,
+                content,
+                date,
+            }
+            .render(py)?,
+        )?;
+    }
+    Ok(Some(output))
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_saved_snippet_event_row<'py>(
     py: Python<'py>,
     row: &Bound<'py, PyAny>,

@@ -142,6 +142,44 @@ class SavedSnippetDisplayRustTest(TestCase):
 
 
 class SavedSnippetNativeGetIsolationTest(ZulipTestCase):
+    def test_projected_rows_keep_api_and_initial_state_parity(self) -> None:
+        from zerver.lib.events import fetch_initial_state_data
+
+        user = self.example_user("hamlet")
+        other = self.example_user("cordelia")
+        date = datetime(1969, 12, 31, 23, 59, 59, 500000, tzinfo=timezone.utc)
+        own = SavedSnippet.objects.create(
+            realm=user.realm, user_profile=user, title="نمونه", content="**متن**", date_created=date
+        )
+        SavedSnippet.objects.create(
+            realm=other.realm, user_profile=other, title="Different owner", content="Other"
+        )
+        native = actions._render_projected_saved_snippet_rows
+        target = "/api/v1/saved_snippets"
+        with patch.object(actions, "_render_projected_saved_snippet_rows", None):
+            reference = self.api_get(user, target)
+
+        if native is None:
+            self.assertEqual(
+                self.assert_json_success(reference)["saved_snippets"], [own.to_api_dict()]
+            )
+            return
+
+        with patch.object(actions, "_render_projected_saved_snippet_rows", wraps=native) as witness:
+            actual = self.api_get(user, target)
+            initial = fetch_initial_state_data(
+                user, realm=user.realm, event_types=["saved_snippets"]
+            )
+        self.assertEqual(actual.content, reference.content)
+        self.assertEqual(initial["saved_snippets"], [own.to_api_dict()])
+        self.assertEqual(initial["saved_snippets"][0]["date_created"], 0)
+        self.assertEqual(witness.call_count, 2)
+        for invocation in witness.call_args_list:
+            values = invocation.args[0]
+            self.assertEqual(values._fields, ("id", "title", "content", "date_created"))
+            self.assertEqual(list(values), [(own.id, own.title, own.content, date)])
+
+    @patch.object(actions, "_render_projected_saved_snippet_rows", None)
     def test_register_renders_same_saved_snippet_rows_before_event_replay(self) -> None:
         render = actions._render_saved_snippet_display_rows
         if not callable(render):
@@ -172,6 +210,7 @@ class SavedSnippetNativeGetIsolationTest(ZulipTestCase):
         self.assertEqual(self.assert_json_success(result)["saved_snippets"], [own.to_api_dict()])
         native.assert_called_once_with([(own.id, own.title, own.content, int(date.timestamp()))])
 
+    @patch.object(actions, "_render_projected_saved_snippet_rows", None)
     def test_matching_wheel_renders_only_the_current_users_snippets(self) -> None:
         if not supports_default_rust_backend() or os.environ.get(
             "ZULIP_RUST_SAVED_SNIPPET_DISPLAY"
