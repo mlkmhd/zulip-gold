@@ -156,6 +156,28 @@ def rewrite_prepared_unread_stream_topics(details: object, fallback: str) -> boo
     )
 
 
+_message_notification_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_MESSAGE_NOTIFICATION_DATA", "PREPARED_MESSAGE_NOTIFICATION_DATA_API"
+)
+_prepare_message_notification_data = getattr(
+    _message_notification_backend, "prepare_message_notification_data", None
+)
+
+
+def prepare_message_notification_data(
+    source: dict[str, Any], mentioned_group: int | None
+) -> dict[str, Any]:
+    native = _prepare_message_notification_data
+    if native is not None and type(source) is dict:
+        prepared = native(source, mentioned_group)
+        if prepared is not None:
+            return cast(dict[str, Any], prepared)
+    internal = {**source}
+    internal.pop("user_id")
+    internal["mentioned_user_group_id"] = mentioned_group
+    return internal
+
+
 _client_message_event_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_CLIENT_MESSAGE_EVENT", "PREPARED_CLIENT_MESSAGE_EVENT_API"
 )

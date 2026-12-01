@@ -1639,6 +1639,25 @@ class EventQueueTest(ZulipTestCase):
                     self.assertEqual(list(event)[-1], "internal_data")
                     self.assertIs(event["internal_data"], metadata)
 
+    def test_prepared_notification_metadata_keeps_source_order_and_aliases(self) -> None:
+        class UnusualKey(str):
+            __slots__ = ()
+
+        nested = ["آزمایش"]
+        data = {"user_id": 41, "flags": nested, "mentioned_user_group_id": 17, "after": True}
+        for source in (data, data | {UnusualKey("other"): "fallback"}):
+            with self.subTest(source=source):
+                result = native_event_queue.prepare_message_notification_data(source, None)
+                expected = source.copy()
+                del expected["user_id"]
+                expected["mentioned_user_group_id"] = None
+                self.assertEqual(list(result.items()), list(expected.items()))
+                self.assertIs(result["flags"], nested)
+                self.assertEqual(source["user_id"], 41)
+                self.assertEqual(source["mentioned_user_group_id"], 17)
+        with self.assertRaisesRegex(KeyError, "user_id"):
+            native_event_queue.prepare_message_notification_data({"flags": nested}, None)
+
     def test_sent_message_event_keeps_local_id_on_sending_queue(self) -> None:
         sender = self.example_user("hamlet")
         recipient = self.example_user("othello")
@@ -1684,11 +1703,16 @@ class EventQueueTest(ZulipTestCase):
         self.assertEqual(Message.objects.get(id=message_id).content, "Hello ☃")
         process_notification(notices[0])
         for queue in (send_queue, same_user_queue, receive_queue):
+            (internal_event,) = queue.contents(include_internal_data=True)
+            internal = internal_event["internal_data"]
+            self.assertNotIn("user_id", internal)
+            self.assertIsNone(internal["mentioned_user_group_id"])
             events = queue.contents()
             self.assert_length(events, 1)
             event = events[0]
             self.assertEqual(event["message"]["id"], message_id)
             self.assertEqual(event["type"], "message")
+            self.assertNotIn("internal_data", event)
             if queue is send_queue:
                 self.assertEqual(event["local_message_id"], "10.5")
             else:

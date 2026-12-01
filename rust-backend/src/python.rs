@@ -659,6 +659,8 @@ mod _zulip_backend {
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
         module.add("CLIENT_MESSAGE_UPDATE_TOPICS_API", 1)?;
         module.add("PREPARED_CLIENT_MESSAGE_EVENT_API", 1)?;
+        module.add("PREPARED_MESSAGE_NOTIFICATION_DATA_API", 1)?;
+        module.add_function(wrap_pyfunction!(prepare_message_notification_data, module)?)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_client_message_event,
             module
@@ -7802,6 +7804,23 @@ mod _zulip_backend {
         result.set_item("message_id", message_id)?;
         result.del_item("message_ids")?;
         Ok(Some(result))
+    }
+
+    #[pyfunction]
+    fn prepare_message_notification_data<'py>(
+        source: &Bound<'py, PyDict>,
+        mentioned_group: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if !source
+            .iter()
+            .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(None);
+        }
+        let internal = source.copy()?;
+        internal.del_item("user_id")?;
+        internal.set_item("mentioned_user_group_id", mentioned_group)?;
+        Ok(Some(internal))
     }
 
     #[pyfunction]

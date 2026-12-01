@@ -1326,11 +1326,10 @@ def process_message_event(
         # Calling asdict would be slow, as it does a deep copy; pull
         # the attributes out directly and perform a shallow copy, as
         # we do intend to adjust the dict.
-        internal_data = {**vars(user_notifications_data)}
-
         # Remove fields sent through other pipes to save some space.
-        internal_data.pop("user_id")
-        internal_data["mentioned_user_group_id"] = mentioned_user_group_id
+        internal_data = native_event_queue.prepare_message_notification_data(
+            vars(user_notifications_data), mentioned_user_group_id
+        )
         extra_user_data[user_profile_id] = dict(internal_data=internal_data)
 
         # If the message isn't notifiable had the user been idle, then the user
