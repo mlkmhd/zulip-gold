@@ -2,13 +2,14 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
+from typing import cast
 
 from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils.timezone import now as timezone_now
 from psycopg2.sql import SQL, Literal
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.topic import matching_user_topic_exists_q
 from zerver.lib.types import UserTopicDict
@@ -26,6 +27,25 @@ _render_prepared_muted_topic_rows = getattr(
 )
 
 
+_render_projected_muted_topic_rows = getattr(
+    _native_topic_preference_display, "render_projected_muted_topic_rows", None
+)
+
+
+def _user_topic_query(
+    user_profile: UserProfile, include_deactivated: bool, visibility_policy: int | None
+) -> QuerySet[UserTopic]:
+    query = UserTopic.objects.filter(user_profile=user_profile)
+
+    if visibility_policy is not None:
+        query = query.filter(visibility_policy=visibility_policy)
+
+    if not include_deactivated:
+        query = query.filter(stream__deactivated=False)
+
+    return query
+
+
 def get_user_topics(
     user_profile: UserProfile,
     include_deactivated: bool = False,
@@ -41,19 +61,11 @@ def get_user_topics(
     * visibility_policy: If specified, returns only UserTopic objects
       with the specified visibility_policy value.
     """
-    query = UserTopic.objects.filter(user_profile=user_profile)
-
-    if visibility_policy is not None:
-        query = query.filter(visibility_policy=visibility_policy)
-
-    # Exclude user topics that are part of deactivated streams unless
-    # explicitly requested.
-    if not include_deactivated:
-        query = query.filter(stream__deactivated=False)
-
-    rows = query.values(
-        "stream_id", "stream__name", "topic_name", "last_updated", "visibility_policy"
-    )
+    query = _user_topic_query(user_profile, include_deactivated, visibility_policy)
+    fields: tuple[str, ...] = ("stream_id", "topic_name", "last_updated", "visibility_policy")
+    if include_stream_name:
+        fields = (*fields, "stream__name")
+    rows = query.values(*fields)
 
     if _render_prepared_user_topic_rows is not None:
         return _render_prepared_user_topic_rows(rows, include_stream_name, datetime_to_timestamp)
@@ -75,9 +87,24 @@ def get_user_topics(
     return result
 
 
+_reference_get_user_topics = get_user_topics
+
+
 def get_topic_mutes(
     user_profile: UserProfile, include_deactivated: bool = False
 ) -> list[list[str | int]]:
+    native = _render_projected_muted_topic_rows
+    if (
+        native is not None
+        and get_user_topics is _reference_get_user_topics
+        and is_exact_runtime_type(user_profile, UserProfile)
+    ):
+        rows = _user_topic_query(
+            user_profile, include_deactivated, UserTopic.VisibilityPolicy.MUTED
+        ).values_list("stream__name", "topic_name", "last_updated")
+        result = cast("list[list[str | int]] | None", native(rows, datetime_to_timestamp))
+        if result is not None:
+            return result
     user_topics = get_user_topics(
         user_profile=user_profile,
         include_deactivated=include_deactivated,

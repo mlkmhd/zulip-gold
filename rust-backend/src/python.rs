@@ -7325,6 +7325,30 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_projected_muted_topic_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        convert_date: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != 3 {
+                return Ok(None);
+            }
+            let converted = convert_date.call1((row.get_item(2)?,))?;
+            output.append(PyList::new(
+                py,
+                [row.get_item(0)?, row.get_item(1)?, converted],
+            )?)?;
+        }
+        Ok(Some(output))
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_topic_rows<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {

@@ -11820,3 +11820,10 @@ columns into payload rows without constructing and dumping Pydantic models.
 Django still selects the owner and converts each timestamp. Muting,
 unmuting, notifications, ordering and other event payloads are unchanged.
 Invalid or older native inputs use the existing typed rendering path.
+
+### Legacy muted-topic lists from selected rows
+
+Rust shapes the legacy channel-name, topic-name, and timestamp rows
+directly from the same user-scoped Django query. The newer topic
+preferences display only selects channel names when requested. Ownership,
+visibility policy, archived-channel filtering and write paths are unchanged.

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import patch
 
 import orjson
 import time_machine
@@ -9,6 +10,7 @@ from zerver.actions.reactions import check_add_reaction, do_add_reaction
 from zerver.actions.streams import do_deactivate_stream
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.user_topics import do_set_user_topic_visibility_policy
+from zerver.lib import user_topics
 from zerver.lib.stream_topic import StreamTopicTarget
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import get_subscription
@@ -23,6 +25,33 @@ from zerver.models.streams import get_stream
 
 
 class MutedTopicsTestsDeprecated(ZulipTestCase):
+    def test_projected_muted_topics_match_legacy_rows(self) -> None:
+        user = self.example_user("hamlet")
+        other = self.example_user("cordelia")
+        stream = get_stream("Verona", user.realm)
+        url = "/api/v1/users/me/subscriptions/muted_topics"
+        with time_machine.travel(datetime(2020, 1, 1, tzinfo=timezone.utc), tick=False):
+            for actor, topic in ((user, "سلام"), (other, "different")):
+                data = {"stream_id": stream.id, "topic": topic, "op": "add"}
+                self.assert_json_success(self.api_patch(actor, url, data))
+
+        native = user_topics._render_projected_muted_topic_rows
+        with patch.object(user_topics, "_render_projected_muted_topic_rows", None):
+            reference = user_topics.get_topic_mutes(user)
+        with (
+            patch.object(
+                user_topics,
+                "_render_projected_muted_topic_rows",
+                side_effect=native or (lambda *a: None),
+            ) as witness,
+            self.assert_database_query_count(1),
+        ):
+            projected = user_topics.get_topic_mutes(user)
+        self.assertEqual(orjson.dumps(projected), orjson.dumps(reference))
+        self.assertEqual(reference, [[stream.name, "سلام", 1577836800]])
+        if native is not None:
+            witness.assert_called_once()
+
     # Tests the deprecated URL: "/api/v1/users/me/subscriptions/muted_topics".
     # It exists for backward compatibility and should be removed once
     # we remove the deprecated URL.
