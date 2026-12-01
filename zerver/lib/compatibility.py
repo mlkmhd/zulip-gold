@@ -22,6 +22,12 @@ else:
     LAST_SERVER_UPGRADE_TIME = timezone_now()
 
 
+_server_upgrade_backend = load_native_contract(
+    "ZULIP_RUST_SERVER_UPGRADE_NOTICE", "SERVER_UPGRADE_NOTICE_API"
+)
+_server_upgrade_due = getattr(_server_upgrade_backend, "prepared_server_upgrade_due", None)
+
+
 def is_outdated_server(user_profile: UserProfile | None) -> bool:
     # Release tarballs are unpacked via `tar -xf`, which means the
     # `mtime` on files in them is preserved from when the release
@@ -31,16 +37,33 @@ def is_outdated_server(user_profile: UserProfile | None) -> bool:
     git_version_path = os.path.join(settings.DEPLOY_ROOT, "version.py")
     release_build_time = datetime.fromtimestamp(os.path.getmtime(git_version_path), timezone.utc)
 
+    delay_days = settings.SERVER_UPGRADE_NAG_DEADLINE_DAYS
+    native = _server_upgrade_due
+    current_time = None
+    if native is not None and settings.USE_TZ:
+        current_time = timezone_now()
+        result = cast(
+            "bool | None",
+            native(
+                LAST_SERVER_UPGRADE_TIME,
+                release_build_time,
+                delay_days,
+                user_profile is not None and user_profile.is_realm_admin,
+                current_time,
+                timezone.utc,
+            ),
+        )
+        if result is not None:
+            return result
+
     version_no_newer_than = min(LAST_SERVER_UPGRADE_TIME, release_build_time)
-    deadline = version_no_newer_than + timedelta(days=settings.SERVER_UPGRADE_NAG_DEADLINE_DAYS)
+    deadline = version_no_newer_than + timedelta(days=delay_days)
 
     if user_profile is None or not user_profile.is_realm_admin:
         # Administrators get warned at the deadline; all users 30 days later.
         deadline += timedelta(days=30)
 
-    if timezone_now() > deadline:
-        return True
-    return False
+    return (timezone_now() if current_time is None else current_time) > deadline
 
 
 def pop_numerals(ver: str) -> tuple[list[int], str]:

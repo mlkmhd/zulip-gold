@@ -365,6 +365,7 @@ mod _zulip_backend {
         module.add("WIDGET_PARSER_API", 1)?;
         module.add("VISIBLE_TOPIC_HISTORY_API", 1)?;
         module.add("RAW_GLOBAL_MOBILE_COMPATIBILITY_API", 1)?;
+        module.add("SERVER_UPGRADE_NOTICE_API", 1)?;
         module.add("DESKTOP_COMPATIBILITY_STATUS_API", 1)?;
         module.add("REALM_SUBDOMAIN_AVAILABILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
@@ -1883,6 +1884,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_topic_history::format_visible_topic_history;
+
+    #[pymodule_export]
+    use crate::python_server_upgrade::prepared_server_upgrade_due;
 
     #[pymodule_export]
     use crate::python_realm_subdomain::{

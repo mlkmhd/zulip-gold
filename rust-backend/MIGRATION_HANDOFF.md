@@ -11693,3 +11693,12 @@ The compatibility view now sends an ordinary complete User-Agent to Rust
 once, avoiding a Python dictionary round trip. The same parser and decision
 keep the direct listener's behavior unchanged. The view falls back for
 unsupported forms or when it uses a nondefault parser or threshold.
+
+### Server upgrade notice
+
+The packaged Rust path chooses the older deployment/release timestamp,
+applies the existing administrator or member grace, and compares exact
+UTC calendar microseconds. The release file and current clock still come
+from Django. Other datetime representations and exceptional durations
+retain the previous behavior. The notice remains in the same initial
+server response; no roles, durations or routes changed.

@@ -1,5 +1,5 @@
 import calendar
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -17,6 +17,7 @@ from zerver.actions.create_user import do_create_user
 from zerver.actions.realm_settings import do_change_realm_plan_type, do_set_realm_property
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import change_user_is_active
+from zerver.lib import compatibility
 from zerver.lib.compatibility import LAST_SERVER_UPGRADE_TIME, is_outdated_server
 from zerver.lib.events import has_pending_sponsorship_request
 from zerver.lib.home import get_furthest_read_time, promote_sponsoring_zulip_in_realm
@@ -1294,6 +1295,38 @@ class HomeTest(ZulipTestCase):
                 self.assertEqual(is_outdated_server(iago), True)
                 self.assertEqual(is_outdated_server(hamlet), False)
                 self.assertEqual(is_outdated_server(None), False)
+
+    def test_prepared_upgrade_notice_handles_utc_boundaries(self) -> None:
+        native = compatibility._server_upgrade_due
+        if native is None:
+            self.skipTest("No Rust server-upgrade notice ABI")
+        admin = self.example_user("iago")
+        member = self.example_user("hamlet")
+        release = datetime(2024, 2, 29, 22, 10, 12, 123456, tzinfo=timezone.utc)
+        deployment = release + timedelta(days=15)
+        with (
+            patch("os.path.getmtime", return_value=release.timestamp()),
+            patch.object(compatibility, "LAST_SERVER_UPGRADE_TIME", deployment),
+            self.settings(USE_TZ=True, SERVER_UPGRADE_NAG_DEADLINE_DAYS=365),
+        ):
+            for profile, grace in ((admin, 365), (member, 395), (None, 395)):
+                for microseconds, expected in ((-1, False), (0, False), (1, True)):
+                    clock = release + timedelta(days=grace, microseconds=microseconds)
+                    with (
+                        self.subTest(grace=grace, microseconds=microseconds),
+                        time_machine.travel(clock, tick=False),
+                    ):
+                        with patch.object(compatibility, "_server_upgrade_due", None):
+                            self.assertIs(is_outdated_server(profile), expected)
+                        self.assertIs(is_outdated_server(profile), expected)
+                        self.assertIs(
+                            native(deployment, release, 365, grace == 365, clock, timezone.utc),
+                            expected,
+                        )
+        self.assertIsNone(native(deployment, release, 10**20, True, release, timezone.utc))
+        self.assertIsNone(
+            native(deployment, release, 365, True, release.replace(tzinfo=None), timezone.utc)
+        )
 
     def test_furthest_read_time(self) -> None:
         msg_id = self.send_test_message("hello!", sender_name="iago")
