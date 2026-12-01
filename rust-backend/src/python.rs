@@ -5,7 +5,7 @@ use jiter::NumberInt;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyConnectionError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 
 use crate::draft_fields::{DraftFields, Recipients};
 use crate::draft_input::{self, DraftInput, Location, ParseError, Timestamp};
@@ -872,6 +872,11 @@ mod _zulip_backend {
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_ROSTERS_API", 1)?;
         module.add("PREPARED_SUBSCRIBER_ROWS_API", 1)?;
+        module.add("PREPARED_SUBSCRIPTION_ROW_SELECTION_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            resolve_prepared_subscription_rows,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(group_prepared_subscriber_rows, module)?)?;
         module.add("PREPARED_SUBSCRIPTION_CHANNEL_INDEXES_API", 1)?;
         module.add_function(wrap_pyfunction!(
@@ -6441,6 +6446,56 @@ mod _zulip_backend {
             by_id.set_item(id, row)?;
         }
         Ok(Some((by_recipient, by_id)))
+    }
+
+    type ResolvedSubscriptionRows<'py> = (Bound<'py, PyList>, Bound<'py, PySet>, Bound<'py, PySet>);
+
+    #[pyfunction]
+    fn resolve_prepared_subscription_rows<'py>(
+        rows: &Bound<'py, PyList>,
+        recipients: &Bound<'py, PyDict>,
+        collect_active: bool,
+    ) -> PyResult<Option<ResolvedSubscriptionRows<'py>>> {
+        if !recipients.iter().all(|(key, value)| {
+            key.cast_exact::<PyInt>().is_ok() && value.cast_exact::<PyInt>().is_ok()
+        }) {
+            return Ok(None);
+        }
+        let py = rows.py();
+        let selected = PyList::empty(py);
+        let all_ids = PySet::empty(py)?;
+        let active_ids = PySet::empty(py)?;
+        for row in rows.iter() {
+            let Some(data) = crate::python_schedule_replay::fields(&row) else {
+                return Ok(None);
+            };
+            let Some(recipient) = data.get_item("recipient_id")? else {
+                return Ok(None);
+            };
+            let Ok(recipient) = recipient.cast_exact::<PyInt>() else {
+                return Ok(None);
+            };
+            let Some(stream) = recipients.get_item(recipient)? else {
+                continue;
+            };
+            if !stream.is_truthy()? {
+                continue;
+            }
+            if collect_active {
+                let Some(active) = data.get_item("active")? else {
+                    return Ok(None);
+                };
+                let Ok(active) = active.cast_exact::<PyBool>() else {
+                    return Ok(None);
+                };
+                if active.is_true() {
+                    active_ids.add(&stream)?;
+                }
+            }
+            all_ids.add(&stream)?;
+            selected.append(PyTuple::new(py, [&row, &stream])?)?;
+        }
+        Ok(Some((selected, all_ids, active_ids)))
     }
 
     #[pyfunction]

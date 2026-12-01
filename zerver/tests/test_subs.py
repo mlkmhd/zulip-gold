@@ -4395,6 +4395,66 @@ class SubscriptionAPITest(ZulipTestCase):
                         if witness is not None:
                             self.assertEqual(witness.call_count, 0 if mode == "false" else 1)
 
+    def test_native_resolved_subscription_rows_keep_identity(self) -> None:
+        resolve = native_channel_payload._resolve_prepared_subscription_rows
+        if resolve is None:
+            self.skipTest("Native subscription row resolution is unavailable")
+        huge = 2**90
+        active = {"recipient_id": 41, "active": True}
+        inactive = {"recipient_id": 7, "active": False}
+        omitted = {"recipient_id": 1, "active": True}
+        zero = {"recipient_id": 2, "active": True}
+        rows = [inactive, zero, active, omitted, active]
+        recipients = {41: huge, 7: -8, 2: 0}
+        resolved, all_ids, active_ids = resolve(rows, recipients, True)
+        self.assertEqual(resolved, [(inactive, -8), (active, huge), (active, huge)])
+        self.assertIs(resolved[0][0], inactive)
+        self.assertIs(resolved[1][0], active)
+        self.assertIs(resolved[2][0], active)
+        self.assertEqual(all_ids, {-8, huge})
+        self.assertEqual(active_ids, {huge})
+        self.assertEqual(resolve(rows, recipients, False)[2], set())
+        self.assertIsNone(resolve([active, {"recipient_id": True}], recipients, True))
+
+    def test_resolved_subscription_rows_keep_response_bytes(self) -> None:
+        user = self.test_user
+        self.login_user(user)
+        stream = self.subscribe(user, "Resolved row فارسی")
+        native = native_channel_payload._resolve_prepared_subscription_rows
+
+        def fetch(session: bool, mode: str) -> "TestHttpResponse":
+            params = {"include_subscribers": mode}
+            if session:
+                return self.client_get("/json/users/me/subscriptions", params)
+            return self.api_get(user, "/api/v1/users/me/subscriptions", params)
+
+        def prove_native(
+            rows: list[dict[str, object]], recipients: dict[int, int], collect_active: bool
+        ) -> object:
+            assert native is not None
+            result = native(rows, recipients, collect_active)
+            assert result is not None
+            return result
+
+        for session in (False, True):
+            for mode in ("true", "partial", "false"):
+                with self.subTest(session=session, mode=mode):
+                    with mock.patch.object(
+                        native_channel_payload, "_resolve_prepared_subscription_rows", None
+                    ):
+                        reference = fetch(session, mode)
+                    witness = mock.Mock(side_effect=prove_native) if native is not None else None
+                    with mock.patch.object(
+                        native_channel_payload, "_resolve_prepared_subscription_rows", witness
+                    ):
+                        actual = fetch(session, mode)
+                    self.assertEqual(actual.content, reference.content)
+                    active_rows = self.assert_json_success(actual)["subscriptions"]
+                    self.assertEqual(sum(row["stream_id"] == stream.id for row in active_rows), 1)
+                    if witness is not None:
+                        witness.assert_called_once()
+                        self.assertEqual(witness.call_args.args[2], mode != "false")
+
     def test_native_roster_membership_keeps_exact_integer_rules(self) -> None:
         attach = native_channel_payload._attach_prepared_subscription_rosters
         if attach is None:

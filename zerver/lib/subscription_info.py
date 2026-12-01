@@ -927,15 +927,12 @@ def gather_subscriptions_helper(
         .order_by("recipient_id")
     )
 
-    # We only care about subscriptions for active streams.
-    sub_dicts: list[RawSubscriptionDict] = [
-        sub_dict
-        for sub_dict in sub_dicts_query
-        if recip_id_to_stream_id.get(sub_dict["recipient_id"])
-    ]
-
-    def get_stream_id(sub_dict: RawSubscriptionDict) -> int:
-        return recip_id_to_stream_id[sub_dict["recipient_id"]]
+    # The channel index already defines which streams are in scope.
+    resolved_rows, sub_unsub_stream_ids, subscribed_stream_ids = (
+        native_channel_payload.resolve_subscription_rows(
+            sub_dicts_query, recip_id_to_stream_id, collect_active=bool(include_subscribers)
+        )
+    )
 
     recent_traffic = get_streams_traffic(realm=realm)
 
@@ -956,7 +953,6 @@ def gather_subscriptions_helper(
         user_recursive_group_ids = set(
             get_recursive_membership_groups(user_profile).values_list("id", flat=True)
         )
-    sub_unsub_stream_ids = set()
     # Only the HTTP own-subscriptions caller may use this batch. The same
     # Django scope, projection inputs, and roster authorization stay here.
     # The prepared default formats plain HTTP responses without any roster.
@@ -980,9 +976,7 @@ def gather_subscriptions_helper(
         if native_rows is not None and threshold is not None
         else {}
     )
-    for sub_dict in sub_dicts:
-        stream_id = get_stream_id(sub_dict)
-        sub_unsub_stream_ids.add(stream_id)
+    for sub_dict, stream_id in resolved_rows:
         raw_stream_dict = all_streams_map[stream_id]
         stream_api_dict = build_stream_api_dict(
             raw_stream_dict, recent_traffic, anonymous_group_membership
@@ -1076,10 +1070,6 @@ def gather_subscriptions_helper(
         # The highly optimized bulk_get_subscriber_user_ids wants to know which
         # streams we are subscribed to, for validation purposes, and it uses that
         # info to know if it's allowed to find OTHER subscribers.
-        subscribed_stream_ids = {
-            get_stream_id(sub_dict) for sub_dict in sub_dicts if sub_dict["active"]
-        }
-
         # If the client only wants partial subscriber data, we send:
         # - all subscribers (full data) for channels with fewer than
         #   MIN_PARTIAL_SUBSCRIBERS_CHANNEL_SIZE subscribers.

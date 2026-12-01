@@ -93,6 +93,37 @@ def build_subscription_channel_indexes(
     )
 
 
+_subscription_row_selection_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_ROW_SELECTION", "PREPARED_SUBSCRIPTION_ROW_SELECTION_API"
+)
+_resolve_prepared_subscription_rows = getattr(
+    _subscription_row_selection_backend, "resolve_prepared_subscription_rows", None
+)
+
+
+def resolve_subscription_rows(
+    rows: Iterable[RawSubscriptionDict], recipients: dict[int, int], *, collect_active: bool
+) -> tuple[list[tuple[RawSubscriptionDict, int]], set[int], set[int]]:
+    native = _resolve_prepared_subscription_rows
+    if native is not None:
+        rows = list(rows)
+        prepared = native(rows, recipients, collect_active)
+        if prepared is not None:
+            return cast(
+                "tuple[list[tuple[RawSubscriptionDict, int]], set[int], set[int]]", prepared
+            )
+    resolved = [
+        (row, recipients[row["recipient_id"]])
+        for row in rows
+        if recipients.get(row["recipient_id"])
+    ]
+    return (
+        resolved,
+        {stream_id for _, stream_id in resolved},
+        {stream_id for row, stream_id in resolved if row["active"]} if collect_active else set(),
+    )
+
+
 _subscriber_rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_SUBSCRIBER_ROWS", "PREPARED_SUBSCRIBER_ROWS_API"
 )
