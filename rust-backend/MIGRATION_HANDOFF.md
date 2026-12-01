@@ -11885,3 +11885,10 @@ serializer for each row. Django joins the recipient, uses the selected
 sender ID, and retains the existing recipient resolver and timestamp
 conversion. Ownership, failure visibility and scheduled order do not
 change. Delivery, scheduling writes and event routing are unchanged.
+
+### Grouping cached realm alert words from selected columns
+
+Rust groups existing realm alert word rows by user ID, preserving
+word order, duplicates and exact spelling. Django still selects the same
+realm and active users and controls caching and invalidation. The
+matcher, writes and notification delivery are unchanged.

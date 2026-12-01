@@ -40,6 +40,14 @@ _prepare_alert_word_removal_keys = getattr(
 )
 
 
+_realm_alert_words_projection = load_native_contract(
+    "ZULIP_RUST_PROJECTED_REALM_ALERT_WORDS", "PROJECTED_REALM_ALERT_WORDS_API"
+)
+_group_projected_realm_alert_words = getattr(
+    _realm_alert_words_projection, "group_projected_realm_alert_words", None
+)
+
+
 class RustAlertWordMatcher(Protocol):
     def match_user_ids(self, content: bytes) -> set[int]: ...
 
@@ -49,13 +57,15 @@ AlertWordAutomaton: TypeAlias = ahocorasick.Automaton | RustAlertWordMatcher
 
 @cache_with_key(lambda realm: realm_alert_words_cache_key(realm.id), timeout=3600 * 24)
 def alert_words_in_realm(realm: Realm) -> dict[int, list[str]]:
-    user_ids_and_words = AlertWord.objects.filter(realm=realm, user_profile__is_active=True).values(
-        "user_profile_id", "word"
-    )
+    user_ids_and_words = AlertWord.objects.filter(
+        realm=realm, user_profile__is_active=True
+    ).values_list("user_profile_id", "word")
+    group = _group_projected_realm_alert_words
+    if callable(group):
+        return cast("dict[int, list[str]]", group(user_ids_and_words))
     user_ids_with_words: dict[int, list[str]] = {}
-    for id_and_word in user_ids_and_words:
-        user_ids_with_words.setdefault(id_and_word["user_profile_id"], [])
-        user_ids_with_words[id_and_word["user_profile_id"]].append(id_and_word["word"])
+    for user_id, word in user_ids_and_words:
+        user_ids_with_words.setdefault(user_id, []).append(word)
     return user_ids_with_words
 
 

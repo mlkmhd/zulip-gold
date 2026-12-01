@@ -195,6 +195,15 @@ class AlertWordTests(ZulipTestCase):
 
         self.assertEqual(user_alert_words(user), ["rollback"])
 
+    def test_native_grouping_keeps_order_and_duplicate_words(self) -> None:
+        group = alert_words_module._group_projected_realm_alert_words
+        if not callable(group):
+            self.skipTest("requires the current native realm alert word grouper")
+        self.assertEqual(group(iter(())), {})
+        grouped = group(iter([(7, "برف"), (4, "Snow"), (7, "برف"), (7, "SNOW")]))
+        self.assertEqual(list(grouped), [7, 4])
+        self.assertEqual(grouped, {7: ["برف", "برف", "SNOW"], 4: ["Snow"]})
+
     def test_realm_words(self) -> None:
         """
         We can gather alert words for an entire realm via

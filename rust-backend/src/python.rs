@@ -878,6 +878,8 @@ mod _zulip_backend {
         module.add("PREPARED_FETCH_DEFAULT_LABELS_API", 1)?;
         module.add("PREPARED_MESSAGE_FETCH_RESPONSE_API", 1)?;
         module.add("PREPARED_ALERT_WORD_ADDITIONS_API", 1)?;
+        module.add("PROJECTED_REALM_ALERT_WORDS_API", 1)?;
+        module.add_function(wrap_pyfunction!(group_projected_realm_alert_words, module)?)?;
         module.add("PREPARED_ALERT_WORD_REMOVALS_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_alert_words_payload,
@@ -8923,6 +8925,24 @@ mod _zulip_backend {
             return Ok(None);
         };
         Ok(Some((text.to_owned(), word)))
+    }
+
+    #[pyfunction]
+    fn group_projected_realm_alert_words<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = rows.py();
+        let grouped = PyDict::new(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let (user_id, word): (Bound<'_, PyInt>, Bound<'_, PyString>) = row.extract()?;
+            if let Some(words) = grouped.get_item(&user_id)? {
+                words.cast::<PyList>()?.append(word)?;
+            } else {
+                grouped.set_item(user_id, PyList::new(py, [word])?)?;
+            }
+        }
+        Ok(grouped)
     }
 
     #[pyfunction]
