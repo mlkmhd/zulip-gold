@@ -11725,3 +11725,10 @@ clock and legacy settings come from Django. Only the aggregate changes
 to offline; date-joined fallback and legacy output order are preserved.
 Unusual rows or missing extension keep the existing path. Queries,
 visibility policy, routes and independent coverage are unchanged.
+
+The realm presence read now assembles already selected rows and obtains
+their latest update ID together. Empty reads retain the client cursor
+(or -1 when none exists). The existing Rust row formatter is shared;
+Django still selects the visible rows and history window. Modern and
+legacy ordering, filtered/empty responses and the old path are tested.
+This is not a new independent HTTP route.

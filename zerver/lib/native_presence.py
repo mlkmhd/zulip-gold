@@ -28,6 +28,12 @@ _build_single_presence_from_rows = getattr(
 _rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_PRESENCE_ROWS", "PREPARED_PRESENCE_ROWS_API"
 )
+_realm_snapshot_backend = load_native_contract(
+    "ZULIP_RUST_REALM_PRESENCE_SNAPSHOT", "REALM_PRESENCE_SNAPSHOT_API"
+)
+_format_realm_presence_snapshot = getattr(
+    _realm_snapshot_backend, "format_realm_presence_snapshot", None
+)
 _replay_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_PRESENCE_REPLAY", "PREPARED_PRESENCE_REPLAY_API"
 )
@@ -117,6 +123,18 @@ def format_rows(rows: object, spec: LegacySpec | None) -> dict[str, dict[str, ob
     if native is None:
         return None
     return cast(dict[str, dict[str, object]] | None, native(rows, _DATE_POLICY, spec))
+
+
+def format_rows_and_cursor(
+    rows: object, spec: LegacySpec | None, client_cursor: int | None
+) -> tuple[dict[str, dict[str, Any]], int] | None:
+    native = _format_realm_presence_snapshot
+    if native is None:
+        return None
+    return cast(
+        "tuple[dict[str, dict[str, Any]], int] | None",
+        native(rows, _DATE_POLICY, spec, client_cursor),
+    )
 
 
 def format_information(

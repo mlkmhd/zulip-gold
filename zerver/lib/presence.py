@@ -48,19 +48,9 @@ def _is_exact_presence_bool(value: object) -> bool:
     return type(value) is bool
 
 
-def get_presence_dicts_for_rows(
-    all_rows: Sequence[Mapping[str, Any]], slim_presence: bool
-) -> dict[str, dict[str, Any]]:
-    # This function takes the presence data fetched from the database and
-    # turn it into an appropriate format for the API to return to clients.
-    # Used by the endpoints that fetch presence data:
-    # 1) `POST /users/me/presence`: https://zulip.com/api/update-presence
-    # 2) `POST /register` when presence data is requested:
-    #    https://zulip.com/api/register-queue
-    # 3) `GET /users/{user_id_or_email}/presence`: https://zulip.com/api/get-user-presence
-    if (
-        native_presence.prepared_rows_enabled()
-        and type(all_rows) is list
+def _can_format_presence_rows(all_rows: Sequence[Mapping[str, Any]], slim_presence: bool) -> bool:
+    return (
+        type(all_rows) is list
         and _is_exact_presence_bool(slim_presence)
         and datetime_to_timestamp is _REFERENCE_TIMESTAMP
         and timestamp_module.verify_UTC is _REFERENCE_VERIFY_UTC
@@ -74,6 +64,21 @@ def get_presence_dicts_for_rows(
                 and format_legacy_presence_dict is _REFERENCE_LEGACY_DETAILS
             )
         )
+    )
+
+
+def get_presence_dicts_for_rows(
+    all_rows: Sequence[Mapping[str, Any]], slim_presence: bool
+) -> dict[str, dict[str, Any]]:
+    # This function takes the presence data fetched from the database and
+    # turn it into an appropriate format for the API to return to clients.
+    # Used by the endpoints that fetch presence data:
+    # 1) `POST /users/me/presence`: https://zulip.com/api/update-presence
+    # 2) `POST /register` when presence data is requested:
+    #    https://zulip.com/api/register-queue
+    # 3) `GET /users/{user_id_or_email}/presence`: https://zulip.com/api/get-user-presence
+    if native_presence.prepared_rows_enabled() and _can_format_presence_rows(
+        all_rows, slim_presence
     ):
         spec = None if slim_presence or not all_rows else _legacy_spec()
         if slim_presence or not all_rows or spec is not None:
@@ -242,6 +247,8 @@ def _legacy_spec() -> native_presence.LegacySpec | None:
     return offset, active, idle
 
 
+_REFERENCE_GET_PRESENCE_ROWS = get_presence_dicts_for_rows
+_REFERENCE_PRESENCE_CURSOR = presence_cursor_for_rows
 _REFERENCE_TIMESTAMP = datetime_to_timestamp
 _REFERENCE_VERIFY_UTC = timestamp_module.verify_UTC
 _REFERENCE_TIMEDELTA = timedelta
@@ -349,6 +356,19 @@ def get_presence_dict_by_realm(
             "last_update_id",
         )
     )
+    if (
+        get_presence_dicts_for_rows is _REFERENCE_GET_PRESENCE_ROWS
+        and presence_cursor_for_rows is _REFERENCE_PRESENCE_CURSOR
+        and _can_format_presence_rows(presence_rows, slim_presence)
+    ):
+        spec = None if slim_presence or not presence_rows else _legacy_spec()
+        if slim_presence or not presence_rows or spec is not None:
+            snapshot = native_presence.format_rows_and_cursor(
+                presence_rows, spec, last_update_id_fetched_by_client
+            )
+            if snapshot is not None:
+                return snapshot
+
     last_update_id_fetched_by_server = presence_cursor_for_rows(
         presence_rows, last_update_id_fetched_by_client
     )

@@ -1,3 +1,4 @@
+use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString, PyTuple};
 
@@ -144,6 +145,18 @@ pub(crate) fn format_presence_rows<'py>(
     policy: DatePolicy<'py>,
     spec: Option<&Bound<'py, PyTuple>>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
+    Ok(format_presence_rows_inner(py, rows, policy, spec, false)?.map(|(data, _)| data))
+}
+
+type PresenceSnapshot<'py> = (Bound<'py, PyDict>, Option<Bound<'py, PyAny>>);
+
+fn format_presence_rows_inner<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    policy: DatePolicy<'py>,
+    spec: Option<&Bound<'py, PyTuple>>,
+    calculate_cursor: bool,
+) -> PyResult<Option<PresenceSnapshot<'py>>> {
     let Ok(rows) = rows.cast_exact::<PyList>() else {
         return Ok(None);
     };
@@ -157,6 +170,8 @@ pub(crate) fn format_presence_rows<'py>(
         None => None,
     };
     let result = PyDict::new(py);
+    let mut maximum: Option<Bound<'py, PyAny>> = None;
+    let cursor_key = pyo3::intern!(py, "last_update_id");
     for row in rows.iter() {
         let Ok(row) = row.cast_exact::<PyDict>() else {
             return Ok(None);
@@ -167,6 +182,20 @@ pub(crate) fn format_presence_rows<'py>(
             .all(|key| key.is_exact_instance_of::<PyString>())
         {
             return Ok(None);
+        }
+        if calculate_cursor {
+            let Some(value) = row.get_item(cursor_key)? else {
+                return Ok(None);
+            };
+            if !value.is_exact_instance_of::<PyInt>() {
+                return Ok(None);
+            }
+            if match &maximum {
+                Some(previous) => value.gt(previous)?,
+                None => true,
+            } {
+                maximum = Some(value);
+            }
         }
         let key = if spec.is_some() {
             let Some(email) = row.get_item("user_profile__email")? else {
@@ -219,7 +248,28 @@ pub(crate) fn format_presence_rows<'py>(
         };
         result.set_item(key, value)?;
     }
-    Ok(Some(result))
+    Ok(Some((result, maximum)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (rows, policy, spec, client_cursor))]
+pub(crate) fn format_realm_presence_snapshot<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    policy: DatePolicy<'py>,
+    spec: Option<&Bound<'py, PyTuple>>,
+    client_cursor: &Bound<'py, PyAny>,
+) -> PyResult<Option<(Bound<'py, PyDict>, Bound<'py, PyAny>)>> {
+    let Some((data, maximum)) = format_presence_rows_inner(py, rows, policy, spec, true)? else {
+        return Ok(None);
+    };
+    let cursor = match maximum {
+        Some(value) => value,
+        None if client_cursor.is_none() => (-1).into_bound_py_any(py)?,
+        None if client_cursor.is_exact_instance_of::<PyInt>() => client_cursor.clone(),
+        None => return Ok(None),
+    };
+    Ok(Some((data, cursor)))
 }
 
 fn ordinary_dict<'a, 'py>(value: &'a Bound<'py, PyAny>) -> Option<&'a Bound<'py, PyDict>> {

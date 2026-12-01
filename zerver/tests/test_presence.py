@@ -136,6 +136,51 @@ class UserPresenceModelTests(ZulipTestCase):
             ],
         )
 
+    @time_machine.travel("2026-11-28T10:00:00Z", tick=False)
+    def test_combined_realm_presence_and_cursor_from_selected_rows(self) -> None:
+        viewer = self.example_user("hamlet")
+        for user in (viewer, self.example_user("iago")):
+            self.assert_json_success(
+                self.api_post(user, "/api/v1/users/me/presence", {"status": "active"})
+            )
+
+        last_update = (
+            UserPresence.objects.filter(realm=viewer.realm).latest("last_update_id").last_update_id
+        )
+        native = native_presence._format_realm_presence_snapshot
+
+        def verify(*args: object) -> object:
+            assert native is not None
+            value = native(*args)
+            self.assertIsNotNone(value)
+            return value
+
+        for slim in (False, True):
+            for cursor, days in (
+                (None, None),
+                (last_update, None),
+                (last_update + 50, 0),
+                (None, 0),
+            ):
+                with self.subTest(slim=slim, cursor=cursor, days=days):
+                    with mock.patch.object(
+                        native_presence, "_format_realm_presence_snapshot", None
+                    ):
+                        expected = get_presence_dict_by_realm(
+                            viewer.realm, slim, cursor, days, viewer
+                        )
+                    witness = mock.Mock(side_effect=verify) if native is not None else None
+                    with mock.patch.object(
+                        native_presence, "_format_realm_presence_snapshot", witness
+                    ):
+                        actual = get_presence_dict_by_realm(
+                            viewer.realm, slim, cursor, days, viewer
+                        )
+                    self.assertEqual(list(actual[0]), list(expected[0]))
+                    self.assertEqual(actual, expected)
+                    if witness is not None:
+                        witness.assert_called_once()
+
     def test_last_update_id_logic(self) -> None:
         slim_presence = True
         UserPresence.objects.all().delete()
