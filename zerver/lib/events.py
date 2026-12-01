@@ -136,6 +136,7 @@ from zerver.models.custom_profile_fields import (
     build_custom_profile_field_type_catalog,
     custom_profile_fields_for_realm,
     downgrade_pronouns_profile_field_types,
+    try_render_custom_profile_field_rows,
 )
 from zerver.models.drafts import draft_query_for_display, serialize_draft_list_rows
 from zerver.models.linkifiers import linkifiers_for_realm
@@ -324,7 +325,10 @@ def fetch_initial_state_data(
             state["custom_profile_fields"] = []
         else:
             fields = custom_profile_fields_for_realm(realm.id)
-            state["custom_profile_fields"] = [f.as_dict() for f in fields]
+            projected = try_render_custom_profile_field_rows(fields)
+            state["custom_profile_fields"] = (
+                projected if projected is not None else [f.as_dict() for f in fields]
+            )
         state["custom_profile_field_types"] = build_custom_profile_field_type_catalog()
 
         if not pronouns_field_type_supported:

@@ -5358,29 +5358,64 @@ mod _zulip_backend {
         Ok(())
     }
 
+    const CUSTOM_PROFILE_FIELD_COLUMNS: [(&str, &str); 8] = [
+        ("id", "id"),
+        ("name", "name"),
+        ("type", "field_type"),
+        ("hint", "hint"),
+        ("field_data", "field_data"),
+        ("order", "order"),
+        ("required", "required"),
+        ("editable_by_user", "editable_by_user"),
+    ];
+    const CUSTOM_PROFILE_OPTIONAL_FLAGS: [&str; 2] =
+        ["display_in_profile_summary", "use_for_user_matching"];
+
     #[pyfunction]
     fn render_prepared_custom_profile_field<'py>(
         field: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let result = PyDict::new(field.py());
-        for (key, attr) in [
-            ("id", "id"),
-            ("name", "name"),
-            ("type", "field_type"),
-            ("hint", "hint"),
-            ("field_data", "field_data"),
-            ("order", "order"),
-            ("required", "required"),
-            ("editable_by_user", "editable_by_user"),
-        ] {
+        for (key, attr) in CUSTOM_PROFILE_FIELD_COLUMNS {
             result.set_item(key, field.getattr(attr)?)?;
         }
-        for key in ["display_in_profile_summary", "use_for_user_matching"] {
+        for key in CUSTOM_PROFILE_OPTIONAL_FLAGS {
             if field.getattr(key)?.is_truthy()? {
                 result.set_item(key, true)?;
             }
         }
         Ok(result)
+    }
+
+    #[pyfunction]
+    fn render_projected_custom_profile_field_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let result = PyList::empty(rows.py());
+        for row in rows.try_iter()? {
+            let row = row?;
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != CUSTOM_PROFILE_FIELD_COLUMNS.len() + CUSTOM_PROFILE_OPTIONAL_FLAGS.len()
+            {
+                return Ok(None);
+            }
+            let item = PyDict::new(rows.py());
+            for (index, (key, _)) in CUSTOM_PROFILE_FIELD_COLUMNS.iter().enumerate() {
+                item.set_item(key, row.get_item(index)?)?;
+            }
+            for (index, key) in CUSTOM_PROFILE_OPTIONAL_FLAGS.iter().enumerate() {
+                if row
+                    .get_item(CUSTOM_PROFILE_FIELD_COLUMNS.len() + index)?
+                    .is_truthy()?
+                {
+                    item.set_item(key, true)?;
+                }
+            }
+            result.append(item)?;
+        }
+        Ok(Some(result))
     }
 
     #[pyfunction]

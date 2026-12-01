@@ -11835,3 +11835,10 @@ rows directly, without intermediate Python response objects. Django
 still queries only the user’s steps and honors server tutorial and tour
 video settings. Ordering, empty results and unseen names are unchanged.
 The typed steps path remains for other consumers and unusual inputs.
+
+### Profile field definitions from selected columns
+
+Rust builds the same definitions from the columns selected by the
+existing sorted realm query, both for the list response and initial
+registration state. Optional flags stay absent when false. Spectator
+data, mobile pronouns compatibility and update paths are unchanged.

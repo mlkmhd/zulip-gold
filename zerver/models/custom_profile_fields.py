@@ -10,7 +10,7 @@ from django.utils.translation import gettext_lazy
 from django_stubs_ext import StrPromise
 from typing_extensions import override
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.types import (
     ExtendedFieldElement,
     ExtendedValidator,
@@ -73,6 +73,11 @@ _render_prepared_custom_profile_type_catalog = getattr(
 )
 _replace_prepared_custom_profile_field_type = getattr(
     _prepared_custom_profile_fields, "replace_prepared_custom_profile_field_type", None
+)
+
+
+_render_projected_custom_profile_field_rows = getattr(
+    _prepared_custom_profile_fields, "render_projected_custom_profile_field_rows", None
 )
 
 
@@ -235,6 +240,37 @@ def downgrade_pronouns_profile_field_types(fields: list[ProfileDataElementBase])
     for field in fields:
         if field["type"] == CustomProfileField.PRONOUNS:
             field["type"] = CustomProfileField.SHORT_TEXT
+
+
+_reference_custom_profile_as_dict = CustomProfileField.as_dict
+_reference_profile_renderer = _render_prepared_custom_profile_field
+
+
+def try_render_custom_profile_field_rows(
+    fields: QuerySet[CustomProfileField],
+) -> list[ProfileDataElementBase] | None:
+    native = _render_projected_custom_profile_field_rows
+    if (
+        native is None
+        or CustomProfileField.as_dict is not _reference_custom_profile_as_dict
+        or _render_prepared_custom_profile_field is not _reference_profile_renderer
+        or not is_exact_runtime_type(fields, QuerySet)
+    ):
+        return None
+
+    projected = fields.values_list(
+        "id",
+        "name",
+        "field_type",
+        "hint",
+        "field_data",
+        "order",
+        "required",
+        "editable_by_user",
+        "display_in_profile_summary",
+        "use_for_user_matching",
+    )
+    return cast("list[ProfileDataElementBase] | None", native(projected))
 
 
 def custom_profile_fields_for_realm(realm_id: int) -> QuerySet[CustomProfileField]:

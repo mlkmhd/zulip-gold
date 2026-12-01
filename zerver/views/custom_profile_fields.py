@@ -27,7 +27,10 @@ from zerver.lib.types import ProfileDataElementBase, ProfileDataElementUpdateDic
 from zerver.lib.users import validate_user_custom_profile_data
 from zerver.lib.validator import check_capped_string, validate_custom_profile_field_choices
 from zerver.models import CustomProfileField, Realm, UserProfile
-from zerver.models.custom_profile_fields import custom_profile_fields_for_realm
+from zerver.models.custom_profile_fields import (
+    custom_profile_fields_for_realm,
+    try_render_custom_profile_field_rows,
+)
 
 _prepared_custom_profile_fields = load_native_contract(
     "ZULIP_RUST_PREPARED_CUSTOM_PROFILE_FIELDS", "PREPARED_CUSTOM_PROFILE_FIELDS_API"
@@ -51,6 +54,9 @@ def _custom_field_create_response(field_id: int) -> dict[str, int]:
 def _custom_field_list_response(
     rows: QuerySet[CustomProfileField],
 ) -> dict[str, list[ProfileDataElementBase]]:
+    projected = try_render_custom_profile_field_rows(rows)
+    if projected is not None:
+        return {"custom_fields": projected}
     if _render_prepared_custom_profile_field_list is not None:
         return _render_prepared_custom_profile_field_list(rows)
     return {"custom_fields": [row.as_dict() for row in rows]}

@@ -122,6 +122,27 @@ class EventsEndpointTest(ZulipTestCase):
                 if native is not None:
                     self.assertEqual(native_results, [expected == CustomProfileField.PRONOUNS])
 
+    def test_profile_field_lists_use_identical_selected_rows(self) -> None:
+        from zerver.models import custom_profile_fields as fields
+
+        user = self.example_user("hamlet")
+        native = fields._render_projected_custom_profile_field_rows
+        queryset = fields.custom_profile_fields_for_realm(user.realm_id)
+        expected = [field.as_dict() for field in queryset]
+        self.assertTrue(expected)
+        with mock.patch.object(
+            fields,
+            "_render_projected_custom_profile_field_rows",
+            side_effect=native or (lambda *args: None),
+        ) as witness:
+            with self.assert_database_query_count(int(native is not None)):
+                projected = fields.try_render_custom_profile_field_rows(queryset)
+            response = self.api_get(user, "/api/v1/realm/profile_fields")
+        self.assertEqual(self.assert_json_success(response)["custom_fields"], expected)
+        if native is not None:
+            self.assertEqual(orjson.dumps(projected), orjson.dumps(expected))
+            self.assertEqual(witness.call_count, 2)
+
     def test_narrows(self) -> None:
         user = self.example_user("hamlet")
         with mock.patch("zerver.lib.events.request_event_queue", return_value=None) as m:
