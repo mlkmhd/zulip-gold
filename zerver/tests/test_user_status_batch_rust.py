@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 import orjson
 import time_machine
 from django.db import connection
+from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now as timezone_now
 
@@ -58,12 +59,15 @@ class UserStatusBatchRustTest(ZulipTestCase):
             reaction_type=UserStatus.UNICODE_EMOJI,
         )
 
+        batch_name = (
+            "format_projected_visible_user_statuses"
+            if callable(getattr(backend, "format_projected_visible_user_statuses", None))
+            else "format_visible_user_statuses"
+        )
         queue = EventQueueData(queue_id="native-status-read-queue", idle_queue_timeout_secs=600)
         with (
             patch.object(backend, "format_user_status", wraps=backend.format_user_status) as single,
-            patch.object(
-                backend, "format_visible_user_statuses", wraps=backend.format_visible_user_statuses
-            ) as batch,
+            patch.object(backend, batch_name, wraps=getattr(backend, batch_name)) as batch,
             patch("zerver.lib.events.request_event_queue", return_value=queue),
             patch("zerver.lib.events.get_user_events", return_value=[]),
         ):
@@ -341,6 +345,27 @@ class UserStatusBatchRustTest(ZulipTestCase):
         fallback = SimpleNamespace(
             format_visible_user_statuses=decline, format_user_status=backend.format_user_status
         )
+        project = getattr(backend, "format_projected_visible_user_statuses", None)
+        modes = [native, old, fallback]
+        projected: Mock | None
+        projected_decline: Mock | None
+        if callable(project):
+            projected = Mock(wraps=project)
+
+            def decline_projected(rows: QuerySet[UserStatus]) -> None:
+                self.assertIsInstance(rows, QuerySet)
+                self.assertIsNotNone(next(iter(rows), None))
+
+            projected_decline = Mock(side_effect=decline_projected)
+            modes.extend(
+                SimpleNamespace(
+                    format_projected_visible_user_statuses=format_rows,
+                    format_user_status=backend.format_user_status,
+                )
+                for format_rows in (projected, projected_decline)
+            )
+        else:
+            projected = projected_decline = None
         params = {"event_types": orjson.dumps(["user_status"]).decode()}
         queue = EventQueueData(queue_id="private-status-batch-queue", idle_queue_timeout_secs=600)
 
@@ -369,7 +394,7 @@ class UserStatusBatchRustTest(ZulipTestCase):
                     self.assertNotIn(str(inactive.id), data)
                     self.assertNotIn(str(other_realm.id), data)
                     self.assertEqual(str(hidden.id) in data, actor == visible)
-                    for candidate in (native, old, fallback):
+                    for candidate in modes:
                         with patch.object(user_status, "_rust_user_status", candidate):
                             actual = register(actor, session)
                         self.assertEqual(actual.status_code, expected.status_code)
@@ -379,10 +404,14 @@ class UserStatusBatchRustTest(ZulipTestCase):
                     self.assertTrue(all(len(row) == 6 for row in rows))
         self.assertEqual(witness.call_count, 4)
         self.assertEqual(decline.call_count, 4)
+        if projected is not None and projected_decline is not None:
+            self.assertEqual(projected.call_count, 4)
+            self.assertEqual(projected_decline.call_count, 4)
+            self.assertIsInstance(projected.call_args.args[0], QuerySet)
 
         # Each implementation, including a native decline, uses only one
         # query for the visible rows of this unrestricted synthetic actor.
-        for backend_mode in (None, native, old, fallback):
+        for backend_mode in (None, *modes):
             with (
                 patch.object(user_status, "_rust_user_status", backend_mode),
                 CaptureQueriesContext(connection) as queries,

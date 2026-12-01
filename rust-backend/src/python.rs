@@ -1953,7 +1953,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_user_status_batch::{
-        apply_user_status_row_event, format_visible_user_statuses,
+        apply_user_status_row_event, format_projected_visible_user_statuses,
+        format_visible_user_statuses,
     };
 
     #[pymodule_export]

@@ -8,9 +8,17 @@ pub(crate) fn format_visible_user_statuses<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
-    let Ok(rows) = rows.cast_exact::<PyList>() else {
+    if !rows.is_exact_instance_of::<PyList>() {
         return Ok(None);
-    };
+    }
+    format_projected_visible_user_statuses(py, rows)
+}
+
+#[pyfunction]
+pub(crate) fn format_projected_visible_user_statuses<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
     let output = PyDict::new(py);
     let away_key = PyString::intern(py, "away");
     let text_key = PyString::intern(py, "status_text");
@@ -18,7 +26,8 @@ pub(crate) fn format_visible_user_statuses<'py>(
     let code_key = PyString::intern(py, "emoji_code");
     let type_key = PyString::intern(py, "reaction_type");
     let true_value = true.into_pyobject(py).unwrap();
-    for row in rows.iter() {
+    for row in rows.try_iter()? {
+        let row = row?;
         let Some((id, enabled, text, name, code, kind)) = ordinary_status(&row) else {
             return Ok(None);
         };

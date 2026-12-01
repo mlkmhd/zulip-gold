@@ -11906,3 +11906,10 @@ The Rust assembly reads the existing subscription QuerySet directly, with
 no copied Python list. Django keeps query ownership and caches the selected
 rows so a native decline adds no database query. The previous list binding,
 conversation ordering, pins and event replay remain unchanged.
+
+### Visible user status rows from the selected QuerySet
+
+The existing Rust batch formatter now reads the already selected status
+rows without an intermediate Python list. Django still decides which rows
+are visible and serves the same rows on a native decline. The previous
+list binding and status writes are unchanged.

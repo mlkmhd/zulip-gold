@@ -122,7 +122,17 @@ def get_all_users_status_dict(realm: Realm, user_profile: UserProfile) -> dict[s
     )
     rows: Iterable[RawUserInfoDict]
     batch = getattr(_rust_user_status, "format_visible_user_statuses", None)
-    if callable(batch):
+    projected = getattr(_rust_user_status, "format_projected_visible_user_statuses", None)
+    if callable(projected):
+        visible_rows = query.values_list(*fields)
+        if not visible_rows:
+            return {}
+        native = projected(visible_rows)
+        if native is not None:
+            return cast(dict[str, UserInfoDict], native)
+        # Ordinary QuerySet iteration shares the cache after a native decline.
+        rows = (cast(RawUserInfoDict, dict(zip(fields, row, strict=True))) for row in visible_rows)
+    elif callable(batch):
         # Use the same authorized query, but avoid building Django row dicts
         # before passing these six values through the native boundary.
         visible = list(query.values_list(*fields))
