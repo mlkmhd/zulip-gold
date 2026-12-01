@@ -11634,3 +11634,14 @@ Verify that error handling does not call the Rust response assembler.
 This establishes the HTTP response reference, not a standalone route:
 live realm/provider discovery, branding, push configuration and request
 processing remain in Django.
+
+### Realm subdomain availability
+
+On the supported packaged Ubuntu target, Rust runs the existing availability
+checks in order for the public form, HTTP aliases and management commands.
+Django still evaluates the current database, root landing behavior and
+reservation policy on demand, and owns translation and the exception type.
+The check remains read-only. Older or absent modules retain the existing
+validator. Builds and HTTP tests compare syntax, current occupation,
+configuration-driven reservations, management override and query counts.
+The HTTP listener and independent coverage are unchanged.

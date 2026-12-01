@@ -28,6 +28,7 @@ from zerver.lib.email_validation import (
 from zerver.lib.exceptions import JsonableError, RateLimitedError
 from zerver.lib.i18n import get_language_list
 from zerver.lib.name_restrictions import is_reserved_subdomain
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.rate_limiter import (
     RateLimitedObject,
     rate_limit_request_by_ip,
@@ -78,6 +79,48 @@ class OverridableValidationError(ValidationError):
     pass
 
 
+_subdomain_availability_backend = load_native_contract(
+    "ZULIP_RUST_REALM_SUBDOMAIN_AVAILABILITY", "REALM_SUBDOMAIN_AVAILABILITY_API"
+)
+_check_native_subdomain_availability = getattr(
+    _subdomain_availability_backend, "check_prepared_subdomain_availability", None
+)
+
+
+def _subdomain_occupied(subdomain: str) -> bool:
+    return Realm.objects.filter(string_id=subdomain).exists()
+
+
+def _subdomain_availability(subdomain: str, allow_reserved_subdomain: bool) -> str:
+    native = _check_native_subdomain_availability
+    root = Realm.SUBDOMAIN_FOR_ROOT_DOMAIN
+    if native is not None and is_exact_runtime_type(allow_reserved_subdomain, bool):
+        result = native(
+            subdomain,
+            root,
+            allow_reserved_subdomain,
+            is_root_domain_available,
+            _subdomain_occupied,
+            is_reserved_subdomain,
+        )
+        if isinstance(result, str):
+            return result
+
+    if subdomain == root:
+        return "available" if is_root_domain_available() else "unavailable"
+    if subdomain[0] == "-" or subdomain[-1] == "-":
+        return "extremal dash"
+    if not re.match(r"^[a-z0-9-]*$", subdomain):
+        return "bad character"
+    if len(subdomain) < 3:
+        return "too short"
+    if _subdomain_occupied(subdomain):
+        return "unavailable"
+    if is_reserved_subdomain(subdomain) and not allow_reserved_subdomain:
+        return "reserved"
+    return "available"
+
+
 def check_subdomain_available(subdomain: str, allow_reserved_subdomain: bool = False) -> None:
     error_strings = {
         "too short": _("Subdomain needs to have length 3 or greater."),
@@ -87,23 +130,14 @@ def check_subdomain_available(subdomain: str, allow_reserved_subdomain: bool = F
         "reserved": _("Subdomain reserved. Please choose a different one."),
     }
 
-    if subdomain == Realm.SUBDOMAIN_FOR_ROOT_DOMAIN:
-        if is_root_domain_available():
-            return
-        raise ValidationError(error_strings["unavailable"])
-    if subdomain[0] == "-" or subdomain[-1] == "-":
-        raise ValidationError(error_strings["extremal dash"])
-    if not re.match(r"^[a-z0-9-]*$", subdomain):
-        raise ValidationError(error_strings["bad character"])
-    if len(subdomain) < 3:
-        raise ValidationError(error_strings["too short"])
-    if Realm.objects.filter(string_id=subdomain).exists():
-        raise ValidationError(error_strings["unavailable"])
-    if is_reserved_subdomain(subdomain) and not allow_reserved_subdomain:
+    outcome = _subdomain_availability(subdomain, allow_reserved_subdomain)
+    if outcome == "available":
+        return
+    if outcome == "reserved":
         raise OverridableValidationError(
-            error_strings["reserved"],
-            "Pass --allow-reserved-subdomain to override",
+            error_strings[outcome], "Pass --allow-reserved-subdomain to override"
         )
+    raise ValidationError(error_strings[outcome])
 
 
 def email_not_system_bot(email: str) -> None:

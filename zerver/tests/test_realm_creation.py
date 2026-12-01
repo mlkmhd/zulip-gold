@@ -1,15 +1,16 @@
 import base64
 import time
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import quote, quote_plus
 
 import orjson
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.test import override_settings
+from django.test import Client, override_settings
 
 from confirmation import settings as confirmation_settings
+from zerver import forms
 from zerver.actions.create_realm import do_change_realm_subdomain
 from zerver.actions.create_user import do_create_user
 from zerver.forms import check_subdomain_available
@@ -1102,6 +1103,68 @@ class RealmCreationTest(ZulipTestCase):
         self.assert_in_success_response(["available"], result)
         self.assert_not_in_success_response(["already in use"], result)
         self.assert_not_in_success_response(["reserved"], result)
+
+    def test_subdomain_availability_with_and_without_native(self) -> None:
+        native = forms._check_native_subdomain_availability
+        modes = (None, Mock(wraps=native)) if native is not None else (None,)
+        for validator in modes:
+            with (
+                self.subTest(native=validator is not None),
+                patch.object(forms, "_check_native_subdomain_availability", validator),
+                self.settings(
+                    ROOT_DOMAIN_LANDING_PAGE=False,
+                    CORPORATE_ENABLED=False,
+                    SOCIAL_AUTH_SUBDOMAIN="auth-settings",
+                    SELF_HOSTING_MANAGEMENT_SUBDOMAIN="hosting-settings",
+                ),
+            ):
+                for name, allow_reserved, outcome, queries in (
+                    ("", False, "available", 1),
+                    ("-abc", False, "extremal dash", 0),
+                    ("abc-", False, "extremal dash", 0),
+                    ("AB", False, "bad character", 0),
+                    ("ab", False, "too short", 0),
+                    ("zulip", True, "unavailable", 1),
+                    ("stream", False, "reserved", 1),
+                    ("streams", False, "reserved", 1),
+                    ("stream", True, "available", 1),
+                    ("auth-settings", False, "reserved", 1),
+                    ("hosting-settings", False, "reserved", 1),
+                    ("synthetic-devops-team", False, "available", 1),
+                ):
+                    with self.subTest(name=name, allow_reserved=allow_reserved):
+                        with self.assert_database_query_count(queries):
+                            result = forms._subdomain_availability(name, allow_reserved)
+                        self.assertEqual(result, outcome)
+                with (
+                    self.settings(ROOT_DOMAIN_LANDING_PAGE=True),
+                    self.assert_database_query_count(0),
+                ):
+                    self.assertEqual(forms._subdomain_availability("", False), "unavailable")
+                if validator is not None:
+                    self.assertEqual(validator.call_count, 13)
+
+    def test_subdomain_http_with_and_without_native(self) -> None:
+        native = forms._check_native_subdomain_availability
+        client = Client()
+        for prefix in ("/api/v1", "/json"):
+            for name in ("zulip", "zu_lip", "stream", "synthetic-devops-team"):
+                with self.subTest(prefix=prefix, name=name):
+                    url = f"{prefix}/realm/subdomain/{name}"
+                    with patch.object(forms, "_check_native_subdomain_availability", None):
+                        expected = client.get(url)
+                    witness = Mock(wraps=native) if native is not None else None
+                    with patch.object(forms, "_check_native_subdomain_availability", witness):
+                        actual = client.get(url)
+                        head = client.head(url)
+                    self.assertEqual(actual.status_code, 200)
+                    self.assertEqual(actual.content, expected.content)
+                    self.assertEqual(dict(actual.headers), dict(expected.headers))
+                    self.assertEqual(head.status_code, 200)
+                    self.assertEqual(head.content, b"")
+                    self.assertEqual(head.headers["Content-Type"], actual.headers["Content-Type"])
+                    if witness is not None:
+                        self.assertEqual(witness.call_count, 2)
 
     def test_subdomain_check_management_command(self) -> None:
         # Short names should not work, even with the flag
