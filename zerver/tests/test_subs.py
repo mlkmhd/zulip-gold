@@ -32,6 +32,7 @@ from zerver.actions.streams import (
     do_deactivate_stream,
     do_set_stream_property,
     do_unarchive_stream,
+    send_subscription_add_events,
 )
 from zerver.actions.user_groups import bulk_add_members_to_user_groups, check_add_user_group
 from zerver.actions.users import do_deactivate_user
@@ -44,6 +45,7 @@ from zerver.lib.exceptions import JsonableError
 from zerver.lib.message import UnreadStreamInfo, aggregate_unread_data, get_raw_unread_data
 from zerver.lib.stream_color import STREAM_ASSIGNMENT_COLORS, pick_colors
 from zerver.lib.stream_subscription import (
+    SubInfo,
     get_active_subscriptions_for_stream_id,
     num_subscribers_for_stream_id,
     subscriber_ids_with_stream_history_access,
@@ -68,7 +70,7 @@ from zerver.lib.subscription_info import (
     validate_user_access_to_subscribers_helper,
 )
 from zerver.lib.test_classes import ZulipTestCase, get_topic_messages
-from zerver.lib.test_helpers import cache_tries_captured, most_recent_message
+from zerver.lib.test_helpers import cache_tries_captured, get_subscription, most_recent_message
 from zerver.lib.types import SubscriptionStreamDict, UserGroupMembersData
 from zerver.lib.user_groups import UserGroupMembershipDetails, get_group_setting_value_for_api
 from zerver.models import (
@@ -5108,6 +5110,52 @@ class SubscriptionAPITest(ZulipTestCase):
             "```` quote",
             msg.content,
         )
+
+    def test_prepared_subscription_add_event_payload_matches(self) -> None:
+        user = self.test_user
+        other = self.example_user("othello")
+        stream = self.subscribe(user, "Subscription event فارسی")
+        self.subscribe(other, stream.name)
+        subscription = get_subscription(stream.name, user)
+        subscription.is_muted = True
+        subscription.save(update_fields=["is_muted"])
+        native = native_channel_payload._build_subscription_add_event_row
+
+        def send() -> None:
+            send_subscription_add_events(
+                user.realm,
+                [SubInfo(user=user, sub=subscription, stream=stream)],
+                {stream.id: {user.id, other.id}},
+            )
+
+        with (
+            mock.patch.object(native_channel_payload, "_build_subscription_add_event_row", None),
+            self.capture_send_event_calls(expected_num_events=1) as reference,
+        ):
+            send()
+
+        def proof(sub: object, stream: object, roster: object, model: object) -> object:
+            assert native is not None
+            result = native(sub, stream, roster, model)
+            assert result is not None
+            return result
+
+        witness = mock.Mock(side_effect=proof) if native is not None else None
+        with (
+            mock.patch.object(native_channel_payload, "_build_subscription_add_event_row", witness),
+            self.capture_send_event_calls(expected_num_events=1) as actual,
+        ):
+            send()
+        if witness is not None:
+            witness.assert_called_once()
+        self.assertEqual(orjson.dumps(actual), orjson.dumps(reference))
+        self.assertEqual(actual[0]["users"], [user.id])
+        row = actual[0]["event"]["subscriptions"][0]
+        self.assertEqual(row["subscribers"], sorted([user.id, other.id]))
+        self.assertEqual(row["name"], stream.name)
+        self.assertIs(row["is_muted"], True)
+        self.assertIs(row["in_home_view"], False)
+        self.assertNotIn("is_default", row)
 
     def test_multi_user_subscription(self) -> None:
         user1 = self.example_user("cordelia")

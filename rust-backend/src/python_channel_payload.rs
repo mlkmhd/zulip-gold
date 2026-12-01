@@ -51,6 +51,37 @@ pub(crate) fn assemble_channel_subscription<'py>(
     Ok(Some(output))
 }
 
+#[pyfunction]
+pub(crate) fn build_prepared_subscription_add_event_row<'py>(
+    py: Python<'py>,
+    subscription: &Bound<'py, PyAny>,
+    stream: &Bound<'py, PyAny>,
+    roster: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if plain_row(stream).is_none() || roster.cast_exact::<PyList>().is_err() {
+        return Ok(None);
+    }
+    let settings = PyDict::new(py);
+    for field in [
+        "audible_notifications",
+        "color",
+        "desktop_notifications",
+        "email_notifications",
+        "is_muted",
+        "pin_to_top",
+        "push_notifications",
+        "wildcard_mentions_notify",
+    ] {
+        settings.set_item(field, subscription.getattr(field)?)?;
+    }
+    let Some(payload) = assemble_channel_subscription(py, settings.as_any(), stream)? else {
+        return Ok(None);
+    };
+    payload.set_item("subscribers", roster)?;
+    Ok(Some(model.call((), Some(&payload))?))
+}
+
 type OwnSubscriptionBatch<'py> = (Vec<Bound<'py, PyDict>>, Vec<i64>);
 
 // Django selects the active rows and is still responsible for all subscriber

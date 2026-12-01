@@ -39,7 +39,10 @@ from zerver.lib.event_types import (
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.mention import silent_mention_syntax_for_user, silent_mention_syntax_for_user_group
 from zerver.lib.message import get_last_message_id
-from zerver.lib.native_channel_payload import prepare_subscription_setting_write
+from zerver.lib.native_channel_payload import (
+    build_subscription_add_event_row,
+    prepare_subscription_setting_write,
+)
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.stream_color import pick_colors
 from zerver.lib.stream_subscription import (
@@ -465,6 +468,13 @@ def send_subscription_add_events(
             stream_subscribers = stream_subscribers_dict[stream.id]
             subscription = sub_info.sub
             stream_dict = stream_to_dict(stream, recent_traffic, anonymous_group_membership)
+            native = build_subscription_add_event_row(
+                subscription, stream_dict, stream_subscribers, SingleSubscription
+            )
+            if native is not None:
+                sub_dicts.append(native)
+                continue
+
             # mypy rejects unpacking stream_dict here: its is_default
             # key is not a model field.
             sub_dict = SingleSubscription(

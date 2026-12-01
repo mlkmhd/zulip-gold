@@ -899,6 +899,7 @@ mod _zulip_backend {
         module.add("PREPARED_SPECTATOR_CHANNEL_ROW_API", 1)?;
         module.add("PREPARED_MODEL_STREAM_ROW_API", 1)?;
         module.add("PREPARED_CHANNEL_SUBSCRIPTION_API", 1)?;
+        module.add("PREPARED_SUBSCRIPTION_ADD_EVENT_API", 1)?;
         module.add("PREPARED_BOT_STORAGE_DELTA_API", 1)?;
         module.add("PREPARED_USER_MENTION_SCAN_API", 1)?;
         module.add("PREPARED_GROUP_MENTION_SCAN_API", 1)?;
@@ -989,7 +990,7 @@ mod _zulip_backend {
         assemble_channel_subscription, assemble_own_subscription_batch,
         assemble_prepared_channel_api_row, assemble_prepared_model_stream_row,
         assemble_prepared_never_subscribed_channel, assemble_prepared_spectator_channel_row,
-        calculate_weekly_channel_traffic,
+        build_prepared_subscription_add_event_row, calculate_weekly_channel_traffic,
     };
 
     #[pymodule_export]

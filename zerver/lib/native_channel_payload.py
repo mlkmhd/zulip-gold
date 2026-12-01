@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 if TYPE_CHECKING:
+    from zerver.lib.event_types import SingleSubscription
     from zerver.lib.types import (
         APIStreamDict,
         NeverSubscribedStreamDict,
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
         SubscriptionStreamDict,
         UserGroupMembersData,
     )
-    from zerver.models import Stream
+    from zerver.models import Stream, Subscription
 
     class _SubscriptionChannelRow(RawStreamDict):
         recipient_id: int
@@ -163,6 +164,31 @@ def prepare_subscription_setting_write(
     if native is None:
         return None
     return cast("tuple[str, bool | str, list[tuple[str, bool | str]]] | None", native(field, value))
+
+
+_subscription_add_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_ADD_EVENT", "PREPARED_SUBSCRIPTION_ADD_EVENT_API"
+)
+_build_subscription_add_event_row = getattr(
+    _subscription_add_event_backend, "build_prepared_subscription_add_event_row", None
+)
+
+
+def build_subscription_add_event_row(
+    subscription: Subscription,
+    stream: APIStreamDict,
+    roster: list[int],
+    model: Callable[..., SingleSubscription],
+) -> SingleSubscription | None:
+    native = _build_subscription_add_event_row
+    if native is None:
+        return None
+
+    from zerver.models import Subscription
+
+    if type(subscription) is not Subscription:
+        return None
+    return cast("SingleSubscription | None", native(subscription, stream, roster, model))
 
 
 _subscriber_rows_backend = load_native_contract(
