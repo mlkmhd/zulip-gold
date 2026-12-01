@@ -11812,3 +11812,11 @@ each row through the Python model formatter; Django still resolves the
 recipient IDs and retains its date conversion. Registration keeps its
 newest-first limit; list responses keep their original count and order.
 Permissions, storage and independent routes are unchanged.
+
+### Muted-user rows in initial state
+
+Initial state now asks Rust to turn the same user's two selected mute
+columns into payload rows without constructing and dumping Pydantic models.
+Django still selects the owner and converts each timestamp. Muting,
+unmuting, notifications, ordering and other event payloads are unchanged.
+Invalid or older native inputs use the existing typed rendering path.

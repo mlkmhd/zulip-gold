@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
 from unittest import mock
 
+import orjson
 import time_machine
 
 from zerver.actions.users import do_deactivate_user
+from zerver.lib import muted_users as muted_users_lib
 from zerver.lib.cache import cache_get, get_muting_users_cache_key
 from zerver.lib.event_types import MutedUser as MutedUserData
+from zerver.lib.events import fetch_initial_state_data
 from zerver.lib.muted_users import get_mute_object, get_muting_users, get_user_mutes
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.timestamp import datetime_to_timestamp
@@ -38,6 +41,37 @@ class MutedUsersTests(ZulipTestCase):
                 timestamp=datetime_to_timestamp(mute_time),
             ),
         )
+
+    def test_initial_mutes_render_only_the_current_user_rows(self) -> None:
+        hamlet = self.example_user("hamlet")
+        cordelia = self.example_user("cordelia")
+        othello = self.example_user("othello")
+        native = muted_users_lib._render_projected_muted_user_bootstrap
+        self.assertEqual(muted_users_lib.get_muted_user_bootstrap(hamlet), [])
+        with time_machine.travel(datetime(2021, 1, 1, tzinfo=timezone.utc), tick=False):
+            self.assert_json_success(
+                self.api_post(hamlet, f"/api/v1/users/me/muted_users/{cordelia.id}")
+            )
+            self.assert_json_success(
+                self.api_post(othello, f"/api/v1/users/me/muted_users/{hamlet.id}")
+            )
+        with mock.patch.object(muted_users_lib, "_render_projected_muted_user_bootstrap", None):
+            reference = muted_users_lib.get_muted_user_bootstrap(hamlet)
+        with mock.patch.object(
+            muted_users_lib,
+            "_render_projected_muted_user_bootstrap",
+            side_effect=native or (lambda *args: None),
+        ) as witness:
+            with self.assert_database_query_count(1):
+                direct = muted_users_lib.get_muted_user_bootstrap(hamlet)
+            state = fetch_initial_state_data(
+                hamlet, realm=hamlet.realm, event_types=["muted_users"]
+            )
+        self.assertEqual(orjson.dumps(direct), orjson.dumps(reference))
+        self.assertEqual(orjson.dumps(state["muted_users"]), orjson.dumps(reference))
+        self.assertEqual(reference, [{"id": cordelia.id, "timestamp": 1609459200}])
+        if native is not None:
+            self.assertEqual(witness.call_count, 2)
 
     def test_add_muted_user_mute_self(self) -> None:
         hamlet = self.example_user("hamlet")

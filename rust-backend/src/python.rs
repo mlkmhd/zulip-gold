@@ -7258,6 +7258,38 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn render_projected_muted_user_bootstrap<'py>(
+        rows: &Bound<'py, PyAny>,
+        convert_date: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let py = rows.py();
+        let output = PyList::empty(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != 2 {
+                return Ok(None);
+            }
+            let id = row.get_item(0)?;
+            let date = row.get_item(1)?;
+            if id.cast_exact::<PyInt>().is_err() || date.is_none() {
+                return Ok(None);
+            }
+            let timestamp = convert_date.call1((date,))?;
+            if timestamp.cast_exact::<PyInt>().is_err() {
+                return Ok(None);
+            }
+            let item = PyDict::new(py);
+            item.set_item("id", id)?;
+            item.set_item("timestamp", timestamp)?;
+            output.append(item)?;
+        }
+        Ok(Some(output))
+    }
+
+    #[pyfunction]
     fn render_prepared_muted_user_bootstrap<'py>(
         models: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {

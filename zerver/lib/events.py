@@ -70,7 +70,7 @@ from zerver.lib.message import (
     get_starred_message_ids,
     remove_message_id_from_unread_mgs,
 )
-from zerver.lib.muted_users import get_user_mutes, render_muted_user_bootstrap
+from zerver.lib.muted_users import get_muted_user_bootstrap
 from zerver.lib.narrow_helpers import NeverNegatedNarrowTerm, read_stop_words
 from zerver.lib.narrow_predicate import check_narrow_for_events
 from zerver.lib.navigation_views import get_navigation_views_for_user
@@ -401,9 +401,7 @@ def fetch_initial_state_data(
 
     if want("muted_users"):
         state["muted_users"] = (
-            []
-            if user_profile is None
-            else render_muted_user_bootstrap(get_user_mutes(user_profile))
+            [] if user_profile is None else get_muted_user_bootstrap(user_profile)
         )
 
     if want("presence"):

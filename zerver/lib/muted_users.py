@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from zerver.lib.cache import cache_with_key, get_muting_users_cache_key
 from zerver.lib.event_types import MutedUser as MutedUserData
@@ -17,6 +17,23 @@ _render_prepared_muted_users = getattr(
 _render_prepared_muted_user_bootstrap = getattr(
     _native_muted_user_presentation, "render_prepared_muted_user_bootstrap", None
 )
+
+
+_render_projected_muted_user_bootstrap = getattr(
+    _native_muted_user_presentation, "render_projected_muted_user_bootstrap", None
+)
+
+
+def get_muted_user_bootstrap(user_profile: UserProfile) -> list[dict[str, Any]]:
+    native = _render_projected_muted_user_bootstrap
+    if native is not None:
+        rows = MutedUser.objects.filter(user_profile=user_profile).values_list(
+            "muted_user_id", "date_muted"
+        )
+        result = cast("list[dict[str, Any]] | None", native(rows, datetime_to_timestamp))
+        if result is not None:
+            return result
+    return render_muted_user_bootstrap(get_user_mutes(user_profile))
 
 
 def get_user_mutes(user_profile: UserProfile) -> list[MutedUserData]:
