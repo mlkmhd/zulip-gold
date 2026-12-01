@@ -11624,3 +11624,13 @@ Rust از ردیف‌های آماده، مدل ممیزی ایجاد، فعال
 را با همان ترتیب و actor می‌سازد. تاریخ و آخرین شناسهٔ پیام را
 Django تعیین می‌کند. تراکنش، ثبت گروهی، انتخاب ردیف‌ها، مجوز
 و ارسال رویداد تغییری نکرده‌اند. مسیر مستقل HTTP تازه‌ای نیست.
+
+### Public server settings HTTP prerequisite
+
+Exercise GET and HEAD through Django using the staged native module and
+without it: realm and ambiguous root success, legacy realm_uri, incompatible
+mobile client, nonexistent realm and landing-page-required subdomain.
+Verify that error handling does not call the Rust response assembler.
+This establishes the HTTP response reference, not a standalone route:
+live realm/provider discovery, branding, push configuration and request
+processing remain in Django.
