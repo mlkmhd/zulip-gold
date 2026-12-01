@@ -1746,27 +1746,32 @@ def apply_event(
             raise AssertionError("Unexpected event type {type}/{op}".format(**event))
     elif event["type"] == "subscription":
         if event["op"] == "add":
-            added_stream_ids = {sub["stream_id"] for sub in event["subscriptions"]}
-            was_added = lambda s: s["stream_id"] in added_stream_ids
+            prepared_addition = native_subscription_replay.partition_addition(state, event)
+            new_subscriptions: Iterable[dict[str, Any]]
+            if prepared_addition is None:
+                added_stream_ids = {sub["stream_id"] for sub in event["subscriptions"]}
+                existing_stream_ids = {sub["stream_id"] for sub in state["subscriptions"]}
+                new_subscriptions = (
+                    sub
+                    for sub in event["subscriptions"]
+                    if sub["stream_id"] not in existing_stream_ids
+                )
+            else:
+                selected_subscriptions, added_stream_ids = prepared_addition
+                new_subscriptions = iter(selected_subscriptions)
 
-            existing_stream_ids = {sub["stream_id"] for sub in state["subscriptions"]}
+            # Django still controls whether the replayed row keeps a roster.
+            for sub in new_subscriptions:
+                subscriber_key = "subscribers" if "subscribers" in sub else "partial_subscribers"
+                if subscriber_key in sub and not include_subscribers:
+                    sub = copy.deepcopy(sub)
+                    del sub[subscriber_key]
+                state["subscriptions"].append(sub)
 
-            # add the new subscriptions
-            for sub in event["subscriptions"]:
-                if sub["stream_id"] not in existing_stream_ids:
-                    subscriber_key = (
-                        "subscribers" if "subscribers" in sub else "partial_subscribers"
-                    )
-                    if subscriber_key in sub and not include_subscribers:
-                        sub = copy.deepcopy(sub)
-                        del sub[subscriber_key]
-                    state["subscriptions"].append(sub)
-
-            # remove them from unsubscribed if they had been there
-            state["unsubscribed"] = [s for s in state["unsubscribed"] if not was_added(s)]
-
-            # remove them from never_subscribed if they had been there
-            state["never_subscribed"] = [s for s in state["never_subscribed"] if not was_added(s)]
+            for key in ("unsubscribed", "never_subscribed"):
+                state[key] = native_subscription_replay.without_added(
+                    state[key], added_stream_ids, prepared=prepared_addition is not None
+                )
 
         elif event["op"] == "remove":
             removed_stream_ids = {sub["stream_id"] for sub in event["subscriptions"]}

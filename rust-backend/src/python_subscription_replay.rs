@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyList, PySet};
 
-use crate::python_schedule_replay::fields;
+use crate::python_schedule_replay::{fields, int_field};
 
 type Partition<'py> = (Bound<'py, PyList>, Bound<'py, PyList>);
 
@@ -73,4 +73,76 @@ pub(crate) fn partition_prepared_removed_subscriptions<'py>(
         PyList::new(py, removed)?,
         PyList::new(py, remaining)?,
     )))
+}
+
+type Addition<'py> = (Bound<'py, PyList>, Bound<'py, PySet>);
+
+#[pyfunction]
+pub(crate) fn partition_prepared_added_subscriptions<'py>(
+    py: Python<'py>,
+    state: &Bound<'py, PyAny>,
+    event: &Bound<'py, PyAny>,
+) -> PyResult<Option<Addition<'py>>> {
+    let (Some(state), Some(event)) = (fields(state), fields(event)) else {
+        return Ok(None);
+    };
+    let (Some(current), Some(added)) = (
+        state.get_item("subscriptions")?,
+        event.get_item("subscriptions")?,
+    ) else {
+        return Ok(None);
+    };
+    let (Ok(current), Ok(added)) = (current.cast_exact::<PyList>(), added.cast_exact::<PyList>())
+    else {
+        return Ok(None);
+    };
+    let Some(existing_ids) = current
+        .iter()
+        .map(|row| int_field(&row, "stream_id"))
+        .collect::<Option<HashSet<_>>>()
+    else {
+        return Ok(None);
+    };
+    let added_ids = PySet::empty(py)?;
+    let mut new_rows = Vec::new();
+    for row in added.iter() {
+        let Some(id) = int_field(&row, "stream_id") else {
+            return Ok(None);
+        };
+        added_ids.add(id)?;
+        // Compare with the pre-event snapshot, not rows added earlier in
+        // this event. Django preserves duplicates in a single event.
+        if !existing_ids.contains(&id) {
+            new_rows.push(row);
+        }
+    }
+    Ok(Some((PyList::new(py, new_rows)?, added_ids)))
+}
+
+#[pyfunction]
+pub(crate) fn without_prepared_added_subscriptions<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    added_ids: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let (Ok(rows), Ok(added_ids)) = (rows.cast_exact::<PyList>(), added_ids.cast_exact::<PySet>())
+    else {
+        return Ok(None);
+    };
+    if !added_ids
+        .iter()
+        .all(|id| id.is_exact_instance_of::<PyInt>())
+    {
+        return Ok(None);
+    }
+    let mut remaining = Vec::new();
+    for row in rows.iter() {
+        let Some(id) = int_field(&row, "stream_id") else {
+            return Ok(None);
+        };
+        if !added_ids.contains(id)? {
+            remaining.push(row);
+        }
+    }
+    Ok(Some(PyList::new(py, remaining)?))
 }

@@ -30,3 +30,31 @@ def partition(
         tuple[list[dict[str, object]], list[dict[str, object]]] | None,
         native(state.get("subscriptions"), removed_ids, include_subscribers),
     )
+
+
+_addition_backend = load_native_contract(
+    "ZULIP_RUST_SUBSCRIPTION_ADDITION_PARTITION", "SUBSCRIPTION_ADDITION_PARTITION_API"
+)
+
+
+def partition_addition(
+    state: dict[str, object], event: dict[str, object]
+) -> tuple[list[dict[str, object]], set[int]] | None:
+    native = getattr(_addition_backend, "partition_prepared_added_subscriptions", None)
+    if not callable(native):
+        return None
+    return cast(
+        "tuple[list[dict[str, object]], set[int]] | None",
+        native(state, event),
+    )
+
+
+def without_added(
+    rows: list[dict[str, object]], added_ids: set[int], *, prepared: bool
+) -> list[dict[str, object]]:
+    native = getattr(_addition_backend, "without_prepared_added_subscriptions", None)
+    if prepared and callable(native):
+        remaining = cast("list[dict[str, object]] | None", native(rows, added_ids))
+        if remaining is not None:
+            return remaining
+    return [row for row in rows if row["stream_id"] not in added_ids]
