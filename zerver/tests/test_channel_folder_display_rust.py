@@ -42,6 +42,33 @@ class ChannelFolderDisplayRustTest(TestCase):
         for invalid in ((1,), [True], [2**63], [-(2**63) - 1], [Derived(2)], [3.0], [None]):
             self.assertIsNone(plan(invalid))
 
+    def test_ranked_rows_are_stable_keep_identity_and_decline_unusual_keys(self) -> None:
+        native = display._sort_prepared_channel_folder_rows
+        if not callable(native):
+            self.skipTest("Rust channel-folder row ordering is unavailable")
+
+        rows = [
+            display.get_channel_folder_data(_row(i, order))
+            for i, order in ((30, 2), (10, -1), (20, 2), (11, -1))
+        ]
+        ordered = native(rows, display.ChannelFolderData, "order")
+        for actual, index in zip(ordered, (1, 3, 0, 2), strict=True):
+            self.assertIs(actual, rows[index])
+        self.assertEqual([row.id for row in rows], [30, 10, 20, 11])
+        self.assertEqual(
+            native(rows, display.ChannelFolderData, "id"), sorted(rows, key=lambda row: row.id)
+        )
+        self.assertEqual(native([], display.ChannelFolderData, "order"), [])
+        self.assertIsNone(native(rows, display.ChannelFolderData, "name"))
+        self.assertIsNone(native(tuple(rows), display.ChannelFolderData, "order"))
+        self.assertIsNone(native([object()], display.ChannelFolderData, "order"))
+
+        rows[0].order = -(2**120)
+        self.assertIsNone(native(rows, display.ChannelFolderData, "order"))
+        with patch.object(display, "_rust_plan_channel_folder_display_order", None):
+            self.assertIsNone(display._native_channel_folder_order_for_display(rows, "order"))
+
+    @patch.object(display, "_sort_prepared_channel_folder_rows", None)
     def test_realm_read_preserves_archive_and_original_display_objects(self) -> None:
         realm = Realm()
         rows = [_row(30, -1), _row(10, 5), _row(20, -1), _row(11, 5, archived=True)]
@@ -77,6 +104,7 @@ class ChannelFolderDisplayRustTest(TestCase):
         for actual, row_id in zip(all_rows, [30, 20, 10, 11], strict=True):
             self.assertIs(actual, dtos[row_id])
 
+    @patch.object(display, "_sort_prepared_channel_folder_rows", None)
     def test_spectator_read_preserves_selected_ids_and_sorts_by_id(self) -> None:
         realm = Realm()
         rows = [_row(30, -1), _row(10, 5), _row(20, -1), _row(11, 5)]
@@ -108,6 +136,7 @@ class ChannelFolderDisplayRustTest(TestCase):
         self.assertEqual([folder.id for folder in folders], [10, 11, 20, 30])
         self.assertTrue(all(folder.rendered_description == "<p>prepared</p>" for folder in folders))
 
+    @patch.object(display, "_sort_prepared_channel_folder_rows", None)
     def test_malformed_decline_and_large_keys_take_original_sort(self) -> None:
         realm = Realm()
         huge = 2**120
@@ -167,10 +196,22 @@ class ChannelFolderDefaultNativeDisplayTest(ZulipTestCase):
         stream.folder = private
         stream.save(update_fields=["folder"])
 
-        native = display._rust_plan_channel_folder_display_order
-        assert native is not None
+        native = display._sort_prepared_channel_folder_rows
+        if native is None:
+            self.skipTest("Wheel predates channel-folder row ordering")
         self.login_user(reader)
-        with patch.object(display, "_rust_plan_channel_folder_display_order", wraps=native) as plan:
+        with (
+            patch.object(display, "_sort_prepared_channel_folder_rows", None),
+            patch.object(display, "_rust_plan_channel_folder_display_order", None),
+        ):
+            api_reference = self.api_get(reader, "/api/v1/channel_folders")
+            web_reference = self.client_get("/json/channel_folders")
+        with (
+            patch.object(display, "_sort_prepared_channel_folder_rows", wraps=native) as plan,
+            patch.object(
+                display, "_rust_plan_channel_folder_display_order", side_effect=AssertionError
+            ),
+        ):
             api = self.api_get(reader, "/api/v1/channel_folders")
             web = self.client_get("/json/channel_folders")
             active_native = display.get_channel_folders_in_realm(realm)
@@ -187,4 +228,9 @@ class ChannelFolderDefaultNativeDisplayTest(ZulipTestCase):
         )
         self.assertEqual([folder.id for folder in spectator], [earlier_id.id, later_id.id])
         self.assertEqual(plan.call_count, 5)
-        self.assertCountEqual(plan.call_args_list[-1].args[0], [earlier_id.id, later_id.id])
+        self.assertEqual(api.content, api_reference.content)
+        self.assertEqual(web.content, web_reference.content)
+        self.assertEqual(plan.call_args_list[-1].args[2], "id")
+        self.assertCountEqual(
+            [row.id for row in plan.call_args_list[-1].args[0]], [earlier_id.id, later_id.id]
+        )

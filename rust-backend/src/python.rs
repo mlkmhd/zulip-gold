@@ -489,6 +489,7 @@ mod _zulip_backend {
         module.add_function(wrap_pyfunction!(build_prepared_navigation_audit, module)?)?;
         module.add("DRAFT_GET_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_DISPLAY_ORDER_API", 1)?;
+        module.add("CHANNEL_FOLDER_DISPLAY_ROWS_API", 1)?;
         module.add("PREPARED_DEFAULT_STREAM_GROUP_DISPLAY_API", 1)?;
         module.add("CHANNEL_FOLDER_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(channel_folder_create_envelope, module)?)?;
@@ -1801,7 +1802,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_channel_folder_display::{
         assemble_channel_folder_payloads, plan_channel_folder_display_order,
-        render_prepared_channel_folder_update_fields,
+        render_prepared_channel_folder_update_fields, sort_prepared_channel_folder_rows,
     };
 
     #[pymodule_export]

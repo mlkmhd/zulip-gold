@@ -20,6 +20,30 @@ pub(crate) fn plan_channel_folder_display_order(keys: &Bound<'_, PyAny>) -> Opti
 }
 
 #[pyfunction]
+pub(crate) fn sort_prepared_channel_folder_rows<'py>(
+    folders: &Bound<'py, PyAny>,
+    folder_type: &Bound<'py, PyType>,
+    key: &str,
+) -> Option<Vec<Bound<'py, PyAny>>> {
+    if !matches!(key, "order" | "id") {
+        return None;
+    }
+    let folders = folders.cast_exact::<PyList>().ok()?;
+    let mut ranked = Vec::with_capacity(folders.len());
+    for (position, folder) in folders.iter().enumerate() {
+        if !folder.get_type().is(folder_type) {
+            return None;
+        }
+        let value = folder.getattr(key).ok()?;
+        let rank = value.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
+        ranked.push((rank, position, folder));
+    }
+    // Including the input position preserves Python's ordering for tied keys.
+    ranked.sort_unstable_by_key(|(rank, position, _)| (*rank, *position));
+    Some(ranked.into_iter().map(|(_, _, folder)| folder).collect())
+}
+
+#[pyfunction]
 pub(crate) fn assemble_channel_folder_payloads<'py>(
     folders: &Bound<'py, PyAny>,
     folder_type: &Bound<'py, PyType>,

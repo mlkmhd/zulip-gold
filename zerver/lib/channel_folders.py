@@ -23,6 +23,18 @@ _rust_plan_channel_folder_display_order = getattr(
 )
 
 
+try:
+    _channel_folder_display_rows_backend = load_native_contract(
+        "ZULIP_RUST_CHANNEL_FOLDER_DISPLAY", "CHANNEL_FOLDER_DISPLAY_ROWS_API"
+    )
+except ImportError:
+    _channel_folder_display_rows_backend = None
+
+_sort_prepared_channel_folder_rows = getattr(
+    _channel_folder_display_rows_backend, "sort_prepared_channel_folder_rows", None
+)
+
+
 @dataclass
 class ChannelFolderData:
     id: int
@@ -95,6 +107,14 @@ def get_channel_folder_data(channel_folder: ChannelFolder) -> ChannelFolderData:
 def _native_channel_folder_order_for_display(
     channel_folders: list[ChannelFolderData], key: Literal["order", "id"]
 ) -> list[ChannelFolderData] | None:
+    if _sort_prepared_channel_folder_rows is not None:
+        projected = cast(
+            "list[ChannelFolderData] | None",
+            _sort_prepared_channel_folder_rows(channel_folders, ChannelFolderData, key),
+        )
+        if projected is not None:
+            return projected
+
     if not callable(_rust_plan_channel_folder_display_order) or any(
         type(folder) is not ChannelFolderData for folder in channel_folders
     ):

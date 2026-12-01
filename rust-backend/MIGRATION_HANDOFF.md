@@ -11753,3 +11753,12 @@ Rust in one call; it avoids creating a Python name/version dictionary and
 uses the existing Rust version decision. The update-required and warning
 decisions are unchanged. Nonstandard headers, unusual versions and older
 extensions retain the previous path. No access policy or route changed.
+
+### Ordering selected channel folders in Rust
+
+Rust now sorts the already selected display rows directly and returns the
+same objects, rather than passing keys and indices back through Python.
+Member reads continue to use display order and spectator reads use IDs.
+Tied keys retain the existing order. Unusual values and older extensions
+can use the previous path. Selection, archives, payload and routes are
+unchanged; there is no increase in independent route coverage.
