@@ -17,6 +17,14 @@ _legacy_display_backend = load_native_contract(
 _single_response_backend = load_native_contract(
     "ZULIP_RUST_SINGLE_PRESENCE_RESPONSE", "PRESENCE_SINGLE_USER_RESPONSE_API"
 )
+_single_presence_rows_backend = load_native_contract(
+    "ZULIP_RUST_SINGLE_PRESENCE_FROM_ROWS", "SINGLE_PRESENCE_FROM_ROWS_API"
+)
+_build_single_presence_from_rows = getattr(
+    _single_presence_rows_backend, "build_single_presence_from_rows", None
+)
+
+
 _rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_PRESENCE_ROWS", "PREPARED_PRESENCE_ROWS_API"
 )
@@ -34,6 +42,32 @@ _build_prepared_client_presence_events = getattr(
 LegacySpec: TypeAlias = tuple[int, str, str]
 ClientPresenceEvents: TypeAlias = tuple[dict[str, Any], dict[str, Any], dict[str, Any]]
 _DATE_POLICY = (datetime, timezone.utc)
+
+
+def single_user_from_rows(
+    rows: object,
+    target_id: int,
+    target_email: str,
+    spec: LegacySpec,
+    offline_threshold: int,
+    clock_and_server_time: tuple[Callable[[], int], float],
+) -> dict[str, object] | None:
+    native = _build_single_presence_from_rows
+    if native is None:
+        return None
+    return cast(
+        "dict[str, object] | None",
+        native(
+            rows,
+            target_id,
+            target_email,
+            _DATE_POLICY,
+            spec,
+            offline_threshold,
+            clock_and_server_time,
+        ),
+    )
+
 
 try:
     _backend = (

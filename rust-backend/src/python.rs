@@ -638,6 +638,7 @@ mod _zulip_backend {
         module.add("PRESENCE_MODERN_TIMESTAMPS_API", 1)?;
         module.add("PRESENCE_LEGACY_DISPLAY_API", 1)?;
         module.add("PRESENCE_SINGLE_USER_RESPONSE_API", 1)?;
+        module.add("SINGLE_PRESENCE_FROM_ROWS_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_single_presence_response,
             module
@@ -1884,6 +1885,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_topic_history::format_visible_topic_history;
+
+    #[pymodule_export]
+    use crate::python_presence::build_single_presence_from_rows;
 
     #[pymodule_export]
     use crate::python_server_upgrade::prepared_server_upgrade_due;

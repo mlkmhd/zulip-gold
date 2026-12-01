@@ -13,6 +13,7 @@ from zerver.decorator import human_users_only
 from zerver.lib import native_presence
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.presence import (
+    format_single_user_presence_response,
     get_legacy_realm_presence_response,
     get_presence_dicts_for_rows,
     get_presence_response,
@@ -78,6 +79,15 @@ def get_presence_backend(
         raise JsonableError(
             _("No presence data for {user_id_or_email}").format(user_id_or_email=user_id_or_email)
         )
+    prepared = format_single_user_presence_response(
+        presence_rows,
+        target.id,
+        target.email,
+        (lambda: datetime_to_timestamp(timezone_now()), server_timestamp),
+    )
+    if prepared is not None:
+        return json_success(request, data=prepared)
+
     modern_presence = get_presence_dicts_for_rows(presence_rows, slim_presence=True)[str(target.id)]
     legacy_presence = get_presence_dicts_for_rows(presence_rows, slim_presence=False)[target.email]
 

@@ -1,6 +1,6 @@
 import time
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -249,6 +249,30 @@ _REFERENCE_DATE_DEFAULT = user_presence_datetime_with_date_joined_default
 _REFERENCE_MODERN = get_modern_user_presence_info
 _REFERENCE_LEGACY = get_legacy_user_presence_info
 _REFERENCE_LEGACY_DETAILS = format_legacy_presence_dict
+
+
+def format_single_user_presence_response(
+    rows: object,
+    target_id: int,
+    target_email: str,
+    clock_and_server_time: tuple[Callable[[], int], float],
+) -> dict[str, object] | None:
+    if (
+        datetime_to_timestamp is not _REFERENCE_TIMESTAMP
+        or timestamp_module.verify_UTC is not _REFERENCE_VERIFY_UTC
+        or user_presence_datetime_with_date_joined_default is not _REFERENCE_DATE_DEFAULT
+        or get_modern_user_presence_info is not _REFERENCE_MODERN
+        or get_legacy_user_presence_info is not _REFERENCE_LEGACY
+        or format_legacy_presence_dict is not _REFERENCE_LEGACY_DETAILS
+        or timedelta is not _REFERENCE_TIMEDELTA
+    ):
+        return None
+    spec = _legacy_spec()
+    if spec is None:
+        return None
+    return native_presence.single_user_from_rows(
+        rows, target_id, target_email, spec, settings.OFFLINE_THRESHOLD_SECS, clock_and_server_time
+    )
 
 
 def get_presence_for_user(

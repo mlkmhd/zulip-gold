@@ -871,6 +871,50 @@ class SingleUserPresenceTests(ZulipTestCase):
                 self.assert_json_success(expected)
                 self.assertEqual(actual.content, expected.content)
 
+    @time_machine.travel("2026-11-28T10:00:00Z", tick=False)
+    def test_combined_single_presence_matches_api_and_web_for_each_status(self) -> None:
+        user = self.example_user("othello")
+        self.login_user(user)
+        self.assert_json_success(self.client_post("/json/users/me/presence", {"status": "active"}))
+        native = native_presence._build_single_presence_from_rows
+        now = timezone_now()
+        UserProfile.objects.filter(id=user.id).update(date_joined=now - timedelta(days=2))
+
+        def record_native(*args: object) -> object:
+            assert native is not None
+            result = native(*args)
+            self.assertIsNotNone(result)
+            return result
+
+        for active, connected, expected in (
+            (now, now, "active"),
+            (now - timedelta(minutes=5), now, "idle"),
+            (now - timedelta(days=1), now - timedelta(days=1), "offline"),
+            (None, None, "offline"),
+        ):
+            UserPresence.objects.filter(user_profile=user).update(
+                last_active_time=active, last_connected_time=connected
+            )
+            for send in (
+                lambda: self.client_get(f"/json/users/{user.id}/presence"),
+                lambda: self.api_get(user, f"/api/v1/users/{user.id}/presence"),
+            ):
+                with (
+                    self.subTest(active=active, connected=connected),
+                    mock.patch.object(native_presence, "_build_single_presence_from_rows", None),
+                ):
+                    reference = send()
+                    payload = self.assert_json_success(reference)
+                    self.assertEqual(payload["presence"]["aggregated"]["status"], expected)
+                witness = mock.Mock(side_effect=record_native) if native is not None else None
+                with mock.patch.object(
+                    native_presence, "_build_single_presence_from_rows", witness
+                ):
+                    result = send()
+                self.assertEqual(result.content, reference.content)
+                if witness is not None:
+                    witness.assert_called_once()
+
     def test_ping_only(self) -> None:
         self.login("othello")
         req = dict(

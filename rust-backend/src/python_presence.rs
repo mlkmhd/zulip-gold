@@ -290,3 +290,90 @@ pub(crate) fn finish_single_user_presence<'py>(
     result.call_method1("update", (legacy,))?;
     Ok(Some(result))
 }
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_single_presence_from_rows<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    target_id: i64,
+    target_email: &Bound<'py, PyAny>,
+    policy: DatePolicy<'py>,
+    spec: &Bound<'py, PyTuple>,
+    offline_threshold: &Bound<'py, PyAny>,
+    clock_and_server_time: (Bound<'py, PyAny>, f64),
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let (clock, server_time) = clock_and_server_time;
+    let (Ok(rows), Some(spec), Some(offline_threshold)) = (
+        rows.cast_exact::<PyList>(),
+        legacy_spec(spec),
+        offline_threshold
+            .cast_exact::<PyInt>()
+            .ok()
+            .and_then(|v| v.extract::<i64>().ok()),
+    ) else {
+        return Ok(None);
+    };
+    if rows.len() != 1 || !target_email.is_exact_instance_of::<PyString>() {
+        return Ok(None);
+    }
+    let raw = rows.get_item(0)?;
+    let Some(row) = ordinary_dict(&raw) else {
+        return Ok(None);
+    };
+    let (Some(row_id), Some(row_email), Some(active), Some(connected), Some(joined)) = (
+        row.get_item("user_profile_id")?,
+        row.get_item("user_profile__email")?,
+        row.get_item("last_active_time")?,
+        row.get_item("last_connected_time")?,
+        row.get_item("user_profile__date_joined")?,
+    ) else {
+        return Ok(None);
+    };
+    if row_id
+        .cast_exact::<PyInt>()
+        .ok()
+        .and_then(|v| v.extract::<i64>().ok())
+        != Some(target_id)
+        || !row_email.is_exact_instance_of::<PyString>()
+        || !row_email.eq(target_email)?
+    {
+        return Ok(None);
+    }
+    let (Some(active), Some(connected)) = (
+        utc_instant(if active.is_none() { &joined } else { &active }, &policy),
+        utc_instant(
+            if connected.is_none() {
+                &joined
+            } else {
+                &connected
+            },
+            &policy,
+        ),
+    ) else {
+        return Ok(None);
+    };
+    let Some(legacy) = legacy_presence(active, connected, spec.offset) else {
+        return Ok(None);
+    };
+    let now = clock.call0()?.extract::<i64>()?;
+    let status = if legacy.is_active {
+        &spec.active
+    } else {
+        &spec.idle
+    };
+    let website = PyDict::new(py);
+    website.set_item("status", status)?;
+    website.set_item("timestamp", legacy.timestamp)?;
+    let aggregated = website.copy()?;
+    if i128::from(now) - i128::from(legacy.timestamp) > i128::from(offline_threshold) {
+        aggregated.set_item("status", "offline")?;
+    }
+    let presence = modern(py, active, connected)?;
+    presence.set_item("aggregated", aggregated)?;
+    presence.set_item("website", website)?;
+    let result = PyDict::new(py);
+    result.set_item("presence", presence)?;
+    result.set_item("server_timestamp", server_time)?;
+    Ok(Some(result))
+}

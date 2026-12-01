@@ -11716,3 +11716,12 @@ only option for notices that do not concern Terms of Service. The default
 footer, deactivation link, and unsubscribe header remain unchanged. The
 explicit opt-out does not create a deactivation record and is rejected for
 local recipients. Django owns this behavior; no real mail was sent.
+
+### Single-user presence response
+
+After Django authorizes and reads the one presence row, Rust builds the
+modern and legacy response together from the same two timestamps. The
+clock and legacy settings come from Django. Only the aggregate changes
+to offline; date-joined fallback and legacy output order are preserved.
+Unusual rows or missing extension keep the existing path. Queries,
+visibility policy, routes and independent coverage are unchanged.
