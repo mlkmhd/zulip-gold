@@ -4325,6 +4325,76 @@ class SubscriptionAPITest(ZulipTestCase):
                 if witness is not None:
                     witness.assert_called_once()
 
+    def test_native_subscriber_rows_preserve_group_order(self) -> None:
+        group = native_channel_payload._group_prepared_subscriber_rows
+        if group is None:
+            self.skipTest("Native subscriber row grouping is unavailable")
+
+        huge = 2**90
+        recipients = {41: huge, 17: 11, 12: 6}
+        grouped = group([(41, 5), (41, 5), (17, huge), (17, 7), (41, 9)], recipients)
+        # Match groupby assignment even if a synthetic input is not SQL-sorted.
+        self.assertEqual(list(grouped.items()), [(huge, [9]), (11, [huge, 7])])
+        self.assertEqual(group([], recipients), {})
+        self.assertIsNone(group([(41, 5), (13, 9)], recipients))
+        self.assertIsNone(group([(41, True)], recipients))
+
+    def test_prepared_subscriber_rows_keep_roster_response_bytes(self) -> None:
+        user = self.test_user
+        self.login_user(user)
+        small = self.subscribe(user, "Small SQL roster")
+        large = self.subscribe(user, "Large SQL roster")
+        idle = self.example_user("othello")
+        self.subscribe(idle, large.name)
+        idle.long_term_idle = True
+        idle.save(update_fields=["long_term_idle"])
+        native = native_channel_payload._group_prepared_subscriber_rows
+
+        def fetch(session: bool, mode: str) -> "TestHttpResponse":
+            params = {"include_subscribers": mode}
+            if session:
+                return self.client_get("/json/users/me/subscriptions", params)
+            return self.api_get(user, "/api/v1/users/me/subscriptions", params)
+
+        def prove_native(
+            rows: list[tuple[int, int]], recipients: dict[int, int]
+        ) -> dict[int, list[int]]:
+            assert native is not None
+            grouped = native(rows, recipients)
+            assert grouped is not None
+            return grouped
+
+        with self.settings(MIN_PARTIAL_SUBSCRIBERS_CHANNEL_SIZE=2):
+            for session in (False, True):
+                for mode in ("true", "partial", "false"):
+                    with self.subTest(session=session, mode=mode):
+                        with mock.patch.object(
+                            native_channel_payload, "_group_prepared_subscriber_rows", None
+                        ):
+                            reference = fetch(session, mode)
+                        witness = (
+                            mock.Mock(side_effect=prove_native) if native is not None else None
+                        )
+                        with mock.patch.object(
+                            native_channel_payload, "_group_prepared_subscriber_rows", witness
+                        ):
+                            actual = fetch(session, mode)
+                        self.assertEqual(actual.content, reference.content)
+                        rows = {
+                            row["stream_id"]: row
+                            for row in self.assert_json_success(actual)["subscriptions"]
+                        }
+                        if mode != "false":
+                            self.assertEqual(rows[small.id]["subscribers"], [user.id])
+                        if mode == "true":
+                            self.assertEqual(
+                                rows[large.id]["subscribers"], sorted([user.id, idle.id])
+                            )
+                        if mode == "partial":
+                            self.assertEqual(rows[large.id]["partial_subscribers"], [user.id])
+                        if witness is not None:
+                            self.assertEqual(witness.call_count, 0 if mode == "false" else 1)
+
     def test_native_roster_membership_keeps_exact_integer_rules(self) -> None:
         attach = native_channel_payload._attach_prepared_subscription_rosters
         if attach is None:

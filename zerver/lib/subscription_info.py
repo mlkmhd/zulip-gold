@@ -746,6 +746,11 @@ def bulk_get_subscriber_user_ids(
     rows = cursor.fetchall()
     cursor.close()
 
+    grouped = native_channel_payload.group_subscriber_rows(rows, recip_to_stream_id)
+    if grouped is not None:
+        result.update(grouped)
+        return result
+
     """
     Using groupby/itemgetter here is important for performance, at scale.
     It makes it so that all interpreter overhead is just O(N) in nature.

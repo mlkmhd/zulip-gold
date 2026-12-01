@@ -868,6 +868,8 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_ROSTERS_API", 1)?;
+        module.add("PREPARED_SUBSCRIBER_ROWS_API", 1)?;
+        module.add_function(wrap_pyfunction!(group_prepared_subscriber_rows, module)?)?;
         module.add("PREPARED_SUBSCRIPTION_CHANNEL_INDEXES_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_subscription_channel_indexes,
@@ -6430,6 +6432,50 @@ mod _zulip_backend {
             by_id.set_item(id, row)?;
         }
         Ok(Some((by_recipient, by_id)))
+    }
+
+    #[pyfunction]
+    fn group_prepared_subscriber_rows<'py>(
+        rows: &Bound<'py, PyList>,
+        recipients: &Bound<'py, PyDict>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if !recipients.iter().all(|(key, value)| {
+            key.cast_exact::<PyInt>().is_ok() && value.cast_exact::<PyInt>().is_ok()
+        }) {
+            return Ok(None);
+        }
+        let grouped = PyDict::new(rows.py());
+        let mut current: Option<(Bound<'py, PyInt>, Bound<'py, PyList>)> = None;
+        for row in rows.iter() {
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != 2 {
+                return Ok(None);
+            }
+            let recipient = row.get_item(0)?;
+            let user = row.get_item(1)?;
+            let (Ok(recipient), Ok(user)) = (
+                recipient.cast_into_exact::<PyInt>(),
+                user.cast_into_exact::<PyInt>(),
+            ) else {
+                return Ok(None);
+            };
+            if let Some((previous, users)) = &current
+                && previous.as_any().eq(recipient.as_any())?
+            {
+                users.append(user)?;
+                continue;
+            }
+            let Some(stream) = recipients.get_item(&recipient)? else {
+                return Ok(None);
+            };
+            let users = PyList::empty(rows.py());
+            users.append(user)?;
+            grouped.set_item(stream, &users)?;
+            current = Some((recipient, users));
+        }
+        Ok(Some(grouped))
     }
 
     #[pyfunction]

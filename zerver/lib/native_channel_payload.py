@@ -93,6 +93,23 @@ def build_subscription_channel_indexes(
     )
 
 
+_subscriber_rows_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIBER_ROWS", "PREPARED_SUBSCRIBER_ROWS_API"
+)
+_group_prepared_subscriber_rows = getattr(
+    _subscriber_rows_backend, "group_prepared_subscriber_rows", None
+)
+
+
+def group_subscriber_rows(
+    rows: list[tuple[int, int]], recipients: dict[int, int]
+) -> dict[int, list[int]] | None:
+    native = _group_prepared_subscriber_rows
+    if native is None or type(rows) is not list or type(recipients) is not dict:
+        return None
+    return cast("dict[int, list[int]] | None", native(rows, recipients))
+
+
 _roster_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_SUBSCRIPTION_ROSTERS", "PREPARED_SUBSCRIPTION_ROSTERS_API"
 )
