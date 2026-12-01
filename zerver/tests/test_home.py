@@ -1,6 +1,7 @@
 import calendar
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -816,6 +817,38 @@ class HomeTest(ZulipTestCase):
         result = self.client_get("/", HTTP_USER_AGENT="ZulipElectron/2.3.82")
         html = result.content.decode()
         self.assertIn("You are using old version of the Zulip desktop", html)
+
+    @mock.patch("zerver.lib.compatibility.DESKTOP_MINIMUM_VERSION", "5.0.0")
+    def test_raw_desktop_compatibility_keeps_update_page(self) -> None:
+        from zerver.lib import compatibility
+
+        self.login_user(self.example_user("hamlet"))
+        native = compatibility._classify_raw_desktop_compatibility
+        for agent, broken in (("ZulipElectron/2.3.82", True), ("ZulipElectron/4.0.0", False)):
+            with self.subTest(agent=agent):
+                with (
+                    mock.patch.object(compatibility, "_classify_raw_desktop_compatibility", None),
+                    mock.patch.object(compatibility, "_classify_desktop_compatibility", None),
+                ):
+                    reference = self.client_get("/", HTTP_USER_AGENT=agent)
+                witness = mock.Mock(side_effect=native) if native is not None else None
+                with mock.patch.object(
+                    compatibility, "_classify_raw_desktop_compatibility", witness
+                ):
+                    result = self.client_get("/", HTTP_USER_AGENT=agent)
+                self.assertEqual(reference.status_code, result.status_code)
+                self.assertContains(result, "You are using old version of the Zulip desktop")
+                detail = "The auto-update feature in this old version"
+                if broken:
+                    self.assertContains(reference, detail)
+                    self.assertContains(result, detail)
+                else:
+                    self.assertNotContains(reference, detail)
+                    self.assertNotContains(result, detail)
+                if witness is not None:
+                    witness.assert_called_once()
+                    assert native is not None
+                    self.assertEqual(native(agent, "5.0.0", "5.2.0"), (True, True, broken))
 
     def test_unsupported_browser(self) -> None:
         user = self.example_user("hamlet")

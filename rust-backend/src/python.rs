@@ -367,6 +367,7 @@ mod _zulip_backend {
         module.add("RAW_GLOBAL_MOBILE_COMPATIBILITY_API", 1)?;
         module.add("SERVER_UPGRADE_NOTICE_API", 1)?;
         module.add("DESKTOP_COMPATIBILITY_STATUS_API", 1)?;
+        module.add("RAW_DESKTOP_COMPATIBILITY_API", 1)?;
         module.add("RAW_PRONOUNS_COMPATIBILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_AVAILABILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
@@ -3995,6 +3996,24 @@ mod _zulip_backend {
         let minimum = minimum.cast_exact::<PyString>().ok()?.to_str().ok()?;
         let warning = warning.cast_exact::<PyString>().ok()?.to_str().ok()?;
         crate::global_compatibility::desktop_status(name, version, minimum, warning)
+    }
+
+    #[pyfunction]
+    fn classify_desktop_user_agent(
+        user_agent: &Bound<'_, PyAny>,
+        minimum: &Bound<'_, PyAny>,
+        warning: &Bound<'_, PyAny>,
+    ) -> Option<(bool, bool, bool)> {
+        let user_agent = user_agent.cast_exact::<PyString>().ok()?.to_str().ok()?;
+        if !user_agent.is_ascii() || user_agent.bytes().any(|byte| byte.is_ascii_control()) {
+            return None;
+        }
+        let parts = crate::user_agent::parse(user_agent)?;
+        let version = parts.name("version").map(|part| part.as_str());
+        if version.is_some_and(|version| version.len() > 128) {
+            return None;
+        }
+        classify_prepared_desktop_client(&parts["name"], version, minimum, warning)
     }
 
     #[pyfunction]

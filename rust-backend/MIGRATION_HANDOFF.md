@@ -11745,3 +11745,11 @@ receive a short-text field and no pronouns catalog entry; newer clients
 keep the current type. The original parser handles nonstandard headers or
 versions and unsupported installations. Queue handling, profile data
 and permissions are unchanged.
+
+### Desktop version status from the raw User-Agent
+
+Django hands a normal User-Agent and the current desktop thresholds to
+Rust in one call; it avoids creating a Python name/version dictionary and
+uses the existing Rust version decision. The update-required and warning
+decisions are unchanged. Nonstandard headers, unusual versions and older
+extensions retain the previous path. No access policy or route changed.

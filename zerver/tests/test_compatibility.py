@@ -259,6 +259,7 @@ class CompatibilityTest(ZulipTestCase):
         with (
             mock.patch.object(compatibility, "DESKTOP_MINIMUM_VERSION", "5.0.0"),
             mock.patch.object(compatibility, "DESKTOP_WARNING_VERSION", "5.2.0"),
+            mock.patch.object(compatibility, "_classify_raw_desktop_compatibility", None),
         ):
             for agent, expected, supported in cases:
                 with self.subTest(agent=agent):
@@ -276,6 +277,35 @@ class CompatibilityTest(ZulipTestCase):
                     self.assertEqual(
                         native(user_agent["name"], user_agent["version"], "5.0.0", "5.2.0"),
                         expected if supported else None,
+                    )
+
+    @mock.patch("zerver.lib.compatibility.DESKTOP_MINIMUM_VERSION", "5.0.0")
+    @mock.patch("zerver.lib.compatibility.DESKTOP_WARNING_VERSION", "5.2.0")
+    def test_raw_desktop_compatibility_matches_previous_results(self) -> None:
+        native = compatibility._classify_raw_desktop_compatibility
+        cases = (
+            ("ZulipDesktop/0.5.2 (Mac)", (True, True, True), True),
+            ("ZulipElectron/4.0.0", (True, True, False), True),
+            ("ZulipElectron/5.0.0", (True, False, False), True),
+            ("ZulipElectron/5.2.0", (False, False, False), True),
+            ("ZulipElectron/5.0.0-rc1", (True, False, False), False),
+            ("ZulipElectron/٥.٢.٠", (False, False, False), False),
+            ("ZulipElectron/4.0.0 (desktop)\t", (True, True, False), False),
+            ("Mozilla/5.0 (Linux)", (False, False, False), True),
+            ("", (False, False, False), True),
+        )
+        for agent, expected, supports_native in cases:
+            with self.subTest(agent=agent):
+                with (
+                    mock.patch.object(compatibility, "_classify_raw_desktop_compatibility", None),
+                    mock.patch.object(compatibility, "_classify_desktop_compatibility", None),
+                ):
+                    self.assertEqual(is_outdated_desktop_app(agent), expected)
+                self.assertEqual(is_outdated_desktop_app(agent), expected)
+                if native is not None:
+                    self.assertEqual(
+                        native(agent, "5.0.0", "5.2.0"),
+                        expected if supports_native else None,
                     )
 
     def test_native_pronouns_support_delegates_unusual_versions(self) -> None:

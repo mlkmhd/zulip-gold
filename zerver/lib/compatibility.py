@@ -143,6 +143,7 @@ def find_mobile_os(user_agent: str) -> str | None:
 
 
 _reference_version_lt = version_lt
+_reference_parse_user_agent = parse_user_agent
 _desktop_compatibility_backend = load_native_contract(
     "ZULIP_RUST_DESKTOP_COMPATIBILITY_STATUS", "DESKTOP_COMPATIBILITY_STATUS_API"
 )
@@ -151,8 +152,32 @@ _classify_desktop_compatibility = getattr(
 )
 
 
+_raw_desktop_compatibility_backend = load_native_contract(
+    "ZULIP_RUST_RAW_DESKTOP_COMPATIBILITY", "RAW_DESKTOP_COMPATIBILITY_API"
+)
+_classify_raw_desktop_compatibility = getattr(
+    _raw_desktop_compatibility_backend, "classify_desktop_user_agent", None
+)
+
+
 def is_outdated_desktop_app(user_agent_str: str) -> tuple[bool, bool, bool]:
     # Returns (insecure, banned, auto_update_broken)
+    classify_raw = _classify_raw_desktop_compatibility
+    if (
+        classify_raw is not None
+        and version_lt is _reference_version_lt
+        and pop_numerals is _reference_pop_numerals
+        and re.search is _reference_re_search
+        and parse_user_agent is _reference_parse_user_agent
+        and using_default_user_agent_pattern()
+    ):
+        status = cast(
+            "tuple[bool, bool, bool] | None",
+            classify_raw(user_agent_str, DESKTOP_MINIMUM_VERSION, DESKTOP_WARNING_VERSION),
+        )
+        if status is not None:
+            return status
+
     user_agent = parse_user_agent(user_agent_str)
     classify = _classify_desktop_compatibility
     if (
@@ -206,7 +231,6 @@ def is_banned_browser(user_agent: str) -> tuple[bool, str | None]:
 
 
 _FIRST_VERSION_TO_SUPPORT_PRONOUNS_FIELD = "27.192"
-_reference_parse_user_agent = parse_user_agent
 _pronouns_compatibility_backend = load_native_contract(
     "ZULIP_RUST_RAW_PRONOUNS_COMPATIBILITY", "RAW_PRONOUNS_COMPATIBILITY_API"
 )
