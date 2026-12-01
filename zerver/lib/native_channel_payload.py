@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING, TypeAlias, cast
@@ -20,6 +20,10 @@ if TYPE_CHECKING:
         UserGroupMembersData,
     )
     from zerver.models import Stream
+
+    class _SubscriptionChannelRow(RawStreamDict):
+        recipient_id: int
+
 
 OwnSubscriptionInput: TypeAlias = tuple["RawSubscriptionDict", "APIStreamDict", int | None]
 
@@ -64,6 +68,29 @@ _spectator_backend = load_native_contract(
 _model_stream_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_MODEL_STREAM_ROW", "PREPARED_MODEL_STREAM_ROW_API"
 )
+
+
+_channel_indexes_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_CHANNEL_INDEXES", "PREPARED_SUBSCRIPTION_CHANNEL_INDEXES_API"
+)
+_build_prepared_subscription_channel_indexes = getattr(
+    _channel_indexes_backend, "build_prepared_subscription_channel_indexes", None
+)
+
+
+def build_subscription_channel_indexes(
+    rows: Iterable[_SubscriptionChannelRow],
+) -> tuple[dict[int, int], dict[int, RawStreamDict]]:
+    native = _build_prepared_subscription_channel_indexes
+    if native is not None:
+        rows = list(rows)
+        prepared = native(rows)
+        if prepared is not None:
+            return cast("tuple[dict[int, int], dict[int, RawStreamDict]]", prepared)
+    return (
+        {stream["recipient_id"]: stream["id"] for stream in rows},
+        {stream["id"]: stream for stream in rows},
+    )
 
 
 _roster_backend = load_native_contract(

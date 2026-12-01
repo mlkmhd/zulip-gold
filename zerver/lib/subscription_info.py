@@ -889,12 +889,9 @@ def gather_subscriptions_helper(
         "realm_id",
         "recipient_id",
     )
-    recip_id_to_stream_id: dict[int, int] = {
-        stream["recipient_id"]: stream["id"] for stream in all_stream_dicts
-    }
-    all_streams_map: dict[int, RawStreamDict] = {
-        stream["id"]: stream for stream in all_stream_dicts
-    }
+    recip_id_to_stream_id, all_streams_map = (
+        native_channel_payload.build_subscription_channel_indexes(all_stream_dicts)
+    )
 
     for stream in all_streams:
         stream_post_policy = get_stream_post_policy_value_based_on_group_setting(

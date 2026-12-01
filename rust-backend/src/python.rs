@@ -868,6 +868,11 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_TRAFFIC_API", 1)?;
         module.add("PREPARED_OWN_SUBSCRIPTIONS_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_ROSTERS_API", 1)?;
+        module.add("PREPARED_SUBSCRIPTION_CHANNEL_INDEXES_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_subscription_channel_indexes,
+            module
+        )?)?;
         module.add_function(wrap_pyfunction!(
             attach_prepared_subscription_rosters,
             module
@@ -6393,6 +6398,38 @@ mod _zulip_backend {
             output.set_item(item.getattr("id")?.str()?, rendered)?;
         }
         Ok(output)
+    }
+
+    #[pyfunction]
+    #[allow(clippy::type_complexity)]
+    fn build_prepared_subscription_channel_indexes<'py>(
+        rows: &Bound<'py, PyList>,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, Bound<'py, PyDict>)>> {
+        let by_recipient = PyDict::new(rows.py());
+        let by_id = PyDict::new(rows.py());
+        for row in rows.iter() {
+            let Ok(row) = row.cast_exact::<PyDict>() else {
+                return Ok(None);
+            };
+            if !row
+                .iter()
+                .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+            {
+                return Ok(None);
+            }
+            let (Some(recipient), Some(id)) = (row.get_item("recipient_id")?, row.get_item("id")?)
+            else {
+                return Ok(None);
+            };
+            let (Ok(recipient), Ok(id)) =
+                (recipient.cast_exact::<PyInt>(), id.cast_exact::<PyInt>())
+            else {
+                return Ok(None);
+            };
+            by_recipient.set_item(recipient, id)?;
+            by_id.set_item(id, row)?;
+        }
+        Ok(Some((by_recipient, by_id)))
     }
 
     #[pyfunction]

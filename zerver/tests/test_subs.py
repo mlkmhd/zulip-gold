@@ -4283,6 +4283,48 @@ class SubscriptionAPITest(ZulipTestCase):
                         [r["name"] for r in subscriptions], sorted(r["name"] for r in subscriptions)
                     )
 
+    def test_native_prepared_channel_indexes_preserve_row_identity(self) -> None:
+        build = native_channel_payload._build_prepared_subscription_channel_indexes
+        if build is None:
+            self.skipTest("Native subscription channel indexes are unavailable")
+
+        huge = 2**90
+        first = {"recipient_id": 41, "id": huge, "label": "اول"}
+        second = {"recipient_id": 7, "id": 8, "label": "دوم"}
+        last = {"recipient_id": 41, "id": huge, "label": "آخر"}
+        recipient_index, stream_index = build([first, second, last])
+        self.assertEqual(list(recipient_index.items()), [(41, huge), (7, 8)])
+        self.assertEqual(list(stream_index), [huge, 8])
+        self.assertIs(stream_index[huge], last)
+        self.assertIs(stream_index[8], second)
+        self.assertIsNone(build([first, {"recipient_id": True, "id": 5}]))
+        self.assertIsNone(build([first, {"id": 5}]))
+
+    def test_prepared_channel_indexes_keep_subscription_response_bytes(self) -> None:
+        user = self.test_user
+        self.login_user(user)
+        channel = self.subscribe(user, "Channel-index فارسی")
+        native = native_channel_payload._build_prepared_subscription_channel_indexes
+        for path, fetch in (
+            ("/json/users/me/subscriptions", self.client_get),
+            ("/api/v1/users/me/subscriptions", lambda path: self.api_get(user, path)),
+        ):
+            with self.subTest(path=path):
+                with mock.patch.object(
+                    native_channel_payload, "_build_prepared_subscription_channel_indexes", None
+                ):
+                    reference = fetch(path)
+                witness = mock.Mock(wraps=native) if native is not None else None
+                with mock.patch.object(
+                    native_channel_payload, "_build_prepared_subscription_channel_indexes", witness
+                ):
+                    result = fetch(path)
+                self.assertEqual(result.content, reference.content)
+                rows = self.assert_json_success(result)["subscriptions"]
+                self.assertEqual(sum(row["stream_id"] == channel.id for row in rows), 1)
+                if witness is not None:
+                    witness.assert_called_once()
+
     def test_native_roster_membership_keeps_exact_integer_rules(self) -> None:
         attach = native_channel_payload._attach_prepared_subscription_rosters
         if attach is None:
