@@ -817,6 +817,57 @@ class ScheduledMessageTest(ZulipTestCase):
         job.refresh_from_db()
         self.assertEqual(job.scheduled_timestamp, deliver_at)
 
+    def test_native_scheduled_models_match_existing_preparation(self) -> None:
+        owner = self.example_user("hamlet")
+        stream = get_stream("Verona", owner.realm)
+        client = get_client("website")
+        channel = check_message(owner, client, Addressee.for_stream(stream, "آزمایش"), "Test")
+        direct = check_message(owner, client, Addressee.for_user_profile(owner), "Reminder")
+        channel.deliver_at = timezone_now() + timedelta(days=2)
+        direct.deliver_at = timezone_now() + timedelta(days=1)
+        direct.reminder_target_message_id = 123
+        direct.reminder_note = "یادآوری"
+        native = scheduled_messages._prepare_scheduled_job_models
+
+        def fields(row: ScheduledMessage) -> tuple[object, ...]:
+            return (
+                row.sender_id,
+                row.recipient_id,
+                row.topic_name(),
+                row.content,
+                row.rendered_content,
+                row.sending_client_id,
+                row.stream_id,
+                row.realm_id,
+                row.scheduled_timestamp,
+                row.read_by_sender,
+                row.delivery_type,
+                row.reminder_target_message_id,
+                row.reminder_note,
+                row._state.adding,
+            )
+
+        for requests, delivery_type in (
+            ([channel, direct], ScheduledMessage.SEND_LATER),
+            ([direct], ScheduledMessage.REMIND),
+        ):
+            with mock.patch.object(scheduled_messages, "_prepare_scheduled_job_models", None):
+                expected = scheduled_messages._build_schedule_job_models(
+                    requests, read_by_sender=True, delivery_type=delivery_type
+                )
+            witness = mock.Mock(wraps=native) if native is not None else None
+            with mock.patch.object(scheduled_messages, "_prepare_scheduled_job_models", witness):
+                actual = scheduled_messages._build_schedule_job_models(
+                    requests, read_by_sender=True, delivery_type=delivery_type
+                )
+            self.assertEqual(
+                [fields(row) for row, _ in actual], [fields(row) for row, _ in expected]
+            )
+            for (_, request), source in zip(actual, requests, strict=True):
+                self.assertIs(request, source)
+            if witness is not None:
+                witness.assert_called_once()
+
     def test_scheduled_batch_preserves_order_and_rolls_back_attachment_claims(self) -> None:
         self.login("hamlet")
         owner = self.example_user("hamlet")

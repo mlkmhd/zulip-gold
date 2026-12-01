@@ -572,6 +572,7 @@ mod _zulip_backend {
         module.add("PREPARED_COMPOSE_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_REACTION_EVENT_API", 1)?;
         module.add("PREPARED_SCHEDULED_EVENT_API", 1)?;
+        module.add("PREPARED_SCHEDULED_JOB_MODELS_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_EVENT_API", 1)?;
         module.add("PREPARED_REALM_EMOJI_EVENT_API", 1)?;
         module.add("PREPARED_DM_PIN_EVENT_API", 1)?;
@@ -6056,6 +6057,67 @@ mod _zulip_backend {
         let fields = PyDict::new(id.py());
         fields.set_item(key, id)?;
         constructor.call((), Some(&fields))
+    }
+
+    type PreparedScheduledJob<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+    #[pyfunction]
+    fn prepare_scheduled_job_models<'py>(
+        requests: &Bound<'py, PyAny>,
+        request_type: &Bound<'py, pyo3::types::PyType>,
+        model: &Bound<'py, pyo3::types::PyType>,
+        read_by_sender: bool,
+        delivery_type: &Bound<'py, PyAny>,
+        is_reminder: bool,
+    ) -> PyResult<Option<Vec<PreparedScheduledJob<'py>>>> {
+        let Ok(requests) = requests.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let requests: Vec<_> = requests.iter().collect();
+        if requests
+            .iter()
+            .any(|request| !request.get_type().is(request_type))
+        {
+            return Ok(None);
+        }
+
+        let mut jobs = Vec::with_capacity(requests.len());
+        for request in requests {
+            let job = model.call0()?;
+            let message = request.getattr("message")?;
+            job.setattr("sender", message.getattr("sender")?)?;
+            job.setattr("recipient", message.getattr("recipient")?)?;
+            let topic = message.call_method0("topic_name")?;
+            let kwargs = PyDict::new(request.py());
+            kwargs.set_item("topic_name", topic)?;
+            job.call_method("set_topic_name", (), Some(&kwargs))?;
+            job.setattr("content", message.getattr("content")?)?;
+            job.setattr(
+                "rendered_content",
+                request
+                    .getattr("rendering_result")?
+                    .getattr("rendered_content")?,
+            )?;
+            job.setattr("sending_client", message.getattr("sending_client")?)?;
+            job.setattr("stream", request.getattr("stream")?)?;
+            job.setattr("realm", request.getattr("realm")?)?;
+            let delivery = request.getattr("deliver_at")?;
+            if delivery.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+            job.setattr("scheduled_timestamp", delivery)?;
+            job.setattr("read_by_sender", read_by_sender)?;
+            job.setattr("delivery_type", delivery_type)?;
+            if is_reminder {
+                job.setattr(
+                    "reminder_target_message_id",
+                    request.getattr("reminder_target_message_id")?,
+                )?;
+                job.setattr("reminder_note", request.getattr("reminder_note")?)?;
+            }
+            jobs.push((job, request));
+        }
+        Ok(Some(jobs))
     }
 
     #[pyfunction]

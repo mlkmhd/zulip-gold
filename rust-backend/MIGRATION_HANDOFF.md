@@ -11777,3 +11777,12 @@ the same order: empty change, missing recipient, then missing channel
 topic. Django still parses the request, checks actual ownership and
 recipient permissions, validates delivery time, and owns writes and
 notifications. Missing or older extensions keep the previous behavior.
+
+### Preparing scheduled-message and reminder rows
+
+After Django has accepted and rendered each message, Rust prepares its
+unpersisted Django model from the same fields and keeps its original
+request beside it. Model defaults and topic helpers are unchanged. The
+existing transaction, database insert, attachment claims and event
+delivery remain untouched. Unavailable native code and custom request
+sequences use the previous preparation path.

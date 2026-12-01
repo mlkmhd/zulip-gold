@@ -34,7 +34,7 @@ from zerver.lib.exceptions import (
     UserDeactivatedError,
 )
 from zerver.lib.message import SendMessageRequest, truncate_topic
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.reminders import (
     access_reminder_target,
     get_reminder_formatted_content,
@@ -221,16 +221,41 @@ def insert_scheduled_messages(messages: list[ScheduledMessage]) -> None:
         message._state.db = connection.alias
 
 
-def do_schedule_messages(
-    send_message_requests: Sequence[SendMessageRequest],
-    sender: UserProfile,
-    *,
-    read_by_sender: bool = False,
-    skip_events: bool = False,
-    delivery_type: int,
-) -> list[int]:
-    scheduled_messages: list[tuple[ScheduledMessage, SendMessageRequest]] = []
+_scheduled_models_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SCHEDULED_JOB_MODELS", "PREPARED_SCHEDULED_JOB_MODELS_API"
+)
+_prepare_scheduled_job_models = getattr(
+    _scheduled_models_backend, "prepare_scheduled_job_models", None
+)
 
+
+def _build_schedule_job_models(
+    send_message_requests: Sequence[SendMessageRequest],
+    *,
+    read_by_sender: bool,
+    delivery_type: int,
+) -> list[tuple[ScheduledMessage, SendMessageRequest]]:
+    native = _prepare_scheduled_job_models
+    if (
+        native is not None
+        and is_exact_runtime_type(read_by_sender, bool)
+        and is_exact_runtime_type(delivery_type, int)
+    ):
+        result = cast(
+            "list[tuple[ScheduledMessage, SendMessageRequest]] | None",
+            native(
+                send_message_requests,
+                SendMessageRequest,
+                ScheduledMessage,
+                read_by_sender,
+                delivery_type,
+                delivery_type == ScheduledMessage.REMIND,
+            ),
+        )
+        if result is not None:
+            return result
+
+    scheduled_messages: list[tuple[ScheduledMessage, SendMessageRequest]] = []
     for send_request in send_message_requests:
         scheduled_message = ScheduledMessage()
         scheduled_message.sender = send_request.message.sender
@@ -253,6 +278,20 @@ def do_schedule_messages(
 
         scheduled_messages.append((scheduled_message, send_request))
 
+    return scheduled_messages
+
+
+def do_schedule_messages(
+    send_message_requests: Sequence[SendMessageRequest],
+    sender: UserProfile,
+    *,
+    read_by_sender: bool = False,
+    skip_events: bool = False,
+    delivery_type: int,
+) -> list[int]:
+    scheduled_messages = _build_schedule_job_models(
+        send_message_requests, read_by_sender=read_by_sender, delivery_type=delivery_type
+    )
     with transaction.atomic(durable=True):
         scheduled_message_objects = [
             scheduled_message for scheduled_message, ignored in scheduled_messages
