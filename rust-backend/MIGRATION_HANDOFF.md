@@ -11842,3 +11842,10 @@ Rust builds the same definitions from the columns selected by the
 existing sorted realm query, both for the list response and initial
 registration state. Optional flags stay absent when false. Spectator
 data, mobile pronouns compatibility and update paths are unchanged.
+
+### Linkifier definitions from selected columns
+
+The existing cached, ordered realm read now sends only the six response
+columns to Rust rather than building Django models for each definition.
+Cache lifecycle, nullable fields, alternative templates and endpoint
+compatibility are unchanged; pattern validation and conversion are untouched.

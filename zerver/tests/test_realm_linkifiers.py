@@ -46,7 +46,7 @@ class RealmFilterTest(ZulipTestCase):
         self.assertEqual(linkifiers[0]["url_template"], "https://realm.com/my_realm_filter/{id}")
 
     def test_native_linkifier_list_preserves_order_and_optional_values(self) -> None:
-        native = linkifier_model._render_prepared_realm_linkifier_rows
+        native = linkifier_model._render_projected_realm_linkifier_rows
         if not callable(native):
             self.skipTest("Rust realm linkifier renderer is unavailable")
         user = self.example_user("iago")
@@ -66,19 +66,33 @@ class RealmFilterTest(ZulipTestCase):
             pattern="BUG-(?P<id>[0-9]+)",
             url_template="https://bugs.example.test/{id}",
         )
-        with patch.object(linkifier_model, "_render_prepared_realm_linkifier_rows", None):
+        with (
+            patch.object(linkifier_model, "_render_prepared_realm_linkifier_rows", None),
+            patch.object(linkifier_model, "_render_projected_realm_linkifier_rows", None),
+        ):
             expected = self.assert_json_success(self.client_get("/json/realm/linkifiers"))[
                 "linkifiers"
             ]
         flush_linkifiers(instance=earlier)
         with patch.object(
-            linkifier_model, "_render_prepared_realm_linkifier_rows", wraps=native
+            linkifier_model, "_render_projected_realm_linkifier_rows", wraps=native
         ) as render:
             actual = self.assert_json_success(self.client_get("/json/realm/linkifiers"))[
                 "linkifiers"
             ]
             render.assert_called_once()
-        self.assertEqual(actual, expected)
+            self.assertEqual(
+                tuple(render.call_args.args[0].query.values_select),
+                (
+                    "pattern",
+                    "url_template",
+                    "id",
+                    "example_input",
+                    "reverse_template",
+                    "alternative_url_templates",
+                ),
+            )
+        self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
         self.assertEqual([row["id"] for row in actual], [earlier.id, later.id])
         self.assertIsNone(actual[0]["reverse_template"])
         self.assertEqual(actual[0]["alternative_url_templates"], [])

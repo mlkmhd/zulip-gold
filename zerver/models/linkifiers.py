@@ -217,6 +217,11 @@ _render_prepared_realm_linkifier_rows = getattr(
 )
 
 
+_render_projected_realm_linkifier_rows = getattr(
+    _linkifier_display_backend, "render_projected_realm_linkifier_rows", None
+)
+
+
 def get_linkifiers_cache_key(realm_id: int) -> str:
     return f"{cache.KEY_PREFIX}:all_linkifiers_for_realm:{realm_id}"
 
@@ -225,6 +230,19 @@ def get_linkifiers_cache_key(realm_id: int) -> str:
 @cache_with_key(get_linkifiers_cache_key, timeout=3600 * 24 * 7)
 def linkifiers_for_realm(realm_id: int) -> list[LinkifierDict]:
     rows = RealmFilter.objects.filter(realm_id=realm_id).order_by("order")
+    native = _render_projected_realm_linkifier_rows
+    if callable(native):
+        values = rows.values_list(
+            "pattern",
+            "url_template",
+            "id",
+            "example_input",
+            "reverse_template",
+            "alternative_url_templates",
+        )
+        projected = cast("list[LinkifierDict] | None", native(values))
+        if projected is not None:
+            return projected
     if callable(_render_prepared_realm_linkifier_rows):
         return cast("list[LinkifierDict]", _render_prepared_realm_linkifier_rows(rows))
     return [

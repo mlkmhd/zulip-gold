@@ -6928,6 +6928,37 @@ mod _zulip_backend {
         Ok(row)
     }
 
+    const LINKIFIER_COLUMNS: [&str; 6] = [
+        "pattern",
+        "url_template",
+        "id",
+        "example_input",
+        "reverse_template",
+        "alternative_url_templates",
+    ];
+
+    #[pyfunction]
+    fn render_projected_realm_linkifier_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let output = PyList::empty(rows.py());
+        for row in rows.try_iter()? {
+            let row = row?;
+            let Ok(row) = row.cast_exact::<PyTuple>() else {
+                return Ok(None);
+            };
+            if row.len() != LINKIFIER_COLUMNS.len() {
+                return Ok(None);
+            }
+            let rendered = PyDict::new(rows.py());
+            for (index, key) in LINKIFIER_COLUMNS.into_iter().enumerate() {
+                rendered.set_item(key, row.get_item(index)?)?;
+            }
+            output.append(rendered)?;
+        }
+        Ok(Some(output))
+    }
+
     #[pyfunction]
     fn render_prepared_realm_linkifier_rows<'py>(
         rows: &Bound<'py, PyAny>,
@@ -6936,14 +6967,7 @@ mod _zulip_backend {
         for row in rows.try_iter()? {
             let row = row?;
             let rendered = PyDict::new(rows.py());
-            for key in [
-                "pattern",
-                "url_template",
-                "id",
-                "example_input",
-                "reverse_template",
-                "alternative_url_templates",
-            ] {
+            for key in LINKIFIER_COLUMNS {
                 rendered.set_item(key, row.getattr(key)?)?;
             }
             output.append(rendered)?;
