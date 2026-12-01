@@ -1378,9 +1378,7 @@ def process_message_event(
             message_dict = message_dict.copy()
             message_dict["invite_only_stream"] = True
 
-        user_event: dict[str, Any] = dict(type="message", message=message_dict, flags=flags)
-        if extra_data is not None:
-            user_event.update(extra_data)
+        user_event = native_event_queue.build_client_message_event(message_dict, flags, extra_data)
 
         if is_sender:
             local_message_id = event_template.get("local_id", None)

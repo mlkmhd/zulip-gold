@@ -1623,6 +1623,79 @@ class EventQueueTest(ZulipTestCase):
         )
         self.assertEqual(other_queue.contents(), [])
 
+    def test_prepared_sent_message_container_keeps_references(self) -> None:
+        payload = {"content": "آزمایش", "id": 123}
+        flags = ["read"]
+        metadata = {"nested": ["نمونه"]}
+        extra = {"internal_data": metadata}
+        for incoming in (None, extra, MappingProxyType(extra)):
+            with self.subTest(extra=incoming):
+                event = native_event_queue.build_client_message_event(payload, flags, incoming)
+                self.assertEqual(list(event)[:3], ["type", "message", "flags"])
+                self.assertEqual(event["type"], "message")
+                self.assertIs(event["message"], payload)
+                self.assertIs(event["flags"], flags)
+                if incoming is not None:
+                    self.assertEqual(list(event)[-1], "internal_data")
+                    self.assertIs(event["internal_data"], metadata)
+
+    def test_sent_message_event_keeps_local_id_on_sending_queue(self) -> None:
+        sender = self.example_user("hamlet")
+        recipient = self.example_user("othello")
+        outsider = self.example_user("cordelia")
+        channel = self.make_stream("Prepared message envelope")
+        self.subscribe(sender, channel.name)
+        self.subscribe(recipient, channel.name)
+        self.login_user(sender)
+
+        def allocate(user_id: int) -> ClientDescriptor:
+            return allocate_client_descriptor(
+                dict(
+                    all_public_streams=False,
+                    apply_markdown=True,
+                    client_type_name="website",
+                    event_types=["message"],
+                    empty_topic_name=True,
+                    last_connection_time=time.time(),
+                    queue_timeout=0,
+                    realm_id=sender.realm_id,
+                    user_profile_id=user_id,
+                )
+            )
+
+        send_queue = allocate(sender.id).event_queue
+        same_user_queue = allocate(sender.id).event_queue
+        receive_queue = allocate(recipient.id).event_queue
+        excluded_queue = allocate(outsider.id).event_queue
+        with self.capture_send_event_calls(expected_num_events=1) as notices:
+            response = self.client_post(
+                "/json/messages",
+                {
+                    "type": "stream",
+                    "to": orjson.dumps([channel.id]).decode(),
+                    "topic": "عنوان",
+                    "content": "Hello ☃",
+                    "local_id": "10.5",
+                    "queue_id": send_queue.id,
+                    "read_by_sender": "true",
+                },
+            )
+            message_id = self.assert_json_success(response)["id"]
+        self.assertEqual(Message.objects.get(id=message_id).content, "Hello ☃")
+        process_notification(notices[0])
+        for queue in (send_queue, same_user_queue, receive_queue):
+            events = queue.contents()
+            self.assert_length(events, 1)
+            event = events[0]
+            self.assertEqual(event["message"]["id"], message_id)
+            self.assertEqual(event["type"], "message")
+            if queue is send_queue:
+                self.assertEqual(event["local_message_id"], "10.5")
+            else:
+                self.assertNotIn("local_message_id", event)
+            self.assertEqual("read" in event["flags"], queue is not receive_queue)
+        self.assertEqual(excluded_queue.contents(), [])
+
     def test_real_message_edit_queues_keep_recipient_flags(self) -> None:
         sender = self.example_user("hamlet")
         recipient = self.example_user("othello")

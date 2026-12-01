@@ -2,7 +2,7 @@
 
 import os
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from importlib import import_module
 from typing import Any, cast
 
@@ -154,6 +154,28 @@ def rewrite_prepared_unread_stream_topics(details: object, fallback: str) -> boo
     return callable(_rewrite_prepared_unread_stream_topics) and (
         _rewrite_prepared_unread_stream_topics(details, fallback) is True
     )
+
+
+_client_message_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_CLIENT_MESSAGE_EVENT", "PREPARED_CLIENT_MESSAGE_EVENT_API"
+)
+_build_prepared_client_message_event = getattr(
+    _client_message_event_backend, "build_prepared_client_message_event", None
+)
+
+
+def build_client_message_event(
+    message: dict[str, Any], flags: Collection[str], extra: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    native = _build_prepared_client_message_event
+    if native is not None and (extra is None or type(extra) is dict):
+        prepared = native(message, flags, extra)
+        if prepared is not None:
+            return cast(dict[str, Any], prepared)
+    event = dict(type="message", message=message, flags=flags)
+    if extra is not None:
+        event.update(extra)
+    return event
 
 
 _message_update_fields_backend = load_native_contract(

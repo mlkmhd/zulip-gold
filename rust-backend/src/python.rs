@@ -658,6 +658,11 @@ mod _zulip_backend {
         )?)?;
         module.add("CLIENT_UNREAD_STREAM_TOPICS_API", 1)?;
         module.add("CLIENT_MESSAGE_UPDATE_TOPICS_API", 1)?;
+        module.add("PREPARED_CLIENT_MESSAGE_EVENT_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            build_prepared_client_message_event,
+            module
+        )?)?;
         module.add("PREPARED_MESSAGE_UPDATE_FIELDS_API", 1)?;
         module.add_function(wrap_pyfunction!(
             merge_prepared_message_update_fields,
@@ -7797,6 +7802,31 @@ mod _zulip_backend {
         result.set_item("message_id", message_id)?;
         result.del_item("message_ids")?;
         Ok(Some(result))
+    }
+
+    #[pyfunction]
+    fn build_prepared_client_message_event<'py>(
+        message: &Bound<'py, PyAny>,
+        flags: &Bound<'py, PyAny>,
+        extra: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if let Some(extra) = extra
+            && !extra
+                .iter()
+                .all(|(key, _)| key.cast_exact::<PyString>().is_ok())
+        {
+            return Ok(None);
+        }
+        let event = PyDict::new(message.py());
+        event.set_item("type", "message")?;
+        event.set_item("message", message)?;
+        event.set_item("flags", flags)?;
+        if let Some(extra) = extra {
+            for (key, value) in extra.iter() {
+                event.set_item(key, value)?;
+            }
+        }
+        Ok(Some(event))
     }
 
     #[pyfunction]
