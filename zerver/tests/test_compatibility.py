@@ -278,6 +278,27 @@ class CompatibilityTest(ZulipTestCase):
                         expected if supported else None,
                     )
 
+    def test_native_pronouns_support_delegates_unusual_versions(self) -> None:
+        native = compatibility._supports_pronouns_user_agent
+        cases = (
+            ("ZulipMobile/27.191 (Android)", False, False),
+            ("ZulipMobile/27.192 (iOS)", True, True),
+            ("ZulipMobile/027.0192.0", True, True),
+            ("ZulipMobile/27.191-rc1", False, None),
+            ("ZulipMobile/27.192-rc1", True, None),
+            ("ZulipMobile/٢٧.١٩١ (Android)", False, None),
+            ("ZulipMobile/27.191 (Android)\t", False, None),
+            ("ZulipElectron/5.2.0", True, True),
+            ("", True, True),
+        )
+        for agent, supported, native_result in cases:
+            with self.subTest(agent=agent):
+                with mock.patch.object(compatibility, "_supports_pronouns_user_agent", None):
+                    self.assertIs(is_pronouns_field_type_supported(agent), supported)
+                self.assertIs(is_pronouns_field_type_supported(agent), supported)
+                if native is not None:
+                    self.assertIs(native(agent, "27.192"), native_result)
+
     def test_is_pronouns_field_type_supported(self) -> None:
         self.assertEqual(
             is_pronouns_field_type_supported("ZulipMobile/20.0.103 (Android 6.0.1)"), False

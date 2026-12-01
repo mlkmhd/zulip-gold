@@ -11736,3 +11736,12 @@ This is not a new independent HTTP route.
 The standalone parity loader includes the shared presence row guard as well
 as the formatters it calls. It runs the same checked-out formatter and
 archived extension without needing Django; the production path is unchanged.
+
+### Pronouns profile fields for older mobile clients
+
+The register handler asks Rust directly whether a normal User-Agent needs
+the legacy pronouns field representation. Old Zulip Mobile releases still
+receive a short-text field and no pronouns catalog entry; newer clients
+keep the current type. The original parser handles nonstandard headers or
+versions and unsupported installations. Queue handling, profile data
+and permissions are unchanged.

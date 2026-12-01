@@ -367,6 +367,7 @@ mod _zulip_backend {
         module.add("RAW_GLOBAL_MOBILE_COMPATIBILITY_API", 1)?;
         module.add("SERVER_UPGRADE_NOTICE_API", 1)?;
         module.add("DESKTOP_COMPATIBILITY_STATUS_API", 1)?;
+        module.add("RAW_PRONOUNS_COMPATIBILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_AVAILABILITY_API", 1)?;
         module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
@@ -3994,6 +3995,26 @@ mod _zulip_backend {
         let minimum = minimum.cast_exact::<PyString>().ok()?.to_str().ok()?;
         let warning = warning.cast_exact::<PyString>().ok()?.to_str().ok()?;
         crate::global_compatibility::desktop_status(name, version, minimum, warning)
+    }
+
+    #[pyfunction]
+    fn supports_pronouns_user_agent(
+        user_agent: &Bound<'_, PyAny>,
+        minimum_version: &str,
+    ) -> Option<bool> {
+        let user_agent = user_agent.cast_exact::<PyString>().ok()?.to_str().ok()?;
+        if !user_agent.is_ascii() || user_agent.bytes().any(|byte| byte.is_ascii_control()) {
+            return None;
+        }
+        let parts = crate::user_agent::parse(user_agent)?;
+        if &parts["name"] != "ZulipMobile" {
+            return Some(true);
+        }
+        let version = parts.name("version")?.as_str();
+        if version.len() > 128 {
+            return None;
+        }
+        crate::user_agent::numeric_version_lt(version, minimum_version).map(|older| !older)
     }
 
     #[pyfunction]

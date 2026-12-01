@@ -8,7 +8,7 @@ from django.utils.timezone import now as timezone_now
 
 from version import DESKTOP_MINIMUM_VERSION, DESKTOP_WARNING_VERSION
 from zerver.lib.native_backend import load_native_contract
-from zerver.lib.user_agent import parse_user_agent
+from zerver.lib.user_agent import parse_user_agent, using_default_user_agent_pattern
 from zerver.models import UserProfile
 from zerver.signals import get_device_browser
 
@@ -205,6 +205,16 @@ def is_banned_browser(user_agent: str) -> tuple[bool, str | None]:
     return (False, browser_name)
 
 
+_FIRST_VERSION_TO_SUPPORT_PRONOUNS_FIELD = "27.192"
+_reference_parse_user_agent = parse_user_agent
+_pronouns_compatibility_backend = load_native_contract(
+    "ZULIP_RUST_RAW_PRONOUNS_COMPATIBILITY", "RAW_PRONOUNS_COMPATIBILITY_API"
+)
+_supports_pronouns_user_agent = getattr(
+    _pronouns_compatibility_backend, "supports_pronouns_user_agent", None
+)
+
+
 def is_pronouns_field_type_supported(user_agent_str: str | None) -> bool:
     # In order to avoid users having a bad experience with these
     # custom profile fields disappearing after applying migration
@@ -218,12 +228,26 @@ def is_pronouns_field_type_supported(user_agent_str: str | None) -> bool:
     if user_agent_str is None:
         return True
 
+    native = _supports_pronouns_user_agent
+    if (
+        native is not None
+        and parse_user_agent is _reference_parse_user_agent
+        and using_default_user_agent_pattern()
+        and version_lt is _reference_version_lt
+        and pop_numerals is _reference_pop_numerals
+        and re.search is _reference_re_search
+    ):
+        result = cast(
+            "bool | None", native(user_agent_str, _FIRST_VERSION_TO_SUPPORT_PRONOUNS_FIELD)
+        )
+        if result is not None:
+            return result
+
     user_agent = parse_user_agent(user_agent_str)
     if user_agent["name"] != "ZulipMobile":
         return True
 
-    FIRST_VERSION_TO_SUPPORT_PRONOUNS_FIELD = "27.192"
-    if version_lt(user_agent["version"], FIRST_VERSION_TO_SUPPORT_PRONOUNS_FIELD):
+    if version_lt(user_agent["version"], _FIRST_VERSION_TO_SUPPORT_PRONOUNS_FIELD):
         return False
 
     return True

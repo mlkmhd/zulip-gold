@@ -69,6 +69,59 @@ class EventsEndpointTest(ZulipTestCase):
         result = self.client_post("/json/register", skip_user_agent=True)
         self.assert_json_success(result)
 
+    def test_register_matches_pronouns_field_for_old_and_new_clients(self) -> None:
+        from zerver.lib import compatibility
+
+        user = self.example_user("hamlet")
+        native = compatibility._supports_pronouns_user_agent
+        native_results: list[bool | None] = []
+
+        def witness(value: str, minimum: str) -> bool | None:
+            assert native is not None
+            result = native(value, minimum)
+            native_results.append(result)
+            return result
+
+        for agent, expected in (
+            ("ZulipMobile/27.191 (Android 12)", CustomProfileField.SHORT_TEXT),
+            ("ZulipMobile/27.192 (iOS 15)", CustomProfileField.PRONOUNS),
+        ):
+            with self.subTest(agent=agent):
+                payload = {"event_types": '["custom_profile_fields"]'}
+                with (
+                    mock.patch.object(compatibility, "_supports_pronouns_user_agent", None),
+                    stub_event_queue_user_events(
+                        EventQueueData(queue_id="15:11", idle_queue_timeout_secs=600), []
+                    ),
+                ):
+                    reference = self.api_post(
+                        user, "/api/v1/register", payload, HTTP_USER_AGENT=agent
+                    )
+                data = self.assert_json_success(reference)
+                [pronouns] = (
+                    field for field in data["custom_profile_fields"] if field["name"] == "Pronouns"
+                )
+                self.assertEqual(pronouns["type"], expected)
+                self.assertEqual(
+                    "PRONOUNS" in data["custom_profile_field_types"],
+                    expected == CustomProfileField.PRONOUNS,
+                )
+                native_results.clear()
+                with (
+                    mock.patch.object(
+                        compatibility,
+                        "_supports_pronouns_user_agent",
+                        witness if native is not None else None,
+                    ),
+                    stub_event_queue_user_events(
+                        EventQueueData(queue_id="15:11", idle_queue_timeout_secs=600), []
+                    ),
+                ):
+                    result = self.api_post(user, "/api/v1/register", payload, HTTP_USER_AGENT=agent)
+                self.assertEqual(result.content, reference.content)
+                if native is not None:
+                    self.assertEqual(native_results, [expected == CustomProfileField.PRONOUNS])
+
     def test_narrows(self) -> None:
         user = self.example_user("hamlet")
         with mock.patch("zerver.lib.events.request_event_queue", return_value=None) as m:
