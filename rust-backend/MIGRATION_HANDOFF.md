@@ -11870,3 +11870,10 @@ Django still selects the same channel groups and sorts members by database
 name, but fetches those members together. Rust builds and sorts the
 response rows and keeps the existing member IDs and stable group order.
 Writes, guest visibility and event recipients remain unchanged.
+
+### Default external account catalog in initial state
+
+Rust assembles the registration catalog from the existing ordered account
+definitions. Django continues resolving each lazy label under the active
+request language. Account validation, profile updates and URL templates are
+unchanged.

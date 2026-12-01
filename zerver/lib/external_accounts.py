@@ -3,12 +3,14 @@ This module stores data for "external account" custom profile field.
 """
 
 from dataclasses import dataclass
+from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django_stubs_ext import StrPromise
 
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.types import ProfileFieldData
 from zerver.lib.validator import (
     check_dict_only,
@@ -168,7 +170,24 @@ DEFAULT_EXTERNAL_ACCOUNTS = {
 }
 
 
+_external_account_catalog = load_native_contract(
+    "ZULIP_RUST_PREPARED_EXTERNAL_ACCOUNT_CATALOG", "PREPARED_EXTERNAL_ACCOUNT_CATALOG_API"
+)
+_render_external_account_catalog = getattr(
+    _external_account_catalog, "render_external_account_catalog", None
+)
+
+
 def get_default_external_accounts() -> dict[str, dict[str, str]]:
+    render = _render_external_account_catalog
+    if callable(render):
+        return cast(
+            "dict[str, dict[str, str]]",
+            render(
+                (subtype, account.text, account.url_pattern, str(account.name), account.hint)
+                for subtype, account in DEFAULT_EXTERNAL_ACCOUNTS.items()
+            ),
+        )
     return {
         subtype: {
             "text": external_account.text,

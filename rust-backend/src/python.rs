@@ -816,6 +816,8 @@ mod _zulip_backend {
             module
         )?)?;
         module.add("PREPARED_REALM_PLAYGROUND_DISPLAY_API", 1)?;
+        module.add("PREPARED_EXTERNAL_ACCOUNT_CATALOG_API", 1)?;
+        module.add_function(wrap_pyfunction!(render_external_account_catalog, module)?)?;
         module.add_function(wrap_pyfunction!(
             render_prepared_removed_playground,
             module
@@ -6351,6 +6353,29 @@ mod _zulip_backend {
             ordered.insert(id, data);
         }
         PyList::new(rows.py(), ordered.into_values()).map(Some)
+    }
+
+    #[pyfunction]
+    fn render_external_account_catalog<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let catalog = PyDict::new(rows.py());
+        for row in rows.try_iter()? {
+            let row = row?;
+            let row = row.cast::<PyTuple>()?;
+            let keys = ["text", "url_pattern", "name", "hint"];
+            if row.len() != keys.len() + 1 {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "external account catalog rows require five fields",
+                ));
+            }
+            let data = PyDict::new(rows.py());
+            for (key, value) in keys.into_iter().zip(row.iter().skip(1)) {
+                data.set_item(key, value)?;
+            }
+            catalog.set_item(row.get_item(0)?, data)?;
+        }
+        Ok(catalog)
     }
 
     #[pyfunction]
