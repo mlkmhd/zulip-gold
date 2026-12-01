@@ -41,6 +41,8 @@ from zerver.lib.mention import silent_mention_syntax_for_user, silent_mention_sy
 from zerver.lib.message import get_last_message_id
 from zerver.lib.native_channel_payload import (
     build_subscription_add_event_row,
+    build_subscription_remove_event_rows,
+    index_removed_subscriptions,
     prepare_subscription_setting_write,
 )
 from zerver.lib.queue import queue_event_on_commit
@@ -978,7 +980,9 @@ def send_peer_remove_events(
 def notify_subscriptions_removed(
     realm: Realm, user_profile: UserProfile, streams: Iterable[Stream]
 ) -> None:
-    payload = [RemoveSub(name=stream.name, stream_id=stream.id) for stream in streams]
+    payload = build_subscription_remove_event_rows(streams, RemoveSub)
+    if payload is None:
+        payload = [RemoveSub(name=stream.name, stream_id=stream.id) for stream in streams]
     event = SubscriptionRemoveEvent(subscriptions=payload)
     send_event_on_commit(realm, event, [user_profile.id])
 
@@ -995,11 +999,15 @@ def send_subscription_remove_events(
     removed_subs: list[tuple[UserProfile, Stream]],
     skip_events_for_removed_user: bool = False,
 ) -> None:
-    altered_user_dict: dict[int, set[int]] = defaultdict(set)
-    streams_by_user: dict[int, list[Stream]] = defaultdict(list)
-    for user, stream in removed_subs:
-        streams_by_user[user.id].append(stream)
-        altered_user_dict[stream.id].add(user.id)
+    prepared = index_removed_subscriptions(removed_subs)
+    if prepared is None:
+        altered_user_dict: dict[int, set[int]] = defaultdict(set)
+        streams_by_user: dict[int, list[Stream]] = defaultdict(list)
+        for user, stream in removed_subs:
+            streams_by_user[user.id].append(stream)
+            altered_user_dict[stream.id].add(user.id)
+    else:
+        altered_user_dict, streams_by_user = prepared
 
     send_peer_remove_events(
         realm=realm,
@@ -1016,23 +1024,22 @@ def send_subscription_remove_events(
         return
 
     for user_profile in users:
-        if len(streams_by_user[user_profile.id]) == 0:
+        removed_streams = streams_by_user.get(user_profile.id)
+        if not removed_streams:
             continue
-        notify_subscriptions_removed(realm, user_profile, streams_by_user[user_profile.id])
+        notify_subscriptions_removed(realm, user_profile, removed_streams)
 
         event = {
             "type": "mark_stream_messages_as_read",
             "user_profile_id": user_profile.id,
-            "stream_recipient_ids": [
-                stream.recipient_id for stream in streams_by_user[user_profile.id]
-            ],
+            "stream_recipient_ids": [stream.recipient_id for stream in removed_streams],
         }
         queue_event_on_commit("deferred_work", event)
 
         if not user_profile.is_realm_admin:
             inaccessible_streams = [
                 stream
-                for stream in streams_by_user[user_profile.id]
+                for stream in removed_streams
                 if not check_basic_stream_access(
                     user_profile, stream, is_subscribed=False, require_content_access=False
                 )

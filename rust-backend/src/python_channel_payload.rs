@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 
 use crate::channel_traffic::average_weekly_messages;
 
@@ -80,6 +80,82 @@ pub(crate) fn build_prepared_subscription_add_event_row<'py>(
     };
     payload.set_item("subscribers", roster)?;
     Ok(Some(model.call((), Some(&payload))?))
+}
+
+type RemovedSubscriptions<'py> = (Bound<'py, PyDict>, Bound<'py, PyDict>);
+
+#[pyfunction]
+pub(crate) fn index_prepared_removed_subscriptions<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    user_model: &Bound<'py, PyAny>,
+    stream_model: &Bound<'py, PyAny>,
+) -> PyResult<Option<RemovedSubscriptions<'py>>> {
+    let Ok(rows) = rows.cast_exact::<PyList>() else {
+        return Ok(None);
+    };
+    let user_by_stream = PyDict::new(py);
+    let streams_by_user = PyDict::new(py);
+    let id = pyo3::intern!(py, "id");
+    for row in rows.iter() {
+        let Ok(pair) = row.cast_exact::<PyTuple>() else {
+            return Ok(None);
+        };
+        if pair.len() != 2 {
+            return Ok(None);
+        }
+        let user = pair.get_item(0)?;
+        let stream = pair.get_item(1)?;
+        if !user.get_type().is(user_model) || !stream.get_type().is(stream_model) {
+            return Ok(None);
+        }
+        let user_id = user.getattr(id)?;
+        let stream_id = stream.getattr(id)?;
+        if !user_id.is_exact_instance_of::<PyInt>() || !stream_id.is_exact_instance_of::<PyInt>() {
+            return Ok(None);
+        }
+        if let Some(selected) = streams_by_user.get_item(&user_id)? {
+            selected.cast::<PyList>()?.append(stream)?;
+        } else {
+            streams_by_user.set_item(&user_id, PyList::new(py, [stream])?)?;
+        }
+        if let Some(selected) = user_by_stream.get_item(&stream_id)? {
+            selected.cast::<PySet>()?.add(user_id)?;
+        } else {
+            user_by_stream.set_item(stream_id, PySet::new(py, [user_id])?)?;
+        }
+    }
+    Ok(Some((user_by_stream, streams_by_user)))
+}
+
+#[pyfunction]
+pub(crate) fn build_prepared_subscription_remove_event_rows<'py>(
+    py: Python<'py>,
+    streams: &Bound<'py, PyAny>,
+    stream_model: &Bound<'py, PyAny>,
+    event_model: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let Ok(streams) = streams.cast_exact::<PyList>() else {
+        return Ok(None);
+    };
+    let mut prepared = Vec::with_capacity(streams.len());
+    let name = pyo3::intern!(py, "name");
+    let stream_id = pyo3::intern!(py, "stream_id");
+    let id = pyo3::intern!(py, "id");
+    for stream in streams.iter() {
+        if !stream.get_type().is(stream_model) {
+            return Ok(None);
+        }
+        let row = PyDict::new(py);
+        row.set_item(name, stream.getattr(name)?)?;
+        row.set_item(stream_id, stream.getattr(id)?)?;
+        prepared.push(row);
+    }
+    let output = PyList::empty(py);
+    for row in &prepared {
+        output.append(event_model.call((), Some(row))?)?;
+    }
+    Ok(Some(output))
 }
 
 type OwnSubscriptionBatch<'py> = (Vec<Bound<'py, PyDict>>, Vec<i64>);

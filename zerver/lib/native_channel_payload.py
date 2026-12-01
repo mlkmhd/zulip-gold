@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 if TYPE_CHECKING:
-    from zerver.lib.event_types import SingleSubscription
+    from zerver.lib.event_types import RemoveSub, SingleSubscription
     from zerver.lib.types import (
         APIStreamDict,
         NeverSubscribedStreamDict,
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
         SubscriptionStreamDict,
         UserGroupMembersData,
     )
-    from zerver.models import Stream, Subscription
+    from zerver.models import Stream, Subscription, UserProfile
 
     class _SubscriptionChannelRow(RawStreamDict):
         recipient_id: int
@@ -189,6 +189,42 @@ def build_subscription_add_event_row(
     if type(subscription) is not Subscription:
         return None
     return cast("SingleSubscription | None", native(subscription, stream, roster, model))
+
+
+_subscription_remove_event_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_REMOVE_EVENT", "PREPARED_SUBSCRIPTION_REMOVE_EVENT_API"
+)
+
+
+def index_removed_subscriptions(
+    rows: list[tuple[UserProfile, Stream]],
+) -> tuple[dict[int, set[int]], dict[int, list[Stream]]] | None:
+    native = getattr(
+        _subscription_remove_event_backend, "index_prepared_removed_subscriptions", None
+    )
+    if not callable(native):
+        return None
+
+    from zerver.models import Stream, UserProfile
+
+    return cast(
+        "tuple[dict[int, set[int]], dict[int, list[Stream]]] | None",
+        native(rows, UserProfile, Stream),
+    )
+
+
+def build_subscription_remove_event_rows(
+    streams: Iterable[Stream], model: Callable[..., RemoveSub]
+) -> list[RemoveSub] | None:
+    native = getattr(
+        _subscription_remove_event_backend, "build_prepared_subscription_remove_event_rows", None
+    )
+    if not callable(native) or type(streams) is not list:
+        return None
+
+    from zerver.models import Stream
+
+    return cast("list[RemoveSub] | None", native(streams, Stream, model))
 
 
 _subscriber_rows_backend = load_native_contract(

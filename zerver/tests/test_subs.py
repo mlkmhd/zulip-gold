@@ -33,6 +33,7 @@ from zerver.actions.streams import (
     do_set_stream_property,
     do_unarchive_stream,
     send_subscription_add_events,
+    send_subscription_remove_events,
 )
 from zerver.actions.user_groups import bulk_add_members_to_user_groups, check_add_user_group
 from zerver.actions.users import do_deactivate_user
@@ -5156,6 +5157,69 @@ class SubscriptionAPITest(ZulipTestCase):
         self.assertIs(row["is_muted"], True)
         self.assertIs(row["in_home_view"], False)
         self.assertNotIn("is_default", row)
+
+    def test_native_removed_subscriptions_keep_duplicate_and_model_identity(self) -> None:
+        backend = native_channel_payload._subscription_remove_event_backend
+        if backend is None:
+            self.skipTest("Native subscription remove projection is unavailable")
+        user = self.test_user
+        other = self.example_user("othello")
+        first = self.make_stream("Remove rows A")
+        second = self.make_stream("Remove rows B")
+        result = native_channel_payload.index_removed_subscriptions(
+            [(user, first), (other, second), (user, first), (other, first)]
+        )
+        assert result is not None
+        by_stream, by_user = result
+        self.assertEqual(list(by_stream), [first.id, second.id])
+        self.assertEqual(by_stream, {first.id: {user.id, other.id}, second.id: {other.id}})
+        self.assertEqual(list(by_user), [user.id, other.id])
+        self.assertEqual(by_user[user.id], [first, first])
+        self.assertEqual(by_user[other.id], [second, first])
+        self.assertIs(by_user[user.id][0], first)
+        self.assertIs(by_user[other.id][0], second)
+
+    def test_prepared_remove_event_keeps_members_and_shape(self) -> None:
+        user = self.test_user
+        other = self.example_user("othello")
+        first = self.subscribe(user, "Removed فارسی")
+        second = self.subscribe(user, "Removed other")
+        self.subscribe(other, first.name)
+        backend = native_channel_payload._subscription_remove_event_backend
+        results = []
+        for selected in (None, backend) if backend is not None else (None,):
+            with (
+                mock.patch.object(
+                    native_channel_payload, "_subscription_remove_event_backend", selected
+                ),
+                mock.patch("zerver.actions.streams.send_peer_remove_events"),
+                mock.patch("zerver.actions.streams.queue_event_on_commit") as deferred,
+                self.capture_send_event_calls(expected_num_events=1) as events,
+            ):
+                send_subscription_remove_events(
+                    user.realm,
+                    [user, other],
+                    [first, second],
+                    [(user, second), (user, first)],
+                )
+            deferred.assert_called_once_with(
+                "deferred_work",
+                {
+                    "type": "mark_stream_messages_as_read",
+                    "user_profile_id": user.id,
+                    "stream_recipient_ids": [second.recipient_id, first.recipient_id],
+                },
+            )
+            self.assertEqual(events[0]["users"], [user.id])
+            self.assertEqual(
+                events[0]["event"]["subscriptions"],
+                [
+                    {"name": second.name, "stream_id": second.id},
+                    {"name": first.name, "stream_id": first.id},
+                ],
+            )
+            results.append(orjson.dumps(events))
+        self.assertEqual(results, [results[0]] * len(results))
 
     def test_multi_user_subscription(self) -> None:
         user1 = self.example_user("cordelia")
