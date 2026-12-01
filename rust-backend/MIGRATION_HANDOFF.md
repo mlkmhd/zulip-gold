@@ -11702,3 +11702,11 @@ UTC calendar microseconds. The release file and current clock still come
 from Django. Other datetime representations and exceptional durations
 retain the previous behavior. The notice remains in the same initial
 server response; no roles, durations or routes changed.
+
+### Upstream remote custom email correction
+
+Upstream `37e4db3ec99c0d8a757df08b8b5a1152086e6f27`: keep exactly one sender
+address when preparing remote-server custom email, with the established
+billing default and an explicit override. The fix remains in Django;
+the existing Rust subject/header helpers and delivery policy are unchanged.
+Synthetic command tests use only the in-memory mailbox and verify dry run.
