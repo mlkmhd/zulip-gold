@@ -873,6 +873,8 @@ mod _zulip_backend {
         module.add("PREPARED_SUBSCRIPTION_ROSTERS_API", 1)?;
         module.add("PREPARED_SUBSCRIBER_ROWS_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_ROW_SELECTION_API", 1)?;
+        module.add("PREPARED_SUBSCRIPTION_ORDER_API", 1)?;
+        module.add_function(wrap_pyfunction!(order_prepared_subscription_lists, module)?)?;
         module.add_function(wrap_pyfunction!(
             resolve_prepared_subscription_rows,
             module
@@ -6257,9 +6259,15 @@ mod _zulip_backend {
         let Ok(rows) = rows.cast_exact::<PyList>() else {
             return Ok(None);
         };
+        sorted_prepared_name_rows(rows)
+    }
+
+    fn sorted_prepared_name_rows<'py>(
+        rows: &Bound<'py, PyList>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
         let mut keyed_rows = Vec::with_capacity(rows.len());
         for row in rows.iter() {
-            let Ok(fields) = row.cast_exact::<PyDict>() else {
+            let Some(fields) = crate::python_schedule_replay::fields(&row) else {
                 return Ok(None);
             };
             let Some(name) = fields.get_item("name")? else {
@@ -6277,6 +6285,37 @@ mod _zulip_backend {
         keyed_rows.sort_by(|left, right| left.0.cmp(&right.0));
         let ordered = PyList::new(rows.py(), keyed_rows.into_iter().map(|(_, row)| row))?;
         Ok(Some(ordered))
+    }
+
+    #[pyfunction]
+    fn order_prepared_subscription_lists(
+        active: &Bound<'_, PyAny>,
+        former: &Bound<'_, PyAny>,
+        never: &Bound<'_, PyAny>,
+        order_active: bool,
+    ) -> PyResult<bool> {
+        let lists = if order_active {
+            &[(active, true), (former, true), (never, true)]
+        } else {
+            &[(active, false), (former, true), (never, true)]
+        };
+        let mut pending = Vec::new();
+        for (rows, required) in lists {
+            if !required {
+                continue;
+            }
+            let Ok(rows) = rows.cast_exact::<PyList>() else {
+                return Ok(false);
+            };
+            let Some(ordered) = sorted_prepared_name_rows(rows)? else {
+                return Ok(false);
+            };
+            pending.push((rows, ordered));
+        }
+        for (rows, ordered) in pending {
+            rows.set_slice(0, rows.len(), ordered.as_any())?;
+        }
+        Ok(true)
     }
 
     #[pyfunction]

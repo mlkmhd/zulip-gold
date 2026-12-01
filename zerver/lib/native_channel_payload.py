@@ -124,6 +124,30 @@ def resolve_subscription_rows(
     )
 
 
+_subscription_order_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_ORDER", "PREPARED_SUBSCRIPTION_ORDER_API"
+)
+_order_prepared_subscription_lists = getattr(
+    _subscription_order_backend, "order_prepared_subscription_lists", None
+)
+
+
+def order_subscription_lists(
+    active: list[SubscriptionStreamDict],
+    former: list[SubscriptionStreamDict],
+    never: list[NeverSubscribedStreamDict],
+    *,
+    order_active: bool,
+) -> None:
+    native = _order_prepared_subscription_lists
+    if native is not None and native(active, former, never, order_active) is True:
+        return
+    if order_active:
+        active.sort(key=lambda row: row["name"])
+    former.sort(key=lambda row: row["name"])
+    never.sort(key=lambda row: row["name"])
+
+
 _subscriber_rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_SUBSCRIBER_ROWS", "PREPARED_SUBSCRIBER_ROWS_API"
 )

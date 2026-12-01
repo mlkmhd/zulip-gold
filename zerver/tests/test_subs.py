@@ -4455,6 +4455,67 @@ class SubscriptionAPITest(ZulipTestCase):
                         witness.assert_called_once()
                         self.assertEqual(witness.call_args.args[2], mode != "false")
 
+    def test_native_channel_order_is_stable_and_atomic(self) -> None:
+        order = native_channel_payload._order_prepared_subscription_lists
+        if order is None:
+            self.skipTest("Native subscription ordering is unavailable")
+        first = {"name": "a", "stream_id": 1}
+        same = {"name": "a", "stream_id": 2}
+        active = [{"name": "z"}, first]
+        former = [{"name": "\U0001f600"}, first, {"name": "\ud800"}, same, {"name": "A"}]
+        never = [{"name": "فارسی"}, {"name": "A"}]
+        original_former = list(former)
+        self.assertIs(order(active, former, [{"name": False}], True), False)
+        self.assertEqual(former, original_former)
+        self.assertEqual(active, [{"name": "z"}, first])
+        self.assertIs(order(active, former, never, False), True)
+        self.assertEqual(active, [{"name": "z"}, first])
+        self.assertEqual(former, sorted(original_former, key=lambda row: row["name"]))
+        self.assertIs(former[1], first)
+        self.assertIs(former[2], same)
+        self.assertEqual(never, [{"name": "A"}, {"name": "فارسی"}])
+
+    def test_prepared_channel_order_matches_all_three_lists(self) -> None:
+        user = self.test_user
+        active = self.subscribe(user, "الف active")
+        former = self.subscribe(user, "Z former")
+        self.unsubscribe(user, former.name)
+        never = self.make_stream("A never")
+        native = native_channel_payload._order_prepared_subscription_lists
+
+        def prove_native(
+            active: list[dict[str, object]],
+            former: list[dict[str, object]],
+            never: list[dict[str, object]],
+            order_active: bool,
+        ) -> bool:
+            assert native is not None
+            self.assertIs(native(active, former, never, order_active), True)
+            return True
+
+        for mode in (False, True, "partial"):
+            with self.subTest(mode=mode):
+                with mock.patch.object(
+                    native_channel_payload, "_order_prepared_subscription_lists", None
+                ):
+                    expected = gather_subscriptions_helper(user, include_subscribers=mode)
+                witness = mock.Mock(side_effect=prove_native) if native is not None else None
+                with mock.patch.object(
+                    native_channel_payload, "_order_prepared_subscription_lists", witness
+                ):
+                    actual = gather_subscriptions_helper(user, include_subscribers=mode)
+                for actual_rows, expected_rows, channel in (
+                    (actual.subscriptions, expected.subscriptions, active),
+                    (actual.unsubscribed, expected.unsubscribed, former),
+                    (actual.never_subscribed, expected.never_subscribed, never),
+                ):
+                    self.assertEqual(actual_rows, expected_rows)
+                    names = [row["name"] for row in actual_rows]
+                    self.assertEqual(names, sorted(names))
+                    self.assertIn(channel.name, names)
+                if witness is not None:
+                    witness.assert_called_once()
+
     def test_native_roster_membership_keeps_exact_integer_rules(self) -> None:
         attach = native_channel_payload._attach_prepared_subscription_rosters
         if attach is None:

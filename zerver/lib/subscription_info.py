@@ -1114,10 +1114,9 @@ def gather_subscriptions_helper(
                 else:
                     stream_dict["subscribers"] = subscriber_map[stream_id]
 
-    if native_batch is None:
-        subscribed.sort(key=lambda x: x["name"])
-    unsubscribed.sort(key=lambda x: x["name"])
-    never_subscribed.sort(key=lambda x: x["name"])
+    native_channel_payload.order_subscription_lists(
+        subscribed, unsubscribed, never_subscribed, order_active=native_batch is None
+    )
 
     return SubscriptionInfo(
         subscriptions=subscribed,
