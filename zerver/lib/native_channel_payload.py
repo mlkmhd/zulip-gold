@@ -11,7 +11,10 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from zerver.lib.event_types import RemoveSub, SingleSubscription
+    from zerver.lib.stream_subscription import SubInfo
     from zerver.lib.types import (
         APIStreamDict,
         NeverSubscribedStreamDict,
@@ -20,7 +23,8 @@ if TYPE_CHECKING:
         SubscriptionStreamDict,
         UserGroupMembersData,
     )
-    from zerver.models import Stream, Subscription, UserProfile
+    from zerver.models import Realm, RealmAuditLog, Stream, Subscription, UserProfile
+    from zerver.models.realm_audit_logs import AuditLogEventType
 
     class _SubscriptionChannelRow(RawStreamDict):
         recipient_id: int
@@ -225,6 +229,34 @@ def build_subscription_remove_event_rows(
     from zerver.models import Stream
 
     return cast("list[RemoveSub] | None", native(streams, Stream, model))
+
+
+_subscription_audit_backend = load_native_contract(
+    "ZULIP_RUST_PREPARED_SUBSCRIPTION_AUDIT", "PREPARED_SUBSCRIPTION_AUDIT_API"
+)
+_build_subscription_audit_rows = getattr(
+    _subscription_audit_backend, "build_prepared_subscription_audit_rows", None
+)
+
+
+def build_subscription_audit_rows(
+    model: type[RealmAuditLog],
+    batches: list[tuple[AuditLogEventType, list[SubInfo]]],
+    realm: Realm | None,
+    actor: UserProfile | None,
+    event_time: datetime,
+    last_message: int,
+) -> list[RealmAuditLog] | None:
+    native = _build_subscription_audit_rows
+    if native is None:
+        return None
+
+    from zerver.lib.stream_subscription import SubInfo
+
+    return cast(
+        "list[RealmAuditLog] | None",
+        native(model, SubInfo, batches, realm, actor, event_time, last_message),
+    )
 
 
 _subscriber_rows_backend = load_native_contract(

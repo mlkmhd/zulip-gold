@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
+from datetime import datetime
 from typing import Any, Literal, TypeAlias
 
 from django.conf import settings
@@ -41,6 +42,7 @@ from zerver.lib.mention import silent_mention_syntax_for_user, silent_mention_sy
 from zerver.lib.message import get_last_message_id
 from zerver.lib.native_channel_payload import (
     build_subscription_add_event_row,
+    build_subscription_audit_rows,
     build_subscription_remove_event_rows,
     index_removed_subscriptions,
     prepare_subscription_setting_write,
@@ -539,6 +541,33 @@ def send_subscription_add_events(
         send_event_on_commit(realm, event, [user_id])
 
 
+def subscription_audit_rows(
+    batches: list[tuple[AuditLogEventType, list[SubInfo]]],
+    realm: Realm | None,
+    acting_user: UserProfile | None,
+    event_time: datetime,
+    event_last_message_id: int,
+) -> list[RealmAuditLog]:
+    native = build_subscription_audit_rows(
+        RealmAuditLog, batches, realm, acting_user, event_time, event_last_message_id
+    )
+    if native is not None:
+        return native
+    return [
+        RealmAuditLog(
+            realm=sub_info.user.realm if realm is None else realm,
+            acting_user=acting_user,
+            modified_user=sub_info.user,
+            modified_stream=sub_info.stream,
+            event_last_message_id=event_last_message_id,
+            event_type=event_type,
+            event_time=event_time,
+        )
+        for event_type, subs in batches
+        for sub_info in subs
+    ]
+
+
 # This function contains all the database changes as part of
 # subscribing users to streams; the transaction ensures that the
 # RealmAuditLog entries are created atomically with the Subscription
@@ -558,22 +587,16 @@ def bulk_add_subs_to_db_with_logging(
     event_time = timezone_now()
     event_last_message_id = get_last_message_id()
 
-    all_subscription_logs = [
-        RealmAuditLog(
-            realm=realm,
-            acting_user=acting_user,
-            modified_user=sub_info.user,
-            modified_stream=sub_info.stream,
-            event_last_message_id=event_last_message_id,
-            event_type=event_type,
-            event_time=event_time,
-        )
-        for event_type, subs in [
+    all_subscription_logs = subscription_audit_rows(
+        [
             (AuditLogEventType.SUBSCRIPTION_CREATED, subs_to_add),
             (AuditLogEventType.SUBSCRIPTION_ACTIVATED, subs_to_activate),
-        ]
-        for sub_info in subs
-    ]
+        ],
+        realm,
+        acting_user,
+        event_time,
+        event_last_message_id,
+    )
     # Now since we have all log objects generated we can do a bulk insert
     RealmAuditLog.objects.bulk_create(all_subscription_logs)
 
@@ -1171,18 +1194,13 @@ def bulk_remove_subscriptions(
         # Log subscription activities in RealmAuditLog
         event_time = timezone_now()
         event_last_message_id = get_last_message_id()
-        all_subscription_logs = [
-            RealmAuditLog(
-                realm=sub_info.user.realm,
-                acting_user=acting_user,
-                modified_user=sub_info.user,
-                modified_stream=sub_info.stream,
-                event_last_message_id=event_last_message_id,
-                event_type=AuditLogEventType.SUBSCRIPTION_DEACTIVATED,
-                event_time=event_time,
-            )
-            for sub_info in subs_to_deactivate
-        ]
+        all_subscription_logs = subscription_audit_rows(
+            [(AuditLogEventType.SUBSCRIPTION_DEACTIVATED, subs_to_deactivate)],
+            None,
+            acting_user,
+            event_time,
+            event_last_message_id,
+        )
 
         # Now since we have all log objects generated we can do a bulk insert
         RealmAuditLog.objects.bulk_create(all_subscription_logs)

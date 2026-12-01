@@ -448,6 +448,64 @@ class TestRealmAuditLog(ZulipTestCase):
         all_streams_traffic = get_streams_traffic(realm)
         self.assertEqual(all_streams_traffic, {stream.id: 999, stream_2.id: 23})
 
+    def test_native_subscription_lifecycle_audit_rows_match(self) -> None:
+        from unittest.mock import Mock, patch
+
+        from zerver.lib import native_channel_payload
+
+        user = self.example_user("hamlet")
+        actor = self.example_user("iago")
+        native = native_channel_payload._build_subscription_audit_rows
+
+        def verify(*args: object) -> object:
+            assert native is not None
+            result = native(*args)
+            assert result is not None
+            batches = args[2]
+            assert isinstance(batches, list)
+            self.assertEqual(
+                [(row.event_type, row.modified_stream_id) for row in result],
+                [(kind, entry.stream.id) for kind, entries in batches for entry in entries],
+            )
+            return result
+
+        for enabled in (False, True) if native is not None else (False,):
+            with self.subTest(native=enabled):
+                first = self.make_stream(f"Log lifecycle A {enabled}")
+                second = self.make_stream(f"Log lifecycle B {enabled}")
+                realm = user.realm
+                bulk_add_subscriptions(realm, [first], [user], acting_user=actor)
+                bulk_remove_subscriptions(realm, [user], [first], acting_user=actor)
+                last_log_id = RealmAuditLog.objects.latest("id").id
+                witness = Mock(side_effect=verify) if enabled else None
+                with patch.object(
+                    native_channel_payload, "_build_subscription_audit_rows", witness
+                ):
+                    bulk_add_subscriptions(realm, [first, second], [user], acting_user=actor)
+                    bulk_remove_subscriptions(realm, [user], [first, second], acting_user=actor)
+                pending = RealmAuditLog.objects.filter(
+                    id__gt=last_log_id,
+                    event_type__in=[
+                        AuditLogEventType.SUBSCRIPTION_CREATED,
+                        AuditLogEventType.SUBSCRIPTION_ACTIVATED,
+                        AuditLogEventType.SUBSCRIPTION_DEACTIVATED,
+                    ],
+                    acting_user=actor,
+                    modified_user=user,
+                    realm=realm,
+                ).order_by("id")
+                expected = [
+                    (AuditLogEventType.SUBSCRIPTION_CREATED, second.id),
+                    (AuditLogEventType.SUBSCRIPTION_ACTIVATED, first.id),
+                    (AuditLogEventType.SUBSCRIPTION_DEACTIVATED, first.id),
+                    (AuditLogEventType.SUBSCRIPTION_DEACTIVATED, second.id),
+                ]
+                actual = list(pending.values_list("event_type", "modified_stream_id"))
+                self.assertEqual(actual[:2], expected[:2])
+                self.assertCountEqual(actual[2:], expected[2:])
+                if witness is not None:
+                    self.assertEqual(witness.call_count, 2)
+
     def test_subscriptions(self) -> None:
         now = timezone_now()
 

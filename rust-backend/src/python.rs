@@ -901,6 +901,7 @@ mod _zulip_backend {
         module.add("PREPARED_CHANNEL_SUBSCRIPTION_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_ADD_EVENT_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_REMOVE_EVENT_API", 1)?;
+        module.add("PREPARED_SUBSCRIPTION_AUDIT_API", 1)?;
         module.add("PREPARED_BOT_STORAGE_DELTA_API", 1)?;
         module.add("PREPARED_USER_MENTION_SCAN_API", 1)?;
         module.add("PREPARED_GROUP_MENTION_SCAN_API", 1)?;
@@ -994,6 +995,9 @@ mod _zulip_backend {
         build_prepared_subscription_add_event_row, build_prepared_subscription_remove_event_rows,
         calculate_weekly_channel_traffic, index_prepared_removed_subscriptions,
     };
+
+    #[pymodule_export]
+    use crate::python_channel_payload::build_prepared_subscription_audit_rows;
 
     #[pymodule_export]
     use crate::python_register_state::{

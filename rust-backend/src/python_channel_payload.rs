@@ -158,6 +158,74 @@ pub(crate) fn build_prepared_subscription_remove_event_rows<'py>(
     Ok(Some(output))
 }
 
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_prepared_subscription_audit_rows<'py>(
+    py: Python<'py>,
+    model: &Bound<'py, PyAny>,
+    info_type: &Bound<'py, PyAny>,
+    batches: &Bound<'py, PyAny>,
+    realm: &Bound<'py, PyAny>,
+    actor: &Bound<'py, PyAny>,
+    event_time: &Bound<'py, PyAny>,
+    last_message: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let Ok(batches) = batches.cast_exact::<PyList>() else {
+        return Ok(None);
+    };
+    let mut prepared = Vec::new();
+    for batch in batches.iter() {
+        let Ok(pair) = batch.cast_exact::<PyTuple>() else {
+            return Ok(None);
+        };
+        if pair.len() != 2 {
+            return Ok(None);
+        }
+        let event_type = pair.get_item(0)?;
+        let rows = pair.get_item(1)?;
+        let Ok(rows) = rows.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        for row in rows.iter() {
+            if !row.get_type().is(info_type) {
+                return Ok(None);
+            }
+            prepared.push((event_type.clone(), row));
+        }
+    }
+
+    let output = PyList::empty(py);
+    let common = [
+        (pyo3::intern!(py, "acting_user"), actor),
+        (pyo3::intern!(py, "event_last_message_id"), last_message),
+        (pyo3::intern!(py, "event_time"), event_time),
+    ];
+    let user_key = pyo3::intern!(py, "user");
+    let stream_key = pyo3::intern!(py, "stream");
+    let realm_key = pyo3::intern!(py, "realm");
+    for (event_type, row) in prepared {
+        let user = row.getattr(user_key)?;
+        let row_realm = if realm.is_none() {
+            user.getattr(realm_key)?
+        } else {
+            realm.clone()
+        };
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(realm_key, row_realm)?;
+        for (key, value) in common {
+            kwargs.set_item(key, value)?;
+        }
+        kwargs.set_item(pyo3::intern!(py, "modified_user"), user)?;
+        kwargs.set_item(
+            pyo3::intern!(py, "modified_stream"),
+            row.getattr(stream_key)?,
+        )?;
+        kwargs.set_item(pyo3::intern!(py, "event_type"), event_type)?;
+        output.append(model.call((), Some(&kwargs))?)?;
+    }
+    Ok(Some(output))
+}
+
 type OwnSubscriptionBatch<'py> = (Vec<Bound<'py, PyDict>>, Vec<i64>);
 
 // Django selects the active rows and is still responsible for all subscriber
