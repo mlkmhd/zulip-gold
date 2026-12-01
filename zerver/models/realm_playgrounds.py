@@ -23,6 +23,11 @@ _render_prepared_realm_playground_rows = getattr(
 )
 
 
+_render_projected_realm_playground_rows = getattr(
+    _playground_display_backend, "render_projected_realm_playground_rows", None
+)
+
+
 class RealmPlayground(models.Model):
     """Server side storage model to store playground information needed by our
     'view code in playground' feature in code blocks.
@@ -91,6 +96,12 @@ class RealmPlayground(models.Model):
 
 def get_realm_playgrounds(realm: Realm) -> list[RealmPlaygroundDict]:
     rows = RealmPlayground.objects.filter(realm=realm).all()
+    native = _render_projected_realm_playground_rows
+    if callable(native):
+        values = rows.values_list("id", "name", "pygments_language", "url_template")
+        projected = cast("list[RealmPlaygroundDict] | None", native(values))
+        if projected is not None:
+            return projected
     if callable(_render_prepared_realm_playground_rows):
         return cast("list[RealmPlaygroundDict]", _render_prepared_realm_playground_rows(rows))
     return [

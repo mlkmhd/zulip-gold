@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import orjson
+
 from zerver.actions import realm_playgrounds as playground_actions
 from zerver.actions.realm_playgrounds import check_add_realm_playground
 from zerver.actions.realm_settings import do_set_realm_property
@@ -50,7 +52,7 @@ class RealmPlaygroundTests(ZulipTestCase):
         self.assertEqual(playground_actions._make_realm_playgrounds_event([]).realm_playgrounds, [])
 
     def test_native_playground_rows_preserve_selected_storage(self) -> None:
-        native = playground_model._render_prepared_realm_playground_rows
+        native = playground_model._render_projected_realm_playground_rows
         if not callable(native):
             self.skipTest("Rust code-playground row renderer is unavailable")
         iago = self.example_user("iago")
@@ -66,14 +68,21 @@ class RealmPlaygroundTests(ZulipTestCase):
                 },
             )
             self.assert_json_success(result)
-        with patch.object(playground_model, "_render_prepared_realm_playground_rows", None):
+        with (
+            patch.object(playground_model, "_render_prepared_realm_playground_rows", None),
+            patch.object(playground_model, "_render_projected_realm_playground_rows", None),
+        ):
             expected = get_realm_playgrounds(realm)
         with patch.object(
-            playground_model, "_render_prepared_realm_playground_rows", wraps=native
+            playground_model, "_render_projected_realm_playground_rows", wraps=native
         ) as render:
             actual = get_realm_playgrounds(realm)
             render.assert_called_once()
-        self.assertEqual(actual, expected)
+            self.assertEqual(
+                tuple(render.call_args.args[0].query.values_select),
+                ("id", "name", "pygments_language", "url_template"),
+            )
+        self.assertEqual(orjson.dumps(actual), orjson.dumps(expected))
         self.assertIn("نمونه 🧪", [row["name"] for row in actual])
         self.assertEqual(
             next(row["url_template"] for row in actual if row["name"] == "Rust sample"),

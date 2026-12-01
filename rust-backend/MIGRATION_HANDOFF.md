@@ -11849,3 +11849,9 @@ The existing cached, ordered realm read now sends only the six response
 columns to Rust rather than building Django models for each definition.
 Cache lifecycle, nullable fields, alternative templates and endpoint
 compatibility are unchanged; pattern validation and conversion are untouched.
+
+### Code playground definitions from selected columns
+
+Rust builds the same definitions from the four columns in the existing
+realm-scoped read, using the same projected-row helper as linkifiers.
+Definition setup, templates, validation and events are unchanged.

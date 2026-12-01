@@ -6941,17 +6941,24 @@ mod _zulip_backend {
     fn render_projected_realm_linkifier_rows<'py>(
         rows: &Bound<'py, PyAny>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
+        render_projected_columns(rows, &LINKIFIER_COLUMNS)
+    }
+
+    fn render_projected_columns<'py>(
+        rows: &Bound<'py, PyAny>,
+        columns: &[&str],
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
         let output = PyList::empty(rows.py());
         for row in rows.try_iter()? {
             let row = row?;
             let Ok(row) = row.cast_exact::<PyTuple>() else {
                 return Ok(None);
             };
-            if row.len() != LINKIFIER_COLUMNS.len() {
+            if row.len() != columns.len() {
                 return Ok(None);
             }
             let rendered = PyDict::new(rows.py());
-            for (index, key) in LINKIFIER_COLUMNS.into_iter().enumerate() {
+            for (index, key) in columns.iter().copied().enumerate() {
                 rendered.set_item(key, row.get_item(index)?)?;
             }
             output.append(rendered)?;
@@ -7050,6 +7057,13 @@ mod _zulip_backend {
         id: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(id, "id")
+    }
+
+    #[pyfunction]
+    fn render_projected_realm_playground_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        render_projected_columns(rows, &["id", "name", "pygments_language", "url_template"])
     }
 
     #[pyfunction]
