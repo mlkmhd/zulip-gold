@@ -33,6 +33,7 @@ use super::{
     locale::Locales,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
+    peer_profile_card::{self, CardSelection},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domains, realm_emoji,
@@ -70,6 +71,7 @@ enum Endpoint {
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
+    NumericPeerProfile(Option<i32>),
     SinglePresence,
     RealmPresence,
     OwnSubscriptions,
@@ -135,6 +137,7 @@ impl Endpoint {
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
             Self::OwnProfile => "get_profile_backend",
+            Self::NumericPeerProfile(_) => "get_member_backend",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
             Self::OwnSubscriptions => "list_subscriptions_backend",
@@ -319,6 +322,50 @@ impl Endpoint {
                 let body =
                     serde_json::to_string(&payload).expect("realm presence serializes to JSON");
                 return Ok(body[1..body.len() - 1].to_owned());
+            }
+            Self::NumericPeerProfile(target) => {
+                let form = Form::from_query(query).map_err(ApiError::Form)?;
+                let client_gravatar = form
+                    .json_bool("client_gravatar")
+                    .map_err(ApiError::Form)?
+                    .unwrap_or(true);
+                let include_fields = form
+                    .json_bool("include_custom_profile_fields")
+                    .map_err(ApiError::Form)?
+                    .unwrap_or(false);
+                let profile = peer_profile_card::read_numeric_with_runtime_presentation(
+                    database,
+                    CardSelection {
+                        actor: user_id,
+                        realm: realm_id,
+                        target: target.ok_or(ApiError::MissingTargetUser)?,
+                        include_fields,
+                        client_gravatar,
+                    },
+                    state
+                        .peer_profile_rehearsal
+                        .as_ref()
+                        .expect("peer profile rehearsal configured"),
+                )
+                .await
+                .map_err(|error| match error {
+                    peer_profile_card::ReadError::Database(error) => {
+                        ApiError::database_unavailable(error)
+                    }
+                    peer_profile_card::ReadError::InsufficientPermission => {
+                        ApiError::RestrictedTargetUser
+                    }
+                    peer_profile_card::ReadError::AvatarUnavailable => {
+                        ApiError::DatabaseUnavailable
+                    }
+                })?
+                .ok_or(ApiError::MissingTargetUser)?;
+                let body = serde_json::to_string(&profile).expect("profile serializes to JSON");
+                let extra = ignored_parameters(
+                    &form,
+                    &["client_gravatar", "include_custom_profile_fields", "client"],
+                );
+                return Ok(format!("\"user\":{body}{extra}"));
             }
             Self::OwnProfile => {
                 let profile = state
@@ -586,6 +633,7 @@ pub(super) struct UserReads {
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
     own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
+    peer_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
@@ -686,6 +734,7 @@ impl UserReads {
             channel_topics_lowercase,
             sessions,
             own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
+            peer_profile_rehearsal: settings.peer_profile_rehearsal.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
@@ -1128,6 +1177,20 @@ pub(super) async fn get_channel_topics(
         return StatusCode::NOT_FOUND.into_response();
     }
     let endpoint = Endpoint::ChannelTopics(channel_id.parse().ok());
+    respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn get_numeric_peer_profile(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let endpoint = Endpoint::NumericPeerProfile(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
 }
 
@@ -2082,6 +2145,7 @@ fn error_response(
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
             | Endpoint::OwnProfile
+            | Endpoint::NumericPeerProfile(_)
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
             | Endpoint::OwnSubscriptions

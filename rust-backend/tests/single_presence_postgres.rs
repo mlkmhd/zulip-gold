@@ -174,6 +174,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         external_host: &fixture.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: None,
+        peer_profile_rehearsal: None,
         presence_rehearsal: presence,
         realm_presence_rehearsal: None,
         own_subscription_threshold: None,

@@ -12189,3 +12189,9 @@ cross-realm target; deactivated targets use the standard user access
 conditions. Fifteen synthetic Django references cover accessible and
 restricted outcomes, including self, a bot, a shared stream, inactive
 users and missing targets. The reader remains outside HTTP routing.
+
+The numeric peer profile runner now rehearses both GET/HEAD aliases
+through the shared Basic and signed-session dispatcher on private TCP.
+Synthetic Django cases preserve full payloads, denial and missing
+responses, and typed query options. Normal binary routing and inventory
+remain unchanged until the scoped ingress and activity proof.

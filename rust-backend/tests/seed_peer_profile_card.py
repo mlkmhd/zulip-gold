@@ -191,6 +191,7 @@ def main() -> None:
         active=False
     )
     refs = []
+    transports = []
     for label, actor, peer, custom, gravatar in (
         ("member-hidden", member, target, True, True),
         ("administrator-visible", administrator, target, True, True),
@@ -230,6 +231,43 @@ def main() -> None:
         assert result.status_code == (400 if expected_error else 200), (label, result.status_code)
         if expected_error:
             assert result.json()["msg"] == expected_error
+        api = Client()
+        web = Client()
+        web.force_login(actor)
+        cookie = {
+            "Cookie": f"{settings.SESSION_COOKIE_NAME}={web.cookies[settings.SESSION_COOKIE_NAME].value}"
+        }
+        auth = {"Authorization": f"Basic {token}"}
+        for prefix, client, credentials in (("/api/v1", api, auth), ("/json", web, cookie)):
+            path = f"{prefix}/users/{target_id}"
+            query = f"client_gravatar={json.dumps(gravatar)}&include_custom_profile_fields={json.dumps(custom)}"
+            if label == "member-public-client":
+                query = "client_gravatar=false&" + query + "&z=ignored&a=ignored"
+            path += "?" + query
+            headers = {"Host": actor.realm.host, **(auth if client is api else {})}
+            with override_settings(
+                ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}, DEFAULT_AVATAR_URI=None
+            ):
+                response = client.get(path, headers=headers)
+                head = client.head(path, headers=headers)
+            assert (
+                response.status_code == head.status_code == result.status_code and not head.content
+            )
+            payload = response.json()
+            if label == "member-public-client":
+                assert payload["ignored_parameters_unsupported"] == ["a", "z"]
+                assert payload["user"]["avatar_url"] is None
+            transports.append(
+                {
+                    "label": label,
+                    "viewer": actor.id,
+                    "path": path,
+                    "headers": credentials,
+                    "host": actor.realm.host,
+                    "status": response.status_code,
+                    "body": payload,
+                }
+            )
         refs.append(
             {
                 "label": label,
@@ -251,6 +289,38 @@ def main() -> None:
     assert wire["member-hidden"].startswith("https://secure.gravatar.com/avatar/")
     assert wire["member-stored"].startswith("/user_avatars/")
     (root / "peer-profile-db.json").write_text(json.dumps(refs))
+    actor = member
+    authorization = {
+        "Authorization": "Basic "
+        + b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+    }
+    for suffix in ("?client_gravatar=TRUE", "?include_custom_profile_fields=0"):
+        path = f"/api/v1/users/{target.id}{suffix}"
+        response = Client().get(path, headers={"Host": actor.realm.host, **authorization})
+        assert response.status_code == 400
+        transports.append(
+            {
+                "label": "invalid",
+                "viewer": actor.id,
+                "path": path,
+                "headers": authorization,
+                "host": actor.realm.host,
+                "status": 400,
+                "body": response.json(),
+            }
+        )
+    (root / "peer-profile-http.json").write_text(
+        json.dumps(
+            {
+                "external_host": settings.EXTERNAL_HOST,
+                "session_cookie": settings.SESSION_COOKIE_NAME,
+                "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                "auth_backends": settings.AUTHENTICATION_BACKENDS,
+                "cases": transports,
+            }
+        )
+    )
+    (root / "peer-profile-fixture-signing").write_text(settings.SECRET_KEY)
 
 
 if __name__ == "__main__":
