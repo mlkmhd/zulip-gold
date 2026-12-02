@@ -143,6 +143,10 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
                 with patch.dict(os.environ):
                     del os.environ["ZULIP_RUST_OWN_PROFILE_PAYLOAD"]
                     head = client.head(url, query, headers=headers)
+                    foreign_host = (
+                        other.realm.host if user.realm_id != other.realm_id else owner.realm.host
+                    )
+                header_keys = ("Content-Type", "Content-Language", "Cache-Control", "Vary")
                 transport = (
                     {"Authorization": headers["Authorization"]}
                     if mode == "basic"
@@ -151,6 +155,11 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
                         f"{client.cookies[settings.SESSION_COOKIE_NAME].value}"
                     }
                 )
+                with patch.dict(os.environ):
+                    del os.environ["ZULIP_RUST_OWN_PROFILE_PAYLOAD"]
+                    foreign_response = client.get(
+                        url, query, headers={**headers, "Host": foreign_host}
+                    )
                 transport_cases.append(
                     {
                         "host": user.realm.host,
@@ -158,6 +167,14 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
                         "transport": transport,
                         "body": native_body,
                         "head_status": head.status_code,
+                        "get_headers": {
+                            name.lower(): native_response.headers.get(name) for name in header_keys
+                        },
+                        "head_headers": {
+                            name.lower(): head.headers.get(name) for name in header_keys
+                        },
+                        "foreign_host": foreign_host,
+                        "foreign_status": foreign_response.status_code,
                     }
                 )
             assert body.pop("result") == "success" and body.pop("msg") == ""

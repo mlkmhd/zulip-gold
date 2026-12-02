@@ -12026,3 +12026,11 @@ manifest, preserving hashed system-bot filenames and the separate
 lookup for original-file existence. The private fixture compares the
 actual Django storage backend to Rust. Development asset finder stays
 unsupported by this manifest-only adapter; HTTP wiring remains open.
+
+### Own-profile private listener parity
+
+The local TCP rehearsal uses the existing Rust Basic and session
+dispatcher with private synthetic accounts. Successful GET bytes,
+HEAD status and headers, and valid foreign-organization rejection
+are compared directly to Django. The normal listener remains
+disabled for own profile, with no change to proxy or coverage.

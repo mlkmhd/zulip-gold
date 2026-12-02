@@ -607,6 +607,10 @@ struct HttpCase {
     transport: BTreeMap<String, String>,
     body: String,
     head_status: u16,
+    get_headers: BTreeMap<String, Option<String>>,
+    head_headers: BTreeMap<String, Option<String>>,
+    foreign_host: String,
+    foreign_status: u16,
 }
 
 async fn verify_private_http(
@@ -720,12 +724,44 @@ async fn verify_private_http(
     tokio::task::spawn_blocking(move || {
         assert_eq!(transport.cases.len(), 11);
         for case in &transport.cases {
-            let (status, body) = tcp_read(active, case, "GET", &case.host, true);
+            let (status, body, get_headers) = tcp_read(active, case, "GET", &case.host, true);
             assert_eq!(status, 200, "{}", case.route);
             assert_eq!(body.as_bytes(), case.body.as_bytes(), "{}", case.route);
-            let (head, empty) = tcp_read(active, case, "HEAD", &case.host, true);
+            let (head, empty, head_headers) = tcp_read(active, case, "HEAD", &case.host, true);
             assert_eq!(head, case.head_status, "{}", case.route);
             assert!(empty.is_empty());
+            for (method, actual, expected) in [
+                ("GET", get_headers, &case.get_headers),
+                ("HEAD", head_headers, &case.head_headers),
+            ] {
+                for (key, value) in expected {
+                    let actual_value = actual.get(key).map(String::as_str);
+                    if key == "vary" || key == "cache-control" {
+                        assert_eq!(
+                            header_values(actual_value),
+                            header_values(value.as_deref()),
+                            "{method} {} {key}",
+                            case.route
+                        );
+                    } else {
+                        assert_eq!(
+                            actual_value,
+                            value.as_deref(),
+                            "{method} {} {key}",
+                            case.route
+                        );
+                    }
+                }
+            }
+            let (foreign, foreign_body, _) =
+                tcp_read(active, case, "GET", &case.foreign_host, true);
+            assert_eq!(
+                foreign, case.foreign_status,
+                "foreign {} status",
+                case.route
+            );
+            assert_ne!(foreign, 200);
+            assert!(!foreign_body.contains("delivery_email"));
             assert_eq!(tcp_read(inactive, case, "GET", &case.host, true).0, 404);
             assert!(matches!(
                 tcp_read(active, case, "GET", &case.host, false).0,
@@ -744,7 +780,7 @@ async fn verify_private_http(
         server.abort();
     }
     eprintln!(
-        "Actual loopback TCP: 11 exact GETs, HEAD, disabled routes, anonymous/wrong-host rejection and no DELETE dispatch."
+        "Actual loopback TCP: 11 exact GETs, HEAD, disabled routes, core GET/HEAD headers, anonymous/wrong-host and foreign-organization rejection, no DELETE dispatch."
     );
 }
 
@@ -754,7 +790,7 @@ fn tcp_read(
     method: &str,
     host: &str,
     auth: bool,
-) -> (u16, String) {
+) -> (u16, String, BTreeMap<String, String>) {
     let mut stream = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5)).unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
@@ -770,5 +806,21 @@ fn tcp_read(
     stream.read_to_string(&mut response).unwrap();
     let (meta, data) = response.split_once("\r\n\r\n").unwrap();
     let status = meta.split_whitespace().nth(1).unwrap().parse().unwrap();
-    (status, data.to_owned())
+    let headers = meta
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let (key, value) = line.split_once(':').unwrap();
+            (key.to_ascii_lowercase(), value.trim().to_owned())
+        })
+        .collect();
+    (status, data.to_owned(), headers)
+}
+
+fn header_values(value: Option<&str>) -> BTreeSet<String> {
+    value
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .map(|part| part.trim().to_ascii_lowercase())
+        .collect()
 }
