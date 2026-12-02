@@ -293,13 +293,8 @@ impl ProfileReadRehearsal {
         }
     }
 
-    pub(super) async fn read(
-        &self,
-        db: &impl GenericClient,
-        user: i32,
-        realm: i32,
-    ) -> Result<Option<OwnProfile>, ReadError> {
-        let avatars = ProfileAvatars {
+    pub(super) fn avatars(&self) -> ProfileAvatars<'_> {
+        ProfileAvatars {
             default: DefaultAvatarPolicy {
                 gravatar_enabled: self.gravatar_enabled,
                 gravatar_realm_overrides: &self.gravatar_overrides,
@@ -319,7 +314,16 @@ impl ProfileReadRehearsal {
                 }),
             storage_salt: &self.storage_salt,
             lowercase: &self.lowercase,
-        };
+        }
+    }
+
+    pub(super) async fn read(
+        &self,
+        db: &impl GenericClient,
+        user: i32,
+        realm: i32,
+    ) -> Result<Option<OwnProfile>, ReadError> {
+        let avatars = self.avatars();
         read_with_avatar_provider(
             db,
             user,

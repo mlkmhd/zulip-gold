@@ -12174,3 +12174,11 @@ masking, and requested profile fields. Five synthetic snapshots compare
 to the actual Django HTTP body, with the avatar provider fixture-driven.
 Guest target selection, runtime avatar resolution, and live HTTP routing
 are not exercised by or enabled by this checkpoint.
+
+The numeric peer card reader now resolves its avatar against the same
+trusted in-process presentation bundle as self-profile. A separate
+client-gravatar response is only possible under Django's exact global
+flag, public-email and avatar-source conditions. Seven fixture-backed
+DB results compare actual local upload, server-gravatar and client
+gravatar behavior against Django. This does not wire routes or replace
+the separate target access policy.

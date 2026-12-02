@@ -58,8 +58,8 @@ struct DbCase {
 #[ignore = "requires a disposable PostgreSQL seed with synthetic accounts"]
 async fn authorized_database_snapshots_match_django() {
     use _zulip_backend::http::{
-        own_profile_presentation::TimezoneAliases,
-        peer_profile_card::{AvatarResult, CardSelection, read_authorized_snapshot},
+        own_profile::ProfileReadRehearsal,
+        peer_profile_card::{CardSelection, read_authorized_with_runtime_presentation},
     };
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use tokio_postgres::{Config, NoTls};
@@ -79,7 +79,7 @@ async fn authorized_database_snapshots_match_django() {
     let cases: Vec<DbCase> =
         serde_json::from_reader(fs::File::open(root.join("peer-profile-db.json")).unwrap())
             .unwrap();
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), 7);
     let (mut client, connection) = Config::new()
         .host_path(sock)
         .port(55439)
@@ -97,10 +97,10 @@ async fn authorized_database_snapshots_match_django() {
         .unwrap();
     assert!(tx.query_one("SELECT inet_server_addr() IS NULL AND current_database() = 'zulip_test' AND current_setting('transaction_read_only') = 'on'", &[])
         .await.unwrap().get::<_, bool>(0));
-    let aliases =
-        TimezoneAliases::parse(&fs::read_to_string(root.join("peer-tzdata.zi")).unwrap()).unwrap();
+    let policy =
+        ProfileReadRehearsal::from_pilot_directory(&root.join("peer-avatar-policy")).unwrap();
     for case in &cases {
-        let card = read_authorized_snapshot(
+        let card = read_authorized_with_runtime_presentation(
             &tx,
             CardSelection {
                 actor: case.actor,
@@ -109,26 +109,7 @@ async fn authorized_database_snapshots_match_django() {
                 include_fields: case.include_fields,
                 client_gravatar: case.client_gravatar,
             },
-            &aliases,
-            |snapshot| {
-                assert_eq!((snapshot.id, snapshot.realm), (case.target, case.realm));
-                assert_eq!(
-                    snapshot.source,
-                    case.expected["user"]["avatar_source"].as_str().unwrap()
-                );
-                assert_eq!(
-                    i64::from(snapshot.version),
-                    case.expected["user"]["avatar_version"].as_i64().unwrap()
-                );
-                if case.label.contains("hidden") {
-                    assert!(!snapshot.may_use_client_gravatar);
-                }
-                Some(match case.expected["user"]["avatar_url"].as_str() {
-                    Some(url) => AvatarResult::ServerUrl(url.to_owned()),
-                    None => AvatarResult::ClientGravatar,
-                })
-            },
-            |_| false,
+            &policy,
         )
         .await
         .unwrap()
@@ -138,7 +119,7 @@ async fn authorized_database_snapshots_match_django() {
     }
     let case = &cases[0];
     assert!(
-        read_authorized_snapshot(
+        read_authorized_with_runtime_presentation(
             &tx,
             CardSelection {
                 actor: case.actor,
@@ -147,9 +128,7 @@ async fn authorized_database_snapshots_match_django() {
                 include_fields: true,
                 client_gravatar: true,
             },
-            &aliases,
-            |_| unreachable!(),
-            |_| unreachable!()
+            &policy
         )
         .await
         .unwrap()
@@ -158,7 +137,5 @@ async fn authorized_database_snapshots_match_django() {
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();
-    eprintln!(
-        "5 database-backed card projections match Django; the avatar provider was fixture-driven."
-    );
+    eprintln!("7 database-backed peer cards, including runtime avatar URLs, match Django.");
 }

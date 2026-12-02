@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tokio_postgres::{Error, GenericClient};
 
-use super::own_profile_presentation::TimezoneAliases;
+use super::own_profile::{AvatarSnapshot, ProfileReadRehearsal};
+use super::own_profile_presentation::{AvatarKind, TimezoneAliases, avatar_kind, system_bot};
+use crate::avatar_source_plan::{AvatarSourcePlan, select};
 
 #[derive(Debug, Deserialize)]
 pub struct ProfileField {
@@ -256,4 +258,49 @@ pub async fn read_authorized_snapshot(
         bot,
         profile_data,
     }))
+}
+
+/// Runtime avatar settings are shared with the self-profile reader.
+/// The peer client-gravatar flag never affects system or stored avatars.
+pub async fn read_authorized_with_runtime_presentation(
+    db: &impl GenericClient,
+    selection: CardSelection,
+    presentation: &ProfileReadRehearsal,
+) -> Result<Option<ProfileCard>, ReadError> {
+    let avatars = presentation.avatars();
+    read_authorized_snapshot(
+        db,
+        selection,
+        &presentation.aliases,
+        |input| {
+            let kind = avatar_kind(
+                input.delivery_email,
+                input.source,
+                &presentation.system_bot_emails,
+            );
+            if kind != AvatarKind::SystemBot
+                && select(
+                    input.source,
+                    input.may_use_client_gravatar && presentation.gravatar_enabled,
+                ) == AvatarSourcePlan::ClientGravatar
+            {
+                return Some(AvatarResult::ClientGravatar);
+            }
+            avatars
+                .resolve(
+                    AvatarSnapshot {
+                        user_id: input.id,
+                        realm_id: input.realm,
+                        version: input.version,
+                        source: input.source,
+                        delivery_email: input.delivery_email,
+                        kind,
+                    },
+                    |asset, check| presentation.assets.lookup(asset, check),
+                )
+                .map(|avatar| AvatarResult::ServerUrl(avatar.url.into_owned()))
+        },
+        |email| system_bot(email, &presentation.system_bot_emails),
+    )
+    .await
 }

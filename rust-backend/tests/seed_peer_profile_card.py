@@ -8,6 +8,7 @@ from base64 import b64encode
 from pathlib import Path
 
 import django
+from django.conf import settings
 from django.test import Client, override_settings
 from read_proxy_fixture import validate_fixture, validate_local_root
 
@@ -125,16 +126,54 @@ def main() -> None:
 
     with get_tzdata_zi() as tzdata:
         (root / "peer-tzdata.zi").write_text(tzdata.read())
+    from zerver.management.commands.export_rust_alert_word_cache import lowercase_tables
+
+    runtime = root / "peer-avatar-policy"
+    runtime.mkdir(mode=0o700)
+    (runtime / "static").mkdir(mode=0o700)
+    inputs = {
+        "policy.json": json.dumps(
+            {
+                "system_bot_emails": sorted(settings.CROSS_REALM_BOT_EMAILS),
+                "welcome_email": settings.WELCOME_BOT,
+                "notification_email": settings.NOTIFICATION_BOT,
+                "gateway_email": settings.EMAIL_GATEWAY_BOT,
+                "gravatar_enabled": True,
+                "gravatar_overrides": {},
+                "default_avatar_uri": None,
+                "static_url": settings.STATIC_URL,
+                "upload": {"kind": "local"},
+            }
+        ),
+        "staticfiles.json": json.dumps({"version": "1.1", "paths": {}, "hash": "fixture"}),
+        "lowercase.json": json.dumps(lowercase_tables()),
+        "tzdata.zi": (root / "peer-tzdata.zi").read_text(),
+        "avatar-salt": settings.AVATAR_SALT,
+    }
+    for name, value in inputs.items():
+        path = runtime / name
+        path.write_text(value)
+        path.chmod(0o600)
+
+    users.filter(id=target.id).update(avatar_source=UserProfile.AVATAR_FROM_GRAVATAR)
+    users.filter(id=administrator.id).update(
+        avatar_source=UserProfile.AVATAR_FROM_GRAVATAR,
+        email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE,
+    )
     refs = []
     for label, actor, peer, custom, gravatar in (
         ("member-hidden", member, target, True, True),
         ("administrator-visible", administrator, target, True, True),
         ("self-visible", target, target, False, False),
-        ("member-public", member, administrator, False, True),
+        ("member-public-client", member, administrator, False, True),
+        ("member-public-server", member, administrator, False, False),
+        ("member-stored", administrator, member, False, True),
         ("bot", administrator, bot, True, False),
     ):
         token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
-        with override_settings(ENABLE_GRAVATAR=True):
+        with override_settings(
+            ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}, DEFAULT_AVATAR_URI=None
+        ):
             result = Client().get(
                 f"/api/v1/users/{peer.id}",
                 {
@@ -155,6 +194,11 @@ def main() -> None:
                 "expected": result.json(),
             }
         )
+    wire = {case["label"]: case["expected"]["user"]["avatar_url"] for case in refs}
+    assert wire["member-public-client"] is None
+    assert wire["member-public-server"].startswith("https://secure.gravatar.com/avatar/")
+    assert wire["member-hidden"].startswith("https://secure.gravatar.com/avatar/")
+    assert wire["member-stored"].startswith("/user_avatars/")
     (root / "peer-profile-db.json").write_text(json.dumps(refs))
 
 
