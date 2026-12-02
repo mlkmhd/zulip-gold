@@ -63,7 +63,10 @@ struct DbCase {
 async fn authorized_database_snapshots_match_django() {
     use _zulip_backend::http::{
         own_profile::ProfileReadRehearsal,
-        peer_profile_card::{CardSelection, ReadError, read_numeric_with_runtime_presentation},
+        peer_profile_card::{
+            CardSelection, ReadError, read_email_with_runtime_presentation,
+            read_numeric_with_runtime_presentation,
+        },
     };
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use tokio_postgres::{Config, NoTls};
@@ -151,6 +154,47 @@ async fn authorized_database_snapshots_match_django() {
         .unwrap()
         .is_none()
     );
+    #[derive(Deserialize)]
+    struct EmailCase {
+        label: String,
+        actor: i32,
+        realm: i32,
+        target: String,
+        expected: Value,
+    }
+    let email_cases: Vec<EmailCase> =
+        serde_json::from_reader(fs::File::open(root.join("peer-profile-email.json")).unwrap())
+            .unwrap();
+    assert_eq!(email_cases.len(), 8);
+    for case in email_cases {
+        let card = read_email_with_runtime_presentation(
+            &tx,
+            CardSelection {
+                actor: case.actor,
+                realm: case.realm,
+                target: case.target.as_str(),
+                include_fields: true,
+                client_gravatar: false,
+            },
+            &policy,
+        )
+        .await;
+        match case.expected.get("msg").and_then(Value::as_str) {
+            Some("Insufficient permission") => assert!(
+                matches!(card, Err(ReadError::InsufficientPermission)),
+                "{}",
+                case.label
+            ),
+            Some("No such user") => assert!(card.unwrap().is_none(), "{}", case.label),
+            _ => {
+                let actual: Value =
+                    serde_json::from_slice(&success_body(&card.unwrap().unwrap()).unwrap())
+                        .unwrap();
+                assert_eq!(actual, case.expected, "{}", case.label);
+            }
+        }
+    }
+    eprintln!("8 real-email selection cases match Django without changing any email routes.");
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();

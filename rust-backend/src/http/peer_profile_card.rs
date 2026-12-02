@@ -95,8 +95,10 @@ pub fn success_body(card: &ProfileCard) -> Result<Vec<u8>, serde_json::Error> {
     Ok(body)
 }
 
-const PEER_PROFILE_ROW: &str = concat!(
-    "WITH RECURSIVE actor AS (
+macro_rules! peer_profile_rows {
+    ($target_filter:literal) => {
+        concat!(
+            "WITH RECURSIVE actor AS (
         SELECT id, realm_id, role FROM zulip.zerver_userprofile
          WHERE id = $1 AND realm_id = $2 AND is_active
     ), member_groups(id) AS (
@@ -115,8 +117,8 @@ const PEER_PROFILE_ROW: &str = concat!(
                OR policy.name = 'role:everyone'
                OR EXISTS (SELECT 1 FROM member_groups AS g WHERE g.id = policy.usergroup_ptr_id)
                OR ",
-    shares_recipient!(),
-    "
+            shares_recipient!(),
+            "
       FROM zulip.zerver_userprofile AS u
       JOIN actor ON actor.realm_id = u.realm_id
       JOIN zulip.zerver_realm AS realm ON realm.id = actor.realm_id
@@ -124,7 +126,21 @@ const PEER_PROFILE_ROW: &str = concat!(
         ON policy.usergroup_ptr_id = realm.can_access_all_users_group_id
        AND policy.realm_id = realm.id AND policy.is_system_group
        AND policy.name IN ('role:everyone', 'role:members')
-     WHERE u.id = $3"
+     WHERE ",
+            $target_filter
+        )
+    };
+}
+const PEER_PROFILE_ROW: &str = peer_profile_rows!("u.id = $3");
+const PEER_PROFILE_EMAIL_ROW: &str = peer_profile_rows!(
+    "
+    UPPER(u.delivery_email::text) = UPPER($3::text)
+    AND (
+        u.email_address_visibility = 1
+        OR (actor.role IN (100, 200, 300, 400) AND u.email_address_visibility = 2)
+        OR (actor.role IN (100, 200) AND u.email_address_visibility = 3)
+        OR (actor.role IN (100, 200, 300) AND u.email_address_visibility = 5)
+    )"
 );
 
 const CUSTOM_FIELDS: &str = "
@@ -171,31 +187,58 @@ fn may_show_delivery_email(own: bool, role: i16, visibility: i16) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub struct CardSelection {
+pub struct CardSelection<T = i32> {
     pub actor: i32,
     pub realm: i32,
-    pub target: i32,
+    pub target: T,
     pub include_fields: bool,
     pub client_gravatar: bool,
 }
 
-/// Select the requested numeric target only within the authenticated realm.
+enum PeerTarget<'a> {
+    Numeric(i32),
+    RealEmail(&'a str),
+}
+
+impl<T> CardSelection<T> {
+    fn with_target<U>(self, target: U) -> CardSelection<U> {
+        CardSelection {
+            actor: self.actor,
+            realm: self.realm,
+            target,
+            include_fields: self.include_fields,
+            client_gravatar: self.client_gravatar,
+        }
+    }
+}
+
+/// Select the target only within the authenticated realm.
 /// Guests without access get a distinct error before any presentation work.
 /// Inactive targets remain visible under the same rules as active targets.
-async fn read_numeric_snapshot(
+async fn read_peer_snapshot(
     db: &impl GenericClient,
-    selection: CardSelection,
+    selection: CardSelection<PeerTarget<'_>>,
     aliases: &TimezoneAliases,
     resolve_avatar: impl FnOnce(AvatarInput<'_>) -> Option<AvatarResult>,
     is_system_bot: impl FnOnce(&str) -> bool,
 ) -> Result<Option<ProfileCard>, ReadError> {
-    let Some(row) = db
-        .query_opt(
-            PEER_PROFILE_ROW,
-            &[&selection.actor, &selection.realm, &selection.target],
-        )
-        .await?
-    else {
+    let candidate = match selection.target {
+        PeerTarget::Numeric(target) => {
+            db.query_opt(
+                PEER_PROFILE_ROW,
+                &[&selection.actor, &selection.realm, &target],
+            )
+            .await?
+        }
+        PeerTarget::RealEmail(email) => {
+            db.query_opt(
+                PEER_PROFILE_EMAIL_ROW,
+                &[&selection.actor, &selection.realm, &email],
+            )
+            .await?
+        }
+    };
+    let Some(row) = candidate else {
         return Ok(None);
     };
     if !row.try_get::<_, bool>(17)? {
@@ -292,8 +335,32 @@ pub async fn read_numeric_with_runtime_presentation(
     selection: CardSelection,
     presentation: &ProfileReadRehearsal,
 ) -> Result<Option<ProfileCard>, ReadError> {
+    let selection = selection.with_target(PeerTarget::Numeric(selection.target));
+    read_with_runtime_presentation(db, selection, presentation).await
+}
+
+/// Read a real delivery-email selector after the caller classifies any
+/// compatible dummy-address forms. Hidden addresses and missing targets
+/// deliberately have the same lookup outcome.
+pub async fn read_email_with_runtime_presentation(
+    db: &impl GenericClient,
+    selection: CardSelection<&str>,
+    presentation: &ProfileReadRehearsal,
+) -> Result<Option<ProfileCard>, ReadError> {
+    let email = selection
+        .target
+        .trim_matches(|ch: char| ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch));
+    let selection = selection.with_target(PeerTarget::RealEmail(email));
+    read_with_runtime_presentation(db, selection, presentation).await
+}
+
+async fn read_with_runtime_presentation(
+    db: &impl GenericClient,
+    selection: CardSelection<PeerTarget<'_>>,
+    presentation: &ProfileReadRehearsal,
+) -> Result<Option<ProfileCard>, ReadError> {
     let avatars = presentation.avatars();
-    read_numeric_snapshot(
+    read_peer_snapshot(
         db,
         selection,
         &presentation.aliases,

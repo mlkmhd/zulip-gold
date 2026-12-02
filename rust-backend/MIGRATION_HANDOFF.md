@@ -12204,3 +12204,10 @@ activity records under get_member_backend. No silent fallback when
 Rust is down. Nonnumeric aliases, OPTIONS, PATCH and DELETE remain
 with Django. Independent coverage is 47/171 OpenAPI operations and
 46/190 web operations on main. No production config changed.
+
+Real delivery-email lookup now has an unrouted Rust proof. The same
+PostgreSQL selection applies the caller's role-based visibility before
+resolving a user, leaves hidden and absent addresses indistinguishable,
+and preserves the separate guest access check. The fixture verifies
+eight actual Django cases. Dummy-email compatibility and HTTP routing
+are not part of this slice.

@@ -6,6 +6,7 @@ import os
 import socket
 from base64 import b64encode
 from pathlib import Path
+from urllib.parse import quote
 
 import django
 from django.conf import settings
@@ -321,6 +322,46 @@ def main() -> None:
         )
     )
     (root / "peer-profile-fixture-signing").write_text(settings.SECRET_KEY)
+    Subscription.objects.filter(
+        user_profile=administrator, recipient_id=stream.recipient_id
+    ).update(active=False)
+    email_cases = []
+    for label, actor, address, error in (
+        ("public-casefold", member, administrator.delivery_email.upper(), None),
+        ("public-trim", member, " " + administrator.delivery_email + " ", None),
+        ("hidden-for-member", member, target.delivery_email, "No such user"),
+        ("visible-for-admin", administrator, target.delivery_email, None),
+        ("self-lookup-has-no-bypass", target, target.delivery_email, "No such user"),
+        ("foreign", administrator, foreign.delivery_email, "No such user"),
+        ("absent", member, "absent-peer@example.invalid", "No such user"),
+        (
+            "guest-visible-but-no-access",
+            guest,
+            administrator.delivery_email,
+            "Insufficient permission",
+        ),
+    ):
+        token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+        with override_settings(
+            ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}, DEFAULT_AVATAR_URI=None
+        ):
+            response = Client().get(
+                f"/api/v1/users/{quote(address, safe='@')}?client_gravatar=false&include_custom_profile_fields=true",
+                headers={"Host": actor.realm.host, "Authorization": f"Basic {token}"},
+            )
+        assert response.status_code == (400 if error else 200), (label, response.status_code)
+        if error:
+            assert response.json()["msg"] == error, (label, response.json()["msg"])
+        email_cases.append(
+            {
+                "label": label,
+                "actor": actor.id,
+                "realm": realm.id,
+                "target": address,
+                "expected": response.json(),
+            }
+        )
+    (root / "peer-profile-email.json").write_text(json.dumps(email_cases))
 
 
 if __name__ == "__main__":
