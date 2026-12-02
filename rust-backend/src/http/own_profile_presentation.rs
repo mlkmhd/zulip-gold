@@ -1,5 +1,6 @@
 //! Pure presentation choices for the already-authenticated self profile.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::avatar_source_plan::{AvatarSourcePlan, select};
@@ -17,7 +18,7 @@ pub struct ResolvedAvatar<'a> {
     pub realm_id: i32,
     pub version: i16,
     pub kind: AvatarKind,
-    pub url: &'a str,
+    pub url: Cow<'a, str>,
 }
 
 /// Trusted values for this account, never derived from a request. The caller

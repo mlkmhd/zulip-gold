@@ -1,8 +1,12 @@
 //! Unrouted self-profile projection. It does not authenticate or select other users.
 
+use std::collections::BTreeSet;
+
 use tokio_postgres::{Error, GenericClient};
 
-use super::own_profile_presentation::{Presentation, avatar_kind, system_bot};
+use super::own_profile_presentation::{
+    AvatarKind, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
+};
 use crate::own_profile_payload::{CustomField, Facts, assemble};
 
 pub use crate::own_profile_payload::OwnProfile;
@@ -34,6 +38,7 @@ const CUSTOM_VALUES: &str = "
 pub enum ReadError {
     Database(Error),
     AvatarContextMismatch,
+    AvatarUnavailable,
 }
 
 impl From<Error> for ReadError {
@@ -51,6 +56,37 @@ pub async fn read_authenticated(
     authenticated_realm_id: i32,
     presentation: Presentation<'_>,
 ) -> Result<Option<OwnProfile>, ReadError> {
+    read_with_avatar_provider(
+        db,
+        authenticated_user_id,
+        authenticated_realm_id,
+        presentation.system_bot_emails,
+        presentation.timezone_aliases,
+        |_| Some(presentation.avatar),
+    )
+    .await
+}
+
+/// Current account facts provided only after the authenticated lookup.
+pub struct AvatarSnapshot<'a> {
+    pub user_id: i32,
+    pub realm_id: i32,
+    pub version: i16,
+    pub source: &'a str,
+    pub delivery_email: &'a str,
+    pub kind: AvatarKind,
+}
+
+/// Resolve an avatar on each read using a trusted in-process provider, never
+/// request input. This boundary does not register a provider or an HTTP route.
+pub async fn read_with_avatar_provider<'a>(
+    db: &impl GenericClient,
+    authenticated_user_id: i32,
+    authenticated_realm_id: i32,
+    system_bot_emails: &BTreeSet<String>,
+    timezone_aliases: &TimezoneAliases,
+    resolve: impl FnOnce(AvatarSnapshot<'_>) -> Option<ResolvedAvatar<'a>>,
+) -> Result<Option<OwnProfile>, ReadError> {
     let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] =
         &[&authenticated_user_id, &authenticated_realm_id];
     let Some(row) = db.query_opt(PROFILE, args).await? else {
@@ -58,23 +94,25 @@ pub async fn read_authenticated(
     };
     let is_bot: bool = row.try_get("is_bot")?;
     let raw_timezone: String = row.try_get("timezone")?;
-    let timezone = presentation
-        .timezone_aliases
-        .canonical(&raw_timezone)
-        .to_owned();
+    let timezone = timezone_aliases.canonical(&raw_timezone).to_owned();
     let email: String = row.try_get("email")?;
     let delivery_email: String = row.try_get("delivery_email")?;
     let avatar_source: String = row.try_get("avatar_source")?;
     let avatar_version = row.try_get("avatar_version")?;
-    if presentation.avatar.user_id != authenticated_user_id
-        || presentation.avatar.realm_id != authenticated_realm_id
-        || presentation.avatar.version != avatar_version
-        || presentation.avatar.kind
-            != avatar_kind(
-                &delivery_email,
-                &avatar_source,
-                presentation.system_bot_emails,
-            )
+    let kind = avatar_kind(&delivery_email, &avatar_source, system_bot_emails);
+    let avatar = resolve(AvatarSnapshot {
+        user_id: authenticated_user_id,
+        realm_id: authenticated_realm_id,
+        version: avatar_version,
+        source: &avatar_source,
+        delivery_email: &delivery_email,
+        kind,
+    })
+    .ok_or(ReadError::AvatarUnavailable)?;
+    if avatar.user_id != authenticated_user_id
+        || avatar.realm_id != authenticated_realm_id
+        || avatar.version != avatar_version
+        || avatar.kind != kind
     {
         return Err(ReadError::AvatarContextMismatch);
     }
@@ -90,7 +128,7 @@ pub async fn read_authenticated(
             ));
         }
     }
-    let is_system_bot = is_bot && system_bot(&email, presentation.system_bot_emails);
+    let is_system_bot = is_bot && system_bot(&email, system_bot_emails);
     Ok(Some(assemble(
         Facts {
             user_id: row.try_get("id")?,
@@ -108,7 +146,7 @@ pub async fn read_authenticated(
             is_deleted: row.try_get("is_deleted")?,
             max_message_id: row.try_get("max_message_id")?,
         },
-        presentation.avatar.url.to_owned(),
+        avatar.url.into_owned(),
         timezone,
         row.try_get("bot_type")?,
         row.try_get("bot_owner_id")?,

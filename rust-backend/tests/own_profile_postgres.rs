@@ -8,7 +8,7 @@ use std::{
 };
 
 use _zulip_backend::http::{
-    own_profile::{ReadError, read_authenticated},
+    own_profile::{ReadError, read_authenticated, read_with_avatar_provider},
     own_profile_presentation::{
         AvatarKind, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
     },
@@ -168,7 +168,7 @@ async fn own_profile_matches_django() {
                 realm_id,
                 version,
                 kind,
-                url: &case.avatar,
+                url: case.avatar.as_str().into(),
             },
             system_bot_emails: &avatars.system_bot_emails,
             timezone_aliases: &timezone_aliases,
@@ -239,20 +239,26 @@ async fn own_profile_matches_django() {
     }
     let mut first_generation = BTreeMap::new();
     for case in &handoff.cases {
-        let profile = read_authenticated(
+        let profile = read_with_avatar_provider(
             &tx,
             case.user,
             case.realm,
-            Presentation {
-                avatar: ResolvedAvatar {
-                    user_id: case.user,
-                    realm_id: case.realm,
-                    version: case.avatar_version,
-                    kind: case.avatar_kind,
-                    url: &case.avatar_url,
-                },
-                system_bot_emails: &handoff.system_bot_emails,
-                timezone_aliases: &timezone_aliases,
+            &handoff.system_bot_emails,
+            &timezone_aliases,
+            |snapshot| {
+                assert_eq!(snapshot.user_id, case.user);
+                assert_eq!(snapshot.realm_id, case.realm);
+                assert_eq!(snapshot.version, case.avatar_version);
+                assert_eq!(snapshot.kind, case.avatar_kind);
+                assert_eq!(snapshot.source, case.avatar_source);
+                assert!(snapshot.delivery_email.ends_with("@example.invalid"));
+                Some(ResolvedAvatar {
+                    user_id: snapshot.user_id,
+                    realm_id: snapshot.realm_id,
+                    version: snapshot.version,
+                    kind: snapshot.kind,
+                    url: case.avatar_url.clone().into(),
+                })
             },
         )
         .await
@@ -290,7 +296,53 @@ async fn own_profile_matches_django() {
         }
     }
     assert!(first_generation.is_empty());
-    eprintln!("8 pre-resolved avatar URLs match through 2 settings generations.");
+    let case = &handoff.cases[0];
+    assert!(matches!(
+        read_with_avatar_provider(
+            &tx,
+            case.user,
+            case.realm,
+            &handoff.system_bot_emails,
+            &timezone_aliases,
+            |_| None,
+        )
+        .await,
+        Err(ReadError::AvatarUnavailable)
+    ));
+    assert!(matches!(
+        read_with_avatar_provider(
+            &tx,
+            case.user,
+            case.realm,
+            &handoff.system_bot_emails,
+            &timezone_aliases,
+            |snapshot| Some(ResolvedAvatar {
+                user_id: snapshot.user_id,
+                realm_id: snapshot.realm_id,
+                version: snapshot.version.wrapping_add(1),
+                kind: snapshot.kind,
+                url: case.avatar_url.as_str().into(),
+            }),
+        )
+        .await,
+        Err(ReadError::AvatarContextMismatch)
+    ));
+    assert!(
+        read_with_avatar_provider(
+            &tx,
+            case.user,
+            0,
+            &handoff.system_bot_emails,
+            &timezone_aliases,
+            |_| panic!("no provider call for a missing account in the authenticated realm"),
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    eprintln!(
+        "8 request-time synthetic avatar callbacks match Django across 2 settings generations."
+    );
 
     tx.rollback().await.unwrap();
     drop(client);

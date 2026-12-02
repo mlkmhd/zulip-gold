@@ -11973,3 +11973,12 @@ Rust builds the folder display objects as a batch from the existing
 Django QuerySet using the same timestamp and dataclass constructors.
 Django retains the authenticated and spectator queries, archive policy,
 sorting mode, and existing single-object behavior.
+
+### Request-time own-profile avatar provider boundary
+
+The unrouted Rust reader can resolve the avatar from current account
+facts after finding the authenticated principal's active row. A missing
+or mismatched resolution fails explicitly, without using a stale URL.
+The existing prepared presentation adapter is retained. The provider
+is exercised only in the isolated fixture; there is no HTTP or runtime
+provider registration, credential, policy, or coverage change.
