@@ -12251,3 +12251,9 @@ enablement, plan and existence of a public-history channel. On the
 synthetic Django database it matches six anonymous web outcomes; the
 API continues to require credentials. No spectator card serialization
 or anonymous router activation is included here.
+
+The directory now projects cards from a consistent read-only PostgreSQL
+snapshot, batching selected IDs, requested profile fields, and user
+rows instead of fetching them per card. Thirteen synthetic Django cases
+compare cards by user ID, including omitted spectator timezone and
+profile fields and day-only dates. This does not activate either route.

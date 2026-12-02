@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use super::single_presence::{PathSelector, SelectedUser, SelectorPolicy};
 
 use serde::{Deserialize, Serialize};
-use tokio_postgres::{Error, GenericClient};
+use tokio_postgres::{Error, GenericClient, Row};
 
 use super::own_profile::{AvatarSnapshot, ProfileReadRehearsal};
 use super::own_profile_presentation::{AvatarKind, TimezoneAliases, avatar_kind, system_bot};
@@ -17,9 +17,9 @@ use crate::draft_recipients::shares_recipient;
 
 #[derive(Debug, Deserialize)]
 pub struct ProfileField {
-    value: String,
+    pub(super) value: String,
     #[serde(default, deserialize_with = "present")]
-    rendered_value: Option<Option<String>>,
+    pub(super) rendered_value: Option<Option<String>>,
 }
 
 fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -58,7 +58,8 @@ pub struct ProfileCard {
     pub role: i16,
     pub is_bot: bool,
     pub full_name: String,
-    pub timezone: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
     pub is_active: bool,
     pub date_joined: String,
     pub delivery_email: Option<String>,
@@ -247,41 +248,8 @@ async fn read_peer_snapshot(
     if !row.try_get::<_, bool>(17)? {
         return Err(ReadError::InsufficientPermission);
     }
-    let email: String = row.try_get(0)?;
     let id: i32 = row.try_get(1)?;
-    let avatar_source: String = row.try_get(2)?;
-    let avatar_version: i16 = row.try_get(3)?;
-    let role: i16 = row.try_get(4)?;
-    let is_bot: bool = row.try_get(5)?;
-    let timezone: &str = row.try_get(7)?;
-    let delivery_email: String = row.try_get(10)?;
-    let email_visibility: i16 = row.try_get(15)?;
-    let actor_role: i16 = row.try_get(16)?;
-    let may_use_client_gravatar = email_visibility == 1 && selection.client_gravatar;
-    let avatar_url = match resolve_avatar(AvatarInput {
-        id,
-        realm: selection.realm,
-        source: &avatar_source,
-        version: avatar_version,
-        delivery_email: &delivery_email,
-        may_use_client_gravatar,
-    })
-    .ok_or(ReadError::AvatarUnavailable)?
-    {
-        AvatarResult::ClientGravatar if may_use_client_gravatar => None,
-        AvatarResult::ClientGravatar => return Err(ReadError::AvatarUnavailable),
-        AvatarResult::ServerUrl(url) => Some(url),
-    };
-    let bot = if is_bot {
-        Some(BotCard {
-            bot_type: row.try_get(13)?,
-            is_system_bot: is_system_bot(&email),
-            bot_owner_id: row.try_get(14)?,
-        })
-    } else {
-        None
-    };
-    let profile_data = if selection.include_fields && !is_bot {
+    let profile_data = if selection.include_fields && !row.try_get::<_, bool>(5)? {
         let mut fields = BTreeMap::new();
         for field in db.query(CUSTOM_FIELDS, &[&id]).await? {
             let field_type: i16 = field.try_get(1)?;
@@ -303,7 +271,75 @@ async fn read_peer_snapshot(
     } else {
         None
     };
-    Ok(Some(ProfileCard {
+    project_card(
+        &row,
+        CardPresentation {
+            viewer: Some(selection.actor),
+            realm: selection.realm,
+            client_gravatar: selection.client_gravatar,
+            aliases,
+        },
+        profile_data,
+        resolve_avatar,
+        is_system_bot,
+    )
+    .map(Some)
+}
+
+pub(super) struct CardPresentation<'a> {
+    pub(super) viewer: Option<i32>,
+    pub(super) realm: i32,
+    pub(super) client_gravatar: bool,
+    pub(super) aliases: &'a TimezoneAliases,
+}
+
+pub(super) fn project_card(
+    row: &Row,
+    CardPresentation {
+        viewer,
+        realm,
+        client_gravatar,
+        aliases,
+    }: CardPresentation<'_>,
+    profile_data: Option<BTreeMap<i64, ProfileField>>,
+    resolve_avatar: impl FnOnce(AvatarInput<'_>) -> Option<AvatarResult>,
+    is_system_bot: impl FnOnce(&str) -> bool,
+) -> Result<ProfileCard, ReadError> {
+    let email: String = row.try_get(0)?;
+    let id: i32 = row.try_get(1)?;
+    let avatar_source: String = row.try_get(2)?;
+    let avatar_version: i16 = row.try_get(3)?;
+    let role: i16 = row.try_get(4)?;
+    let is_bot: bool = row.try_get(5)?;
+    let timezone: &str = row.try_get(7)?;
+    let delivery_email: String = row.try_get(10)?;
+    let email_visibility: i16 = row.try_get(15)?;
+    let actor_role: i16 = row.try_get(16)?;
+    let may_use_client_gravatar = email_visibility == 1 && client_gravatar;
+    let avatar_url = match resolve_avatar(AvatarInput {
+        id,
+        realm,
+        source: &avatar_source,
+        version: avatar_version,
+        delivery_email: &delivery_email,
+        may_use_client_gravatar,
+    })
+    .ok_or(ReadError::AvatarUnavailable)?
+    {
+        AvatarResult::ClientGravatar if may_use_client_gravatar => None,
+        AvatarResult::ClientGravatar => return Err(ReadError::AvatarUnavailable),
+        AvatarResult::ServerUrl(url) => Some(url),
+    };
+    let bot = if is_bot {
+        Some(BotCard {
+            bot_type: row.try_get(13)?,
+            is_system_bot: is_system_bot(&email),
+            bot_owner_id: row.try_get(14)?,
+        })
+    } else {
+        None
+    };
+    Ok(ProfileCard {
         email,
         user_id: id,
         avatar_source,
@@ -314,21 +350,25 @@ async fn read_peer_snapshot(
         role,
         is_bot,
         full_name: row.try_get(6)?,
-        timezone: aliases.canonical(timezone).to_string(),
+        timezone: viewer.map(|_| aliases.canonical(timezone).to_string()),
         is_active: row.try_get(8)?,
-        date_joined: row.try_get(9)?,
-        delivery_email: may_show_delivery_email(
-            id == selection.actor,
-            actor_role,
-            email_visibility,
-        )
-        .then_some(delivery_email),
+        date_joined: {
+            let iso: String = row.try_get(9)?;
+            if viewer.is_none() {
+                iso[..10].to_owned()
+            } else {
+                iso
+            }
+        },
+        delivery_email: viewer
+            .filter(|viewer| may_show_delivery_email(id == *viewer, actor_role, email_visibility))
+            .map(|_| delivery_email),
         is_imported_stub: row.try_get(11)?,
         is_deleted: row.try_get(12)?,
         avatar_url,
         bot,
         profile_data,
-    }))
+    })
 }
 
 /// Runtime avatar settings are shared with the self-profile reader.
@@ -362,42 +402,47 @@ async fn read_with_runtime_presentation(
     selection: CardSelection<PeerTarget<'_>>,
     presentation: &ProfileReadRehearsal,
 ) -> Result<Option<ProfileCard>, ReadError> {
-    let avatars = presentation.avatars();
     read_peer_snapshot(
         db,
         selection,
         &presentation.aliases,
-        |input| {
-            let kind = avatar_kind(
-                input.delivery_email,
-                input.source,
-                &presentation.system_bot_emails,
-            );
-            if kind != AvatarKind::SystemBot
-                && select(
-                    input.source,
-                    input.may_use_client_gravatar && presentation.gravatar_enabled,
-                ) == AvatarSourcePlan::ClientGravatar
-            {
-                return Some(AvatarResult::ClientGravatar);
-            }
-            avatars
-                .resolve(
-                    AvatarSnapshot {
-                        user_id: input.id,
-                        realm_id: input.realm,
-                        version: input.version,
-                        source: input.source,
-                        delivery_email: input.delivery_email,
-                        kind,
-                    },
-                    |asset, check| presentation.assets.lookup(asset, check),
-                )
-                .map(|avatar| AvatarResult::ServerUrl(avatar.url.into_owned()))
-        },
+        |input| resolve_runtime_avatar(input, presentation),
         |email| system_bot(email, &presentation.system_bot_emails),
     )
     .await
+}
+
+pub(super) fn resolve_runtime_avatar(
+    input: AvatarInput<'_>,
+    presentation: &ProfileReadRehearsal,
+) -> Option<AvatarResult> {
+    let kind = avatar_kind(
+        input.delivery_email,
+        input.source,
+        &presentation.system_bot_emails,
+    );
+    if kind != AvatarKind::SystemBot
+        && select(
+            input.source,
+            input.may_use_client_gravatar && presentation.gravatar_enabled,
+        ) == AvatarSourcePlan::ClientGravatar
+    {
+        return Some(AvatarResult::ClientGravatar);
+    }
+    presentation
+        .avatars()
+        .resolve(
+            AvatarSnapshot {
+                user_id: input.id,
+                realm_id: input.realm,
+                version: input.version,
+                source: input.source,
+                delivery_email: input.delivery_email,
+                kind,
+            },
+            |asset, check| presentation.assets.lookup(asset, check),
+        )
+        .map(|avatar| AvatarResult::ServerUrl(avatar.url.into_owned()))
 }
 
 /// Django uses an anchored-at-start regexp, but does not require the

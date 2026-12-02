@@ -1,13 +1,16 @@
 #![cfg(all(feature = "http", target_os = "linux"))]
 
-use _zulip_backend::http::user_directory::{authenticated_ids, spectator_ids};
+use _zulip_backend::http::{
+    own_profile::ProfileReadRehearsal,
+    user_directory::{DirectorySelection, authenticated_ids, read_directory, spectator_ids},
+};
 use serde::Deserialize;
 use std::{
     env, fs,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::PathBuf,
 };
-use tokio_postgres::{Config, NoTls};
+use tokio_postgres::{Config, IsolationLevel, NoTls};
 
 #[derive(Deserialize)]
 struct Case {
@@ -17,6 +20,7 @@ struct Case {
     partial: bool,
     selector: Option<Vec<i32>>,
     expected: Vec<i32>,
+    cards: serde_json::Value,
 }
 
 #[tokio::test]
@@ -48,11 +52,14 @@ async fn authenticated_directory_matches_django() {
     let tx = client
         .build_transaction()
         .read_only(true)
+        .isolation_level(IsolationLevel::RepeatableRead)
         .start()
         .await
         .unwrap();
-    assert!(tx.query_one("SELECT inet_server_addr() IS NULL AND current_database() = 'zulip_test' AND current_setting('transaction_read_only') = 'on'", &[])
+    assert!(tx.query_one("SELECT inet_server_addr() IS NULL AND current_database() = 'zulip_test' AND current_setting('transaction_read_only') = 'on' AND current_setting('transaction_isolation') = 'repeatable read'", &[])
         .await.unwrap().get::<_, bool>(0));
+    let policy =
+        ProfileReadRehearsal::from_pilot_directory(&root.join("directory-avatar-policy")).unwrap();
     assert_eq!(cases.len(), 7);
     for case in &cases {
         let ids = authenticated_ids(
@@ -65,6 +72,27 @@ async fn authenticated_directory_matches_django() {
         .await
         .unwrap();
         assert_eq!(ids, case.expected, "{}", case.label);
+        let cards = read_directory(
+            &tx,
+            DirectorySelection {
+                actor: Some(case.actor),
+                realm: case.realm,
+                ids: case.selector.as_deref(),
+                partial: case.partial,
+                server_public_streams: true,
+                include_fields: true,
+                client_gravatar: false,
+            },
+            &policy,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(cards).unwrap(),
+            case.cards,
+            "{}",
+            case.label
+        );
     }
     assert!(
         authenticated_ids(&tx, cases[0].actor, -1, None, false)
@@ -86,6 +114,7 @@ async fn authenticated_directory_matches_django() {
         partial: bool,
         selector: Option<Vec<i32>>,
         expected: Option<Vec<i32>>,
+        cards: serde_json::Value,
     }
     let spectators: Vec<SpectatorCase> =
         serde_json::from_reader(fs::File::open(root.join("directory-spectator.json")).unwrap())
@@ -102,6 +131,27 @@ async fn authenticated_directory_matches_django() {
         .await
         .unwrap();
         assert_eq!(ids, case.expected, "{}", case.label);
+        let cards = read_directory(
+            &tx,
+            DirectorySelection {
+                actor: None,
+                realm: case.realm,
+                ids: case.selector.as_deref(),
+                partial: case.partial,
+                server_public_streams: case.public_enabled,
+                include_fields: true,
+                client_gravatar: false,
+            },
+            &policy,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(cards).unwrap(),
+            case.cards,
+            "{}",
+            case.label
+        );
     }
     assert!(
         spectator_ids(&tx, -1, None, false, true)
@@ -111,6 +161,9 @@ async fn authenticated_directory_matches_django() {
     );
     eprintln!(
         "6 synthetic spectator directory selections match Django and anonymous API authentication is unchanged."
+    );
+    eprintln!(
+        "13 directory card sets match Django, with authenticated fields and spectator redaction."
     );
     tx.rollback().await.unwrap();
     drop(client);

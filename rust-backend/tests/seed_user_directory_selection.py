@@ -8,6 +8,7 @@ from base64 import b64encode
 from pathlib import Path
 
 import django
+from django.conf import settings
 from django.test import Client, override_settings
 from read_proxy_fixture import validate_fixture, validate_local_root
 
@@ -44,6 +45,37 @@ def main() -> None:
     Subscription.objects.filter(user_profile=inactive, recipient_id=stream.recipient_id).update(
         active=False
     )
+    from scripts.lib.zulip_tools import get_tzdata_zi
+    from zerver.management.commands.export_rust_alert_word_cache import lowercase_tables
+
+    runtime = root / "directory-avatar-policy"
+    runtime.mkdir(mode=0o700)
+    (runtime / "static").mkdir(mode=0o700)
+    with get_tzdata_zi() as tzdata:
+        zone = tzdata.read()
+    files = {
+        "policy.json": json.dumps(
+            {
+                "system_bot_emails": sorted(settings.CROSS_REALM_BOT_EMAILS),
+                "welcome_email": settings.WELCOME_BOT,
+                "notification_email": settings.NOTIFICATION_BOT,
+                "gateway_email": settings.EMAIL_GATEWAY_BOT,
+                "gravatar_enabled": True,
+                "gravatar_overrides": {},
+                "default_avatar_uri": None,
+                "static_url": settings.STATIC_URL,
+                "upload": {"kind": "local"},
+            }
+        ),
+        "staticfiles.json": json.dumps({"version": "1.1", "paths": {}, "hash": "fixture"}),
+        "lowercase.json": json.dumps(lowercase_tables()),
+        "tzdata.zi": zone,
+        "avatar-salt": settings.AVATAR_SALT,
+    }
+    for name, value in files.items():
+        path = runtime / name
+        path.write_text(value)
+        path.chmod(0o600)
     cases = []
     for label, actor, partial, selector in (
         ("member-full", member, False, None),
@@ -54,9 +86,16 @@ def main() -> None:
         ("explicit-empty", owner, False, []),
         ("explicit-ids-override-partial", owner, True, [inactive.id, guest.id, foreign.id]),
     ):
-        query = {"user_ids": json.dumps(selector)} if selector is not None else {}
+        query = {"include_custom_profile_fields": "true", "client_gravatar": "false"}
+        if selector is not None:
+            query["user_ids"] = json.dumps(selector)
         token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
-        with override_settings(PARTIAL_USERS=partial):
+        with override_settings(
+            PARTIAL_USERS=partial,
+            ENABLE_GRAVATAR=True,
+            GRAVATAR_REALM_OVERRIDE={},
+            DEFAULT_AVATAR_URI=None,
+        ):
             response = Client().get(
                 "/api/v1/users",
                 query,
@@ -82,6 +121,7 @@ def main() -> None:
                 "partial": partial,
                 "selector": selector,
                 "expected": ids,
+                "cards": sorted(response.json()["members"], key=lambda row: row["user_id"]),
             }
         )
     (root / "directory-selection.json").write_text(json.dumps(cases))
@@ -105,8 +145,16 @@ def main() -> None:
         ("global-disabled", realm, False, False, None),
         ("no-public-stream", other, True, False, None),
     ):
-        query = {"user_ids": json.dumps(selector)} if selector is not None else {}
-        with override_settings(PARTIAL_USERS=partial, WEB_PUBLIC_STREAMS_ENABLED=public_enabled):
+        query = {"include_custom_profile_fields": "true", "client_gravatar": "false"}
+        if selector is not None:
+            query["user_ids"] = json.dumps(selector)
+        with override_settings(
+            PARTIAL_USERS=partial,
+            WEB_PUBLIC_STREAMS_ENABLED=public_enabled,
+            ENABLE_GRAVATAR=True,
+            GRAVATAR_REALM_OVERRIDE={},
+            DEFAULT_AVATAR_URI=None,
+        ):
             response = Client().get("/json/users", query, headers={"Host": scope.host})
             blocked = Client().get("/api/v1/users", query, headers={"Host": scope.host})
         assert blocked.status_code == 401, (label, blocked.status_code)
@@ -130,6 +178,9 @@ def main() -> None:
                 "partial": partial,
                 "selector": selector,
                 "expected": expected,
+                "cards": sorted(response.json()["members"], key=lambda row: row["user_id"])
+                if expected is not None
+                else None,
             }
         )
     (root / "directory-spectator.json").write_text(json.dumps(spectator))
