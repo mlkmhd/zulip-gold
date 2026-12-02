@@ -12229,3 +12229,11 @@ aliases independently and together without registering a duplicate path.
 Sixty-four Basic/session GET/HEAD cases match actual synthetic Django
 responses. Default binary settings still leave peer email disabled;
 production routing and coverage are unchanged.
+
+The email profile listener is separately opt-in through the private
+ZULIP_RUST_PEER_EMAIL_PILOT_DIR bundle. Scoped TLS ingress confirms both
+authenticated read aliases, 12 quota charges, 12 expected activity
+records, no automatic fallback and manual Django restoration. The
+numeric route and non-read methods remain with Django in this stage,
+and no production settings change. Independent coverage is 48/171
+OpenAPI operations and 47/190 explicit web operations on main.

@@ -165,7 +165,7 @@ async fn authorized_database_snapshots_match_django() {
     let email_cases: Vec<EmailCase> =
         serde_json::from_reader(fs::File::open(root.join("peer-profile-email.json")).unwrap())
             .unwrap();
-    assert_eq!(email_cases.len(), 8);
+    assert_eq!(email_cases.len(), 10);
     for case in email_cases {
         let card = read_email_with_runtime_presentation(
             &tx,
@@ -194,7 +194,7 @@ async fn authorized_database_snapshots_match_django() {
             }
         }
     }
-    eprintln!("8 real-email selection cases match Django without changing any email routes.");
+    eprintln!("10 real-email selection cases match Django without changing any email routes.");
     let alias_cases: Vec<EmailCase> =
         serde_json::from_reader(fs::File::open(root.join("peer-profile-dummy.json")).unwrap())
             .unwrap();
@@ -359,7 +359,7 @@ async fn verify_tcp(root: &Path) {
         }));
     }
     tokio::task::spawn_blocking(move || {
-        assert_eq!(fixture.cases.len(), 64);
+        assert_eq!(fixture.cases.len(), 68);
         for case in fixture.cases {
             let enabled = if case.email { 2 } else { 1 };
             let other = if case.email { 1 } else { 2 };
@@ -376,7 +376,7 @@ async fn verify_tcp(root: &Path) {
             }
             assert!(matches!(call(listeners[enabled], &case.host, &case, "GET", false).0, 302 | 401));
         }
-        eprintln!("64 Basic/session numeric and email profile cases match Django on private TCP, separately and together.");
+        eprintln!("68 Basic/session numeric and email profile cases match Django on private TCP, separately and together.");
     })
     .await
     .unwrap();

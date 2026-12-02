@@ -193,6 +193,9 @@ def main() -> None:
     Subscription.objects.filter(user_profile=inactive, recipient_id=stream.recipient_id).update(
         active=False
     )
+    users.filter(id=member.id).update(
+        email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE,
+    )
     refs = []
     transports = []
     for label, actor, peer, custom, gravatar in (
@@ -330,6 +333,8 @@ def main() -> None:
     email_cases = []
     for label, actor, address, error in (
         ("public-casefold", member, administrator.delivery_email.upper(), None),
+        ("public-stored-for-admin", administrator, member.delivery_email, None),
+        ("public-stored-for-guest", guest, member.delivery_email, None),
         ("public-trim", member, " " + administrator.delivery_email + " ", None),
         ("hidden-for-member", member, target.delivery_email, "No such user"),
         ("visible-for-admin", administrator, target.delivery_email, None),
