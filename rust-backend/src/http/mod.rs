@@ -40,6 +40,8 @@ pub mod own_profile;
 #[doc(hidden)]
 pub mod own_profile_presentation;
 pub mod peer_profile_card;
+#[doc(hidden)]
+pub mod public_settings;
 mod rate_limit;
 mod read_receipts;
 mod realm_domains;

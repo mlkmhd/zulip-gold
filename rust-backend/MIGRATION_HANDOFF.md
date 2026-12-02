@@ -12348,3 +12348,12 @@ The private comparison tests the actual executable and TLS nginx against
 The Rust integration test uses the same router and read-only synthetic
 PostgreSQL. This limited scope does not change independent coverage counts
 or any production configuration.
+
+### Public server settings: request-time login flags
+
+The standalone reader resolves the requested organization and its
+enabled authentication methods from one PostgreSQL statement. It
+combines those rows with the project backend names and the server's
+configured backend-class matches. It preserves the root-domain errors
+and legacy advertised password, email, and LDAP username flags. This
+does not authenticate users or change the Django endpoint.
