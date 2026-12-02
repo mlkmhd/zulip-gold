@@ -12307,3 +12307,10 @@ the shared dispatcher with Basic and signed browser sessions. Private
 tests also compare eligible spectators and default-off listeners to
 Django. S3 and normal binary activation remain outside this checkpoint;
 the independent API inventory is unchanged.
+
+The local-upload-only icon pilot can be explicitly rehearsed with the
+private ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG file. Scoped TLS verifies
+byte and header parity, authenticated and eligible web spectator reads,
+12 quotas and activity records, and manual restoration. Anonymous REST
+and non-read methods are unchanged. S3 remains on Django; no independent
+coverage change or production configuration change is claimed.

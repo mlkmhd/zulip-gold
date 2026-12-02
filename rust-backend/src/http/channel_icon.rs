@@ -180,3 +180,61 @@ pub struct Rehearsal {
     pub local: LocalIcons,
     pub server_public_streams: bool,
 }
+
+impl Rehearsal {
+    /// This configuration supports an explicit local upload root only.
+    pub fn from_local_file(config: &std::path::Path) -> std::io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::{
+                fs,
+                io::{self, Read},
+                os::unix::fs::PermissionsExt,
+                path::PathBuf,
+            };
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Config {
+                format: u32,
+                local_uploads: PathBuf,
+                max_bytes: u64,
+                server_public_streams: bool,
+            }
+            let invalid = || {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid local channel icon config",
+                )
+            };
+            let meta = fs::symlink_metadata(config)?;
+            if !config.is_absolute()
+                || !meta.file_type().is_file()
+                || meta.permissions().mode() & 0o077 != 0
+                || meta.len() > 4096
+            {
+                return Err(invalid());
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(config)?.take(4097).read_to_end(&mut bytes)?;
+            if bytes.len() > 4096 {
+                return Err(invalid());
+            }
+            let config: Config = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            if config.format != 1 {
+                return Err(invalid());
+            }
+            Ok(Self {
+                local: LocalIcons::open(&config.local_uploads, config.max_bytes)?,
+                server_public_streams: config.server_public_streams,
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = config;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "local channel icon pilot requires Linux",
+            ))
+        }
+    }
+}

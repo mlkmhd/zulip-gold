@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG").is_some() {
+                return Err("Local channel icon pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_USER_DIRECTORY_PILOT_DIR").is_some() {
                 return Err("User-directory pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -324,6 +327,15 @@ async fn user_read_router(
                 .map_err(|_| "User-directory pilot bundle could not be loaded")
         })
         .transpose()?;
+    let channel_icon_rehearsal = env::var_os("ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG")
+        .map(|config| {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("Local channel icon pilot requires signed sessions and Redis");
+            }
+            _zulip_backend::http::channel_icon::Rehearsal::from_local_file(Path::new(&config))
+                .map_err(|_| "Local channel icon pilot configuration could not be loaded")
+        })
+        .transpose()?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -352,7 +364,7 @@ async fn user_read_router(
             peer_profile_rehearsal,
             peer_email_rehearsal,
             directory_rehearsal,
-            channel_icon_rehearsal: None,
+            channel_icon_rehearsal,
             presence_rehearsal,
             realm_presence_rehearsal,
             own_subscription_threshold,
