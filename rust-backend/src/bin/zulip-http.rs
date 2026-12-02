@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_PEER_PROFILE_PILOT_DIR").is_some() {
+                return Err("Peer-profile pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_OWN_SUBSCRIPTION_THRESHOLD").is_some() {
                 return Err("Own-subscriptions pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -284,6 +287,17 @@ async fn user_read_router(
             )
         }
     };
+    let peer_profile_rehearsal = env::var_os("ZULIP_RUST_PEER_PROFILE_PILOT_DIR")
+        .map(|dir| {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("Peer-profile pilot requires signed sessions and Redis");
+            }
+            _zulip_backend::http::own_profile::ProfileReadRehearsal::from_pilot_directory(
+                Path::new(&dir),
+            )
+            .map_err(|_| "Peer-profile pilot bundle could not be loaded")
+        })
+        .transpose()?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -309,7 +323,7 @@ async fn user_read_router(
             )?,
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
             own_profile_rehearsal,
-            peer_profile_rehearsal: None,
+            peer_profile_rehearsal,
             presence_rehearsal,
             realm_presence_rehearsal,
             own_subscription_threshold,

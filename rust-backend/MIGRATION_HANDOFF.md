@@ -12195,3 +12195,12 @@ through the shared Basic and signed-session dispatcher on private TCP.
 Synthetic Django cases preserve full payloads, denial and missing
 responses, and typed query options. Normal binary routing and inventory
 remain unchanged until the scoped ingress and activity proof.
+
+The normal binary accepts a separate default-off trust bundle for the
+numeric peer-profile listener via ZULIP_RUST_PEER_PROFILE_PILOT_DIR.
+A private TLS nginx stage confirms Basic and session reads, ordinary
+Django default and explicit restoration, 12 quota charges and 12
+activity records under get_member_backend. No silent fallback when
+Rust is down. Nonnumeric aliases, OPTIONS, PATCH and DELETE remain
+with Django. Independent coverage is 47/171 OpenAPI operations and
+46/190 web operations on main. No production config changed.
