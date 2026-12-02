@@ -536,6 +536,7 @@ mod _zulip_backend {
         module.add("PREPARED_DESCRIPTION_ELEMENTS_API", 1)?;
         module.add("LOG_DISPLAY_API", 1)?;
         module.add("MIGRATION_DISPLAY_API", 1)?;
+        module.add("REALM_LIST_DISPLAY_API", 1)?;
         module.add("TABBED_TEXT_API", 1)?;
         module.add("PLAIN_DISPLAY_LIST_API", 1)?;
         module.add("SLACK_IMPORT_PIECES_API", 1)?;
@@ -1663,11 +1664,11 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_onboarding_text::{
         build_prepared_welcome_email_links, classify_prepared_welcome_bot_reply,
-        flatten_prepared_onboarding_newlines,
-        format_prepared_welcome_bot_commands, prepared_onboarding_email_delay_days,
-        render_prepared_onboarding_step_rows, render_unseen_onboarding_step_rows,
-        select_prepared_organization_guide, select_prepared_welcome_sender,
-        select_unseen_onboarding_steps, wrap_prepared_welcome_quote,
+        flatten_prepared_onboarding_newlines, format_prepared_welcome_bot_commands,
+        prepared_onboarding_email_delay_days, render_prepared_onboarding_step_rows,
+        render_unseen_onboarding_step_rows, select_prepared_organization_guide,
+        select_prepared_welcome_sender, select_unseen_onboarding_steps,
+        wrap_prepared_welcome_quote,
     };
 
     #[pymodule_export]
@@ -1733,8 +1734,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_migration_display::{
-        format_migration_display_row, render_prepared_migration_status_row,
-        strip_migration_display_sgr,
+        format_migration_display_row, format_prepared_realm_setting, format_prepared_realm_summary,
+        render_prepared_migration_status_row, strip_migration_display_sgr,
     };
 
     #[pymodule_export]
@@ -1871,9 +1872,9 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_missed_email_batch::{
         bucket_prepared_missed_email_messages, collect_prepared_missed_email_senders,
-        deduplicate_prepared_missed_email_bucket,
-        format_prepared_missed_group_email_title, group_prepared_missed_email_rows,
-        order_prepared_missed_email_buckets, summarize_prepared_missed_email_flags,
+        deduplicate_prepared_missed_email_bucket, format_prepared_missed_group_email_title,
+        group_prepared_missed_email_rows, order_prepared_missed_email_buckets,
+        summarize_prepared_missed_email_flags,
     };
 
     #[pymodule_export]

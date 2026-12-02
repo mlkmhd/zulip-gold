@@ -97,3 +97,39 @@ pub(crate) fn render_prepared_migration_status_row<'py>(
         count.as_any(),
     ))
 }
+
+/// Format the already selected fields of the management command's summary row.
+#[pyfunction]
+pub(crate) fn format_prepared_realm_summary(
+    id: &Bound<'_, PyAny>,
+    string_id: &Bound<'_, PyAny>,
+    name: &Bound<'_, PyAny>,
+    domain: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let owned_id;
+    let id = if let Ok(value) = id.cast_exact::<PyInt>() {
+        owned_id = value.str().ok()?;
+        owned_id.to_str().ok()?
+    } else {
+        id.cast_exact::<PyString>().ok()?.to_str().ok()?
+    };
+    let string_id = string_id.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let name = name.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let domain = domain.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    Some(format!("{id:<5} {string_id:<20} {name:<30} {domain:<50}"))
+}
+
+/// Leave value conversion to Python for dynamic configuration-field types.
+#[pyfunction]
+pub(crate) fn format_prepared_realm_setting(
+    key: &Bound<'_, PyAny>,
+    rendered_value: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let key = key.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let rendered_value = rendered_value
+        .cast_exact::<PyString>()
+        .ok()?
+        .to_str()
+        .ok()?;
+    Some(format!("{key:<40} {rendered_value}"))
+}
