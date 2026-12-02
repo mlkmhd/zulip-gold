@@ -30,13 +30,13 @@
 
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
 | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------- |
-| `GET /api/v1/users/me` و `GET /json/users/me` با `HEAD` متناظر | Basic/session، PostgreSQL، آواتار در زمان درخواست، Redis و ثبت فعالیت RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
-| `GET /api/v1/users/{user_id_or_email}/presence` و نام مستعار وب با `HEAD` متناظر | شناسه یا ایمیل نمایشی، خواندن وضعیت حضور و تنظیم دسترسی سازمان، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
-| `GET /api/v1/realm/presence` و نام مستعار وب با `HEAD` متناظر | وضعیت حضور قدیمی سازمان با تاریخچهٔ دو هفته‌ای، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
-| `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
-| `GET /api/v1/users/{user_id}` و نام مستعار وب با `HEAD` متناظر | پروفایل کاربر با شناسهٔ عددی، آواتار، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
-| `GET /api/v1/users/{email}` و نام مستعار وب با `HEAD` متناظر | پروفایل کاربر با ایمیل و نام مستعار، آواتار، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
-| `GET /api/v1/users` و نام مستعار وب با `HEAD` متناظر | فهرست کاربران، فیلتر شناسه، نمای عمومی وب محدود، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
+| `GET /api/v1/users/me` و `GET /json/users/me` با `HEAD` متناظر                                                        | Basic/session، PostgreSQL، آواتار در زمان درخواست، Redis و ثبت فعالیت RabbitMQ                        | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `GET /api/v1/users/{user_id_or_email}/presence` و نام مستعار وب با `HEAD` متناظر                                      | شناسه یا ایمیل نمایشی، خواندن وضعیت حضور و تنظیم دسترسی سازمان، Redis و RabbitMQ                      | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `GET /api/v1/realm/presence` و نام مستعار وب با `HEAD` متناظر                                                         | وضعیت حضور قدیمی سازمان با تاریخچهٔ دو هفته‌ای، کنترل دسترسی، Redis و RabbitMQ                        | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر                                                 | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ                            | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `GET /api/v1/users/{user_id}` و نام مستعار وب با `HEAD` متناظر                                                        | پروفایل کاربر با شناسهٔ عددی، آواتار، کنترل دسترسی، Redis و RabbitMQ                                  | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `GET /api/v1/users/{email}` و نام مستعار وب با `HEAD` متناظر                                                          | پروفایل کاربر با ایمیل و نام مستعار، آواتار، کنترل دسترسی، Redis و RabbitMQ                           | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `GET /api/v1/users` و نام مستعار وب با `HEAD` متناظر                                                                  | فهرست کاربران، فیلتر شناسه، نمای عمومی وب محدود، Redis و RabbitMQ                                     | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/me/alert_words` و `HEAD` متناظر                                                                    | Basic Auth، خواندن PostgreSQL، سهمیهٔ مشترک Redis و صف فعالیت RabbitMQ                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
 | `GET /json/users/me/alert_words` و `HEAD` متناظر                                                                      | نشست امضاشدهٔ Django، CSRF روش‌های امن، سهمیه و فعالیت                                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی با تنظیم نشست                          | Django               |
 | `GET /api/v1/saved_snippets` و `HEAD` متناظر                                                                          | Basic Auth، خواندن PostgreSQL، سهمیهٔ Redis و صف فعالیت RabbitMQ                                      | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
@@ -694,47 +694,47 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 
 مسیرهای مستقیم و عملیات ثبت‌شده در URLconfهای Django و سرویس push. شرح view flagها در [REST dispatcher](../zerver/lib/rest.py) آمده است.
 
-| روش      | مسیر                                               | handler                                                                               | مسیریابی      | view flags                   |
-| -------- | -------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------- | ---------------------------- |
-| `GET`    | `/api/v1/bots`                                     | `zerver.views.users.get_bots_backend`                                                 | Django        | —                            |
-| `POST`   | `/api/v1/bots`                                     | `zerver.views.users.add_bot_backend`                                                  | Django        | —                            |
-| `DELETE` | `/api/v1/bots/{bot_id}`                            | `zerver.views.users.deactivate_bot_backend`                                           | Django        | —                            |
-| `PATCH`  | `/api/v1/bots/{bot_id}`                            | `zerver.views.users.patch_bot_backend`                                                | Django        | —                            |
-| `POST`   | `/api/v1/calls/zoom/create`                        | `zerver.views.video_calls.make_zoom_video_call`                                       | Django        | —                            |
-| `POST`   | `/api/v1/default_stream_groups/create`             | `zerver.views.streams.create_default_stream_group`                                    | Django        | —                            |
-| `DELETE` | `/api/v1/default_stream_groups/{group_id}`         | `zerver.views.streams.remove_default_stream_group`                                    | Django        | —                            |
-| `PATCH`  | `/api/v1/default_stream_groups/{group_id}`         | `zerver.views.streams.update_default_stream_group_info`                               | Django        | —                            |
-| `PATCH`  | `/api/v1/default_stream_groups/{group_id}/streams` | `zerver.views.streams.update_default_stream_group_streams`                            | Django        | —                            |
-| `GET`    | `/api/v1/messages/summary`                         | `zerver.views.message_summary.get_messages_summary`                                   | Django        | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/realm`                                    | `zerver.views.realm.update_realm`                                                     | Django        | —                            |
-| `DELETE` | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.delete_icon_backend`                                         | Django        | —                            |
-| `GET`    | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.get_icon_backend`                                            | Django        | —                            |
-| `POST`   | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.upload_icon`                                                 | Django        | —                            |
-| `DELETE` | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.delete_logo_backend`                                         | Django        | —                            |
-| `GET`    | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.get_logo_backend`                                            | Django        | —                            |
-| `POST`   | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.upload_logo`                                                 | Django        | —                            |
+| روش      | مسیر                                               | handler                                                                               | مسیریابی                   | view flags                   |
+| -------- | -------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------- | ---------------------------- |
+| `GET`    | `/api/v1/bots`                                     | `zerver.views.users.get_bots_backend`                                                 | Django                     | —                            |
+| `POST`   | `/api/v1/bots`                                     | `zerver.views.users.add_bot_backend`                                                  | Django                     | —                            |
+| `DELETE` | `/api/v1/bots/{bot_id}`                            | `zerver.views.users.deactivate_bot_backend`                                           | Django                     | —                            |
+| `PATCH`  | `/api/v1/bots/{bot_id}`                            | `zerver.views.users.patch_bot_backend`                                                | Django                     | —                            |
+| `POST`   | `/api/v1/calls/zoom/create`                        | `zerver.views.video_calls.make_zoom_video_call`                                       | Django                     | —                            |
+| `POST`   | `/api/v1/default_stream_groups/create`             | `zerver.views.streams.create_default_stream_group`                                    | Django                     | —                            |
+| `DELETE` | `/api/v1/default_stream_groups/{group_id}`         | `zerver.views.streams.remove_default_stream_group`                                    | Django                     | —                            |
+| `PATCH`  | `/api/v1/default_stream_groups/{group_id}`         | `zerver.views.streams.update_default_stream_group_info`                               | Django                     | —                            |
+| `PATCH`  | `/api/v1/default_stream_groups/{group_id}/streams` | `zerver.views.streams.update_default_stream_group_streams`                            | Django                     | —                            |
+| `GET`    | `/api/v1/messages/summary`                         | `zerver.views.message_summary.get_messages_summary`                                   | Django                     | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/realm`                                    | `zerver.views.realm.update_realm`                                                     | Django                     | —                            |
+| `DELETE` | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.delete_icon_backend`                                         | Django                     | —                            |
+| `GET`    | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.get_icon_backend`                                            | Django                     | —                            |
+| `POST`   | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.upload_icon`                                                 | Django                     | —                            |
+| `DELETE` | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.delete_logo_backend`                                         | Django                     | —                            |
+| `GET`    | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.get_logo_backend`                                            | Django                     | —                            |
+| `POST`   | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.upload_logo`                                                 | Django                     | —                            |
 | `GET`    | `/api/v1/realm/subdomain/{subdomain}`              | `zerver.views.realm.check_subdomain_available`                                        | Django (آزمایش محدود Rust) | —                            |
-| `POST`   | `/api/v1/remotes/push/e2ee/notify`                 | `zilencer.views.remote_server_send_e2ee_push_notification`                            | Django (push) | —                            |
-| `POST`   | `/api/v1/remotes/push/notify`                      | `zilencer.views.remote_server_notify_push`                                            | Django (push) | `intentionally_undocumented` |
-| `POST`   | `/api/v1/remotes/push/register`                    | `zilencer.views.register_remote_push_device`                                          | Django (push) | `intentionally_undocumented` |
-| `POST`   | `/api/v1/remotes/push/test_notification`           | `zilencer.views.remote_server_send_test_notification`                                 | Django (push) | `intentionally_undocumented` |
-| `POST`   | `/api/v1/remotes/push/unregister`                  | `zilencer.views.unregister_remote_push_device`                                        | Django (push) | `intentionally_undocumented` |
-| `POST`   | `/api/v1/remotes/push/unregister/all`              | `zilencer.views.unregister_all_remote_push_devices`                                   | Django (push) | `intentionally_undocumented` |
-| `POST`   | `/api/v1/remotes/server/analytics`                 | `zilencer.views.remote_server_post_analytics`                                         | Django (push) | —                            |
-| `GET`    | `/api/v1/remotes/server/analytics/status`          | `zilencer.views.remote_server_check_analytics`                                        | Django (push) | —                            |
-| `POST`   | `/api/v1/remotes/server/billing`                   | `corporate.views.remote_billing_page.remote_realm_billing_entry`                      | Django (push) | —                            |
-| `POST`   | `/api/v1/remotes/server/deactivate`                | `zilencer.views.deactivate_remote_server`                                             | Django (push) | —                            |
-| `POST`   | `/api/v1/remotes/server/register`                  | `zilencer.views.register_remote_server`                                               | Django (push) | —                            |
-| `POST`   | `/api/v1/remotes/server/register/transfer`         | `zilencer.views.transfer_remote_server_registration`                                  | Django (push) | —                            |
-| `POST`   | `/api/v1/remotes/server/register/verify_challenge` | `zilencer.views.verify_registration_transfer_challenge_ack_endpoint`                  | Django (push) | —                            |
-| `PATCH`  | `/api/v1/settings/display`                         | `zerver.views.user_settings.json_change_settings`                                     | Django        | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/settings/notifications`                   | `zerver.views.user_settings.json_change_settings`                                     | Django        | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/settings/web_display_preferences`         | `zerver.views.user_settings.update_web_display_preferences`                           | Django        | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Django        | `intentionally_undocumented` |
-| `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Django        | —                            |
-| `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Django        | `intentionally_undocumented` |
-| `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Django        | —                            |
-| `POST`   | `/api/v1/zulip-services/verify/{access_token}/`    | `zerver.views.push_notifications.self_hosting_registration_transfer_challenge_verify` | Django        | —                            |
+| `POST`   | `/api/v1/remotes/push/e2ee/notify`                 | `zilencer.views.remote_server_send_e2ee_push_notification`                            | Django (push)              | —                            |
+| `POST`   | `/api/v1/remotes/push/notify`                      | `zilencer.views.remote_server_notify_push`                                            | Django (push)              | `intentionally_undocumented` |
+| `POST`   | `/api/v1/remotes/push/register`                    | `zilencer.views.register_remote_push_device`                                          | Django (push)              | `intentionally_undocumented` |
+| `POST`   | `/api/v1/remotes/push/test_notification`           | `zilencer.views.remote_server_send_test_notification`                                 | Django (push)              | `intentionally_undocumented` |
+| `POST`   | `/api/v1/remotes/push/unregister`                  | `zilencer.views.unregister_remote_push_device`                                        | Django (push)              | `intentionally_undocumented` |
+| `POST`   | `/api/v1/remotes/push/unregister/all`              | `zilencer.views.unregister_all_remote_push_devices`                                   | Django (push)              | `intentionally_undocumented` |
+| `POST`   | `/api/v1/remotes/server/analytics`                 | `zilencer.views.remote_server_post_analytics`                                         | Django (push)              | —                            |
+| `GET`    | `/api/v1/remotes/server/analytics/status`          | `zilencer.views.remote_server_check_analytics`                                        | Django (push)              | —                            |
+| `POST`   | `/api/v1/remotes/server/billing`                   | `corporate.views.remote_billing_page.remote_realm_billing_entry`                      | Django (push)              | —                            |
+| `POST`   | `/api/v1/remotes/server/deactivate`                | `zilencer.views.deactivate_remote_server`                                             | Django (push)              | —                            |
+| `POST`   | `/api/v1/remotes/server/register`                  | `zilencer.views.register_remote_server`                                               | Django (push)              | —                            |
+| `POST`   | `/api/v1/remotes/server/register/transfer`         | `zilencer.views.transfer_remote_server_registration`                                  | Django (push)              | —                            |
+| `POST`   | `/api/v1/remotes/server/register/verify_challenge` | `zilencer.views.verify_registration_transfer_challenge_ack_endpoint`                  | Django (push)              | —                            |
+| `PATCH`  | `/api/v1/settings/display`                         | `zerver.views.user_settings.json_change_settings`                                     | Django                     | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/notifications`                   | `zerver.views.user_settings.json_change_settings`                                     | Django                     | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/web_display_preferences`         | `zerver.views.user_settings.update_web_display_preferences`                           | Django                     | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Django                     | `intentionally_undocumented` |
+| `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Django                     | —                            |
+| `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Django                     | `intentionally_undocumented` |
+| `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Django                     | —                            |
+| `POST`   | `/api/v1/zulip-services/verify/{access_token}/`    | `zerver.views.push_notifications.self_hosting_registration_transfer_challenge_verify` | Django                     | —                            |
 
 ## مسیرهای وب زیر `/json/`
 
@@ -772,7 +772,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/export/realm/{export_id}`                      | `DELETE`                 | Django                                                          |
 | `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
-| `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                                                          |
+| `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                         |
 | `/json/invites/multiuse`                              | `POST`                   | Django                                                          |
 | `/json/invites/multiuse/{invite_id}`                  | `DELETE`                 | Django                                                          |
 | `/json/invites/{invite_id}`                           | `DELETE`                 | Django                                                          |
@@ -814,7 +814,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |
 | `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن در Django                          |
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Django                                                          |
-| `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                                          |
+| `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                      |
 | `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Django                                                          |
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Django                                                          |
 | `/json/register`                                      | `POST`                   | Django                                                          |
