@@ -12096,3 +12096,12 @@ max_integer_digits, group_limits, offset_seconds and offline_threshold_seconds.
 Supply values from the same Django runtime and do not infer a visibility
 default. The actual binary was tested locally for both group-limit values
 and live server time. No production config or proxy includes were changed.
+
+The single-presence private TLS staging fixture verified Django default,
+Rust opt-in, and Django restored. Basic and signed-session GET/HEAD
+preserved the selected-user body, core headers and activity. Both
+transports charged the shared Redis quota once per request.
+Stopping Rust produced 502 with no silent fallback or new activity.
+The tracked opt-in coverage on main is 44/171 OpenAPI operations and
+43/190 explicit web operations. Default routing and the stable release
+are unchanged.

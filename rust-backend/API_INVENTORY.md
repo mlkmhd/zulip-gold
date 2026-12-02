@@ -24,13 +24,14 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۴۳ از ۱۷۱ عملیات OpenAPI (۲۵٫۱٪)
-و ۴۲ از ۱۹۰ عملیات صریح وب (۲۲٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۴۴ از ۱۷۱ عملیات OpenAPI (۲۵٫۷٪)
+و ۴۳ از ۱۹۰ عملیات صریح وب (۲۲٫۶٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
 | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------- |
 | `GET /api/v1/users/me` و `GET /json/users/me` با `HEAD` متناظر | Basic/session، PostgreSQL، آواتار در زمان درخواست، Redis و ثبت فعالیت RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
+| `GET /api/v1/users/{user_id_or_email}/presence` و نام مستعار وب با `HEAD` متناظر | شناسه یا ایمیل نمایشی، خواندن وضعیت حضور و تنظیم دسترسی سازمان، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
 | `GET /api/v1/users/me/alert_words` و `HEAD` متناظر                                                                    | Basic Auth، خواندن PostgreSQL، سهمیهٔ مشترک Redis و صف فعالیت RabbitMQ                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
 | `GET /json/users/me/alert_words` و `HEAD` متناظر                                                                      | نشست امضاشدهٔ Django، CSRF روش‌های امن، سهمیه و فعالیت                                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی با تنظیم نشست                          | Django               |
 | `GET /api/v1/saved_snippets` و `HEAD` متناظر                                                                          | Basic Auth، خواندن PostgreSQL، سهمیهٔ Redis و صف فعالیت RabbitMQ                                      | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
@@ -673,7 +674,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/users/me/{stream_id}/topics`                   | `get-stream-topics`                    | `zerver.views.streams.get_topics_backend`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/users/{email}`                                 | `get-user-by-email`                    | `zerver.views.users.get_user_by_email`                                         | Django                         |
 | `PATCH`  | `/api/v1/users/{email}`                                 | `update-user-by-email`                 | `zerver.views.users.update_user_by_email_api`                                  | Django                         |
-| `GET`    | `/api/v1/users/{user_id_or_email}/presence`             | `get-user-presence`                    | `zerver.views.presence.get_presence_backend`                                   | Django                         |
+| `GET`    | `/api/v1/users/{user_id_or_email}/presence`             | `get-user-presence`                    | `zerver.views.presence.get_presence_backend`                                   | Rust اختیاری                   |
 | `DELETE` | `/api/v1/users/{user_id}`                               | `deactivate-user`                      | `zerver.views.users.deactivate_user_backend`                                   | Django                         |
 | `GET`    | `/api/v1/users/{user_id}`                               | `get-user`                             | `zerver.views.users.get_member_backend`                                        | Django                         |
 | `PATCH`  | `/api/v1/users/{user_id}`                               | `update-user`                          | `zerver.views.users.update_user_by_id_api`                                     | Django                         |
@@ -863,7 +864,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Django                                                          |
 | `/json/users/me/{stream_id}/topics`                   | `GET`                    | Django                                                          |
 | `/json/users/{email}`                                 | `GET`, `PATCH`           | Django                                                          |
-| `/json/users/{user_id_or_email}/presence`             | `GET`                    | Django                                                          |
+| `/json/users/{user_id_or_email}/presence`             | `GET`                    | Rust اختیاری                                                    |
 | `/json/users/{user_id}`                               | `DELETE`, `GET`, `PATCH` | Django                                                          |
 | `/json/users/{user_id}/channels`                      | `GET`                    | Rust اختیاری                                                    |
 | `/json/users/{user_id}/reactivate`                    | `POST`                   | Django                                                          |
