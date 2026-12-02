@@ -64,10 +64,9 @@ async fn authorized_database_snapshots_match_django() {
     use _zulip_backend::http::{
         own_profile::ProfileReadRehearsal,
         peer_profile_card::{
-            CardSelection, ReadError, read_compatible_email_with_runtime_presentation,
-            read_email_with_runtime_presentation, read_numeric_with_runtime_presentation,
+            CardSelection, EmailRehearsal, ReadError, read_email_with_runtime_presentation,
+            read_numeric_with_runtime_presentation,
         },
-        single_presence::SelectorPolicy,
     };
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use tokio_postgres::{Config, NoTls};
@@ -196,34 +195,45 @@ async fn authorized_database_snapshots_match_django() {
         }
     }
     eprintln!("8 real-email selection cases match Django without changing any email routes.");
-    #[derive(Deserialize)]
-    struct AliasFixture {
-        domain: String,
-        max_integer_digits: usize,
-        decimal_digits: std::collections::BTreeMap<char, u8>,
-        cases: Vec<EmailCase>,
-    }
-    let alias: AliasFixture =
+    let alias_cases: Vec<EmailCase> =
         serde_json::from_reader(fs::File::open(root.join("peer-profile-dummy.json")).unwrap())
             .unwrap();
-    let digits =
-        SelectorPolicy::from_python(alias.decimal_digits, alias.max_integer_digits).unwrap();
-    assert_eq!(alias.cases.len(), 8);
-    for case in alias.cases {
-        let card = read_compatible_email_with_runtime_presentation(
-            &tx,
-            CardSelection {
-                actor: case.actor,
-                realm: case.realm,
-                target: case.target.as_str(),
-                include_fields: true,
-                client_gravatar: false,
-            },
-            &alias.domain,
-            &digits,
-            &policy,
-        )
-        .await;
+    let bundle = root.join("peer-avatar-policy");
+    let policy_file = bundle.join("email-policy.json");
+    fs::set_permissions(&policy_file, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(EmailRehearsal::from_pilot_directory(&bundle).is_err());
+    fs::set_permissions(&policy_file, fs::Permissions::from_mode(0o600)).unwrap();
+    let email_policy = EmailRehearsal::from_pilot_directory(&bundle).unwrap();
+    assert_eq!(alias_cases.len(), 8);
+    let case = &alias_cases[0];
+    assert!(matches!(
+        email_policy
+            .read(
+                &tx,
+                CardSelection {
+                    actor: case.actor,
+                    realm: -1,
+                    target: case.target.as_str(),
+                    include_fields: true,
+                    client_gravatar: false,
+                }
+            )
+            .await,
+        Err(ReadError::EmailPolicyUnavailable)
+    ));
+    for case in alias_cases {
+        let card = email_policy
+            .read(
+                &tx,
+                CardSelection {
+                    actor: case.actor,
+                    realm: case.realm,
+                    target: case.target.as_str(),
+                    include_fields: true,
+                    client_gravatar: false,
+                },
+            )
+            .await;
         match case.expected.get("msg").and_then(Value::as_str) {
             Some("Insufficient permission") => assert!(
                 matches!(card, Err(ReadError::InsufficientPermission)),
@@ -239,9 +249,7 @@ async fn authorized_database_snapshots_match_django() {
             }
         }
     }
-    eprintln!(
-        "8 legacy email-alias cases match Django using a trusted fixture domain and decimal table."
-    );
+    eprintln!("8 legacy email-alias cases match Django using a validated realm policy bundle.");
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();

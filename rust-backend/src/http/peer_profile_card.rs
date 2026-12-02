@@ -170,6 +170,7 @@ pub enum ReadError {
     Database(Error),
     AvatarUnavailable,
     InsufficientPermission,
+    EmailPolicyUnavailable,
 }
 
 impl From<Error> for ReadError {
@@ -436,5 +437,89 @@ pub async fn read_compatible_email_with_runtime_presentation(
         }
         Some(None) => Ok(None),
         None => read_email_with_runtime_presentation(db, selection, presentation).await,
+    }
+}
+
+/// Email aliases have additional trusted per-realm compatibility metadata
+/// alongside the shared profile presentation settings.
+pub struct EmailRehearsal {
+    presentation: ProfileReadRehearsal,
+    domains: BTreeMap<i32, String>,
+    digits: SelectorPolicy,
+}
+
+impl EmailRehearsal {
+    pub fn from_pilot_directory(directory: &std::path::Path) -> std::io::Result<Self> {
+        use std::{
+            fs,
+            io::{self, Read},
+        };
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Config {
+            format: u32,
+            domains: BTreeMap<i32, String>,
+            max_integer_digits: usize,
+            decimal_digits: BTreeMap<char, u8>,
+        }
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid peer email policy");
+        let presentation = ProfileReadRehearsal::from_pilot_directory(directory)?;
+        let path = directory.join("email-policy.json");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.file_type().is_file() || meta.len() > 65_536 {
+            return Err(invalid());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(invalid());
+            }
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)?.take(65_537).read_to_end(&mut bytes)?;
+        if bytes.len() > 65_536 {
+            return Err(invalid());
+        }
+        let config: Config = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if config.format != 1
+            || config.domains.is_empty()
+            || config.decimal_digits.is_empty()
+            || config.domains.iter().any(|(realm, domain)| {
+                *realm <= 0
+                    || domain.is_empty()
+                    || domain.len() > 255
+                    || domain.chars().any(|ch| {
+                        ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '\\' | '@')
+                    })
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            presentation,
+            domains: config.domains,
+            digits: SelectorPolicy::from_python(config.decimal_digits, config.max_integer_digits)
+                .ok_or_else(invalid)?,
+        })
+    }
+
+    pub async fn read(
+        &self,
+        db: &impl GenericClient,
+        selection: CardSelection<&str>,
+    ) -> Result<Option<ProfileCard>, ReadError> {
+        let domain = self
+            .domains
+            .get(&selection.realm)
+            .ok_or(ReadError::EmailPolicyUnavailable)?;
+        read_compatible_email_with_runtime_presentation(
+            db,
+            selection,
+            domain,
+            &self.digits,
+            &self.presentation,
+        )
+        .await
     }
 }

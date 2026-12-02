@@ -355,7 +355,8 @@ impl Endpoint {
                     peer_profile_card::ReadError::InsufficientPermission => {
                         ApiError::RestrictedTargetUser
                     }
-                    peer_profile_card::ReadError::AvatarUnavailable => {
+                    peer_profile_card::ReadError::AvatarUnavailable
+                    | peer_profile_card::ReadError::EmailPolicyUnavailable => {
                         ApiError::DatabaseUnavailable
                     }
                 })?

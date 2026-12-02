@@ -403,20 +403,24 @@ def main() -> None:
                 "expected": response.json(),
             }
         )
-    (root / "peer-profile-dummy.json").write_text(
+    digits = {
+        chr(cp): digit
+        for cp in range(128, sys.maxunicode + 1)
+        if (digit := unicodedata.decimal(chr(cp), None)) is not None
+    }
+    (root / "peer-profile-dummy.json").write_text(json.dumps(aliases))
+    email_policy = runtime / "email-policy.json"
+    email_policy.write_text(
         json.dumps(
             {
-                "domain": domain,
+                "format": 1,
+                "domains": {realm.id: domain},
                 "max_integer_digits": sys.get_int_max_str_digits(),
-                "decimal_digits": {
-                    chr(cp): digit
-                    for cp in range(128, sys.maxunicode + 1)
-                    if (digit := unicodedata.decimal(chr(cp), None)) is not None
-                },
-                "cases": aliases,
+                "decimal_digits": digits,
             }
         )
     )
+    email_policy.chmod(0o600)
 
 
 if __name__ == "__main__":

@@ -12217,3 +12217,9 @@ addresses as numeric selectors before the normal visible-email path.
 Eight synthetic cases compare realm-specific aliases, Unicode decimal
 digits, leading zeros, access denial and misses to Django. Runtime
 provisioning of per-realm fake-email domains and HTTP parity are separate.
+
+The standalone peer email preparation now loads a private, versioned
+domain and decimal-table file alongside the existing avatar policy.
+The fixture rejects broad file access and an unconfigured realm before
+lookup, then verifies all eight legacy alias responses using the loaded
+policy. Neither the binary nor HTTP router enables email profiles yet.
