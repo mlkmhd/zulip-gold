@@ -4,6 +4,8 @@
 import json
 import os
 import socket
+import sys
+import unicodedata
 from base64 import b64encode
 from pathlib import Path
 from urllib.parse import quote
@@ -362,6 +364,59 @@ def main() -> None:
             }
         )
     (root / "peer-profile-email.json").write_text(json.dumps(email_cases))
+
+    from zerver.models.realms import get_fake_email_domain
+
+    domain = get_fake_email_domain(realm.host)
+    assert domain == "zulip.testserver"
+    unicode_id = str(target.id).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+    aliases = []
+    for label, actor, address, error in (
+        ("dummy-hidden-email", member, f"user{target.id}@{domain}", None),
+        ("leading-zero", member, f"user00{target.id}@{domain}", None),
+        ("unicode-decimal", member, f"user{unicode_id}@{domain}", None),
+        ("compatible-tail", member, f"user{target.id}@{domain}.invalid", None),
+        ("case-sensitive-prefix", member, f"USER{target.id}@{domain}", "No such user"),
+        ("out-of-range", member, f"user2147483648@{domain}", "No such user"),
+        ("foreign-domain", member, f"user{target.id}@zephyr.testserver", "No such user"),
+        ("restricted-dummy", guest, f"user{target.id}@{domain}", "Insufficient permission"),
+    ):
+        token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+        with override_settings(
+            ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}, DEFAULT_AVATAR_URI=None
+        ):
+            response = Client().get(
+                f"/api/v1/users/{quote(address, safe='@')}?client_gravatar=false&include_custom_profile_fields=true",
+                headers={"Host": actor.realm.host, "Authorization": f"Basic {token}"},
+            )
+        assert response.status_code == (400 if error else 200), (label, response.status_code)
+        if error:
+            assert response.json()["msg"] == error, (label, response.json()["msg"])
+        else:
+            assert response.json()["user"]["delivery_email"] is None
+        aliases.append(
+            {
+                "label": label,
+                "actor": actor.id,
+                "realm": realm.id,
+                "target": address,
+                "expected": response.json(),
+            }
+        )
+    (root / "peer-profile-dummy.json").write_text(
+        json.dumps(
+            {
+                "domain": domain,
+                "max_integer_digits": sys.get_int_max_str_digits(),
+                "decimal_digits": {
+                    chr(cp): digit
+                    for cp in range(128, sys.maxunicode + 1)
+                    if (digit := unicodedata.decimal(chr(cp), None)) is not None
+                },
+                "cases": aliases,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

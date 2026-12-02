@@ -12211,3 +12211,9 @@ resolving a user, leaves hidden and absent addresses indistinguishable,
 and preserves the separate guest access check. The fixture verifies
 eight actual Django cases. Dummy-email compatibility and HTTP routing
 are not part of this slice.
+
+The unrouted email profile reader now treats Django-compatible dummy
+addresses as numeric selectors before the normal visible-email path.
+Eight synthetic cases compare realm-specific aliases, Unicode decimal
+digits, leading zeros, access denial and misses to Django. Runtime
+provisioning of per-realm fake-email domains and HTTP parity are separate.

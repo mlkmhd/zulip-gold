@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use super::single_presence::{PathSelector, SelectedUser, SelectorPolicy};
+
 use serde::{Deserialize, Serialize};
 use tokio_postgres::{Error, GenericClient};
 
@@ -395,4 +397,44 @@ async fn read_with_runtime_presentation(
         |email| system_bot(email, &presentation.system_bot_emails),
     )
     .await
+}
+
+/// Django uses an anchored-at-start regexp, but does not require the
+/// remaining address to end at the configured fake-email domain.
+/// The domain and decimal table are trusted deployment inputs.
+fn dummy_target(raw: &str, domain: &str, digits: &SelectorPolicy) -> Option<Option<i32>> {
+    let (id, suffix) = raw.strip_prefix("user")?.split_once('@')?;
+    if domain.is_empty()
+        || !suffix.starts_with(domain)
+        || id.is_empty()
+        || id.contains(['_', '+', '-'])
+        || id.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    match digits.classify(id) {
+        PathSelector::Selected(SelectedUser::Id(id)) => Some(Some(id)),
+        PathSelector::OutOfRangeId => Some(None),
+        PathSelector::Selected(SelectedUser::VisibleEmail(_)) => None,
+    }
+}
+
+/// Classify legacy synthetic addresses before checking visibility of real
+/// delivery-email addresses. This module does not select the trusted domain
+/// from the request and remains outside production HTTP routing.
+pub async fn read_compatible_email_with_runtime_presentation(
+    db: &impl GenericClient,
+    selection: CardSelection<&str>,
+    domain: &str,
+    digits: &SelectorPolicy,
+    presentation: &ProfileReadRehearsal,
+) -> Result<Option<ProfileCard>, ReadError> {
+    match dummy_target(selection.target, domain, digits) {
+        Some(Some(id)) => {
+            read_numeric_with_runtime_presentation(db, selection.with_target(id), presentation)
+                .await
+        }
+        Some(None) => Ok(None),
+        None => read_email_with_runtime_presentation(db, selection, presentation).await,
+    }
 }
