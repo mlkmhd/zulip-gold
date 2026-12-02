@@ -7,6 +7,17 @@ from zerver.models import SubMessage
 
 
 class WidgetPersistenceRustTest(SimpleTestCase):
+    def test_native_reads_string_tags_and_defers_unhandled_payloads(self) -> None:
+        read = widget._read_prepared_widget_type
+        if read is None:
+            self.skipTest("Native widget type reader is unavailable")
+        self.assertEqual(read('{"widget_type":"poll","widget_type":"todo"}'), "todo")
+        self.assertEqual(read('{"widget_type":""}'), "")
+        self.assertEqual(read('{"widget_type":"نمایش 🧩"}'), "نمایش 🧩")
+        for value in ('{"widget_type":7}', "null", "broken", '{"extra_data":"task"}'):
+            self.assertIsNone(read(value))
+        self.assertIsNone(read('{"widget_type":"poll","text":"\\ud800"}'))
+
     def test_exact_stored_json_and_saved_row_order(self) -> None:
         dump = widget._dump_prepared_widget_content
         rows = widget._build_prepared_widget_rows

@@ -12532,3 +12532,12 @@ and recorded migrations, filters stale rows, chooses display order,
 and owns all schema changes. The prepared row cannot change database
 state. Real showmigrations comparisons and synthetic row-state cases
 passed with and without the extension. No independent API change.
+
+### Read the type tag of an already stored widget
+
+The existing Django lookup still selects the first widget submessage.
+Rust decodes a stored JSON string tag, including duplicate keys and
+empty strings. Unhandled JSON or non-string values retain the existing
+Python decoder and return behavior. Tests cover rows created through
+the message API, Unicode, duplicate keys and historical rows. This
+does not change persistence, access, or independent API coverage.

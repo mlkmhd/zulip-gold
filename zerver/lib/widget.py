@@ -43,6 +43,8 @@ _dump_prepared_widget_content = getattr(
     _rust_widget_persistence, "dump_prepared_widget_content", None
 )
 _build_prepared_widget_rows = getattr(_rust_widget_persistence, "build_prepared_widget_rows", None)
+_read_prepared_widget_type = getattr(_rust_widget_persistence, "read_prepared_widget_type", None)
+_reference_widget_json_loads = json.loads
 
 
 @dataclass
@@ -225,6 +227,12 @@ def get_widget_type(*, message_id: int) -> str | None:
 
     if submessage is None:
         return None
+
+    native = _read_prepared_widget_type
+    if native is not None and json.loads is _reference_widget_json_loads:
+        kind = cast("str | None", native(submessage.content))
+        if kind is not None:
+            return kind
 
     try:
         data = json.loads(submessage.content)

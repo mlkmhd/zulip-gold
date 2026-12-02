@@ -566,3 +566,17 @@ class WidgetContentTestCase(ZulipTestCase):
         submessage.content = '{"widget_type": "todo"}'
         submessage.save()
         self.assertEqual(get_widget_type(message_id=message.id), "todo")
+
+        for stored, expected in (
+            ('{"widget_type":"poll","widget_type":"todo"}', "todo"),
+            ('{"widget_type":""}', ""),
+            ('{"widget_type":"🧩"}', "🧩"),
+            ('{"widget_type":"poll","extra_data":"\\ud800"}', "poll"),
+            ('{"widget_type":7}', 7),
+            ('{"widget_type":null}', None),
+            ('["poll"]', None),
+        ):
+            with self.subTest(stored=stored):
+                submessage.content = stored
+                submessage.save()
+                self.assertEqual(get_widget_type(message_id=message.id), expected)

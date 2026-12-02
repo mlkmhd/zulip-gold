@@ -583,6 +583,7 @@ mod _zulip_backend {
         module.add("PREPARED_SUBMESSAGE_EVENT_API", 1)?;
         module.add_function(wrap_pyfunction!(dump_prepared_widget_content, module)?)?;
         module.add_function(wrap_pyfunction!(build_prepared_widget_rows, module)?)?;
+        module.add_function(wrap_pyfunction!(read_prepared_widget_type, module)?)?;
         module.add("PREPARED_WIDGET_PERSISTENCE_API", 1)?;
         module.add("PREPARED_MESSAGE_CACHE_MAP_API", 1)?;
         module.add("PREPARED_MESSAGE_SENDER_HYDRATION_API", 1)?;
@@ -6030,6 +6031,14 @@ mod _zulip_backend {
         payload.set_item("widget_type", kind)?;
         payload.set_item("extra_data", data)?;
         dumps.call1((payload,))
+    }
+
+    /// Read the string tag in a stored widget object without changing lookup.
+    #[pyfunction]
+    fn read_prepared_widget_type(content: &Bound<'_, PyAny>) -> Option<String> {
+        let content = content.cast_exact::<PyString>().ok()?.to_str().ok()?;
+        let data: serde_json::Value = serde_json::from_str(content).ok()?;
+        Some(data.get("widget_type")?.as_str()?.to_owned())
     }
 
     #[pyfunction]
