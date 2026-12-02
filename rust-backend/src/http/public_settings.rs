@@ -264,3 +264,53 @@ pub async fn read_public_branding(
         realm_web_public_access_enabled: row.try_get("web_public").map_err(io::Error::other)?,
     }))
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderEntry {
+    pub backend: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub limit_to_subdomains: Option<Vec<String>>,
+    pub advertisement: ProviderAdvertisement,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderAdvertisement {
+    pub name: String,
+    pub display_name: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub display_icon: Option<String>,
+    pub login_url: String,
+    pub signup_url: String,
+}
+
+/// Apply current enabled backends and identity-provider scopes without
+/// altering catalogue order or making authentication decisions.
+pub fn external_provider_advertisements<'a>(
+    entries: &'a [ProviderEntry],
+    flags: &LoginFlags,
+    selected_subdomain: Option<&str>,
+) -> io::Result<Vec<&'a ProviderAdvertisement>> {
+    let mut selected = Vec::new();
+    for entry in entries {
+        let enabled = flags
+            .authentication_methods
+            .iter()
+            .find(|(method, _)| method == &entry.backend)
+            .map(|(_, enabled)| *enabled)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unknown advertised login backend",
+                )
+            })?;
+        let in_scope = entry.limit_to_subdomains.as_ref().is_none_or(|scope| {
+            selected_subdomain.is_some_and(|subdomain| scope.iter().any(|name| name == subdomain))
+        });
+        if enabled && in_scope {
+            selected.push(&entry.advertisement);
+        }
+    }
+    Ok(selected)
+}

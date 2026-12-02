@@ -12365,3 +12365,9 @@ marks stale and missing renderings for Django instead of serving stale
 text or bypassing the existing renderer's database update. Local, default,
 Gravatar and public S3 icon URLs are compared against Django's policy.
 This remains an unrouted projection.
+
+External sign-in advertisements use only Django's approved public provider
+fields and configured scopes, not raw SAML/OIDC configuration. Rust keeps
+the configured order, applies current realm backend rows, and omits
+providers restricted to particular realms for the ambiguous root. It does
+not change authentication or route the endpoint.

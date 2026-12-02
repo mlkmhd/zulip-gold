@@ -209,3 +209,87 @@ def capture_branding(path: Path, *, stage: str) -> None:
     if stage == "stale":
         Realm.objects.filter(id=realm.id).update(rendered_description_version=markdown_version - 1)
     path.write_text(json.dumps(cases), encoding="utf-8")
+
+
+def capture_providers(path: Path, *, after_change: bool) -> None:
+    from zerver.lib.rust_public_settings import export_external_provider_catalog
+
+    assert settings.TEST_SUITE and not settings.PRODUCTION
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT inet_server_addr(), current_database(), current_setting('listen_addresses')"
+        )
+        assert cursor.fetchone() == (None, "restored_current", "")
+
+    backend_paths = [
+        f"zproject.backends.{name}"
+        for name in (
+            "EmailAuthBackend",
+            "GitHubAuthBackend",
+            "SAMLAuthBackend",
+            "GenericOpenIdConnectBackend",
+        )
+    ]
+    for subdomain in ("zulip", "zephyr"):
+        realm = Realm.objects.get(string_id=subdomain)
+        RealmAuthenticationMethod.objects.filter(realm=realm).delete()
+        methods = ["Email", "GitHub", "SAML", "OpenID Connect"]
+        if after_change and subdomain == "zephyr":
+            methods.remove("OpenID Connect")
+        RealmAuthenticationMethod.objects.bulk_create(
+            [RealmAuthenticationMethod(realm=realm, name=name) for name in methods]
+        )
+    cases = []
+    with override_settings(
+        ROOT_DOMAIN_LANDING_PAGE=False,
+        AUTHENTICATION_BACKENDS=backend_paths,
+        SOCIAL_AUTH_SAML_ENABLED_IDPS={
+            "one": {"display_name": "SAML عمومی", "secret": "sensitive-witness"},
+            "two": {"display_name": "SAML limited", "limit_to_subdomains": ["zephyr"]},
+            "nobody": {"limit_to_subdomains": []},
+        },
+        SOCIAL_AUTH_OIDC_ENABLED_IDPS={
+            "one": {"display_name": "OIDC عمومی", "secret": "sensitive-witness"},
+            "two": {"display_name": "OIDC limited", "limit_to_subdomains": ["zephyr"]},
+            "nobody": {"limit_to_subdomains": []},
+        },
+    ):
+        active = supported_auth_backends()
+        policy = {
+            "root_landing_page": settings.ROOT_DOMAIN_LANDING_PAGE,
+            "ldap_allows_non_email_usernames": False,
+            "methods": [
+                {
+                    "name": name,
+                    "root_supported": any(isinstance(item, cls) for item in active),
+                    "realm_supported": any(type(item) is cls for item in active),
+                }
+                for name, cls in AUTH_BACKEND_NAME_MAP.items()
+            ],
+        }
+        catalog = export_external_provider_catalog()
+        assert "sensitive-witness" not in json.dumps(catalog)
+        assert all(
+            set(entry["advertisement"])
+            == {"name", "display_name", "display_icon", "login_url", "signup_url"}
+            for entry in catalog
+        )
+        for subdomain in ("", "zulip", "zephyr"):
+            response = Client().get(
+                "/api/v1/server_settings", HTTP_HOST=Realm.host_for_subdomain(subdomain)
+            )
+            assert response.status_code == 200
+            expected = response.json()["external_authentication_methods"]
+            names = [entry["name"] for entry in expected]
+            assert "saml:one" in names and "github" in names
+            assert ("saml:two" in names) == (subdomain == "zephyr")
+            assert ("oidc:two" in names) == (subdomain == "zephyr" and not after_change)
+            cases.append(
+                {
+                    "subdomain": subdomain,
+                    "policy": policy,
+                    "catalog": catalog,
+                    "expected": expected,
+                }
+            )
+    path.write_text(json.dumps(cases), encoding="utf-8")
