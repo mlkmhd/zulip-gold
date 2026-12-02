@@ -59,7 +59,7 @@ struct DbCase {
 async fn authorized_database_snapshots_match_django() {
     use _zulip_backend::http::{
         own_profile::ProfileReadRehearsal,
-        peer_profile_card::{CardSelection, read_authorized_with_runtime_presentation},
+        peer_profile_card::{CardSelection, ReadError, read_numeric_with_runtime_presentation},
     };
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use tokio_postgres::{Config, NoTls};
@@ -79,7 +79,7 @@ async fn authorized_database_snapshots_match_django() {
     let cases: Vec<DbCase> =
         serde_json::from_reader(fs::File::open(root.join("peer-profile-db.json")).unwrap())
             .unwrap();
-    assert_eq!(cases.len(), 7);
+    assert_eq!(cases.len(), 15);
     let (mut client, connection) = Config::new()
         .host_path(sock)
         .port(55439)
@@ -100,7 +100,7 @@ async fn authorized_database_snapshots_match_django() {
     let policy =
         ProfileReadRehearsal::from_pilot_directory(&root.join("peer-avatar-policy")).unwrap();
     for case in &cases {
-        let card = read_authorized_with_runtime_presentation(
+        let card = read_numeric_with_runtime_presentation(
             &tx,
             CardSelection {
                 actor: case.actor,
@@ -111,15 +111,28 @@ async fn authorized_database_snapshots_match_django() {
             },
             &policy,
         )
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+        let card = match case.expected.get("msg").and_then(Value::as_str) {
+            Some("Insufficient permission") => {
+                assert!(
+                    matches!(card, Err(ReadError::InsufficientPermission)),
+                    "{}",
+                    case.label
+                );
+                continue;
+            }
+            Some("No such user") => {
+                assert!(card.unwrap().is_none(), "{}", case.label);
+                continue;
+            }
+            _ => card.unwrap().unwrap(),
+        };
         let actual: Value = serde_json::from_slice(&success_body(&card).unwrap()).unwrap();
         assert_eq!(actual, case.expected, "{}", case.label);
     }
     let case = &cases[0];
     assert!(
-        read_authorized_with_runtime_presentation(
+        read_numeric_with_runtime_presentation(
             &tx,
             CardSelection {
                 actor: case.actor,
@@ -137,5 +150,7 @@ async fn authorized_database_snapshots_match_django() {
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();
-    eprintln!("7 database-backed peer cards, including runtime avatar URLs, match Django.");
+    eprintln!(
+        "15 numeric peer cases match Django, including guest restrictions, shared channels and absent targets."
+    );
 }

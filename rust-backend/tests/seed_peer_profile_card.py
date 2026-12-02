@@ -23,7 +23,15 @@ def main() -> None:
         get_custom_profile_field_values,
         user_profile_to_user_row,
     )
-    from zerver.models import CustomProfileField, CustomProfileFieldValue, Realm, UserProfile
+    from zerver.models import (
+        CustomProfileField,
+        CustomProfileFieldValue,
+        NamedUserGroup,
+        Realm,
+        Stream,
+        Subscription,
+        UserProfile,
+    )
 
     validate_fixture(root)
     realm = Realm.objects.get(string_id="zulip")
@@ -160,6 +168,28 @@ def main() -> None:
         avatar_source=UserProfile.AVATAR_FROM_GRAVATAR,
         email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE,
     )
+    guest = users.get(delivery_email="polonius@zulip.com")
+    inactive = users.get(delivery_email="othello@zulip.com")
+    foreign = UserProfile.objects.filter(realm__string_id="zephyr", is_bot=False).first()
+    assert foreign is not None and guest.is_guest
+    users.filter(id=inactive.id).update(is_active=False)
+    members = NamedUserGroup.objects.get(realm=realm, name="role:members", is_system_group=True)
+    Realm.objects.filter(id=realm.id).update(can_access_all_users_group_id=members.id)
+    Subscription.objects.filter(user_profile=guest).update(active=False)
+    stream = Stream.objects.filter(realm=realm, deactivated=False).first()
+    assert stream is not None
+    for actor in (guest, member):
+        Subscription.objects.update_or_create(
+            user_profile=actor,
+            recipient_id=stream.recipient_id,
+            defaults={"active": True, "is_user_active": True},
+        )
+    Subscription.objects.filter(user_profile=target, recipient_id=stream.recipient_id).update(
+        active=False
+    )
+    Subscription.objects.filter(user_profile=inactive, recipient_id=stream.recipient_id).update(
+        active=False
+    )
     refs = []
     for label, actor, peer, custom, gravatar in (
         ("member-hidden", member, target, True, True),
@@ -169,32 +199,53 @@ def main() -> None:
         ("member-public-server", member, administrator, False, False),
         ("member-stored", administrator, member, False, True),
         ("bot", administrator, bot, True, False),
+        ("guest-self", guest, guest, True, False),
+        ("guest-bot", guest, bot, True, False),
+        ("guest-shared-stream", guest, member, False, False),
+        ("guest-private", guest, target, True, True),
+        ("guest-inactive-private", guest, inactive, False, True),
+        ("member-inactive", member, inactive, False, True),
+        ("foreign", administrator, foreign, False, False),
+        ("missing", administrator, None, False, False),
     ):
+        target_id = peer.id if peer is not None else 2147483647
         token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
         with override_settings(
             ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}, DEFAULT_AVATAR_URI=None
         ):
             result = Client().get(
-                f"/api/v1/users/{peer.id}",
+                f"/api/v1/users/{target_id}",
                 {
                     "client_gravatar": json.dumps(gravatar),
                     "include_custom_profile_fields": json.dumps(custom),
                 },
                 headers={"Host": actor.realm.host, "Authorization": f"Basic {token}"},
             )
-        assert result.status_code == 200
+        expected_error = {
+            "guest-private": "Insufficient permission",
+            "guest-inactive-private": "Insufficient permission",
+            "foreign": "No such user",
+            "missing": "No such user",
+        }.get(label)
+        assert result.status_code == (400 if expected_error else 200), (label, result.status_code)
+        if expected_error:
+            assert result.json()["msg"] == expected_error
         refs.append(
             {
                 "label": label,
                 "actor": actor.id,
                 "realm": realm.id,
-                "target": peer.id,
+                "target": target_id,
                 "include_fields": custom,
                 "client_gravatar": gravatar,
                 "expected": result.json(),
             }
         )
-    wire = {case["label"]: case["expected"]["user"]["avatar_url"] for case in refs}
+    wire = {
+        case["label"]: case["expected"]["user"]["avatar_url"]
+        for case in refs
+        if case["expected"]["result"] == "success"
+    }
     assert wire["member-public-client"] is None
     assert wire["member-public-server"].startswith("https://secure.gravatar.com/avatar/")
     assert wire["member-hidden"].startswith("https://secure.gravatar.com/avatar/")

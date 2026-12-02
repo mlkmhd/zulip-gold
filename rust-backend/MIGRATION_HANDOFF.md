@@ -12182,3 +12182,10 @@ flag, public-email and avatar-source conditions. Seven fixture-backed
 DB results compare actual local upload, server-gravatar and client
 gravatar behavior against Django. This does not wire routes or replace
 the separate target access policy.
+
+The numeric reader now checks the same-realm access boundary before
+performing any presentation work. Guest denial differs from absent or
+cross-realm target; deactivated targets use the standard user access
+conditions. Fifteen synthetic Django references cover accessible and
+restricted outcomes, including self, a bot, a shared stream, inactive
+users and missing targets. The reader remains outside HTTP routing.

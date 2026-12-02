@@ -11,6 +11,7 @@ use tokio_postgres::{Error, GenericClient};
 use super::own_profile::{AvatarSnapshot, ProfileReadRehearsal};
 use super::own_profile_presentation::{AvatarKind, TimezoneAliases, avatar_kind, system_bot};
 use crate::avatar_source_plan::{AvatarSourcePlan, select};
+use crate::draft_recipients::shares_recipient;
 
 #[derive(Debug, Deserialize)]
 pub struct ProfileField {
@@ -94,16 +95,37 @@ pub fn success_body(card: &ProfileCard) -> Result<Vec<u8>, serde_json::Error> {
     Ok(body)
 }
 
-const PEER_PROFILE_ROW: &str = "
+const PEER_PROFILE_ROW: &str = concat!(
+    "WITH RECURSIVE actor AS (
+        SELECT id, realm_id, role FROM zulip.zerver_userprofile
+         WHERE id = $1 AND realm_id = $2 AND is_active
+    ), member_groups(id) AS (
+        SELECT m.user_group_id FROM zulip.zerver_usergroupmembership AS m
+          JOIN actor ON actor.id = m.user_profile_id AND actor.role = 600
+        UNION
+        SELECT relation.supergroup_id FROM zulip.zerver_groupgroupmembership AS relation
+          JOIN member_groups AS g ON g.id = relation.subgroup_id
+    )
     SELECT u.email, u.id, u.avatar_source, u.avatar_version, u.role,
            u.is_bot, u.full_name, u.timezone, u.is_active,
            to_char(u.date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') || '+00:00',
            u.delivery_email, u.is_imported_stub, u.is_deleted, u.bot_type, u.bot_owner_id,
-           u.email_address_visibility, actor.role
+           u.email_address_visibility, actor.role,
+           u.is_bot OR u.id = actor.id OR actor.role <> 600
+               OR policy.name = 'role:everyone'
+               OR EXISTS (SELECT 1 FROM member_groups AS g WHERE g.id = policy.usergroup_ptr_id)
+               OR ",
+    shares_recipient!(),
+    "
       FROM zulip.zerver_userprofile AS u
-      JOIN zulip.zerver_userprofile AS actor ON actor.realm_id = u.realm_id
-     WHERE actor.id = $1 AND actor.realm_id = $2 AND actor.is_active
-       AND u.id = $3";
+      JOIN actor ON actor.realm_id = u.realm_id
+      JOIN zulip.zerver_realm AS realm ON realm.id = actor.realm_id
+      JOIN zulip.zerver_namedusergroup AS policy
+        ON policy.usergroup_ptr_id = realm.can_access_all_users_group_id
+       AND policy.realm_id = realm.id AND policy.is_system_group
+       AND policy.name IN ('role:everyone', 'role:members')
+     WHERE u.id = $3"
+);
 
 const CUSTOM_FIELDS: &str = "
     SELECT field.id, field.field_type, val.value, val.rendered_value
@@ -129,6 +151,7 @@ pub enum AvatarResult {
 pub enum ReadError {
     Database(Error),
     AvatarUnavailable,
+    InsufficientPermission,
 }
 
 impl From<Error> for ReadError {
@@ -156,11 +179,10 @@ pub struct CardSelection {
     pub client_gravatar: bool,
 }
 
-/// The target ID must come from the caller's authorized target lookup, not
-/// directly from a request. This reader independently enforces the actor's
-/// realm and delivery-email visibility, but does not decide which users a
-/// guest can access.
-pub async fn read_authorized_snapshot(
+/// Select the requested numeric target only within the authenticated realm.
+/// Guests without access get a distinct error before any presentation work.
+/// Inactive targets remain visible under the same rules as active targets.
+async fn read_numeric_snapshot(
     db: &impl GenericClient,
     selection: CardSelection,
     aliases: &TimezoneAliases,
@@ -176,6 +198,9 @@ pub async fn read_authorized_snapshot(
     else {
         return Ok(None);
     };
+    if !row.try_get::<_, bool>(17)? {
+        return Err(ReadError::InsufficientPermission);
+    }
     let email: String = row.try_get(0)?;
     let id: i32 = row.try_get(1)?;
     let avatar_source: String = row.try_get(2)?;
@@ -262,13 +287,13 @@ pub async fn read_authorized_snapshot(
 
 /// Runtime avatar settings are shared with the self-profile reader.
 /// The peer client-gravatar flag never affects system or stored avatars.
-pub async fn read_authorized_with_runtime_presentation(
+pub async fn read_numeric_with_runtime_presentation(
     db: &impl GenericClient,
     selection: CardSelection,
     presentation: &ProfileReadRehearsal,
 ) -> Result<Option<ProfileCard>, ReadError> {
     let avatars = presentation.avatars();
-    read_authorized_snapshot(
+    read_numeric_snapshot(
         db,
         selection,
         &presentation.aliases,
