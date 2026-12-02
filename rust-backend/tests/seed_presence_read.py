@@ -4,6 +4,8 @@
 import json
 import os
 import socket
+import sys
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -96,6 +98,55 @@ def main() -> None:
                     "expected": result,
                 }
             )
+    decimals = {
+        chr(codepoint): digit
+        for codepoint in range(128, sys.maxunicode + 1)
+        if (digit := unicodedata.decimal(chr(codepoint), None)) is not None
+    }
+    limit = sys.get_int_max_str_digits()
+    selectors = [
+        "",
+        "123",
+        "00123",
+        "+12",
+        "-12",
+        "+0",
+        "-0",
+        "1_2",
+        "1__2",
+        "_12",
+        "12_",
+        "1_ 2",
+        "1.0",
+        "1e2",
+        "١٢",
+        " ١_２ ",
+        "＋1",
+        "Ⅳ",
+        "²",
+        "①",
+        "  \t\n+42   ",
+        "\u00a0+42\u2009",
+        "\u001c42\u001f",
+        "\u001cpresence@testserver\u001f",
+        "  Public@example.test  ",
+        "-2147483648",
+        "-2147483649",
+        "2147483647",
+        "2147483648",
+        "99999999999999999999999999",
+        "0" * (limit + 1),
+    ]
+    selectors.extend(decimals)
+    selector_cases = []
+    for selector in selectors:
+        try:
+            value = int(selector)
+        except ValueError:
+            expected = {"email": selector.strip()}
+        else:
+            expected = {"id": value} if -(2**31) <= value < 2**31 else {"out_of_range": True}
+        selector_cases.append({"selector": selector, "expected": expected})
     (root / "presence-reference.json").write_text(
         json.dumps(
             {
@@ -103,6 +154,9 @@ def main() -> None:
                 "now": int(clock.timestamp()),
                 "server_timestamp": clock.timestamp(),
                 "threshold": settings.OFFLINE_THRESHOLD_SECS,
+                "selector_cases": selector_cases,
+                "decimal_digits": decimals,
+                "max_integer_digits": limit,
             }
         )
     )

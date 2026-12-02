@@ -116,9 +116,88 @@ mod tests {
 
 /// Selectors already classified by the calling compatibility layer.
 /// The email variant takes the public realm email, not the login address.
+#[derive(Debug, PartialEq, Eq)]
 pub enum SelectedUser<'a> {
     Id(i32),
     VisibleEmail(&'a str),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PathSelector<'a> {
+    Selected(SelectedUser<'a>),
+    OutOfRangeId,
+}
+
+pub struct SelectorPolicy {
+    decimal_digits: std::collections::BTreeMap<char, u8>,
+    max_integer_digits: usize,
+}
+
+impl SelectorPolicy {
+    /// The table and integer limit come from the deployment's Python
+    /// runtime. ASCII digits are intrinsic and are not required in the table.
+    pub fn from_python(
+        decimal_digits: std::collections::BTreeMap<char, u8>,
+        max_integer_digits: usize,
+    ) -> Option<Self> {
+        if decimal_digits
+            .iter()
+            .any(|(ch, digit)| ch.is_ascii() || *digit > 9)
+        {
+            return None;
+        }
+        Some(Self {
+            decimal_digits,
+            max_integer_digits,
+        })
+    }
+
+    pub fn classify<'a>(&self, raw: &'a str) -> PathSelector<'a> {
+        let email = || {
+            PathSelector::Selected(SelectedUser::VisibleEmail(raw.trim_matches(|ch: char| {
+                ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch)
+            })))
+        };
+        let number = raw.trim_matches(char::is_whitespace);
+        let (negative, body) = if let Some(rest) = number.strip_prefix('-') {
+            (true, rest)
+        } else {
+            (false, number.strip_prefix('+').unwrap_or(number))
+        };
+        let mut magnitude = Some(0u32);
+        let mut previous_digit = false;
+        let mut digits = 0usize;
+        for ch in body.chars() {
+            if ch == '_' && previous_digit {
+                previous_digit = false;
+                continue;
+            }
+            let digit = ch
+                .to_digit(10)
+                .or_else(|| self.decimal_digits.get(&ch).copied().map(u32::from));
+            let Some(digit) = digit else { return email() };
+            digits += 1;
+            if self.max_integer_digits != 0 && digits > self.max_integer_digits {
+                return email();
+            }
+            previous_digit = true;
+            magnitude = magnitude.and_then(|m| m.checked_mul(10)?.checked_add(digit));
+        }
+        if !previous_digit {
+            return email();
+        }
+        let id = magnitude.and_then(|n| {
+            i32::try_from(if negative {
+                -i64::from(n)
+            } else {
+                i64::from(n)
+            })
+            .ok()
+        });
+        id.map_or(PathSelector::OutOfRangeId, |id| {
+            PathSelector::Selected(SelectedUser::Id(id))
+        })
+    }
 }
 
 pub enum ReadOutcome {

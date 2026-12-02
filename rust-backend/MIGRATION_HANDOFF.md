@@ -12076,3 +12076,9 @@ actor and a previously classified numeric ID or public realm email.
 A read-only PostgreSQL fixture compares the current Django policies,
 including the separately configured presence visibility flag. No API
 route or default changed; path parsing and staging remain unverified.
+
+The unrouted path classifier now matches Python integer-first lookup,
+including signed values, separators, Unicode decimal digits, oversized
+numeric IDs, and Python's separate email whitespace trim. Its decimal
+table and digit cap must come from the supported runtime. The fixture
+checks every non-ASCII decimal digit against Python. No route is enabled.

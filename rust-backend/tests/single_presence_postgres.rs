@@ -1,6 +1,8 @@
 #![cfg(all(feature = "http", target_os = "linux"))]
 
-use _zulip_backend::http::single_presence::{ReadOutcome, SelectedUser, Timing, project, read};
+use _zulip_backend::http::single_presence::{
+    PathSelector, ReadOutcome, SelectedUser, SelectorPolicy, Timing, project, read,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -16,6 +18,15 @@ struct Fixture {
     server_timestamp: f64,
     threshold: i64,
     cases: Vec<Case>,
+    selector_cases: Vec<SelectorCase>,
+    decimal_digits: std::collections::BTreeMap<char, u8>,
+    max_integer_digits: usize,
+}
+
+#[derive(Deserialize)]
+struct SelectorCase {
+    selector: String,
+    expected: Value,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +56,22 @@ async fn single_presence_matches_django() {
     let fixture: Fixture =
         serde_json::from_reader(fs::File::open(root.join("presence-reference.json")).unwrap())
             .unwrap();
+    let policy =
+        SelectorPolicy::from_python(fixture.decimal_digits, fixture.max_integer_digits).unwrap();
+    for case in &fixture.selector_cases {
+        let observed = match policy.classify(&case.selector) {
+            PathSelector::Selected(SelectedUser::Id(id)) => serde_json::json!({"id": id}),
+            PathSelector::Selected(SelectedUser::VisibleEmail(email)) => {
+                serde_json::json!({"email": email})
+            }
+            PathSelector::OutOfRangeId => serde_json::json!({"out_of_range": true}),
+        };
+        assert_eq!(observed, case.expected, "{}", case.selector.escape_debug());
+    }
+    eprintln!(
+        "{} path selectors matched the exact Python runtime.",
+        fixture.selector_cases.len()
+    );
     let (mut client, connection) = Config::new()
         .host_path(sock)
         .port(55439)
