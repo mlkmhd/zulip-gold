@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_SINGLE_PRESENCE_CONFIG").is_some() {
+                return Err("Single-presence pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR").is_some() {
                 return Err("Own-profile pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -235,6 +238,15 @@ async fn user_read_router(
                 .map_err(|_| "Own-profile pilot bundle could not be loaded")
         })
         .transpose()?;
+    let presence_rehearsal = env::var_os("ZULIP_RUST_SINGLE_PRESENCE_CONFIG")
+        .map(|file| {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("Single-presence pilot requires signed sessions and Redis");
+            }
+            _zulip_backend::http::single_presence::PresenceRehearsal::from_file(Path::new(&file))
+                .map_err(|_| "Single-presence pilot settings could not be loaded")
+        })
+        .transpose()?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -260,7 +272,7 @@ async fn user_read_router(
             )?,
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
             own_profile_rehearsal,
-            presence_rehearsal: None,
+            presence_rehearsal,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,

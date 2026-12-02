@@ -292,7 +292,7 @@ pub async fn read(
     })
 }
 
-/// Private opt-in config. The normal binary does not construct this.
+/// Settings for the explicitly enabled single-presence HTTP pilot.
 pub struct PresenceRehearsal {
     pub selectors: SelectorPolicy,
     pub group_limits: bool,
@@ -303,3 +303,62 @@ pub struct PresenceRehearsal {
 
 pub const PATH: &str = "/api/v1/users/{id_or_email}/presence";
 pub const SESSION_PATH: &str = "/json/users/{id_or_email}/presence";
+
+impl PresenceRehearsal {
+    /// Read trusted startup settings rather than inferring a visibility policy.
+    pub fn from_file(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::{
+            fs,
+            io::{self, Read},
+        };
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Config {
+            format: u32,
+            decimal_digits: std::collections::BTreeMap<char, u8>,
+            max_integer_digits: usize,
+            group_limits: bool,
+            offset_seconds: i64,
+            offline_threshold_seconds: i64,
+        }
+        let invalid =
+            || io::Error::new(io::ErrorKind::InvalidData, "invalid presence pilot config");
+        let meta = fs::symlink_metadata(path)?;
+        if !path.is_absolute() || !meta.file_type().is_file() || meta.len() > 65_536 {
+            return Err(invalid());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(invalid());
+            }
+        }
+        let mut contents = Vec::new();
+        fs::File::open(path)?
+            .take(65_537)
+            .read_to_end(&mut contents)?;
+        if contents.len() > 65_536 {
+            return Err(invalid());
+        }
+        let input: Config = serde_json::from_slice(&contents).map_err(|_| invalid())?;
+        if input.format != 1
+            || input.decimal_digits.is_empty()
+            || timing_offset_unsupported(input.offset_seconds)
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            selectors: SelectorPolicy::from_python(input.decimal_digits, input.max_integer_digits)
+                .ok_or_else(invalid)?,
+            group_limits: input.group_limits,
+            offset_seconds: input.offset_seconds,
+            offline_threshold_seconds: input.offline_threshold_seconds,
+            clock: std::time::SystemTime::now,
+        })
+    }
+}
+
+fn timing_offset_unsupported(offset: i64) -> bool {
+    !(-1_000_000..=1_000_000).contains(&offset)
+}

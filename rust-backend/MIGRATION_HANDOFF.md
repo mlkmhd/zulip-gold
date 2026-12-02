@@ -12087,3 +12087,12 @@ The private authenticated loopback listener now rehearses both
 single-presence HTTP aliases, with actual Django GET/HEAD references and
 the existing shared session/Basic dispatch. The normal binary still
 leaves presence off; no deployment route or coverage increment yet.
+
+The normal binary accepts an explicit owner-private absolute JSON file at
+ZULIP_RUST_SINGLE_PRESENCE_CONFIG. Omission leaves the pilot off; opt-in
+requires existing database, signed-session and Redis configuration.
+Format 1 requires decimal_digits (non-ASCII character-to-digit map),
+max_integer_digits, group_limits, offset_seconds and offline_threshold_seconds.
+Supply values from the same Django runtime and do not infer a visibility
+default. The actual binary was tested locally for both group-limit values
+and live server time. No production config or proxy includes were changed.

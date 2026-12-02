@@ -234,7 +234,9 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
             axum::serve(listener, app).await.unwrap()
         }));
     }
+    let binary_root = root.to_path_buf();
     tokio::task::spawn_blocking(move || {
+        verify_binary(&binary_root, &fixture);
         for case in fixture.cases {
             let addr = listeners[usize::from(case.group_limits) + 1];
             for transport in case.transports {
@@ -288,4 +290,158 @@ fn call(
         meta.split_whitespace().nth(1).unwrap().parse().unwrap(),
         data.to_owned(),
     )
+}
+
+fn verify_binary(root: &Path, fixture: &Fixture) {
+    use std::{
+        io::{BufRead, BufReader},
+        net::SocketAddr,
+        process::{Child, Command, Stdio},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    struct Process(Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn start(mut cmd: Command) -> (Process, SocketAddr) {
+        let mut proc = Process(cmd.stderr(Stdio::piped()).spawn().unwrap());
+        let mut reader = BufReader::new(proc.0.stderr.take().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let addr = line
+            .strip_prefix("Zulip HTTP listening on ")
+            .expect("binary did not bind")
+            .trim()
+            .parse()
+            .unwrap();
+        proc.0.stderr = Some(reader.into_inner());
+        (proc, addr)
+    }
+    let redis = root.join("profile-redis.sock");
+    assert!(
+        fs::symlink_metadata(&redis)
+            .unwrap()
+            .file_type()
+            .is_socket()
+    );
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_zulip-http"));
+        cmd.env_clear()
+            .env(
+                "ZULIP_RUST_DATABASE_URL",
+                format!(
+                    "host={}/pg-sock port=55439 user=fixture dbname=zulip_test",
+                    root.display()
+                ),
+            )
+            .env("ZULIP_RUST_EXTERNAL_HOST", &fixture.external_host)
+            .env(
+                "ZULIP_RUST_DJANGO_AUTH_BACKENDS",
+                fixture.auth_backends.to_string(),
+            )
+            .env(
+                "ZULIP_RUST_DJANGO_SECRET_KEY_FILE",
+                root.join("presence-fixture-signing"),
+            )
+            .env("ZULIP_RUST_SESSION_COOKIE_NAME", &fixture.session_cookie)
+            .env("ZULIP_RUST_CSRF_COOKIE_NAME", &fixture.csrf_cookie)
+            .env(
+                "ZULIP_RUST_REDIS_URL",
+                format!("redis+unix://{}", redis.display()),
+            )
+            .env("ZULIP_RUST_RATE_LIMIT_RULES", "[[60,200]]")
+            .env("ZULIP_RUST_REDIS_KEY_PREFIX", "fixture-presence-binary:")
+            .env("ZULIP_LOCALE_DIR", "../locale")
+            .arg("127.0.0.1:0");
+        cmd
+    };
+
+    let (off, off_addr) = start(command());
+    let sample = &fixture.cases[0];
+    assert_eq!(
+        call(off_addr, &sample.host, &sample.transports[0], "GET", true).0,
+        404
+    );
+    drop(off);
+    let mut bad = command();
+    bad.env(
+        "ZULIP_RUST_SINGLE_PRESENCE_CONFIG",
+        root.join("not-present.json"),
+    );
+    let rejected = bad.output().unwrap();
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("Single-presence pilot settings could not be loaded")
+    );
+
+    for group_limits in [true, false] {
+        let file = root.join(if group_limits {
+            "profile-presence-limited.json"
+        } else {
+            "profile-presence-unlimited.json"
+        });
+        fs::write(
+            &file,
+            serde_json::to_vec(&serde_json::json!({
+                "format": 1,
+                "decimal_digits": fixture.decimal_digits,
+                "max_integer_digits": fixture.max_integer_digits,
+                "group_limits": group_limits,
+                "offset_seconds": 70,
+                "offline_threshold_seconds": fixture.threshold
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut on = command();
+        on.env("ZULIP_RUST_SINGLE_PRESENCE_CONFIG", &file);
+        let (_child, addr) = start(on);
+        for case in fixture
+            .cases
+            .iter()
+            .filter(|case| case.group_limits == group_limits)
+        {
+            for transport in &case.transports {
+                let (status, body) = call(addr, &case.host, transport, "GET", true);
+                assert_eq!(status, transport.status, "{}", case.label);
+                let mut actual: Value = serde_json::from_str(&body).unwrap();
+                let mut expected = case.expected.clone();
+                if status == 200 {
+                    let server = actual
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("server_timestamp")
+                        .unwrap()
+                        .as_f64()
+                        .unwrap();
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs_f64();
+                    assert!((now - server).abs() <= 5.0);
+                    expected.as_object_mut().unwrap().remove("server_timestamp");
+                    let ref_presence = &mut expected["presence"];
+                    let timestamp = ref_presence["website"]["timestamp"].as_i64().unwrap();
+                    let predicted = if server as i64 - timestamp > fixture.threshold {
+                        serde_json::json!("offline")
+                    } else {
+                        ref_presence["website"]["status"].clone()
+                    };
+                    ref_presence["aggregated"]["status"] = predicted;
+                }
+                assert_eq!(actual, expected, "{}", case.label);
+                let (head, empty) = call(addr, &case.host, transport, "HEAD", true);
+                assert_eq!(head, transport.status, "{}", case.label);
+                assert!(empty.is_empty());
+            }
+        }
+    }
+    eprintln!(
+        "Normal binary default off; explicit config serves both presence HTTP variants with real clock and both visibility flag values."
+    );
 }
