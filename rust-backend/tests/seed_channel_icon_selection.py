@@ -10,7 +10,7 @@ from uuid import UUID
 
 import django
 from django.conf import settings
-from django.test import Client
+from django.test import Client, override_settings
 from read_proxy_fixture import validate_fixture, validate_local_root
 
 
@@ -105,6 +105,46 @@ def main() -> None:
             }
         )
     (root / "channel-icon-selection.json").write_text(json.dumps(cases))
+
+    Realm.objects.filter(id=realm.id).update(enable_spectator_access=True)
+    cases = []
+    for label, channel, version, enabled, wanted in (
+        ("public", public, None, True, 200),
+        ("private", private, None, True, 400),
+        ("stale", public, "wrong", True, 404),
+        ("no-icon", absent, None, True, 404),
+        ("feature-disabled", public, None, False, 401),
+        ("foreign", foreign, None, True, 400),
+    ):
+        query = {"v": version} if version is not None else {}
+        client = Client()
+        with override_settings(WEB_PUBLIC_STREAMS_ENABLED=enabled):
+            response = client.get(
+                f"/json/streams/{channel.id}/icon", query, headers={"Host": realm.host}
+            )
+            basic = client.get(
+                f"/api/v1/streams/{channel.id}/icon", query, headers={"Host": realm.host}
+            )
+        assert basic.status_code == 401, (label, basic.status_code)
+        assert response.status_code == wanted, (label, response.status_code)
+        path = None
+        if wanted == 200:
+            assert response.content == blob
+            path = channel_icon_path(realm.id, channel.id, key)
+        cases.append(
+            {
+                "label": label,
+                "actor": 0,
+                "realm": realm.id,
+                "channel": channel.id,
+                "version": version,
+                "status": wanted,
+                "key": str(key),
+                "path": path,
+                "enabled": enabled,
+            }
+        )
+    (root / "channel-icon-spectator.json").write_text(json.dumps(cases))
 
 
 if __name__ == "__main__":

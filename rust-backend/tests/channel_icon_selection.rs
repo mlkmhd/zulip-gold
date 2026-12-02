@@ -1,6 +1,6 @@
 #![cfg(all(feature = "http", target_os = "linux"))]
 
-use _zulip_backend::http::channel_icon::{Selection, read_authenticated_icon};
+use _zulip_backend::http::channel_icon::{Selection, read_authenticated_icon, read_spectator_icon};
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -19,6 +19,8 @@ struct Case {
     status: u16,
     key: String,
     path: Option<String>,
+    #[serde(default)]
+    enabled: bool,
 }
 
 #[tokio::test]
@@ -77,6 +79,35 @@ async fn authenticated_icon_selection_matches_django() {
         };
         assert_eq!(selection, wanted, "{}", case.label);
     }
+    let spectator: Vec<Case> =
+        serde_json::from_reader(fs::File::open(root.join("channel-icon-spectator.json")).unwrap())
+            .unwrap();
+    assert_eq!(spectator.len(), 6);
+    for case in spectator {
+        let selection = read_spectator_icon(
+            &tx,
+            case.realm,
+            case.channel,
+            case.version.as_deref(),
+            case.enabled,
+        )
+        .await
+        .unwrap();
+        let wanted = match case.status {
+            200 => Selection::Selected {
+                key: case.key,
+                path: case.path.unwrap(),
+            },
+            404 => Selection::NotFound,
+            400 => Selection::InvalidChannel,
+            401 => Selection::AuthenticationRequired,
+            _ => panic!("unexpected fixture status"),
+        };
+        assert_eq!(selection, wanted, "{}", case.label);
+    }
+    eprintln!(
+        "6 spectator channel-icon selections match Django and anonymous REST stays authentication-only."
+    );
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();

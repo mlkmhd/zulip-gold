@@ -12290,3 +12290,8 @@ and the exact optional icon version before returning only a canonical
 storage key. Eight Django fixture outcomes cover public/archived
 channels, unavailable metadata and nonexistent/stale icons. Django
 still serves bytes; no storage or routing change.
+
+The separate spectator icon selector now matches six Django reference
+outcomes. It requires global and realm spectator enablement and the
+specific channel's public flag; anonymous REST still requires auth.
+Storage and HTTP routing are unchanged.

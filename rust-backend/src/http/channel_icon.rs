@@ -23,6 +23,7 @@ const AUTHENTICATED_ICON: &str = concat!(
 #[derive(Debug, PartialEq, Eq)]
 pub enum Selection {
     InvalidChannel,
+    AuthenticationRequired,
     NotFound,
     Selected { key: String, path: String },
 }
@@ -42,12 +43,43 @@ pub async fn read_authenticated_icon(
     else {
         return Ok(Selection::InvalidChannel);
     };
-    let Some(key) = row.try_get::<_, Option<String>>(0)? else {
-        return Ok(Selection::NotFound);
+    Ok(select_key(row.try_get(0)?, realm, channel, version))
+}
+
+fn select_key(key: Option<String>, realm: i32, channel: i64, version: Option<&str>) -> Selection {
+    let Some(key) = key else {
+        return Selection::NotFound;
     };
     if version.is_some_and(|version| version != key) {
-        return Ok(Selection::NotFound);
+        return Selection::NotFound;
     }
     let path = format!("channel-icons/{realm}/{channel}/{key}.png");
-    Ok(Selection::Selected { key, path })
+    Selection::Selected { key, path }
+}
+
+const SPECTATOR_ICON: &str = "
+    SELECT s.id, s.icon_key::text
+      FROM zulip.zerver_realm AS r
+      LEFT JOIN zulip.zerver_stream AS s ON s.realm_id = r.id AND s.id = $2 AND s.is_web_public
+     WHERE r.id = $1 AND NOT r.deactivated AND r.enable_spectator_access AND r.plan_type <> 2";
+
+/// Only the anonymous browser alias uses this gate. A valid public channel
+/// can have a missing or stale icon, distinct from an ineligible channel.
+pub async fn read_spectator_icon(
+    db: &impl GenericClient,
+    realm: i32,
+    channel: i64,
+    version: Option<&str>,
+    server_public_streams: bool,
+) -> Result<Selection, Error> {
+    if !server_public_streams {
+        return Ok(Selection::AuthenticationRequired);
+    }
+    let Some(row) = db.query_opt(SPECTATOR_ICON, &[&realm, &channel]).await? else {
+        return Ok(Selection::AuthenticationRequired);
+    };
+    if row.try_get::<_, Option<i64>>(0)?.is_none() {
+        return Ok(Selection::InvalidChannel);
+    }
+    Ok(select_key(row.try_get(1)?, realm, channel, version))
 }
