@@ -12118,3 +12118,12 @@ policy defaults or independent coverage changed.
 Both legacy realm-presence aliases now have private TCP fixtures using
 the existing Basic and signed-session request dispatcher. The normal
 binary leaves this pilot off; no deployment route or coverage increment.
+
+The normal binary accepts the same owner-private settings format for
+this separate pilot via ZULIP_RUST_REALM_PRESENCE_CONFIG. It remains off
+unless configured. Private nginx TLS, Django default, Rust opt-in and
+manual rollback verified both aliases with real runtime clocks, headers,
+twelve quota charges and twelve activity records. The Rust-down request
+returned HTTP 502 and did not hit Django. OPTIONS and non-read methods
+stay with Django. Independent coverage is 45/171 OpenAPI operations and
+44/190 explicit web operations on main. No production config changed.

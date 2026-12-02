@@ -4,6 +4,8 @@
 import json
 import os
 import socket
+import sys
+import unicodedata
 from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,7 +45,8 @@ def main() -> None:
         realm__string_id="zephyr", is_active=True, is_bot=False
     ).first()
     assert foreign is not None
-    clock = datetime(2026, 12, 2, 8, 0, 0, 250000, tzinfo=UTC)
+    stage_live = os.environ.get("ZULIP_REALM_PRESENCE_STAGING") == "1"
+    clock = datetime.now(UTC) if stage_live else datetime(2026, 12, 2, 8, 0, 0, 250000, tzinfo=UTC)
     cutoff = clock - timedelta(days=14)
     public = "realm-presence-fixture@testserver"
     UserProfile.objects.filter(id=member.id).update(
@@ -148,6 +151,7 @@ def main() -> None:
                 "server_timestamp": clock.timestamp(),
                 "offset_seconds": settings.PRESENCE_LEGACY_EVENT_OFFSET_FOR_ACTIVITY_SECONDS,
                 "cases": cases,
+                "boundary_email": boundary.email,
                 "external_host": settings.EXTERNAL_HOST,
                 "session_cookie": settings.SESSION_COOKIE_NAME,
                 "csrf_cookie": settings.CSRF_COOKIE_NAME,
@@ -156,6 +160,24 @@ def main() -> None:
         )
     )
     (root / "realm-presence-fixture-signing").write_text(settings.SECRET_KEY)
+    if stage_live:
+        decimal = {
+            chr(cp): digit
+            for cp in range(128, sys.maxunicode + 1)
+            if (digit := unicodedata.decimal(chr(cp), None)) is not None
+        }
+        (root / "realm-presence-stage-config.json").write_text(
+            json.dumps(
+                {
+                    "format": 1,
+                    "decimal_digits": decimal,
+                    "max_integer_digits": sys.get_int_max_str_digits(),
+                    "group_limits": settings.CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE,
+                    "offset_seconds": settings.PRESENCE_LEGACY_EVENT_OFFSET_FOR_ACTIVITY_SECONDS,
+                    "offline_threshold_seconds": settings.OFFLINE_THRESHOLD_SECS,
+                }
+            )
+        )
     print(f"Django recorded {len(cases)} legacy realm-presence responses.", flush=True)
 
 

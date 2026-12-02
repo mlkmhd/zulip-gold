@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_REALM_PRESENCE_CONFIG").is_some() {
+                return Err("Realm-presence pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_SINGLE_PRESENCE_CONFIG").is_some() {
                 return Err("Single-presence pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -247,6 +250,22 @@ async fn user_read_router(
                 .map_err(|_| "Single-presence pilot settings could not be loaded")
         })
         .transpose()?;
+    let realm_presence_rehearsal = env::var_os("ZULIP_RUST_REALM_PRESENCE_CONFIG")
+        .map(|file| {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("Realm-presence pilot requires signed sessions and Redis");
+            }
+            let shared = _zulip_backend::http::single_presence::PresenceRehearsal::from_file(
+                Path::new(&file),
+            )
+            .map_err(|_| "Realm-presence pilot settings could not be loaded")?;
+            Ok(_zulip_backend::http::realm_presence::Rehearsal {
+                group_limits: shared.group_limits,
+                offset_seconds: shared.offset_seconds,
+                clock: std::time::SystemTime::now,
+            })
+        })
+        .transpose()?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -273,7 +292,7 @@ async fn user_read_router(
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
             own_profile_rehearsal,
             presence_rehearsal,
-            realm_presence_rehearsal: None,
+            realm_presence_rehearsal,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,

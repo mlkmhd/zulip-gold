@@ -24,14 +24,15 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۴۴ از ۱۷۱ عملیات OpenAPI (۲۵٫۷٪)
-و ۴۳ از ۱۹۰ عملیات صریح وب (۲۲٫۶٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۴۵ از ۱۷۱ عملیات OpenAPI (۲۶٫۳٪)
+و ۴۴ از ۱۹۰ عملیات صریح وب (۲۳٫۲٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
 | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------- |
 | `GET /api/v1/users/me` و `GET /json/users/me` با `HEAD` متناظر | Basic/session، PostgreSQL، آواتار در زمان درخواست، Redis و ثبت فعالیت RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
 | `GET /api/v1/users/{user_id_or_email}/presence` و نام مستعار وب با `HEAD` متناظر | شناسه یا ایمیل نمایشی، خواندن وضعیت حضور و تنظیم دسترسی سازمان، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
+| `GET /api/v1/realm/presence` و نام مستعار وب با `HEAD` متناظر | وضعیت حضور قدیمی سازمان با تاریخچهٔ دو هفته‌ای، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
 | `GET /api/v1/users/me/alert_words` و `HEAD` متناظر                                                                    | Basic Auth، خواندن PostgreSQL، سهمیهٔ مشترک Redis و صف فعالیت RabbitMQ                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
 | `GET /json/users/me/alert_words` و `HEAD` متناظر                                                                      | نشست امضاشدهٔ Django، CSRF روش‌های امن، سهمیه و فعالیت                                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی با تنظیم نشست                          | Django               |
 | `GET /api/v1/saved_snippets` و `HEAD` متناظر                                                                          | Basic Auth، خواندن PostgreSQL، سهمیهٔ Redis و صف فعالیت RabbitMQ                                      | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
@@ -594,7 +595,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/realm/linkifiers`                              | `reorder-linkifiers`                   | `zerver.views.realm_linkifiers.reorder_linkifiers`                             | Django                         |
 | `POST`   | `/api/v1/realm/playgrounds`                             | `add-code-playground`                  | `zerver.views.realm_playgrounds.add_realm_playground`                          | Django                         |
 | `DELETE` | `/api/v1/realm/playgrounds/{playground_id}`             | `remove-code-playground`               | `zerver.views.realm_playgrounds.delete_realm_playground`                       | Django                         |
-| `GET`    | `/api/v1/realm/presence`                                | `get-presence`                         | `zerver.views.presence.get_statuses_for_realm`                                 | Django                         |
+| `GET`    | `/api/v1/realm/presence`                                | `get-presence`                         | `zerver.views.presence.get_statuses_for_realm`                                 | Rust اختیاری                   |
 | `GET`    | `/api/v1/realm/profile_fields`                          | `get-custom-profile-fields`            | `zerver.views.custom_profile_fields.list_realm_custom_profile_fields`          | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/realm/profile_fields`                          | `reorder-custom-profile-fields`        | `zerver.views.custom_profile_fields.reorder_realm_custom_profile_fields`       | Django                         |
 | `POST`   | `/api/v1/realm/profile_fields`                          | `create-custom-profile-field`          | `zerver.views.custom_profile_fields.create_realm_custom_profile_field`         | Django                         |
@@ -806,7 +807,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/logo`                                    | `DELETE`, `GET`, `POST`  | Django                                                          |
 | `/json/realm/playgrounds`                             | `POST`                   | Django                                                          |
 | `/json/realm/playgrounds/{playground_id}`             | `DELETE`                 | Django                                                          |
-| `/json/realm/presence`                                | `GET`                    | Django                                                          |
+| `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |
 | `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن در Django                          |
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Django                                                          |
 | `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django                                                          |
