@@ -8,6 +8,8 @@ from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING, TypeAlias, cast
 
+from django.db.models import QuerySet
+
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 if TYPE_CHECKING:
@@ -81,17 +83,26 @@ _channel_indexes_backend = load_native_contract(
 _build_prepared_subscription_channel_indexes = getattr(
     _channel_indexes_backend, "build_prepared_subscription_channel_indexes", None
 )
+_build_projected_subscription_channel_indexes = getattr(
+    _channel_indexes_backend, "build_projected_subscription_channel_indexes", None
+)
 
 
 def build_subscription_channel_indexes(
     rows: Iterable[_SubscriptionChannelRow],
 ) -> tuple[dict[int, int], dict[int, RawStreamDict]]:
+    projected = _build_projected_subscription_channel_indexes
     native = _build_prepared_subscription_channel_indexes
-    if native is not None:
+    prepared = None
+    if projected is not None and type(rows) is QuerySet:
+        # Ordinary QuerySet iteration keeps the same dicts available to the
+        # caller and to the Python fallback, without a second SQL query.
+        prepared = projected(rows)
+    elif native is not None:
         rows = list(rows)
         prepared = native(rows)
-        if prepared is not None:
-            return cast("tuple[dict[int, int], dict[int, RawStreamDict]]", prepared)
+    if prepared is not None:
+        return cast("tuple[dict[int, int], dict[int, RawStreamDict]]", prepared)
     return (
         {stream["recipient_id"]: stream["id"] for stream in rows},
         {stream["id"]: stream for stream in rows},

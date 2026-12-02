@@ -11952,3 +11952,10 @@ The established callback order and truncation marker are unchanged.
 Rust reads the existing Django union rows without a Python list copy.
 Selection, deactivated-user exclusion, sorting and the compatibility
 list binding stay unchanged. A native decline reuses the same query rows.
+
+### Subscription display indexes from selected channel rows
+
+Rust builds the existing display indexes from Django's channel QuerySet
+without making a second list of row references. The indexes retain the
+original row objects and order, including for policy labels added later.
+Django still selects channels and enforces the same visibility rules.

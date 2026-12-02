@@ -1,5 +1,6 @@
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import orjson
 from django.conf import settings
@@ -13,6 +14,7 @@ from zerver.actions.streams import (
     do_change_stream_permission,
     do_deactivate_stream,
 )
+from zerver.lib import native_channel_payload
 from zerver.lib.email_mirror_helpers import encode_email_address, get_channel_email_token
 from zerver.lib.event_types import SingleSubscription
 from zerver.lib.subscription_info import gather_subscriptions, gather_subscriptions_helper
@@ -32,6 +34,7 @@ from zerver.models.streams import get_stream
 from zerver.models.users import get_system_bot
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
     from django.test.client import _MonkeyPatchedWSGIResponse as TestHttpResponse
 
 
@@ -861,6 +864,59 @@ class GetSubscribersTest(ZulipTestCase):
                 # the bot, Othello (who is not long_term_idle), and current user
                 self.assert_length(sub["partial_subscribers"], 3)
                 self.assertIsNone(sub.get("subscribers"))
+
+    def test_projected_subscription_channel_indexes_keep_selected_rows(self) -> None:
+        projected = native_channel_payload._build_projected_subscription_channel_indexes
+        if projected is None:
+            self.skipTest("Projected channel indexes are unavailable")
+        realm = self.example_user("hamlet").realm
+
+        def selected_rows() -> "QuerySet[Stream, Any]":
+            return (
+                Stream.objects.filter(realm=realm)
+                .order_by("id")
+                .values(*Stream.API_FIELDS, "realm_id", "recipient_id")
+            )
+
+        baseline = selected_rows()
+        with (
+            patch.object(
+                native_channel_payload, "_build_projected_subscription_channel_indexes", None
+            ),
+            patch.object(
+                native_channel_payload, "_build_prepared_subscription_channel_indexes", None
+            ),
+            self.assert_database_query_count(1),
+        ):
+            expected = native_channel_payload.build_subscription_channel_indexes(baseline)
+        self.assertTrue(expected[0])
+        for decline in (False, True):
+            rows = selected_rows()
+
+            def run_projected(
+                incoming: object, *, selected: object = rows, should_decline: bool = decline
+            ) -> object:
+                self.assertIs(incoming, selected)
+                result = projected(incoming)
+                self.assertIsNotNone(result)
+                return None if should_decline else result
+
+            with (
+                self.subTest(decline=decline),
+                patch.object(
+                    native_channel_payload,
+                    "_build_projected_subscription_channel_indexes",
+                    side_effect=run_projected,
+                ) as build,
+                self.assert_database_query_count(1),
+            ):
+                actual = native_channel_payload.build_subscription_channel_indexes(rows)
+                build.assert_called_once_with(rows)
+                self.assertEqual(actual, expected)
+                self.assertEqual(list(actual[0]), list(expected[0]))
+                self.assertEqual(list(actual[1]), list(expected[1]))
+                for row in rows:
+                    self.assertIs(actual[1][row["id"]], row)
 
     def test_gather_subscriptions(self) -> None:
         """

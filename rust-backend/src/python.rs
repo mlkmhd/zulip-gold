@@ -906,6 +906,10 @@ mod _zulip_backend {
         module.add_function(wrap_pyfunction!(group_prepared_subscriber_rows, module)?)?;
         module.add("PREPARED_SUBSCRIPTION_CHANNEL_INDEXES_API", 1)?;
         module.add_function(wrap_pyfunction!(
+            build_projected_subscription_channel_indexes,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(
             build_prepared_subscription_channel_indexes,
             module
         )?)?;
@@ -6815,11 +6819,26 @@ mod _zulip_backend {
     fn build_prepared_subscription_channel_indexes<'py>(
         rows: &Bound<'py, PyList>,
     ) -> PyResult<Option<(Bound<'py, PyDict>, Bound<'py, PyDict>)>> {
-        let by_recipient = PyDict::new(rows.py());
-        let by_id = PyDict::new(rows.py());
-        let recipient_key = pyo3::intern!(rows.py(), "recipient_id");
-        let id_key = pyo3::intern!(rows.py(), "id");
-        for row in rows.iter() {
+        subscription_channel_indexes(rows.py(), rows.iter().map(Ok))
+    }
+
+    #[pyfunction]
+    fn build_projected_subscription_channel_indexes<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, Bound<'py, PyDict>)>> {
+        subscription_channel_indexes(rows.py(), rows.try_iter()?)
+    }
+
+    fn subscription_channel_indexes<'py>(
+        py: Python<'py>,
+        rows: impl Iterator<Item = PyResult<Bound<'py, PyAny>>>,
+    ) -> PyResult<Option<(Bound<'py, PyDict>, Bound<'py, PyDict>)>> {
+        let by_recipient = PyDict::new(py);
+        let by_id = PyDict::new(py);
+        let recipient_key = pyo3::intern!(py, "recipient_id");
+        let id_key = pyo3::intern!(py, "id");
+        for row in rows {
+            let row = row?;
             let Ok(row) = row.cast_exact::<PyDict>() else {
                 return Ok(None);
             };
