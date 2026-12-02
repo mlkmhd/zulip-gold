@@ -132,3 +132,135 @@ impl LoginPolicy {
         })
     }
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrandingPolicy {
+    pub root_domain_uri: String,
+    pub external_host: String,
+    pub external_uri_scheme: String,
+    pub realm_hosts: std::collections::BTreeMap<String, String>,
+    pub markdown_version: i32,
+    pub default_description: String,
+    pub web_public_streams_enabled: bool,
+    pub limited_plan: i32,
+    pub enable_gravatar: bool,
+    pub default_icon_url: String,
+    pub public_upload_base: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct PublicBranding {
+    pub realm_url: String,
+    pub realm_name: Option<String>,
+    pub realm_icon: Option<String>,
+    pub realm_description: Option<String>,
+    pub realm_web_public_access_enabled: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub enum BrandingRead {
+    Available(PublicBranding),
+    MissingRealm,
+    RenderInDjango,
+}
+
+/// Resolve branding for the selected realm. The stored rendering is reused
+/// only when Django would reuse it; it is not a new Markdown renderer.
+pub async fn read_public_branding(
+    db: &Client,
+    realm_id: Option<i32>,
+    policy: &BrandingPolicy,
+) -> io::Result<BrandingRead> {
+    let Some(realm_id) = realm_id else {
+        return Ok(BrandingRead::Available(PublicBranding {
+            realm_url: policy.root_domain_uri.clone(),
+            realm_name: None,
+            realm_icon: None,
+            realm_description: None,
+            realm_web_public_access_enabled: false,
+        }));
+    };
+    let row = db
+        .query_opt(
+            "SELECT realm.string_id, realm.name, realm.icon_source::text, realm.icon_version::integer,
+                    realm.rendered_description, realm.rendered_description_version::integer,
+                    ($2 AND realm.plan_type::integer <> $3 AND realm.enable_spectator_access
+                     AND EXISTS (
+                        SELECT 1 FROM zulip.zerver_stream stream
+                        WHERE stream.realm_id = realm.id AND stream.is_web_public
+                        AND NOT stream.invite_only AND stream.history_public_to_subscribers
+                     )) AS web_public
+             FROM zulip.zerver_realm realm WHERE realm.id = $1",
+            &[
+                &realm_id,
+                &policy.web_public_streams_enabled,
+                &policy.limited_plan,
+            ],
+        )
+        .await
+        .map_err(io::Error::other)?;
+    let Some(row) = row else {
+        return Ok(BrandingRead::MissingRealm);
+    };
+    let rendered: Option<String> = row
+        .try_get("rendered_description")
+        .map_err(io::Error::other)?;
+    let version: Option<i32> = row
+        .try_get("rendered_description_version")
+        .map_err(io::Error::other)?;
+    let Some((rendered, _)) = rendered
+        .zip(version)
+        .filter(|(_, version)| *version >= policy.markdown_version)
+    else {
+        return Ok(BrandingRead::RenderInDjango);
+    };
+
+    let subdomain: String = row.try_get("string_id").map_err(io::Error::other)?;
+    let host = if subdomain.is_empty() {
+        policy.external_host.clone()
+    } else {
+        policy
+            .realm_hosts
+            .get(&subdomain)
+            .cloned()
+            .unwrap_or_else(|| format!("{subdomain}.{}", policy.external_host))
+    };
+    let source: String = row.try_get("icon_source").map_err(io::Error::other)?;
+    let icon = if source == "U" {
+        let version: i32 = row.try_get("icon_version").map_err(io::Error::other)?;
+        let base = policy
+            .public_upload_base
+            .as_deref()
+            .unwrap_or("/user_avatars/");
+        if !base.ends_with('/') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid public icon base",
+            ));
+        }
+        format!("{base}{realm_id}/realm/icon.png?version={version}")
+    } else if policy.enable_gravatar {
+        use md5::{Digest, Md5};
+
+        let digest = Md5::digest(subdomain.to_lowercase().as_bytes());
+        format!(
+            "https://secure.gravatar.com/avatar/{:032x}?d=identicon",
+            u128::from_be_bytes(digest.into())
+        )
+    } else {
+        policy.default_icon_url.clone()
+    };
+
+    Ok(BrandingRead::Available(PublicBranding {
+        realm_url: format!("{}{host}", policy.external_uri_scheme),
+        realm_name: Some(row.try_get("name").map_err(io::Error::other)?),
+        realm_icon: Some(icon),
+        realm_description: Some(if rendered.is_empty() {
+            policy.default_description.clone()
+        } else {
+            rendered
+        }),
+        realm_web_public_access_enabled: row.try_get("web_public").map_err(io::Error::other)?,
+    }))
+}

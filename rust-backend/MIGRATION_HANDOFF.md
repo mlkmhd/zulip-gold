@@ -12357,3 +12357,11 @@ combines those rows with the project backend names and the server's
 configured backend-class matches. It preserves the root-domain errors
 and legacy advertised password, email, and LDAP username flags. This
 does not authenticate users or change the Django endpoint.
+
+The branding projection reads the current name, icon version and web-public
+stream eligibility, preserves root and custom-host URLs, and only uses a
+rendered description that meets Django's current Markdown version. It
+marks stale and missing renderings for Django instead of serving stale
+text or bypassing the existing renderer's database update. Local, default,
+Gravatar and public S3 icon URLs are compared against Django's policy.
+This remains an unrouted projection.

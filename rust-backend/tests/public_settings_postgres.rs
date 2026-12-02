@@ -3,7 +3,8 @@
 use std::{env, fs};
 
 use _zulip_backend::http::public_settings::{
-    LoginFlags, LoginPolicy, ResolvedLogin, read_login_flags,
+    BrandingPolicy, BrandingRead, LoginFlags, LoginPolicy, ResolvedLogin, read_login_flags,
+    read_public_branding,
 };
 use serde::Deserialize;
 use tokio_postgres::{Config, NoTls};
@@ -69,6 +70,60 @@ async fn public_login_flags_follow_current_realm_policy() {
             .await
             .unwrap();
         assert_eq!(actual, expected, "realm {:?}", case.subdomain);
+    }
+    drop(client);
+    driver.await.unwrap().unwrap();
+}
+
+#[derive(Deserialize)]
+struct BrandingCase {
+    realm_id: Option<i32>,
+    policy: BrandingPolicy,
+    outcome: BrandingRead,
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable project database and Django HTTP references"]
+async fn public_branding_follows_current_realm_rows() {
+    let socket = env::var("ZULGOLD_SUBDOMAIN_PG_SOCKET").unwrap();
+    let database = env::var("ZULGOLD_SUBDOMAIN_PG_DATABASE").unwrap();
+    let port = env::var("ZULGOLD_SUBDOMAIN_PG_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let file = env::var("ZULGOLD_PUBLIC_BRANDING_REFERENCE").unwrap();
+    assert!(socket.starts_with('/'));
+    assert_eq!(database, "restored_current");
+    let (client, connection) = Config::new()
+        .host_path(socket)
+        .port(port)
+        .dbname(&database)
+        .user("fixture")
+        .connect(NoTls)
+        .await
+        .unwrap();
+    let driver = tokio::spawn(connection);
+    client
+        .batch_execute("SET default_transaction_read_only = on")
+        .await
+        .unwrap();
+    let proof = client
+        .query_one(
+            "SELECT inet_server_addr()::text, current_database(), current_setting('transaction_read_only')",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(proof.get::<_, Option<String>>(0).is_none());
+    assert_eq!(proof.get::<_, String>(1), database);
+    assert_eq!(proof.get::<_, String>(2), "on");
+    let cases: Vec<BrandingCase> = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let actual = read_public_branding(&client, case.realm_id, &case.policy)
+            .await
+            .unwrap();
+        assert_eq!(actual, case.outcome, "realm {:?}", case.realm_id);
     }
     drop(client);
     driver.await.unwrap().unwrap();

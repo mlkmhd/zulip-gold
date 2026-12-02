@@ -97,3 +97,115 @@ def capture(path: Path, *, after_change: bool) -> None:
                 }
             )
     path.write_text(json.dumps(cases), encoding="utf-8")
+
+
+def capture_branding(path: Path, *, stage: str) -> None:
+    from unittest.mock import patch
+
+    from django.contrib.staticfiles.storage import staticfiles_storage
+    from django.core.cache import cache
+
+    from zerver.lib.realm_description import _DEFAULT_REALM_DESCRIPTION, markdown_version
+    from zerver.lib.upload.s3 import S3UploadBackend
+    from zerver.models import Stream
+
+    assert settings.TEST_SUITE and not settings.PRODUCTION
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT inet_server_addr(), current_database(), current_setting('listen_addresses')"
+        )
+        assert cursor.fetchone() == (None, "restored_current", "")
+
+    realm = Realm.objects.get(string_id="zulip")
+    realm.name = "Current Public Branding"
+    realm.icon_source = "U" if stage in {"local", "s3"} else "G"
+    realm.icon_version = 29
+    realm.rendered_description = "" if stage == "default" else "<p>Public fixture description</p>"
+    realm.rendered_description_version = markdown_version
+    realm.enable_spectator_access = True
+    if stage == "limited":
+        realm.plan_type = Realm.PLAN_TYPE_LIMITED
+    else:
+        realm.plan_type = Realm.PLAN_TYPE_SELF_HOSTED
+    realm.save()
+    Stream.objects.filter(realm=realm).update(is_web_public=False)
+    stream = Stream.objects.filter(realm=realm).order_by("id").first()
+    assert stream is not None
+    Stream.objects.filter(id=stream.id).update(
+        is_web_public=True, invite_only=False, history_public_to_subscribers=True, deactivated=True
+    )
+    cache.clear()
+
+    public_prefix = "https://static.example.invalid/icons/" if stage == "s3" else None
+    s3 = object.__new__(S3UploadBackend)
+    if public_prefix is not None:
+        s3.public_upload_url_base = public_prefix
+    cases = []
+    use_gravatar = stage == "gravatar"
+    for host, web_public in (
+        ("testserver", True),
+        ("alt.example.test", True),
+        ("alt.example.test", False),
+    ):
+        with override_settings(
+            ALLOWED_HOSTS=["testserver", ".testserver", "alt.example.test"],
+            EXTERNAL_HOST="testserver",
+            ROOT_DOMAIN_LANDING_PAGE=False,
+            REALM_HOSTS={"zulip": "alt.example.test"},
+            ENABLE_GRAVATAR=use_gravatar,
+            DEFAULT_AVATAR_URI=None,
+            WEB_PUBLIC_STREAMS_ENABLED=web_public,
+        ):
+            original = "zerver.lib.realm_icon.get_uploaded_realm_icon_url"
+            if public_prefix is not None:
+                with patch(original, s3.get_realm_icon_url):
+                    response = Client().get("/api/v1/server_settings", HTTP_HOST=host)
+            else:
+                response = Client().get("/api/v1/server_settings", HTTP_HOST=host)
+            assert response.status_code == 200
+            data = response.json()
+            projected = {
+                key: data.get(key)
+                for key in (
+                    "realm_url",
+                    "realm_name",
+                    "realm_icon",
+                    "realm_description",
+                    "realm_web_public_access_enabled",
+                )
+            }
+            if host == "testserver":
+                assert projected["realm_name"] is None
+            else:
+                assert projected["realm_name"] == realm.name
+                assert projected["realm_web_public_access_enabled"] == (
+                    web_public and stage != "limited"
+                )
+            outcome = (
+                "RenderInDjango"
+                if stage == "stale" and host != "testserver"
+                else {"Available": projected}
+            )
+            cases.append(
+                {
+                    "realm_id": None if host == "testserver" else realm.id,
+                    "policy": {
+                        "root_domain_uri": settings.ROOT_DOMAIN_URI,
+                        "external_host": settings.EXTERNAL_HOST,
+                        "external_uri_scheme": settings.EXTERNAL_URI_SCHEME,
+                        "realm_hosts": settings.REALM_HOSTS,
+                        "markdown_version": markdown_version,
+                        "default_description": _DEFAULT_REALM_DESCRIPTION,
+                        "web_public_streams_enabled": web_public,
+                        "limited_plan": Realm.PLAN_TYPE_LIMITED,
+                        "enable_gravatar": use_gravatar,
+                        "default_icon_url": staticfiles_storage.url("images/default-avatar.png")
+                        + "?version=0",
+                        "public_upload_base": public_prefix,
+                    },
+                    "outcome": outcome,
+                }
+            )
+    if stage == "stale":
+        Realm.objects.filter(id=realm.id).update(rendered_description_version=markdown_version - 1)
+    path.write_text(json.dumps(cases), encoding="utf-8")
