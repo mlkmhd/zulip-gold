@@ -12440,3 +12440,10 @@ No HTTP route, file access, attachment authorization, or thumbnail
 configuration is changed. The Django thumbnail-status GET path keeps
 its attachment checks, including the existing cached visibility refresh,
 and this checkpoint does not change independent API coverage.
+
+The readiness decision can now also interpret plain ASCII MIME types
+using Django's inline MIME list. Missing and blank inputs keep the
+existing behavior; parameters, whitespace and unsupported forms are
+left to the reference implementation. The isolated check compares the
+supported cases with Django's current decision and standard header
+parser. This does not change file serving or image decoding.

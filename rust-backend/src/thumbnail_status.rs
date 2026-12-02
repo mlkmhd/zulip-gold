@@ -30,6 +30,35 @@ pub fn complete(
         .all(|format| seen.contains(&format))
 }
 
+/// Whether the readiness check needs an additional transcoded thumbnail.
+///
+/// The inline MIME list comes from the same configuration as Django. Only
+/// simple MIME values are evaluated here. Parameters, whitespace and legacy
+/// header forms must still use Django's header parser. This does not decide
+/// how to decode or serve the uploaded file.
+#[cfg(feature = "http")]
+pub fn transcode_required(content_type: Option<&str>, inline_mime: &[&str]) -> Option<bool> {
+    let Some(content_type) = content_type.filter(|value| !value.is_empty()) else {
+        return Some(false);
+    };
+    let (main, sub) = content_type.split_once('/')?;
+    let simple_token = |token: &str| {
+        !token.is_empty()
+            && token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&byte))
+    };
+    if !simple_token(main) || !simple_token(sub) {
+        return None;
+    }
+    let normalized = content_type.to_ascii_lowercase();
+    Some(
+        !inline_mime
+            .iter()
+            .any(|inline| inline == &normalized.as_str()),
+    )
+}
+
 /// Evaluate the ordinary metadata shape stored in ImageAttachment JSONField.
 /// Unknown or old shapes must be handled by the existing Django path.
 #[cfg(feature = "http")]
@@ -149,7 +178,7 @@ mod tests {
 mod metadata_tests {
     use serde_json::{Value, json};
 
-    use super::{FormatKey, complete_from_metadata};
+    use super::{FormatKey, complete_from_metadata, transcode_required};
 
     fn webp(width: i64, height: i64, animated: bool) -> FormatKey {
         FormatKey {
@@ -198,6 +227,38 @@ mod metadata_tests {
             complete_from_metadata(&full, variants, Some(transcode), 2, 100, 50),
             Some(false),
         );
+    }
+
+    #[test]
+    fn checks_simple_mime_values_against_the_current_inline_list() {
+        let inline = ["image/jpeg", "image/avif", "image/webp"];
+        for value in [None, Some(""), Some("IMAGE/jpeg"), Some("image/avif")] {
+            assert_eq!(transcode_required(value, &inline), Some(false));
+        }
+        for value in ["image/heic", "image/tiff", "image/vnd.example+image"] {
+            assert_eq!(transcode_required(Some(value), &inline), Some(true));
+        }
+        assert_eq!(
+            transcode_required(Some("image/tiff"), &["image/tiff"]),
+            Some(false)
+        );
+        assert_eq!(
+            transcode_required(Some("IMAGE/TIFF"), &["IMAGE/TIFF"]),
+            Some(true),
+        );
+        for value in [
+            "image/jpeg; charset=utf-8",
+            "image/jpeg ",
+            "image / jpeg",
+            "invalid",
+            "image/jpeg/extra",
+            "image/",
+            "/jpeg",
+            "image/K",
+            "image/jpeg\n",
+        ] {
+            assert_eq!(transcode_required(Some(value), &inline), None);
+        }
     }
 
     #[test]
