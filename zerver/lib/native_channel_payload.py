@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable, Iterable, Sequence
 from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING, TypeAlias, cast
-
-from django.db.models import QuerySet
 
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
@@ -88,13 +87,20 @@ _build_projected_subscription_channel_indexes = getattr(
 )
 
 
+def _is_exact_queryset(value: object) -> bool:
+    # Plain row shaping also runs in a standalone parity environment without Django.
+    # A real QuerySet necessarily already loaded its defining module.
+    query = sys.modules.get("django.db.models.query")
+    return query is not None and type(value) is getattr(query, "QuerySet", None)
+
+
 def build_subscription_channel_indexes(
     rows: Iterable[_SubscriptionChannelRow],
 ) -> tuple[dict[int, int], dict[int, RawStreamDict]]:
     projected = _build_projected_subscription_channel_indexes
     native = _build_prepared_subscription_channel_indexes
     prepared = None
-    if projected is not None and type(rows) is QuerySet:
+    if projected is not None and _is_exact_queryset(rows):
         # Ordinary QuerySet iteration keeps the same dicts available to the
         # caller and to the Python fallback, without a second SQL query.
         prepared = projected(rows)
@@ -126,7 +132,7 @@ def resolve_subscription_rows(
     projected = _resolve_projected_subscription_rows
     native = _resolve_prepared_subscription_rows
     prepared = None
-    if projected is not None and type(rows) is QuerySet:
+    if projected is not None and _is_exact_queryset(rows):
         prepared = projected(rows, recipients, collect_active)
     elif native is not None:
         rows = list(rows)
