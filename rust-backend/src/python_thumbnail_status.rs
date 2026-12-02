@@ -5,13 +5,7 @@ use std::collections::HashSet;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct FormatKey {
-    extension: String,
-    width: i64,
-    height: i64,
-    animated: bool,
-}
+use crate::thumbnail_status::{FormatKey, complete};
 
 fn integer(value: &Bound<'_, PyAny>) -> Option<i64> {
     value.cast_exact::<PyInt>().ok()?.extract().ok()
@@ -77,26 +71,6 @@ fn stored_key(value: &Bound<'_, PyAny>) -> Option<FormatKey> {
         &row.get_item("max_height").ok()??,
         &row.get_item("animated").ok()??,
     )
-}
-
-fn complete(
-    seen: &HashSet<FormatKey>,
-    normal: Vec<FormatKey>,
-    transcode: Option<FormatKey>,
-    frames: i64,
-    landscape: bool,
-) -> bool {
-    let transcode = transcode.map(|mut format| {
-        if !landscape {
-            std::mem::swap(&mut format.width, &mut format.height);
-        }
-        format
-    });
-    normal
-        .into_iter()
-        .chain(transcode)
-        .filter(|format| frames != 1 || !format.animated)
-        .all(|format| seen.contains(&format))
 }
 
 #[pyfunction]

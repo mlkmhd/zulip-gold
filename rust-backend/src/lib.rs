@@ -487,6 +487,8 @@ mod python_thumbnail_display_rank;
 mod python_thumbnail_status;
 #[cfg(feature = "python")]
 mod python_user_directory;
+#[doc(hidden)]
+pub mod thumbnail_status;
 
 #[cfg(feature = "python")]
 mod python_settings_payload;

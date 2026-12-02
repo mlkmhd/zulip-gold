@@ -12426,3 +12426,17 @@ disabling the staging includes restored Django. Rust downtime returns
 502 instead of silently forwarding an already-routed request.
 Independent opt-in coverage: 50/171 OpenAPI operations (29.2%) and
 49/190 explicit web operations (25.8%). Production defaults are unchanged.
+
+### Thumbnail readiness: shared Rust decision
+
+The existing Python extension and a Python-free Rust test now share the
+same thumbnail completeness function. Variant keys, still-image behavior,
+and portrait transcode dimensions are unchanged. The Python bridge still
+rejects unsupported metadata shapes for the existing Django fallback.
+The local comparison exercised 583 synthetic cases against the prior
+packaged bridge, including malformed metadata.
+
+No HTTP route, file access, attachment authorization, or thumbnail
+configuration is changed. The Django thumbnail-status GET path keeps
+its attachment checks, including the existing cached visibility refresh,
+and this checkpoint does not change independent API coverage.
