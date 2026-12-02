@@ -4,12 +4,15 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
     path::PathBuf,
 };
 
 use _zulip_backend::http::{
+    SessionConfig, UserReadConfig,
     own_profile::{
-        AvatarEmailLowercase, ProfileAvatars, ReadError, read_authenticated,
+        AvatarEmailLowercase, ProfileAvatars, ProfileReadRehearsal, ReadError, read_authenticated,
         read_with_avatar_provider, success_body,
     },
     own_profile_presentation::{
@@ -17,6 +20,7 @@ use _zulip_backend::http::{
         DefaultAvatarPolicy, Presentation, ProfileStaticAssets, ResolvedAvatar, TimezoneAliases,
         avatar_kind, system_bot,
     },
+    router_with_user_reads,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -173,7 +177,7 @@ async fn own_profile_matches_django() {
     );
 
     let (mut client, connection) = Config::new()
-        .host_path(socket)
+        .host_path(&socket)
         .port(port)
         .user(env::var("ISOLATED_PG_ROLE").unwrap())
         .dbname("zulip_test")
@@ -263,6 +267,7 @@ async fn own_profile_matches_django() {
     }
     if env::var_os("ZULIP_OWN_PROFILE_REQUIRE_NATIVE_WIRE").is_some() {
         assert_eq!(byte_matches, 11);
+        verify_private_http(&root, &socket, port, &avatars.system_bot_emails).await;
     }
     eprintln!(
         "{byte_matches} exact successful GET bodies matched the default Django native bridge."
@@ -577,4 +582,193 @@ async fn own_profile_matches_django() {
     tx.rollback().await.unwrap();
     drop(client);
     connection.await.unwrap().unwrap();
+}
+
+#[derive(Deserialize)]
+struct HttpFixture {
+    external_host: String,
+    session_cookie: String,
+    csrf_cookie: String,
+    auth_backends: Value,
+    static_url: String,
+    welcome: String,
+    notification: String,
+    gateway: String,
+    gravatar: bool,
+    gravatar_overrides: BTreeMap<i32, bool>,
+    default_avatar_uri: Option<String>,
+    cases: Vec<HttpCase>,
+}
+
+#[derive(Deserialize)]
+struct HttpCase {
+    host: String,
+    route: String,
+    transport: BTreeMap<String, String>,
+    body: String,
+    head_status: u16,
+}
+
+async fn verify_private_http(
+    root: &std::path::Path,
+    socket: &std::path::Path,
+    port: u16,
+    bot_emails: &BTreeSet<String>,
+) {
+    for name in [
+        "profile-private-transport.json",
+        "profile-synthetic-session-signing",
+        "profile-synthetic-avatar-salt",
+    ] {
+        let metadata = fs::symlink_metadata(root.join(name)).unwrap();
+        assert!(metadata.file_type().is_file() && metadata.permissions().mode() & 0o777 == 0o600);
+    }
+    let transport: HttpFixture = serde_json::from_reader(
+        fs::File::open(root.join("profile-private-transport.json")).unwrap(),
+    )
+    .unwrap();
+    let role = env::var("ISOLATED_PG_ROLE").unwrap();
+    assert!(
+        socket
+            .to_string_lossy()
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/-._".contains(c))
+    );
+    assert!(role.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let dsn = format!(
+        "host={} port={port} user={role} dbname=zulip_test",
+        socket.display()
+    );
+    let sign_path = root.join("profile-synthetic-session-signing");
+    let salt = fs::read_to_string(root.join("profile-synthetic-avatar-salt")).unwrap();
+    let backends = transport.auth_backends.to_string();
+    let profile = ProfileReadRehearsal {
+        system_bot_emails: bot_emails.clone(),
+        welcome_email: transport.welcome,
+        notification_email: transport.notification,
+        gateway_email: transport.gateway,
+        gravatar_enabled: transport.gravatar,
+        gravatar_overrides: transport.gravatar_overrides,
+        default_avatar_uri: transport.default_avatar_uri,
+        storage_salt: salt,
+        lowercase: AvatarEmailLowercase::load(&root.join("profile-lowercase.json")).unwrap(),
+        aliases: TimezoneAliases::parse(
+            &fs::read_to_string(root.join("profile-tzdata.zi")).unwrap(),
+        )
+        .unwrap(),
+        assets: ProfileStaticAssets::load(
+            &root.join("staticfiles.json"),
+            &root.join("avatar-static"),
+            &transport.static_url,
+        )
+        .unwrap(),
+    };
+    let config = |profile| UserReadConfig {
+        database: &dsn,
+        external_host: &transport.external_host,
+        emoji_url_base: None,
+        own_profile_rehearsal: profile,
+        user_group_read_pilot: false,
+        user_group_detail_read_pilot: false,
+        user_group_membership_read_pilot: false,
+        channel_id_read_pilot: false,
+        user_status_read_pilot: false,
+        subscription_status_read_pilot: false,
+        subscribed_channels_read_pilot: false,
+        channel_members_read_pilot: false,
+        channel_details_read_pilot: false,
+        channel_list_read_pilot: false,
+        read_receipts_read_pilot: false,
+        export_consents_read_pilot: false,
+        channel_topics_lowercase_file: None,
+        rate_limit: None,
+        activity: None,
+        alert_word_cache_manifest: None,
+        alert_word_lowercase_file: None,
+        alert_word_posts: false,
+        draft_deletes: false,
+        draft_writes: None,
+        reminder_deletes: false,
+        scheduled_message_deletes: false,
+        bot_storage_deletes: false,
+        bot_storage_size_limit: None,
+        navigation_view_posts: false,
+        navigation_view_details: false,
+        web_post_scheme: None,
+        saved_snippet_max_content_length: None,
+        session: Some(SessionConfig {
+            secret_file: &sign_path,
+            backends: &backends,
+            cookie_name: &transport.session_cookie,
+            csrf_cookie_name: &transport.csrf_cookie,
+        }),
+    };
+    let enabled = router_with_user_reads(std::path::Path::new("../locale"), config(Some(profile)))
+        .await
+        .unwrap();
+    let disabled = router_with_user_reads(std::path::Path::new("../locale"), config(None))
+        .await
+        .unwrap();
+    let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let active = a.local_addr().unwrap();
+    let inactive = b.local_addr().unwrap();
+    let servers = [
+        tokio::spawn(async move { axum::serve(a, enabled).await.unwrap() }),
+        tokio::spawn(async move { axum::serve(b, disabled).await.unwrap() }),
+    ];
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(transport.cases.len(), 11);
+        for case in &transport.cases {
+            let (status, body) = tcp_read(active, case, "GET", &case.host, true);
+            assert_eq!(status, 200, "{}", case.route);
+            assert_eq!(body.as_bytes(), case.body.as_bytes(), "{}", case.route);
+            let (head, empty) = tcp_read(active, case, "HEAD", &case.host, true);
+            assert_eq!(head, case.head_status, "{}", case.route);
+            assert!(empty.is_empty());
+            assert_eq!(tcp_read(inactive, case, "GET", &case.host, true).0, 404);
+            assert!(matches!(
+                tcp_read(active, case, "GET", &case.host, false).0,
+                302 | 401
+            ));
+            assert_ne!(
+                tcp_read(active, case, "GET", "unrelated.invalid", true).0,
+                200
+            );
+            assert_eq!(tcp_read(active, case, "DELETE", &case.host, false).0, 405);
+        }
+    })
+    .await
+    .unwrap();
+    for server in servers {
+        server.abort();
+    }
+    eprintln!(
+        "Actual loopback TCP: 11 exact GETs, HEAD, disabled routes, anonymous/wrong-host rejection and no DELETE dispatch."
+    );
+}
+
+fn tcp_read(
+    addr: SocketAddr,
+    case: &HttpCase,
+    method: &str,
+    host: &str,
+    auth: bool,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5)).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    write!(stream, "{method} {}?ignored_example=1 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: ZulipMobile/1.0\r\n", case.route).unwrap();
+    if auth {
+        for (name, value) in &case.transport {
+            write!(stream, "{name}: {value}\r\n").unwrap();
+        }
+    }
+    write!(stream, "\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (meta, data) = response.split_once("\r\n\r\n").unwrap();
+    let status = meta.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, data.to_owned())
 }

@@ -69,6 +69,7 @@ pub struct UserReadConfig<'a> {
     pub user_group_membership_read_pilot: bool,
     pub channel_id_read_pilot: bool,
     pub user_status_read_pilot: bool,
+    pub own_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub subscription_status_read_pilot: bool,
     pub subscribed_channels_read_pilot: bool,
     pub channel_members_read_pilot: bool,
@@ -144,6 +145,10 @@ pub async fn router_with_user_reads(
     let channel_id_read_pilot = config.channel_id_read_pilot;
     if channel_id_read_pilot && !browser_enabled {
         return Err("Channel ID read pilot requires signed Django sessions".into());
+    }
+    let own_profile_rehearsal = config.own_profile_rehearsal.is_some();
+    if own_profile_rehearsal && !browser_enabled {
+        return Err("Own profile rehearsal requires signed Django sessions".into());
     }
     let user_status_read_pilot = config.user_status_read_pilot;
     if user_status_read_pilot && !browser_enabled {
@@ -313,6 +318,12 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(channel_id::PATH, get(user_reads::get))
             .route(channel_id::SESSION_PATH, get(user_reads::get));
+    }
+    if own_profile_rehearsal {
+        let read = get(user_reads::get_own_profile);
+        routes = routes
+            .route("/api/v1/users/me", read.clone())
+            .route("/json/users/me", read);
     }
     if user_status_read_pilot {
         let status = get(user_reads::get_user_status);

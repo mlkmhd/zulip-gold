@@ -84,6 +84,7 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
     assert own_latest is not None and different_latest is not None and different_latest > own_latest
 
     profiles = []
+    transport_cases = []
     for user in (owner, admin, member, guest, bot, other):
         # Storage configuration remains Django-owned; do not take inputs from the response.
         avatar = get_avatar_field(
@@ -139,6 +140,26 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
                 assert native_response.json() == body
                 assert native_response.content != response.content
                 native_body = native_response.content.decode("utf-8")
+                with patch.dict(os.environ):
+                    del os.environ["ZULIP_RUST_OWN_PROFILE_PAYLOAD"]
+                    head = client.head(url, query, headers=headers)
+                transport = (
+                    {"Authorization": headers["Authorization"]}
+                    if mode == "basic"
+                    else {
+                        "Cookie": f"{settings.SESSION_COOKIE_NAME}="
+                        f"{client.cookies[settings.SESSION_COOKIE_NAME].value}"
+                    }
+                )
+                transport_cases.append(
+                    {
+                        "host": user.realm.host,
+                        "route": url,
+                        "transport": transport,
+                        "body": native_body,
+                        "head_status": head.status_code,
+                    }
+                )
             assert body.pop("result") == "success" and body.pop("msg") == ""
             assert "ignored_parameters_unsupported" not in body
             assert body["user_id"] == user.id and body["delivery_email"] == user.delivery_email
@@ -183,6 +204,28 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
         json.dump(profiles, output)
     print("Django self-profile references: 6 Basic and 5 session responses.")
     if native_wire:
+        assert settings.LOCAL_UPLOADS_DIR is not None
+        assert settings.TEST_SUITE and not settings.PRODUCTION
+        with (path.parent / "profile-private-transport.json").open("x") as output:
+            json.dump(
+                {
+                    "external_host": settings.EXTERNAL_HOST,
+                    "session_cookie": settings.SESSION_COOKIE_NAME,
+                    "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                    "auth_backends": settings.AUTHENTICATION_BACKENDS,
+                    "static_url": settings.STATIC_URL,
+                    "welcome": settings.WELCOME_BOT,
+                    "notification": settings.NOTIFICATION_BOT,
+                    "gateway": settings.EMAIL_GATEWAY_BOT,
+                    "gravatar": settings.ENABLE_GRAVATAR,
+                    "gravatar_overrides": settings.GRAVATAR_REALM_OVERRIDE,
+                    "default_avatar_uri": settings.DEFAULT_AVATAR_URI,
+                    "cases": transport_cases,
+                },
+                output,
+            )
+        (path.parent / "profile-synthetic-session-signing").write_text(settings.SECRET_KEY)
+        (path.parent / "profile-synthetic-avatar-salt").write_text(settings.AVATAR_SALT)
         print(
             "Django default native bridge and pure Python fallback have equal decoded bodies but different bytes."
         )

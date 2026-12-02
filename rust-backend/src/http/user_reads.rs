@@ -32,6 +32,7 @@ use super::{
     linkifiers,
     locale::Locales,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
+    own_profile::{self, ProfileReadRehearsal},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domains, realm_emoji,
@@ -68,6 +69,7 @@ enum Endpoint {
     ChannelId,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
+    OwnProfile,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
     ChannelMembers(Option<i64>),
@@ -129,6 +131,7 @@ impl Endpoint {
             Self::ChannelId => "json_get_stream_id",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
+            Self::OwnProfile => "get_profile_backend",
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
             Self::ChannelMembers(_) => "get_subscribers_backend",
@@ -264,6 +267,23 @@ impl Endpoint {
                 let topics = serde_json::to_string(&topics).expect("topics can serialize to JSON");
                 let extra = ignored_parameters(&form, &[channel_topics::ALLOW_EMPTY, "client"]);
                 return Ok(format!("\"topics\":{topics}{extra}"));
+            }
+            Self::OwnProfile => {
+                let profile = state
+                    .own_profile_rehearsal
+                    .as_ref()
+                    .expect("own profile rehearsal configured")
+                    .read(database, user_id, realm_id)
+                    .await
+                    .map_err(|error| match error {
+                        own_profile::ReadError::Database(error) => {
+                            ApiError::database_unavailable(error)
+                        }
+                        _ => ApiError::DatabaseUnavailable,
+                    })?
+                    .ok_or(ApiError::MissingAuthentication)?;
+                let body = serde_json::to_string(&profile).expect("profile serializes to JSON");
+                return Ok(body[1..body.len() - 1].to_owned());
             }
             Self::UserStatus(target) => {
                 let Some(target) = target else {
@@ -513,6 +533,7 @@ pub(super) struct UserReads {
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
+    own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -609,6 +630,7 @@ impl UserReads {
             alert_word_lowercase,
             channel_topics_lowercase,
             sessions,
+            own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -1047,6 +1069,15 @@ pub(super) async fn get_channel_topics(
     }
     let endpoint = Endpoint::ChannelTopics(channel_id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn get_own_profile(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond(state, peer, uri, headers, None, Some(Endpoint::OwnProfile)).await
 }
 
 pub(super) async fn get_user_status(
@@ -1907,6 +1938,7 @@ fn error_response(
             | Endpoint::ChannelId
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
+            | Endpoint::OwnProfile
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)
             | Endpoint::ChannelMembers(_)

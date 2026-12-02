@@ -1,13 +1,17 @@
 //! Unrouted self-profile projection. It does not authenticate or select other users.
 
-use std::{collections::BTreeSet, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::Path,
+};
 
 use serde::Serialize;
 use tokio_postgres::{Error, GenericClient};
 
 use super::own_profile_presentation::{
     AvatarKind, AvatarUploadUrls, BotAsset, BotAssetCheck, BotAvatarPolicy, DefaultAvatarPolicy,
-    Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
+    Presentation, ProfileStaticAssets, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
 };
 use super::unicode_lowercase::UnicodeLowercase;
 use crate::own_profile_payload::{CustomField, Facts, assemble};
@@ -156,6 +160,57 @@ impl ProfileAvatars<'_> {
             kind: snapshot.kind,
             url: url.into(),
         })
+    }
+}
+
+/// Owned configuration for a private authenticated listener rehearsal.
+/// The normal binary never supplies this configuration.
+pub struct ProfileReadRehearsal {
+    pub system_bot_emails: BTreeSet<String>,
+    pub welcome_email: String,
+    pub notification_email: String,
+    pub gateway_email: String,
+    pub gravatar_enabled: bool,
+    pub gravatar_overrides: BTreeMap<i32, bool>,
+    pub default_avatar_uri: Option<String>,
+    pub storage_salt: String,
+    pub lowercase: AvatarEmailLowercase,
+    pub aliases: TimezoneAliases,
+    pub assets: ProfileStaticAssets,
+}
+
+impl ProfileReadRehearsal {
+    pub(super) async fn read(
+        &self,
+        db: &impl GenericClient,
+        user: i32,
+        realm: i32,
+    ) -> Result<Option<OwnProfile>, ReadError> {
+        let avatars = ProfileAvatars {
+            default: DefaultAvatarPolicy {
+                gravatar_enabled: self.gravatar_enabled,
+                gravatar_realm_overrides: &self.gravatar_overrides,
+                default_avatar_uri: self.default_avatar_uri.as_deref(),
+            },
+            bot: BotAvatarPolicy {
+                welcome_email: &self.welcome_email,
+                notification_email: &self.notification_email,
+                gateway_email: &self.gateway_email,
+                check: BotAssetCheck::ProductionStorage,
+            },
+            upload: AvatarUploadUrls::Local,
+            storage_salt: &self.storage_salt,
+            lowercase: &self.lowercase,
+        };
+        read_with_avatar_provider(
+            db,
+            user,
+            realm,
+            &self.system_bot_emails,
+            &self.aliases,
+            |snapshot| avatars.resolve(snapshot, |asset, check| self.assets.lookup(asset, check)),
+        )
+        .await
     }
 }
 
