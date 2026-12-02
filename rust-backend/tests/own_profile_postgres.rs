@@ -10,12 +10,25 @@ use std::{
 use _zulip_backend::http::{
     own_profile::{ReadError, read_authenticated, read_with_avatar_provider, success_body},
     own_profile_presentation::{
-        AvatarKind, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
+        AvatarKind, DefaultAvatarPolicy, Presentation, ResolvedAvatar, TimezoneAliases,
+        avatar_kind, system_bot,
     },
 };
 use serde::Deserialize;
 use serde_json::Value;
 use tokio_postgres::{Config, NoTls};
+
+#[derive(Deserialize)]
+struct DefaultAvatarCase {
+    enabled: bool,
+    overrides: BTreeMap<i32, bool>,
+    configured: Option<String>,
+    email: String,
+    realm: i32,
+    version: i16,
+    static_url: String,
+    url: String,
+}
 
 #[derive(Deserialize)]
 struct ReferenceCase {
@@ -230,6 +243,46 @@ async fn own_profile_matches_django() {
     eprintln!(
         "{byte_matches} exact successful GET bodies matched the default Django native bridge."
     );
+    let defaults = private_input("profile-default-avatar.json");
+    let defaults: Vec<DefaultAvatarCase> =
+        serde_json::from_reader(fs::File::open(defaults).unwrap()).unwrap();
+    assert_eq!(defaults.len(), 18);
+    for case in defaults {
+        let policy = DefaultAvatarPolicy {
+            gravatar_enabled: case.enabled,
+            gravatar_realm_overrides: &case.overrides,
+            default_avatar_uri: case.configured.as_deref(),
+        };
+        let url = policy.resolve(
+            case.realm,
+            case.version,
+            &case.email,
+            str::to_lowercase,
+            |asset| {
+                assert_eq!(asset, "images/default-avatar.png");
+                Some(case.static_url)
+            },
+        );
+        assert_eq!(url.as_deref(), Some(case.url.as_str()));
+    }
+    let policy = DefaultAvatarPolicy {
+        gravatar_enabled: false,
+        gravatar_realm_overrides: &BTreeMap::new(),
+        default_avatar_uri: None,
+    };
+    assert!(
+        policy
+            .resolve(0, 1, "x", str::to_lowercase, |_| None)
+            .is_none()
+    );
+    assert!(
+        policy
+            .resolve(0, 1, "x", str::to_lowercase, |_| Some(
+                "javascript:invalid".into()
+            ))
+            .is_none()
+    );
+    eprintln!("18 real Django default-avatar URL cases matched the Rust resolver.");
     let handoff: AvatarHandoffCases = serde_json::from_reader(
         fs::File::open(private_input("profile-avatar-handoff.json")).unwrap(),
     )

@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use md5::{Digest, Md5};
+
 use crate::avatar_source_plan::{AvatarSourcePlan, select};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -49,6 +51,79 @@ pub fn avatar_kind(
     } else {
         AvatarKind::Default
     }
+}
+
+/// Trusted server defaults for small self-profile avatars, refreshed by the
+/// caller when its deployment settings change. Static URL lookup and email
+/// normalization still use the caller's authoritative sources.
+pub struct DefaultAvatarPolicy<'a> {
+    pub gravatar_enabled: bool,
+    pub gravatar_realm_overrides: &'a BTreeMap<i32, bool>,
+    pub default_avatar_uri: Option<&'a str>,
+}
+
+impl DefaultAvatarPolicy<'_> {
+    pub fn resolve(
+        &self,
+        realm_id: i32,
+        avatar_version: i16,
+        delivery_email: &str,
+        lower_email: impl FnOnce(&str) -> String,
+        static_url: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<String> {
+        let gravatar = self
+            .gravatar_realm_overrides
+            .get(&realm_id)
+            .copied()
+            .unwrap_or(self.gravatar_enabled);
+        if gravatar {
+            // MD5 is the existing Gravatar wire format, not used as a security primitive.
+            let digest = Md5::digest(lower_email(delivery_email).as_bytes());
+            let mut url = String::from("https://secure.gravatar.com/avatar/");
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            for &byte in digest.iter() {
+                url.push(char::from(HEX[usize::from(byte >> 4)]));
+                url.push(char::from(HEX[usize::from(byte & 15)]));
+            }
+            url.push_str(&format!("?d=identicon&version={avatar_version}"));
+            return Some(url);
+        }
+        let url = match self.default_avatar_uri {
+            Some(url) => Cow::Borrowed(url),
+            None => Cow::Owned(static_url("images/default-avatar.png")?),
+        };
+        version_default_url(&url, avatar_version)
+    }
+}
+
+/// Preserve query and fragment bytes for the supported absolute web and
+/// root-relative asset URLs, without normalizing their paths or query values.
+fn version_default_url(url: &str, version: i16) -> Option<String> {
+    if url.chars().any(|ch| ch.is_ascii_control() || ch == ' ') {
+        return None;
+    }
+    let (main, fragment) = url.split_once('#').unwrap_or((url, ""));
+    let (base, query) = main.split_once('?').unwrap_or((main, ""));
+    if !base.starts_with('/') || base.starts_with("//") {
+        let authority = base
+            .strip_prefix("https://")
+            .or_else(|| base.strip_prefix("http://"))?
+            .split('/')
+            .next()?;
+        if authority.is_empty() {
+            return None;
+        }
+    }
+    let mut value = if query.is_empty() {
+        format!("{base}?version={version}")
+    } else {
+        format!("{base}?{query}&version={version}")
+    };
+    if !fragment.is_empty() {
+        value.push('#');
+        value.push_str(fragment);
+    }
+    Some(value)
 }
 
 #[derive(Debug, PartialEq, Eq)]

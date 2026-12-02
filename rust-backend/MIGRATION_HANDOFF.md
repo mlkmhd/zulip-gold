@@ -11990,3 +11990,13 @@ unrouted Rust serializer have identical successful body bytes for the
 11 isolated Basic and session cases. The pure Python path has the same
 decoded fields but emits a different field order. This does not verify
 HEAD, headers, authentication, runtime avatar resolution, or routing.
+
+### Own-profile default avatar generation
+
+The unrouted Rust resolver now generates small Gravatar/default URLs
+from trusted server settings, including per-realm overrides and a
+version parameter. Django provides the reference for 18 synthetic
+cases without mocking its hash or URL generation. Rust still needs
+approved runtime configuration, exact case normalization and static
+storage lookup. Stored and bot avatar resolution and HTTP registration
+are not covered by this resolver.

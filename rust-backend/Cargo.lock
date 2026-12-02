@@ -2602,6 +2602,7 @@ dependencies = [
  "jiter",
  "lapin",
  "libc",
+ "md-5",
  "pyo3",
  "rand",
  "redis",

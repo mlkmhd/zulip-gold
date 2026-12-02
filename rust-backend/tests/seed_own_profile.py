@@ -183,7 +183,9 @@ def emit_reference(path: Path, *, native_wire: bool) -> None:
         json.dump(profiles, output)
     print("Django self-profile references: 6 Basic and 5 session responses.")
     if native_wire:
-        print("Django default native bridge and pure Python fallback have equal decoded bodies but different bytes.")
+        print(
+            "Django default native bridge and pure Python fallback have equal decoded bodies but different bytes."
+        )
 
 
 def emit_presentation_reference(root: Path) -> None:
@@ -348,6 +350,55 @@ def emit_avatar_handoff_reference(root: Path) -> None:
     print("Django avatar handoff references: 8 exact URLs across 2 settings generations.")
 
 
+def emit_default_avatar_reference(root: Path) -> None:
+    from django.test import override_settings
+
+    from zerver.lib.avatar import get_gravatar_url
+
+    cases = []
+    for enabled in (False, True):
+        for override in (None, False, True):
+            for configured in (
+                None,
+                "https://example.invalid/a%2Fb.png?theme=x%20y#part",
+                "/configured.svg?#",
+            ):
+                realm = 1337
+                overrides = {} if override is None else {realm: override}
+                email = "İ.AΣ'@ExAmPlE.invalid"
+                version = 21
+                static_url = "/static/images/default-avatar.123abc.png?source=manifest"
+                with (
+                    override_settings(
+                        ENABLE_GRAVATAR=enabled,
+                        GRAVATAR_REALM_OVERRIDE=overrides,
+                        DEFAULT_AVATAR_URI=configured,
+                    ),
+                    patch("zerver.lib.avatar.staticfiles_storage") as storage,
+                ):
+                    storage.url.return_value = static_url
+                    url = get_gravatar_url(email, version, realm)
+                    if not overrides.get(realm, enabled) and configured is None:
+                        storage.url.assert_called_once_with("images/default-avatar.png")
+                    else:
+                        storage.url.assert_not_called()
+                cases.append(
+                    {
+                        "enabled": enabled,
+                        "overrides": overrides,
+                        "configured": configured,
+                        "email": email,
+                        "realm": realm,
+                        "version": version,
+                        "static_url": static_url,
+                        "url": url,
+                    }
+                )
+    with (root / "profile-default-avatar.json").open("x") as output:
+        json.dump(cases, output)
+    print("Django small default avatar references: 18 public URL cases.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
@@ -364,6 +415,7 @@ def main() -> None:
         emit_reference(root / "own-profile.json", native_wire=args.native_wire)
     emit_presentation_reference(root)
     emit_avatar_handoff_reference(root)
+    emit_default_avatar_reference(root)
 
 
 if __name__ == "__main__":
