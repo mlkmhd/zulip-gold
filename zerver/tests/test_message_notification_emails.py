@@ -156,6 +156,44 @@ class TestMessageNotificationEmails(ZulipTestCase):
                     )
                 self.assertEqual(email_notifications._missed_email_flags(rows, unique), expected)
 
+    def test_prepared_email_senders_preserve_python_set_order_and_identity(self) -> None:
+        first = UserProfile(id=1, full_name="first")
+        duplicate = UserProfile(id=1, full_name="duplicate object")
+        context = UserProfile(id=9, full_name="context")
+        subscriber = UserProfile(id=17, full_name="subscriber")
+        wildcard = UserProfile(id=25, full_name="wildcard")
+        followed = UserProfile(id=33, full_name="followed")
+        rows = [
+            dict(message=Message(sender=first), trigger=NotificationTriggers.MENTION),
+            dict(message=Message(sender=context), trigger=None),
+            dict(message=Message(sender=subscriber), trigger=NotificationTriggers.STREAM_EMAIL),
+            dict(
+                message=Message(sender=wildcard),
+                trigger=NotificationTriggers.STREAM_WILDCARD_MENTION,
+            ),
+            dict(message=Message(sender=duplicate), trigger=NotificationTriggers.MENTION),
+            dict(
+                message=Message(sender=followed),
+                trigger=NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+            ),
+        ]
+        for mention_only, expected in (
+            (False, {first, context, subscriber, wildcard, followed}),
+            (True, {first, wildcard, followed}),
+        ):
+            with self.subTest(mention_only=mention_only):
+                with patch.object(
+                    email_notifications, "_collect_prepared_missed_email_senders", None
+                ):
+                    reference = email_notifications._missed_email_senders(rows, mention_only)
+                actual = email_notifications._missed_email_senders(rows, mention_only)
+                self.assertEqual(set(actual), expected)
+                self.assertEqual(
+                    [id(sender) for sender in actual], [id(sender) for sender in reference]
+                )
+                self.assertIs(next(sender for sender in actual if sender.id == 1), first)
+                self.assertEqual(email_notifications._missed_email_senders([], mention_only), [])
+
     def test_html_email_body_keeps_visible_link_and_redacts_spoiler(self) -> None:
         user = self.example_user("hamlet")
         message = Message(

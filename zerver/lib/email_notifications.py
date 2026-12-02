@@ -109,6 +109,9 @@ _deduplicate_prepared_missed_email_bucket = getattr(
 _summarize_prepared_missed_email_flags = getattr(
     _rust_missed_email_bucket, "summarize_prepared_missed_email_flags", None
 )
+_collect_prepared_missed_email_senders = getattr(
+    _rust_missed_email_bucket, "collect_prepared_missed_email_senders", None
+)
 
 _rust_email_date_order = load_native_contract(
     "ZULIP_RUST_NOTIFICATION_DATE_ORDER", "PREPARED_NOTIFICATION_DATE_ORDER_API"
@@ -848,6 +851,32 @@ _MISSED_EMAIL_FLAG_TRIGGERS = (
 )
 
 
+_MISSED_EMAIL_MENTION_TRIGGERS = (
+    NotificationTriggers.MENTION,
+    *(
+        trigger
+        for _, trigger, counts_as_mention in _MISSED_EMAIL_FLAG_TRIGGERS
+        if counts_as_mention
+    ),
+)
+
+
+def _missed_email_senders(
+    rows: list[dict[str, Any]], mention_only: bool = False
+) -> list[UserProfile]:
+    # Rows are the renderer's existing mixed message object and metadata contract.
+    mention_triggers = _MISSED_EMAIL_MENTION_TRIGGERS if mention_only else None
+    native = _collect_prepared_missed_email_senders
+    if callable(native):
+        return cast("list[UserProfile]", native(rows, mention_triggers))
+    senders: set[UserProfile] = {
+        row["message"].sender
+        for row in rows
+        if mention_triggers is None or row["trigger"] in mention_triggers
+    }
+    return list(senders)
+
+
 def _missed_email_flags(
     rows: list[dict[str, Any]], unique_triggers: set[str | None]
 ) -> dict[str, bool]:
@@ -946,7 +975,7 @@ def do_send_missedmessage_events_reply_in_zulip(
     else:
         reply_to_name = "Zulip"
 
-    senders = list({m["message"].sender for m in missed_messages})
+    senders = _missed_email_senders(missed_messages)
     message = missed_messages[0]["message"]
     if message.recipient.type == Recipient.DIRECT_MESSAGE_GROUP:
         display_recipient = get_display_recipient(message.recipient)
@@ -971,22 +1000,9 @@ def do_send_missedmessage_events_reply_in_zulip(
         or context["stream_email_notify"]
         or context["followed_topic_email_notify"]
     ):
-        # Keep only the senders who actually mentioned the user
+        # Keep only the senders who actually mentioned the user.
         if context["mention"]:
-            senders = list(
-                {
-                    m["message"].sender
-                    for m in missed_messages
-                    if m["trigger"]
-                    in [
-                        NotificationTriggers.MENTION,
-                        NotificationTriggers.TOPIC_WILDCARD_MENTION,
-                        NotificationTriggers.STREAM_WILDCARD_MENTION,
-                        NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
-                        NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
-                    ]
-                }
-            )
+            senders = _missed_email_senders(missed_messages, mention_only=True)
         assert message.recipient.type == Recipient.STREAM
         stream = Stream.objects.only("id", "name").get(id=message.recipient.type_id)
         narrow_url = message_link_url(

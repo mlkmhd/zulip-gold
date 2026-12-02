@@ -188,3 +188,23 @@ pub(crate) fn summarize_prepared_missed_email_flags<'py>(
     flags.set_item("personal_mentioned", personal_mentioned)?;
     Ok(flags)
 }
+
+/// Collect sender objects solely from rows the email worker has already selected.
+#[pyfunction]
+pub(crate) fn collect_prepared_missed_email_senders<'py>(
+    rows: &Bound<'py, PyList>,
+    mention_triggers: Option<&Bound<'py, PyTuple>>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = rows.py();
+    let senders = pyo3::types::PySet::empty(py)?;
+    for row in rows.iter() {
+        if let Some(triggers) = mention_triggers {
+            if !triggers.contains(row.get_item("trigger")?)? {
+                continue;
+            }
+        }
+        // Keep Python model equality, identity and the existing set iteration order.
+        senders.add(row.get_item("message")?.getattr("sender")?)?;
+    }
+    PyList::new(py, senders.iter().collect::<Vec<_>>())
+}

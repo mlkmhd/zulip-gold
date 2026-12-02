@@ -12505,3 +12505,11 @@ count as mentions. Neither the upstream trigger choice nor user
 reactivation, access filtering, and delivery change. Fifteen isolated
 tests passed in both extension modes, including all 256 combinations of
 trigger metadata with a context row. No change to independent coverage.
+
+The Rust path also aggregates sender objects from the worker's existing
+rows, matching Python set equality, retained identity and output order.
+For mention notifications only the original mention trigger categories
+supply labels; regular notification and direct-message summaries keep
+their existing inclusion. Django still decides when to hide labels or
+which email recipient, reply information and content to use. Eighteen
+isolated email cases passed in both modes. API coverage is unchanged.
