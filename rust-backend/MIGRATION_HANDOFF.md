@@ -12105,3 +12105,12 @@ Stopping Rust produced 502 with no silent fallback or new activity.
 The tracked opt-in coverage on main is 44/171 OpenAPI operations and
 43/190 explicit web operations. Default routing and the stable release
 are unchanged.
+
+### Legacy realm presence read
+
+The unrouted Rust reader matches the Django snapshot contract in five
+read-only PostgreSQL cases: member, limited guest, unrestricted guest,
+bot viewer and a separate realm. History is capped at fourteen days and
+returns eligible active humans and visible email keys, without the
+single-user offline marker or an update cursor. No endpoint routing,
+policy defaults or independent coverage changed.
