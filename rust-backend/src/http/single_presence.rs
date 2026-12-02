@@ -113,3 +113,102 @@ mod tests {
         );
     }
 }
+
+/// Selectors already classified by the calling compatibility layer.
+/// The email variant takes the public realm email, not the login address.
+pub enum SelectedUser<'a> {
+    Id(i32),
+    VisibleEmail(&'a str),
+}
+
+pub enum ReadOutcome {
+    Unknown,
+    Bot,
+    Restricted,
+    NoPresence,
+    Unsupported,
+    Present(PresenceRow),
+}
+
+const ROW_SQL: &str = concat!(
+    "WITH RECURSIVE actor AS (
+        SELECT id, realm_id, role FROM zulip.zerver_userprofile
+        WHERE id = $1 AND realm_id = $2 AND is_active
+    ), member_groups(id) AS (
+        SELECT m.user_group_id FROM zulip.zerver_usergroupmembership AS m
+        JOIN actor ON actor.id = m.user_profile_id WHERE $5 AND actor.role = 600
+        UNION
+        SELECT m.supergroup_id FROM zulip.zerver_groupgroupmembership AS m
+        JOIN member_groups AS g ON g.id = m.subgroup_id
+    ), target AS (
+        SELECT u.id, u.date_joined, CASE
+          WHEN u.bot_type IS NOT NULL THEN 'bot'
+          WHEN NOT $5 OR u.id = actor.id OR u.is_bot OR actor.role <> 600 THEN 'allowed'
+          WHEN policy.usergroup_ptr_id IS NULL THEN 'unsupported'
+          WHEN policy.name = 'role:everyone' OR EXISTS (
+              SELECT 1 FROM member_groups AS g WHERE g.id = policy.usergroup_ptr_id
+          ) OR ",
+    crate::draft_recipients::shares_recipient!(),
+    " THEN 'allowed'
+          ELSE 'restricted'
+        END AS outcome
+        FROM zulip.zerver_userprofile AS u CROSS JOIN actor
+        JOIN zulip.zerver_realm AS realm ON realm.id = actor.realm_id
+        LEFT JOIN zulip.zerver_namedusergroup AS policy
+          ON policy.usergroup_ptr_id = realm.can_access_all_users_group_id
+          AND policy.realm_id = realm.id AND policy.is_system_group
+          AND policy.name IN ('role:everyone', 'role:members')
+        WHERE u.is_active AND u.realm_id = actor.realm_id
+          AND (u.id = $3::integer OR UPPER(u.email::text) = UPPER($4::text))
+    )
+    SELECT outcome, p.user_profile_id IS NOT NULL AS has_presence,
+           CASE WHEN p.user_profile_id IS NOT NULL AND isfinite(target.date_joined)
+             THEN (EXTRACT(EPOCH FROM target.date_joined) * 1000000)::bigint END AS joined_us,
+           CASE WHEN isfinite(p.last_active_time)
+             THEN (EXTRACT(EPOCH FROM p.last_active_time) * 1000000)::bigint END AS active_us,
+           CASE WHEN isfinite(p.last_connected_time)
+             THEN (EXTRACT(EPOCH FROM p.last_connected_time) * 1000000)::bigint END AS connected_us,
+           COALESCE(NOT isfinite(p.last_active_time), false)
+               OR COALESCE(NOT isfinite(p.last_connected_time), false) AS unsupported_time
+      FROM target LEFT JOIN zulip.zerver_userpresence AS p
+        ON target.outcome = 'allowed' AND p.user_profile_id = target.id"
+);
+
+pub async fn read(
+    database: &impl tokio_postgres::GenericClient,
+    viewer: i32,
+    realm: i32,
+    user: SelectedUser<'_>,
+    presence_group_limits: bool,
+) -> Result<ReadOutcome, tokio_postgres::Error> {
+    let (id, email) = match user {
+        SelectedUser::Id(id) => (Some(id), None),
+        SelectedUser::VisibleEmail(email) => (None, Some(email)),
+    };
+    let Some(row) = database
+        .query_opt(
+            ROW_SQL,
+            &[&viewer, &realm, &id, &email, &presence_group_limits],
+        )
+        .await?
+    else {
+        return Ok(ReadOutcome::Unknown);
+    };
+    Ok(match row.try_get::<_, &str>("outcome")? {
+        "bot" => ReadOutcome::Bot,
+        "restricted" => ReadOutcome::Restricted,
+        "allowed" if !row.try_get::<_, bool>("has_presence")? => ReadOutcome::NoPresence,
+        "allowed" if !row.try_get::<_, bool>("unsupported_time")? => {
+            if let Some(joined_us) = row.try_get::<_, Option<i64>>("joined_us")? {
+                ReadOutcome::Present(PresenceRow {
+                    last_active_us: row.try_get("active_us")?,
+                    last_connected_us: row.try_get("connected_us")?,
+                    joined_us,
+                })
+            } else {
+                ReadOutcome::Unsupported
+            }
+        }
+        _ => ReadOutcome::Unsupported,
+    })
+}

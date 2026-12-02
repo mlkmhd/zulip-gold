@@ -12070,3 +12070,9 @@ selected row. Exact standalone fixtures cover active, idle, stale,
 null timestamps, and the offline boundary. Target selection, realm scope,
 guest visibility, authentication, and ingress are unchanged. This slice
 does not add an independent endpoint to the inventory.
+
+The unrouted presence reader now consumes an active same-organization
+actor and a previously classified numeric ID or public realm email.
+A read-only PostgreSQL fixture compares the current Django policies,
+including the separately configured presence visibility flag. No API
+route or default changed; path parsing and staging remain unverified.
