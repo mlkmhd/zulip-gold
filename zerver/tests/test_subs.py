@@ -4307,26 +4307,45 @@ class SubscriptionAPITest(ZulipTestCase):
         user = self.test_user
         self.login_user(user)
         channel = self.subscribe(user, "Channel-index فارسی")
-        native = native_channel_payload._build_prepared_subscription_channel_indexes
+        legacy = "_build_prepared_subscription_channel_indexes"
+        projected = "_build_projected_subscription_channel_indexes"
+        path_builders = {
+            legacy: native_channel_payload._build_prepared_subscription_channel_indexes,
+            projected: native_channel_payload._build_projected_subscription_channel_indexes,
+        }
         for path, fetch in (
             ("/json/users/me/subscriptions", self.client_get),
             ("/api/v1/users/me/subscriptions", lambda path: self.api_get(user, path)),
         ):
             with self.subTest(path=path):
-                with mock.patch.object(
-                    native_channel_payload, "_build_prepared_subscription_channel_indexes", None
+                with (
+                    mock.patch.object(native_channel_payload, legacy, None),
+                    mock.patch.object(native_channel_payload, projected, None),
                 ):
                     reference = fetch(path)
-                witness = mock.Mock(wraps=native) if native is not None else None
-                with mock.patch.object(
-                    native_channel_payload, "_build_prepared_subscription_channel_indexes", witness
-                ):
-                    result = fetch(path)
-                self.assertEqual(result.content, reference.content)
-                rows = self.assert_json_success(result)["subscriptions"]
-                self.assertEqual(sum(row["stream_id"] == channel.id for row in rows), 1)
-                if witness is not None:
-                    witness.assert_called_once()
+                reference_rows = self.assert_json_success(reference)["subscriptions"]
+                self.assertEqual(sum(row["stream_id"] == channel.id for row in reference_rows), 1)
+                for binding, native in path_builders.items():
+                    if native is None:
+                        continue
+                    with self.subTest(binding=binding):
+                        witness = mock.Mock(wraps=native)
+                        with (
+                            mock.patch.object(
+                                native_channel_payload,
+                                legacy,
+                                witness if binding == legacy else None,
+                            ),
+                            mock.patch.object(
+                                native_channel_payload,
+                                projected,
+                                witness if binding == projected else None,
+                            ),
+                        ):
+                            result = fetch(path)
+                        self.assert_json_success(result)
+                        self.assertEqual(result.content, reference.content)
+                        witness.assert_called_once()
 
     def test_native_subscriber_rows_preserve_group_order(self) -> None:
         group = native_channel_payload._group_prepared_subscriber_rows
