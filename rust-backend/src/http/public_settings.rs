@@ -348,6 +348,12 @@ pub enum SettingsResponse {
     NeedsDjango,
 }
 
+#[derive(Clone, Copy)]
+pub struct SettingsContext<'a> {
+    pub host_subdomain: &'a str,
+    pub session_realm: Option<(i32, &'a str)>,
+}
+
 pub struct SettingsResponses(super::locale::Locales);
 
 impl SettingsResponses {
@@ -360,7 +366,7 @@ impl SettingsResponses {
     pub async fn read(
         &self,
         db: &impl tokio_postgres::GenericClient,
-        subdomain: &str,
+        context: SettingsContext<'_>,
         policy: &SettingsPolicy,
         method: &axum::http::Method,
         headers: &axum::http::HeaderMap,
@@ -392,7 +398,7 @@ impl SettingsResponses {
         let incompatible = parts
             .name("name")
             .is_some_and(|name| name.as_str() == "ZulipInvalid");
-        let login = read_login_flags(db, subdomain, &policy.login).await?;
+        let login = read_login_flags(db, context.host_subdomain, &policy.login).await?;
         let (status, body) = match login {
             ResolvedLogin::InvalidSubdomain | ResolvedLogin::SubdomainRequired => {
                 let source = if login == ResolvedLogin::InvalidSubdomain {
@@ -410,15 +416,34 @@ impl SettingsResponses {
                 )
             }
             ResolvedLogin::Available(login) => {
+                let profile_policy;
+                let (profile_flags, selected_subdomain) =
+                    if let Some((id, realm)) = context.session_realm {
+                        if Some(id) == login.realm_id && realm == context.host_subdomain {
+                            (&login, Some(realm))
+                        } else {
+                            let ResolvedLogin::Available(current) =
+                                read_login_flags(db, realm, &policy.login).await?
+                            else {
+                                return Ok(SettingsResponse::NeedsDjango);
+                            };
+                            if current.realm_id != Some(id) {
+                                return Ok(SettingsResponse::NeedsDjango);
+                            }
+                            profile_policy = current;
+                            (&profile_policy, Some(realm))
+                        }
+                    } else {
+                        (&login, login.realm_id.map(|_| context.host_subdomain))
+                    };
                 let BrandingRead::Available(branding) =
-                    read_public_branding(db, login.realm_id, &policy.branding).await?
+                    read_public_branding(db, profile_flags.realm_id, &policy.branding).await?
                 else {
                     return Ok(SettingsResponse::NeedsDjango);
                 };
-                let selected_subdomain = login.realm_id.map(|_| subdomain);
                 let external_providers = external_provider_advertisements(
                     &policy.external_providers,
-                    &login,
+                    profile_flags,
                     selected_subdomain,
                 )?;
                 (
@@ -432,8 +457,9 @@ impl SettingsResponses {
                         zulip_feature_level: policy.zulip_feature_level,
                         push_notifications_enabled: policy.push_notifications_enabled,
                         is_incompatible: incompatible,
-                        email_auth_enabled: login.email_auth_enabled,
-                        require_email_format_usernames: login.require_email_format_usernames,
+                        email_auth_enabled: profile_flags.email_auth_enabled,
+                        require_email_format_usernames: profile_flags
+                            .require_email_format_usernames,
                         realm_url: &branding.realm_url,
                         realm_name: branding.realm_name.as_deref(),
                         realm_icon: branding.realm_icon.as_deref(),
@@ -506,6 +532,7 @@ struct SettingsPilot {
     db: super::database::Database,
     responses: SettingsResponses,
     policy: SettingsPolicy,
+    sessions: Option<super::session::Sessions>,
 }
 
 #[cfg(unix)]
@@ -513,6 +540,7 @@ pub async fn pilot_router(
     database: &str,
     policy_file: &std::path::Path,
     locale_dir: &std::path::Path,
+    session: Option<super::SessionConfig<'_>>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     use axum::{Router, routing::any};
     use std::{
@@ -557,6 +585,7 @@ pub async fn pilot_router(
         db: super::database::Database::connect(database, false).await?,
         policy,
         responses: SettingsResponses::from_catalogs(locale_dir)?,
+        sessions: session.map(super::session::Sessions::new).transpose()?,
     });
     Ok(Router::new()
         .route("/api/v1/server_settings", any(serve_settings))
@@ -630,7 +659,6 @@ async fn serve_settings(
     let fallback = || StatusCode::IM_A_TEAPOT.into_response();
     if uri.path() != "/api/v1/server_settings"
         || !matches!(method, Method::GET | Method::HEAD)
-        || headers.contains_key(header::COOKIE)
         || headers.contains_key(header::AUTHORIZATION)
     {
         return fallback();
@@ -644,6 +672,41 @@ async fn serve_settings(
     }
     let Some(subdomain) = host_subdomain(host, &pilot.policy) else {
         return fallback();
+    };
+    let authenticated = if headers.contains_key(header::COOKIE) {
+        use super::session::SessionLookup;
+
+        let Some(sessions) = &pilot.sessions else {
+            return fallback();
+        };
+        let mut lines = headers.get_all(header::COOKIE).iter();
+        let Some(line) = lines.next().and_then(|line| line.to_str().ok()) else {
+            return fallback();
+        };
+        let mut keys = HashSet::new();
+        if lines.next().is_some()
+            || !line.split(';').all(|cookie| {
+                cookie.trim().split_once('=').is_some_and(|(key, value)| {
+                    !key.is_empty()
+                        && key
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                        && !value.starts_with('"')
+                        && keys.insert(key)
+                })
+            })
+        {
+            return fallback();
+        }
+        let Ok(SessionLookup::User(user, _)) = sessions.lookup(&pilot.db, &headers).await else {
+            return fallback();
+        };
+        if !user.active || user.realm_deactivated {
+            return fallback();
+        }
+        Some(user)
+    } else {
+        None
     };
     let Ok(mut writer) = pilot.db.writer().await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -659,7 +722,18 @@ async fn serve_settings(
     };
     let result = pilot
         .responses
-        .read(&tx, subdomain, &pilot.policy, &method, &headers)
+        .read(
+            &tx,
+            SettingsContext {
+                host_subdomain: subdomain,
+                session_realm: authenticated
+                    .as_ref()
+                    .map(|user| (user.realm_id, user.subdomain.as_str())),
+            },
+            &pilot.policy,
+            &method,
+            &headers,
+        )
         .await;
     if tx.commit().await.is_err() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();

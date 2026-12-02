@@ -78,10 +78,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Some(policy) => {
                     #[cfg(unix)]
                     {
+                        let session_file =
+                            env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE").map(PathBuf::from);
+                        let backends;
+                        let cookie;
+                        let csrf;
+                        let session = if enabled("ZULIP_RUST_PUBLIC_SETTINGS_SIGNED_SESSIONS")? {
+                            backends = env::var("ZULIP_RUST_DJANGO_AUTH_BACKENDS")?;
+                            cookie = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
+                            csrf = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+                            Some(SessionConfig {
+                                secret_file: session_file.as_deref().ok_or(
+                                    "Public settings sessions require a Django signing key",
+                                )?,
+                                backends: &backends,
+                                cookie_name: &cookie,
+                                csrf_cookie_name: &csrf,
+                            })
+                        } else {
+                            None
+                        };
                         let pilot = _zulip_backend::http::public_settings::pilot_router(
                             &database,
                             &policy,
                             &locale_dir,
+                            session,
                         )
                         .await?;
                         app.merge(pilot)

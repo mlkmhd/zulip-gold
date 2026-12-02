@@ -12398,3 +12398,10 @@ or creation keeps the public endpoint's bookkeeping without user activity.
 Removing the staging includes and unsetting the policy restores Django.
 Browser-session requests and the full independent coverage gate are not
 included in this pilot.
+
+With the additional `ZULIP_RUST_PUBLIC_SETTINGS_SIGNED_SESSIONS` opt-in,
+the listener uses the existing signed database session verifier. It keeps
+legacy authentication flags from the request host but reads login display
+and branding from the authenticated account's realm, as Django does.
+Unverified, inactive, duplicate or unhandled cookie state still goes to
+Django, as does stale realm Markdown. This does not change login itself.

@@ -4,7 +4,7 @@ use std::{env, fs};
 
 use _zulip_backend::http::public_settings::{
     BrandingPolicy, BrandingRead, LoginFlags, LoginPolicy, ProviderAdvertisement, ProviderEntry,
-    ResolvedLogin, SettingsPolicy, SettingsResponse, SettingsResponses,
+    ResolvedLogin, SettingsContext, SettingsPolicy, SettingsResponse, SettingsResponses,
     external_provider_advertisements, read_login_flags, read_public_branding,
 };
 use serde::Deserialize;
@@ -300,7 +300,16 @@ async fn public_settings_composer_matches_anonymous_django_responses() {
         }
         let method: Method = case.method.parse().unwrap();
         let SettingsResponse::Ready(response) = composer
-            .read(&tx, &case.subdomain, &policy, &method, &headers)
+            .read(
+                &tx,
+                SettingsContext {
+                    host_subdomain: &case.subdomain,
+                    session_realm: None,
+                },
+                &policy,
+                &method,
+                &headers,
+            )
             .await
             .unwrap()
         else {
