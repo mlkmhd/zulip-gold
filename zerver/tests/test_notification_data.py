@@ -62,6 +62,25 @@ class TestNotificationData(ZulipTestCase):
                 self.assertEqual(mention_data.get_group_members.call_args_list, calls)
                 mention_data.get_group_members.reset_mock()
 
+    def test_notification_trigger_priority_preserves_short_circuit(self) -> None:
+        class Flags:
+            @property
+            def early(self) -> bool:
+                return True
+
+            @property
+            def late(self) -> bool:
+                raise AssertionError("A lower-priority flag was evaluated")
+
+        rules = (("early", "first"), ("late", "second"))
+        native = notification_data._select_prepared_notification_trigger
+        with patch.object(notification_data, "_select_prepared_notification_trigger", None):
+            self.assertEqual(
+                notification_data._select_notification_trigger(Flags(), rules), "first"
+            )
+        if native is not None:
+            self.assertEqual(native(Flags(), rules), "first")
+
     def test_is_push_notifiable(self) -> None:
         user_id = self.example_user("hamlet").id
         acting_user_id = self.example_user("cordelia").id

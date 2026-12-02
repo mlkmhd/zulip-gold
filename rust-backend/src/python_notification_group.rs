@@ -74,3 +74,19 @@ pub(crate) fn prepare_notification_group_ids<'py>(
     }
     Ok(Some(ordered.keys().iter().collect()))
 }
+
+/// Select the reason in priority order after Python has checked eligibility.
+#[pyfunction]
+pub(crate) fn select_prepared_notification_trigger<'py>(
+    data: &Bound<'py, PyAny>,
+    ordered_rules: &Bound<'py, pyo3::types::PyTuple>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    for rule in ordered_rules.iter() {
+        let rule = rule.cast::<pyo3::types::PyTuple>()?;
+        let attribute = rule.get_item(0)?.cast_into::<pyo3::types::PyString>()?;
+        if data.getattr(attribute)?.is_truthy()? {
+            return Ok(Some(rule.get_item(1)?));
+        }
+    }
+    Ok(None)
+}

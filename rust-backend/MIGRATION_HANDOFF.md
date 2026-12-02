@@ -12463,3 +12463,14 @@ through the existing Python decision. Seven thumbnail status tests
 passed both with and without the extension against isolated Django
 and synthetic PostgreSQL. There is no change to routing, attachment
 access, image decoding, file serving, or independent API coverage.
+
+### Prepared push and email notification reasons
+
+The existing eligibility checks still handle idle, online push, self,
+mute and externally disabled notifications. For an eligible recipient,
+the native extension selects the first enabled reason from the existing
+priority ordering and returns the same trigger constant. If the
+extension or symbol is absent, Python uses the shared ordering.
+Recipient selection, scheduling and delivery are unchanged.
+The isolated suite and exact prior decision agreed across 16,384
+synthetic cases in each extension mode. No HTTP coverage changes.

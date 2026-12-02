@@ -13,6 +13,57 @@ _rust_notification_group_rank = load_native_contract(
 )
 
 
+_rust_notification_trigger = load_native_contract(
+    "ZULIP_RUST_NOTIFICATION_TRIGGER", "PREPARED_NOTIFICATION_TRIGGER_API"
+)
+_select_prepared_notification_trigger = getattr(
+    _rust_notification_trigger, "select_prepared_notification_trigger", None
+)
+
+# A more specific reason (for example a mention) precedes a channel-level reason.
+_PUSH_TRIGGER_PRIORITY = (
+    ("dm_push_notify", NotificationTriggers.DIRECT_MESSAGE),
+    ("mention_push_notify", NotificationTriggers.MENTION),
+    (
+        "topic_wildcard_mention_in_followed_topic_push_notify",
+        NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+    ),
+    (
+        "stream_wildcard_mention_in_followed_topic_push_notify",
+        NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+    ),
+    ("topic_wildcard_mention_push_notify", NotificationTriggers.TOPIC_WILDCARD_MENTION),
+    ("stream_wildcard_mention_push_notify", NotificationTriggers.STREAM_WILDCARD_MENTION),
+    ("followed_topic_push_notify", NotificationTriggers.FOLLOWED_TOPIC_PUSH),
+    ("stream_push_notify", NotificationTriggers.STREAM_PUSH),
+)
+_EMAIL_TRIGGER_PRIORITY = (
+    ("dm_email_notify", NotificationTriggers.DIRECT_MESSAGE),
+    ("mention_email_notify", NotificationTriggers.MENTION),
+    (
+        "topic_wildcard_mention_in_followed_topic_email_notify",
+        NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+    ),
+    (
+        "stream_wildcard_mention_in_followed_topic_email_notify",
+        NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+    ),
+    ("topic_wildcard_mention_email_notify", NotificationTriggers.TOPIC_WILDCARD_MENTION),
+    ("stream_wildcard_mention_email_notify", NotificationTriggers.STREAM_WILDCARD_MENTION),
+    ("followed_topic_email_notify", NotificationTriggers.FOLLOWED_TOPIC_EMAIL),
+    ("stream_email_notify", NotificationTriggers.STREAM_EMAIL),
+)
+
+
+def _select_notification_trigger(
+    data: object, ordered_rules: tuple[tuple[str, str], ...]
+) -> str | None:
+    native = _select_prepared_notification_trigger
+    if callable(native):
+        return cast("str | None", native(data, ordered_rules))
+    return next((reason for field, reason in ordered_rules if getattr(data, field)), None)
+
+
 @dataclass
 class UserMessageNotificationsData:
     user_id: int
@@ -238,27 +289,7 @@ class UserMessageNotificationsData:
         if self.trivially_should_not_notify(acting_user_id):
             return None
 
-        # The order here is important. If, for example, both
-        # `mention_push_notify` and `stream_push_notify` are True, we
-        # want to classify it as a mention, since that's more salient.
-        if self.dm_push_notify:
-            return NotificationTriggers.DIRECT_MESSAGE
-        elif self.mention_push_notify:
-            return NotificationTriggers.MENTION
-        elif self.topic_wildcard_mention_in_followed_topic_push_notify:
-            return NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC
-        elif self.stream_wildcard_mention_in_followed_topic_push_notify:
-            return NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC
-        elif self.topic_wildcard_mention_push_notify:
-            return NotificationTriggers.TOPIC_WILDCARD_MENTION
-        elif self.stream_wildcard_mention_push_notify:
-            return NotificationTriggers.STREAM_WILDCARD_MENTION
-        elif self.followed_topic_push_notify:
-            return NotificationTriggers.FOLLOWED_TOPIC_PUSH
-        elif self.stream_push_notify:
-            return NotificationTriggers.STREAM_PUSH
-        else:
-            return None
+        return _select_notification_trigger(self, _PUSH_TRIGGER_PRIORITY)
 
     def is_email_notifiable(self, acting_user_id: int, idle: bool) -> bool:
         return self.get_email_notification_trigger(acting_user_id, idle) is not None
@@ -270,27 +301,7 @@ class UserMessageNotificationsData:
         if self.trivially_should_not_notify(acting_user_id):
             return None
 
-        # The order here is important. If, for example, both
-        # `mention_email_notify` and `stream_email_notify` are True, we
-        # want to classify it as a mention, since that's more salient.
-        if self.dm_email_notify:
-            return NotificationTriggers.DIRECT_MESSAGE
-        elif self.mention_email_notify:
-            return NotificationTriggers.MENTION
-        elif self.topic_wildcard_mention_in_followed_topic_email_notify:
-            return NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC
-        elif self.stream_wildcard_mention_in_followed_topic_email_notify:
-            return NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC
-        elif self.topic_wildcard_mention_email_notify:
-            return NotificationTriggers.TOPIC_WILDCARD_MENTION
-        elif self.stream_wildcard_mention_email_notify:
-            return NotificationTriggers.STREAM_WILDCARD_MENTION
-        elif self.followed_topic_email_notify:
-            return NotificationTriggers.FOLLOWED_TOPIC_EMAIL
-        elif self.stream_email_notify:
-            return NotificationTriggers.STREAM_EMAIL
-        else:
-            return None
+        return _select_notification_trigger(self, _EMAIL_TRIGGER_PRIORITY)
 
 
 def user_allows_notifications_in_StreamTopic(

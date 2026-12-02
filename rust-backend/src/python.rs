@@ -641,6 +641,7 @@ mod _zulip_backend {
         module.add("REPORT_HEADING_API", 1)?;
         module.add("SCHEDULED_FAILURE_TEXT_API", 1)?;
         module.add("PREPARED_NOTIFICATION_GROUP_RANK_API", 1)?;
+        module.add("PREPARED_NOTIFICATION_TRIGGER_API", 1)?;
         module.add("PREPARED_REMINDER_BODY_API", 1)?;
         module.add("PREPARED_REMINDER_CONTEXT_API", 1)?;
         module.add("PRESENCE_MODERN_TIMESTAMPS_API", 1)?;
@@ -1140,7 +1141,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_notification_group::{
         prepare_notification_group_ids, select_prepared_notification_group,
-        select_prepared_notification_member_groups,
+        select_prepared_notification_member_groups, select_prepared_notification_trigger,
     };
 
     #[pymodule_export]
