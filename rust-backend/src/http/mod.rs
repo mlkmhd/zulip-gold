@@ -74,6 +74,7 @@ pub struct UserReadConfig<'a> {
     pub own_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub presence_rehearsal: Option<single_presence::PresenceRehearsal>,
     pub realm_presence_rehearsal: Option<realm_presence::Rehearsal>,
+    pub own_subscription_threshold: Option<i64>,
     pub subscription_status_read_pilot: bool,
     pub subscribed_channels_read_pilot: bool,
     pub channel_members_read_pilot: bool,
@@ -149,6 +150,10 @@ pub async fn router_with_user_reads(
     let channel_id_read_pilot = config.channel_id_read_pilot;
     if channel_id_read_pilot && !browser_enabled {
         return Err("Channel ID read pilot requires signed Django sessions".into());
+    }
+    let own_subscriptions = config.own_subscription_threshold.is_some();
+    if own_subscriptions && !browser_enabled {
+        return Err("Own-subscriptions rehearsal requires signed Django sessions".into());
     }
     let realm_presence_rehearsal = config.realm_presence_rehearsal.is_some();
     if realm_presence_rehearsal && !browser_enabled {
@@ -330,6 +335,12 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(channel_id::PATH, get(user_reads::get))
             .route(channel_id::SESSION_PATH, get(user_reads::get));
+    }
+    if own_subscriptions {
+        let read = get(user_reads::get);
+        routes = routes
+            .route(channel_details::OWN_PATH, read.clone())
+            .route(channel_details::OWN_SESSION_PATH, read);
     }
     if realm_presence_rehearsal {
         let read = get(user_reads::get);

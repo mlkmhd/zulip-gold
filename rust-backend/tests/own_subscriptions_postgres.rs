@@ -79,8 +79,148 @@ async fn own_subscriptions_match_django() {
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();
+    verify_tcp(&root).await;
     eprintln!(
         "{} no-roster, full and partial subscription views matched Django, including the partial boundary and retained long-idle bots.",
         cases.len()
     );
+}
+
+#[derive(Deserialize)]
+struct HttpFixture {
+    external_host: String,
+    session_cookie: String,
+    csrf_cookie: String,
+    auth_backends: Value,
+    cases: Vec<Transport>,
+}
+#[derive(Deserialize)]
+struct Transport {
+    path: String,
+    headers: std::collections::BTreeMap<String, String>,
+    host: String,
+    status: u16,
+    body: Value,
+}
+
+async fn verify_tcp(root: &Path) {
+    use _zulip_backend::http::{SessionConfig, UserReadConfig, router_with_user_reads};
+    use std::net::SocketAddr;
+    let fixture: HttpFixture =
+        serde_json::from_reader(fs::File::open(root.join("own-subs-http-config.json")).unwrap())
+            .unwrap();
+    let dsn = format!(
+        "host={}/pg-sock port=55439 user=fixture dbname=zulip_test",
+        root.display()
+    );
+    let sign_path = root.join("own-subs-fixture-signing");
+    let backends = fixture.auth_backends.to_string();
+    let config = |threshold| UserReadConfig {
+        database: &dsn,
+        external_host: &fixture.external_host,
+        emoji_url_base: None,
+        own_profile_rehearsal: None,
+        presence_rehearsal: None,
+        realm_presence_rehearsal: None,
+        own_subscription_threshold: threshold,
+        user_group_read_pilot: false,
+        user_group_detail_read_pilot: false,
+        user_group_membership_read_pilot: false,
+        channel_id_read_pilot: false,
+        user_status_read_pilot: false,
+        subscription_status_read_pilot: false,
+        subscribed_channels_read_pilot: false,
+        channel_members_read_pilot: false,
+        channel_details_read_pilot: false,
+        channel_list_read_pilot: false,
+        read_receipts_read_pilot: false,
+        export_consents_read_pilot: false,
+        channel_topics_lowercase_file: None,
+        rate_limit: None,
+        activity: None,
+        alert_word_cache_manifest: None,
+        alert_word_lowercase_file: None,
+        alert_word_posts: false,
+        draft_deletes: false,
+        draft_writes: None,
+        reminder_deletes: false,
+        scheduled_message_deletes: false,
+        bot_storage_deletes: false,
+        bot_storage_size_limit: None,
+        navigation_view_posts: false,
+        navigation_view_details: false,
+        web_post_scheme: None,
+        saved_snippet_max_content_length: None,
+        session: Some(SessionConfig {
+            secret_file: &sign_path,
+            backends: &backends,
+            cookie_name: &fixture.session_cookie,
+            csrf_cookie_name: &fixture.csrf_cookie,
+        }),
+    };
+
+    let mut listeners = Vec::<SocketAddr>::new();
+    let mut servers = Vec::new();
+    for variant in [None, Some(3)] {
+        let app = router_with_user_reads(Path::new("../locale"), config(variant))
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listeners.push(listener.local_addr().unwrap());
+        servers.push(tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap()
+        }));
+    }
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(fixture.cases.len(), 28);
+        for case in fixture.cases {
+            let (status, data) = call(listeners[1], &case.host, &case, "GET", true);
+            assert_eq!(status, case.status, "{}", case.path);
+            assert_eq!(serde_json::from_str::<Value>(&data).unwrap(), case.body, "{}", case.path);
+            let (head, empty) = call(listeners[1], &case.host, &case, "HEAD", true);
+            assert_eq!(head, case.status);
+            assert!(empty.is_empty());
+            assert_eq!(call(listeners[0], &case.host, &case, "GET", true).0, 404);
+            assert!(matches!(call(listeners[1], &case.host, &case, "GET", false).0, 302 | 401));
+        }
+        eprintln!("28 actual Basic/session own-subscription GET/HEAD cases match Django on private TCP, including query validation.");
+    }).await.unwrap();
+    for server in servers {
+        server.abort();
+    }
+}
+
+fn call(
+    addr: std::net::SocketAddr,
+    host: &str,
+    transport: &Transport,
+    method: &str,
+    authenticated: bool,
+) -> (u16, String) {
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        time::Duration,
+    };
+    let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(
+        tcp,
+        "{method} {} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n",
+        transport.path
+    )
+    .unwrap();
+    if authenticated {
+        for (k, v) in &transport.headers {
+            write!(tcp, "{k}: {v}\r\n").unwrap();
+        }
+    }
+    write!(tcp, "\r\n").unwrap();
+    let mut response = String::new();
+    tcp.read_to_string(&mut response).unwrap();
+    let (meta, data) = response.split_once("\r\n\r\n").unwrap();
+    (
+        meta.split_whitespace().nth(1).unwrap().parse().unwrap(),
+        data.to_owned(),
+    )
 }

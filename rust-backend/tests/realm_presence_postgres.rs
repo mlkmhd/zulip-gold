@@ -136,6 +136,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         own_profile_rehearsal: None,
         presence_rehearsal: None,
         realm_presence_rehearsal: presence,
+        own_subscription_threshold: None,
         user_group_read_pilot: false,
         user_group_detail_read_pilot: false,
         user_group_membership_read_pilot: false,

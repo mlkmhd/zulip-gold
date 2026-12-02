@@ -8,6 +8,7 @@ from base64 import b64encode
 from pathlib import Path
 
 import django
+from django.conf import settings
 from django.test import Client, override_settings
 from read_proxy_fixture import validate_fixture, validate_local_root
 
@@ -68,6 +69,7 @@ def main() -> None:
         )
 
     cases = []
+    http_cases = []
     for label, actor, ids in (
         ("member-active", member, {public.id, private.id}),
         ("guest-private", guest, {private.id}),
@@ -75,6 +77,13 @@ def main() -> None:
         ("empty", empty, set()),
     ):
         token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+        api = Client()
+        web = Client()
+        web.force_login(actor)
+        cookie = {
+            "Cookie": f"{settings.SESSION_COOKIE_NAME}={web.cookies[settings.SESSION_COOKIE_NAME].value}"
+        }
+        authorization = {"Authorization": f"Basic {token}"}
         for mode in ("false", "true", "partial"):
             with override_settings(MIN_PARTIAL_SUBSCRIBERS_CHANNEL_SIZE=3):
                 result = Client().get(
@@ -87,6 +96,29 @@ def main() -> None:
             assert body.pop("result") == "success" and body.pop("msg") == ""
             assert set(body) == {"subscriptions"}
             rows = body["subscriptions"]
+            for prefix, client, transport in (
+                ("/api/v1", api, authorization),
+                ("/json", web, cookie),
+            ):
+                query = f"include_subscribers={mode}&z=2&ignored=1"
+                path = f"{prefix}/users/me/subscriptions?{query}"
+                headers = {"Host": actor.realm.host, **(authorization if client is api else {})}
+                with override_settings(MIN_PARTIAL_SUBSCRIBERS_CHANNEL_SIZE=3):
+                    response = client.get(path, headers=headers)
+                    head = client.head(path, headers=headers)
+                assert response.status_code == head.status_code == 200 and not head.content
+                expected = response.json()
+                assert expected["ignored_parameters_unsupported"] == ["ignored", "z"]
+                assert expected["subscriptions"] == rows
+                http_cases.append(
+                    {
+                        "host": actor.realm.host,
+                        "path": path,
+                        "headers": transport,
+                        "status": 200,
+                        "body": expected,
+                    }
+                )
             assert {row["stream_id"] for row in rows} == ids, label
             assert [row["name"] for row in rows] == sorted(row["name"] for row in rows)
             for row in rows:
@@ -115,7 +147,48 @@ def main() -> None:
                     "mode": mode,
                 }
             )
+    validator_token = b64encode(f"{member.delivery_email}:{member.api_key}".encode()).decode()
+    validator_auth = {"Authorization": f"Basic {validator_token}"}
+    for suffix in (
+        "",
+        "?include_subscribers=TRUE",
+        "?include_subscribers=",
+        "?include_subscribers=false&include_subscribers=true",
+    ):
+        path = "/api/v1/users/me/subscriptions" + suffix
+        response = api.get(path, headers={"Host": member.realm.host, **validator_auth})
+        head = api.head(path, headers={"Host": member.realm.host, **validator_auth})
+        assert (
+            response.status_code
+            == head.status_code
+            == (400 if suffix.endswith(("=TRUE", "=")) else 200)
+        )
+        body = response.json()
+        if response.status_code == 200:
+            assert body["subscriptions"]
+            assert all(("subscribers" in row) == bool(suffix) for row in body["subscriptions"])
+        http_cases.append(
+            {
+                "host": member.realm.host,
+                "path": path,
+                "headers": validator_auth,
+                "status": response.status_code,
+                "body": body,
+            }
+        )
     (root / "own-subscriptions-reference.json").write_text(json.dumps(cases))
+    (root / "own-subs-http-config.json").write_text(
+        json.dumps(
+            {
+                "external_host": settings.EXTERNAL_HOST,
+                "session_cookie": settings.SESSION_COOKIE_NAME,
+                "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                "auth_backends": settings.AUTHENTICATION_BACKENDS,
+                "cases": http_cases,
+            }
+        )
+    )
+    (root / "own-subs-fixture-signing").write_text(settings.SECRET_KEY)
     print(
         f"Django recorded {len(cases)} actual no-roster, full and partial subscription responses.",
         flush=True,

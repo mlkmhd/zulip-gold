@@ -719,6 +719,7 @@ async fn verify_private_http(
         own_profile_rehearsal: profile,
         presence_rehearsal: None,
         realm_presence_rehearsal: None,
+        own_subscription_threshold: None,
         user_group_read_pilot: false,
         user_group_detail_read_pilot: false,
         user_group_membership_read_pilot: false,

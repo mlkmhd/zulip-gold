@@ -72,6 +72,7 @@ enum Endpoint {
     OwnProfile,
     SinglePresence,
     RealmPresence,
+    OwnSubscriptions,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
     ChannelMembers(Option<i64>),
@@ -136,6 +137,7 @@ impl Endpoint {
             Self::OwnProfile => "get_profile_backend",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
+            Self::OwnSubscriptions => "list_subscriptions_backend",
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
             Self::ChannelMembers(_) => "get_subscribers_backend",
@@ -273,6 +275,26 @@ impl Endpoint {
                 return Ok(format!("\"topics\":{topics}{extra}"));
             }
             Self::SinglePresence => unreachable!("presence has a decoded path parameter"),
+            Self::OwnSubscriptions => {
+                let form = Form::from_query(query).map_err(ApiError::Form)?;
+                let threshold = state
+                    .own_subscription_threshold
+                    .expect("own subscriptions configured");
+                let roster = match form.value("include_subscribers").unwrap_or("false") {
+                    "false" => channel_details::OwnRoster::Omit,
+                    "true" => channel_details::OwnRoster::Full,
+                    "partial" => channel_details::OwnRoster::Partial {
+                        min_channel_size: threshold,
+                    },
+                    _ => return Err(ApiError::InvalidSubscriberMode),
+                };
+                let body =
+                    channel_details::read_own_subscriptions(database, user_id, realm_id, roster)
+                        .await
+                        .map_err(ApiError::database_unavailable)?;
+                let extra = ignored_parameters(&form, &["include_subscribers", "client"]);
+                return Ok(format!("{}{extra}", &body[1..body.len() - 1]));
+            }
             Self::RealmPresence => {
                 use super::realm_presence::{ReadOutcome, Timing, read};
                 let pilot = state
@@ -566,6 +588,7 @@ pub(super) struct UserReads {
     own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
+    own_subscription_threshold: Option<i64>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -665,6 +688,7 @@ impl UserReads {
             own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
+            own_subscription_threshold: settings.own_subscription_threshold,
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -919,6 +943,7 @@ enum ApiError {
     InvalidUserGroup,
     DeactivatedUserGroup,
     MissingTargetUser,
+    InvalidSubscriberMode,
     NoPresenceData(String),
     DeactivatedTargetUser,
     RestrictedTargetUser,
@@ -1426,6 +1451,7 @@ async fn respond_with_target(
         bot_storage::PATH | bot_storage::SESSION_PATH => Endpoint::BotStorage,
         linkifiers::PATH | linkifiers::SESSION_PATH => Endpoint::Linkifiers,
         realm_domains::PATH | realm_domains::SESSION_PATH => Endpoint::RealmDomains,
+        channel_details::OWN_PATH | channel_details::OWN_SESSION_PATH => Endpoint::OwnSubscriptions,
         super::realm_presence::PATH | super::realm_presence::SESSION_PATH => {
             Endpoint::RealmPresence
         }
@@ -2058,6 +2084,7 @@ fn error_response(
             | Endpoint::OwnProfile
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
+            | Endpoint::OwnSubscriptions
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)
             | Endpoint::ChannelMembers(_)
@@ -2162,6 +2189,11 @@ fn error_response(
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "User group is deactivated.",
+        ),
+        ApiError::InvalidSubscriberMode => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid include_subscribers",
         ),
         ApiError::MissingTargetUser => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "No such user"),
         ApiError::NoPresenceData(_) => (

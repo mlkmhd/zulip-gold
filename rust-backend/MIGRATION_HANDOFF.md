@@ -12143,3 +12143,8 @@ partial field only at the configured size threshold. The fixture checks
 that long-idle humans drop out of partial lists while bots stay. Channel
 and caller scope still come from the selected active subscription.
 HTTP query parsing and activation remain separate.
+
+The private Basic and signed-session own-subscriptions rehearsal now
+checks GET/HEAD, all roster modes, ignored keys, invalid literals and
+last-wins repeated query values. The binary still leaves it disabled;
+POST/DELETE and the inventory are unchanged.

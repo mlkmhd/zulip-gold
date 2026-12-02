@@ -10,6 +10,8 @@ use super::channel_metadata::channel_metadata_visible;
 use crate::channel_traffic::average_weekly_messages;
 
 pub(super) const PATH: &str = "/api/v1/streams/{id}";
+pub(super) const OWN_PATH: &str = "/api/v1/users/me/subscriptions";
+pub(super) const OWN_SESSION_PATH: &str = "/json/users/me/subscriptions";
 pub(super) const SESSION_PATH: &str = "/json/streams/{id}";
 
 // Select an explicit payload, never the whole stream model. This remains
