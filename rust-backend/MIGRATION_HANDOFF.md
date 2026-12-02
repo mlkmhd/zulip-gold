@@ -12447,3 +12447,11 @@ existing behavior; parameters, whitespace and unsupported forms are
 left to the reference implementation. The isolated check compares the
 supported cases with Django's current decision and standard header
 parser. This does not change file serving or image decoding.
+
+The Django command `export_rust_thumbnail_readiness` emits versioned
+JSON for the effective variant rules and inline MIME list. The Rust
+reader rejects unknown or malformed configurations and leaves complex
+MIME headers and unknown metadata to Django. A standalone Rust probe
+consumed the actual export and agreed with 576 synthetic Django
+readiness results. Nothing installs the export or wires the HTTP
+route yet; attachment access and independent coverage are unchanged.

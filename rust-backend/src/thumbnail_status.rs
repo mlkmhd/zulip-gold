@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(feature = "http", derive(serde::Deserialize))]
+#[cfg_attr(feature = "http", serde(deny_unknown_fields))]
 pub struct FormatKey {
     pub extension: String,
     pub width: i64,
@@ -57,6 +59,64 @@ pub fn transcode_required(content_type: Option<&str>, inline_mime: &[&str]) -> O
             .iter()
             .any(|inline| inline == &normalized.as_str()),
     )
+}
+
+/// Versioned, operator-supplied configuration exported from Django.
+#[cfg(feature = "http")]
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThumbnailReadinessConfig {
+    schema_version: u32,
+    normal: Vec<FormatKey>,
+    transcode: FormatKey,
+    inline_mime: Vec<String>,
+}
+
+#[cfg(feature = "http")]
+impl ThumbnailReadinessConfig {
+    pub fn from_export(contents: &[u8]) -> Option<Self> {
+        let config: Self = serde_json::from_slice(contents).ok()?;
+        let valid_variant = |variant: &FormatKey| {
+            variant.width > 0
+                && variant.height > 0
+                && !variant.extension.is_empty()
+                && variant
+                    .extension
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric())
+        };
+        (config.schema_version == 1
+            && !config.normal.is_empty()
+            && config.normal.iter().all(valid_variant)
+            && valid_variant(&config.transcode)
+            && !config.inline_mime.is_empty()
+            && config.inline_mime.iter().all(|kind| {
+                transcode_required(Some(kind), &[]).is_some()
+                    && kind.bytes().all(|byte| !byte.is_ascii_uppercase())
+                    && !kind.is_empty()
+            }))
+        .then_some(config)
+    }
+
+    pub fn ready(
+        &self,
+        metadata: &serde_json::Value,
+        content_type: Option<&str>,
+        frames: i64,
+        original_width: i64,
+        original_height: i64,
+    ) -> Option<bool> {
+        let inline: Vec<_> = self.inline_mime.iter().map(String::as_str).collect();
+        let transcode = transcode_required(content_type, &inline)?.then(|| self.transcode.clone());
+        complete_from_metadata(
+            metadata,
+            self.normal.clone(),
+            transcode,
+            frames,
+            original_width,
+            original_height,
+        )
+    }
 }
 
 /// Evaluate the ordinary metadata shape stored in ImageAttachment JSONField.
@@ -178,7 +238,7 @@ mod tests {
 mod metadata_tests {
     use serde_json::{Value, json};
 
-    use super::{FormatKey, complete_from_metadata, transcode_required};
+    use super::{FormatKey, ThumbnailReadinessConfig, complete_from_metadata, transcode_required};
 
     fn webp(width: i64, height: i64, animated: bool) -> FormatKey {
         FormatKey {
@@ -227,6 +287,50 @@ mod metadata_tests {
             complete_from_metadata(&full, variants, Some(transcode), 2, 100, 50),
             Some(false),
         );
+    }
+
+    #[test]
+    fn checks_readiness_using_an_exported_configuration() {
+        let config = json!({
+            "schema_version": 1,
+            "normal": [{"width": 840, "height": 560, "extension": "webp", "animated": false}],
+            "transcode": {"width": 4032, "height": 3024, "extension": "webp", "animated": false},
+            "inline_mime": ["image/jpeg"]
+        });
+        let config_bytes = serde_json::to_vec(&config).unwrap();
+        let policy = ThumbnailReadinessConfig::from_export(&config_bytes).unwrap();
+        let still = row(&webp(840, 560, false));
+        let portrait = row(&webp(3024, 4032, false));
+        assert_eq!(
+            policy.ready(&json!([still.clone()]), Some("image/jpeg"), 1, 25, 50),
+            Some(true)
+        );
+        assert_eq!(
+            policy.ready(&json!([still.clone()]), Some("image/tiff"), 1, 25, 50),
+            Some(false)
+        );
+        assert_eq!(
+            policy.ready(&json!([still, portrait]), Some("image/tiff"), 1, 25, 50),
+            Some(true)
+        );
+        assert_eq!(
+            policy.ready(&json!([]), Some("image/jpeg; legacy=yes"), 1, 25, 50),
+            None
+        );
+
+        for (field, invalid) in [
+            ("schema_version", json!(2)),
+            ("normal", json!([])),
+            ("inline_mime", json!([""])),
+            ("unknown", json!(0)),
+        ] {
+            let mut export = config.clone();
+            export[field] = invalid;
+            assert!(
+                ThumbnailReadinessConfig::from_export(&serde_json::to_vec(&export).unwrap())
+                    .is_none()
+            );
+        }
     }
 
     #[test]
