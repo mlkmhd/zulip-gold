@@ -12158,3 +12158,12 @@ verified both aliases, 12 quota charges and 12 correctly sharded activity
 records. Django retains OPTIONS, POST and DELETE. Stopping Rust yields
 502 until explicit rollback; no production config changed. Independent
 coverage is 46/171 OpenAPI operations and 45/190 explicit web operations.
+
+### Single user directory card
+
+For the numeric user read, an unrouted Rust serializer projects only the
+already authorized profile snapshot. It matches actual Django responses
+for different delivery-email visibility, gravatar choices, custom fields,
+and human/bot and inactive cards. Unlike /users/me, its envelope uses
+the user key and omits the private max_message_id field. No authorization,
+avatar URL generation, HTTP routing, or coverage changes in this slice.
