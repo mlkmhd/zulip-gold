@@ -12314,3 +12314,13 @@ byte and header parity, authenticated and eligible web spectator reads,
 12 quotas and activity records, and manual restoration. Anonymous REST
 and non-read methods are unchanged. S3 remains on Django; no independent
 coverage change or production configuration change is claimed.
+
+### Realm subdomain policy export
+
+The deployment's Django settings and canonical reserved names are the
+source of the standalone configuration. The explicit management command
+`export_rust_subdomain_policy PATH` writes only these scoped values in a
+versioned file, atomically and with mode 0600. Re-export after changing
+the policy. The Django HTTP comparison fixture uses the same exporter
+rather than maintaining a second mapping. This does not register a Rust
+route or increase independent coverage.

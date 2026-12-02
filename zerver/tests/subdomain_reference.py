@@ -2,12 +2,12 @@
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from django.conf import settings
+from django.core.management import call_command
 from django.db import connection
 from django.test import Client
-
-from zerver.lib.name_restrictions import GENERIC_RESERVED_SUBDOMAINS, ZULIP_RESERVED_SUBDOMAINS
 
 
 def capture(path: Path) -> None:
@@ -61,18 +61,15 @@ def capture(path: Path) -> None:
         route = f"{prefix}/realm/subdomain/zulip"
         cases.append(probe(client, "OPTIONS", route, "fr"))
         cases.append(probe(client, "GET", route, "en", "fr"))
+    with TemporaryDirectory(dir=path.parent) as directory:
+        policy_file = Path(directory) / "policy.json"
+        call_command("export_rust_subdomain_policy", policy_file)
+        policy = json.loads(policy_file.read_bytes())
     path.write_text(
         json.dumps(
             {
                 "host": "testserver",
-                "policy": {
-                    "root_landing_page": settings.ROOT_DOMAIN_LANDING_PAGE,
-                    "social_auth_name": settings.SOCIAL_AUTH_SUBDOMAIN,
-                    "self_hosting_management_name": settings.SELF_HOSTING_MANAGEMENT_SUBDOMAIN,
-                    "corporate": settings.CORPORATE_ENABLED,
-                    "zulip_names": sorted(ZULIP_RESERVED_SUBDOMAINS),
-                    "generic_names": sorted(GENERIC_RESERVED_SUBDOMAINS),
-                },
+                "policy": policy,
                 "cases": cases,
             }
         ),
