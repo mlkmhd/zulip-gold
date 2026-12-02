@@ -1,6 +1,6 @@
 #![cfg(all(feature = "http", target_os = "linux"))]
 
-use _zulip_backend::http::channel_details::read_own_subscriptions;
+use _zulip_backend::http::channel_details::{OwnRoster, read_own_subscriptions};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -16,6 +16,7 @@ struct Case {
     viewer: i32,
     realm: i32,
     body: Value,
+    mode: String,
 }
 
 #[tokio::test]
@@ -52,8 +53,16 @@ async fn own_subscriptions_match_django() {
     let safe = tx.query_one("SELECT inet_server_addr() IS NULL AND current_database() = 'zulip_test' AND current_setting('transaction_read_only') = 'on'", &[]).await.unwrap();
     assert!(safe.get::<_, bool>(0));
     for case in &cases {
+        let roster = match case.mode.as_str() {
+            "false" => OwnRoster::Omit,
+            "true" => OwnRoster::Full,
+            "partial" => OwnRoster::Partial {
+                min_channel_size: 3,
+            },
+            _ => panic!("invalid fixture mode"),
+        };
         let actual: Value = serde_json::from_str(
-            &read_own_subscriptions(&tx, case.viewer, case.realm)
+            &read_own_subscriptions(&tx, case.viewer, case.realm, roster)
                 .await
                 .unwrap(),
         )
@@ -62,14 +71,16 @@ async fn own_subscriptions_match_django() {
     }
     let test = &cases[0];
     assert_eq!(
-        read_own_subscriptions(&tx, test.viewer, -1).await.unwrap(),
+        read_own_subscriptions(&tx, test.viewer, -1, OwnRoster::Full)
+            .await
+            .unwrap(),
         r#"{"subscriptions":[]}"#
     );
     tx.rollback().await.unwrap();
     drop(client);
     connected.await.unwrap().unwrap();
     eprintln!(
-        "{} no-roster subscription views matched Django, including own private channels and archived/former exclusions.",
+        "{} no-roster, full and partial subscription views matched Django, including the partial boundary and retained long-idle bots.",
         cases.len()
     );
 }

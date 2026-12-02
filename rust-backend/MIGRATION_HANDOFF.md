@@ -12136,3 +12136,10 @@ notification and presentation settings. Its no-roster response matched
 actual Django for members, an invited guest, an owner and an empty list.
 Archive/former exclusions, ordering and other-organization scope were
 exercised. Roster modes and HTTP routing are not enabled.
+
+The unrouted own-subscription reader now covers all three roster modes.
+Full and partial rosters contain sorted active subscriber IDs, with the
+partial field only at the configured size threshold. The fixture checks
+that long-idle humans drop out of partial lists while bots stay. Channel
+and caller scope still come from the selected active subscription.
+HTTP query parsing and activation remain separate.

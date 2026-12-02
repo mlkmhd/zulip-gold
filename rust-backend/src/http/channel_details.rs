@@ -373,20 +373,49 @@ const OWN_SUBSCRIPTIONS_SQL: &str = projection_query!(
         'email_notifications', own.email_notifications,
         'push_notifications', own.push_notifications,
         'wildcard_mentions_notify', own.wildcard_mentions_notify
-    )::text",
+    )::text,
+    CASE WHEN $3::boolean THEN ARRAY(
+        SELECT sub.user_profile_id
+        FROM zulip.zerver_subscription AS sub
+        WHERE sub.recipient_id = own.recipient_id AND sub.active AND sub.is_user_active
+            AND ($4::bigint IS NULL OR s.subscriber_count < $4 OR EXISTS (
+                SELECT 1 FROM zulip.zerver_userprofile AS subscriber
+                WHERE subscriber.id = sub.user_profile_id
+                    AND (subscriber.is_bot OR NOT subscriber.long_term_idle)
+            ))
+        ORDER BY sub.user_profile_id
+    ) END,
+    ($4::bigint IS NOT NULL AND s.subscriber_count >= $4)",
     " JOIN zulip.zerver_subscription AS own ON own.id = visible.subscription_id
       ORDER BY own.recipient_id"
 );
 
-/// The default no-roster response for an already authenticated member.
-/// It is not registered as an HTTP endpoint.
+#[derive(Clone, Copy)]
+pub enum OwnRoster {
+    Omit,
+    Full,
+    Partial { min_channel_size: i64 },
+}
+
+/// Current channel settings and the requested roster shape for an
+/// already authenticated member. Only active owned subscriptions are
+/// eligible for the roster query. No route is registered here.
 pub async fn read_own_subscriptions(
     database: &impl tokio_postgres::GenericClient,
     viewer: i32,
     realm: i32,
+    roster: OwnRoster,
 ) -> Result<String, Box<dyn Error + Send + Sync>> {
+    let include = !matches!(roster, OwnRoster::Omit);
+    let minimum = match roster {
+        OwnRoster::Partial { min_channel_size } => Some(min_channel_size),
+        _ => None,
+    };
     let rows = database
-        .query(OWN_SUBSCRIPTIONS_SQL, &[&viewer, &realm])
+        .query(
+            OWN_SUBSCRIPTIONS_SQL,
+            &[&viewer, &realm, &include, &minimum],
+        )
         .await?;
     let mut subscriptions = rows
         .iter()
@@ -394,6 +423,16 @@ pub async fn read_own_subscriptions(
             let mut subscription = project(row, None)?;
             let own: Map<String, Value> = serde_json::from_str(row.try_get(5)?)?;
             subscription.fields.extend(own);
+            if let Some(roster) = row.try_get::<_, Option<Vec<i32>>>(6)? {
+                let key = if row.try_get::<_, bool>(7)? {
+                    "partial_subscribers"
+                } else {
+                    "subscribers"
+                };
+                subscription
+                    .fields
+                    .insert(key.into(), serde_json::to_value(roster)?);
+            }
             Ok(subscription)
         })
         .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
