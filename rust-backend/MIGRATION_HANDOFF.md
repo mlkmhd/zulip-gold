@@ -12274,3 +12274,11 @@ public, protected and authenticated paths share the existing dispatcher
 and preserve Basic authentication on REST. Actual synthetic Django
 GET and HEAD results cover limit and field options and strict item
 errors. Normal binary and the independent coverage are unchanged.
+
+The normal binary can load the separate default-off user-directory
+bundle through ZULIP_RUST_USER_DIRECTORY_PILOT_DIR. Isolated TLS
+compares authenticated and spectator GET/HEAD, with anonymous API
+authentication and Django write methods unchanged. Twelve authorized
+quota and activity records match across default, opt-in and explicit
+restoration. Independent coverage is 49/171 OpenAPI operations and
+48/190 explicit web operations on main. No production config changed.

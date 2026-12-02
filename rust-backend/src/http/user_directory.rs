@@ -298,3 +298,50 @@ pub struct Rehearsal {
     pub partial: bool,
     pub server_public_streams: bool,
 }
+
+impl Rehearsal {
+    /// An owner-private file alongside the existing avatar policy separates
+    /// directory public access and partial mode from unrelated profile reads.
+    pub fn from_pilot_directory(directory: &std::path::Path) -> std::io::Result<Self> {
+        use std::{
+            fs,
+            io::{self, Read},
+        };
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Flags {
+            format: u32,
+            partial: bool,
+            server_public_streams: bool,
+        }
+        let invalid =
+            || io::Error::new(io::ErrorKind::InvalidData, "invalid user directory options");
+        let presentation = ProfileReadRehearsal::from_pilot_directory(directory)?;
+        let path = directory.join("directory-options.json");
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.file_type().is_file() || meta.len() > 4096 {
+            return Err(invalid());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(invalid());
+            }
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)?.take(4097).read_to_end(&mut bytes)?;
+        if bytes.len() > 4096 {
+            return Err(invalid());
+        }
+        let flags: Flags = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if flags.format != 1 {
+            return Err(invalid());
+        }
+        Ok(Self {
+            presentation,
+            partial: flags.partial,
+            server_public_streams: flags.server_public_streams,
+        })
+    }
+}

@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_USER_DIRECTORY_PILOT_DIR").is_some() {
+                return Err("User-directory pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_PEER_EMAIL_PILOT_DIR").is_some() {
                 return Err("Peer-email pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -312,6 +315,15 @@ async fn user_read_router(
             .map_err(|_| "Peer-email pilot bundle could not be loaded")
         })
         .transpose()?;
+    let directory_rehearsal = env::var_os("ZULIP_RUST_USER_DIRECTORY_PILOT_DIR")
+        .map(|dir| {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("User-directory pilot requires signed sessions and Redis");
+            }
+            _zulip_backend::http::user_directory::Rehearsal::from_pilot_directory(Path::new(&dir))
+                .map_err(|_| "User-directory pilot bundle could not be loaded")
+        })
+        .transpose()?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -339,7 +351,7 @@ async fn user_read_router(
             own_profile_rehearsal,
             peer_profile_rehearsal,
             peer_email_rehearsal,
-            directory_rehearsal: None,
+            directory_rehearsal,
             presence_rehearsal,
             realm_presence_rehearsal,
             own_subscription_threshold,

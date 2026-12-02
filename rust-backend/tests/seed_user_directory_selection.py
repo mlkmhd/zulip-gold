@@ -262,6 +262,8 @@ def main() -> None:
                 "headers": credentials,
                 "host": realm_scope.host,
                 "partial": case["partial"],
+                "label": case["label"],
+                "viewer": case.get("actor"),
                 "public": public,
                 "status": response.status_code,
                 "body": response.json(),
@@ -285,6 +287,8 @@ def main() -> None:
                 "host": actor.realm.host,
                 "partial": False,
                 "public": True,
+                "label": "member-session" if not suffix else "invalid-session",
+                "viewer": actor.id,
                 "status": response.status_code,
                 "body": response.json(),
             }
