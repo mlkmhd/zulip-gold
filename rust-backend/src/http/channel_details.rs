@@ -348,3 +348,58 @@ mod tests {
         );
     }
 }
+
+// This selector is only the requesting user's current subscriptions.
+// Reuse the channel response projection, not its separate metadata policy.
+const OWN_SUBSCRIPTIONS_SQL: &str = projection_query!(
+    "WITH actor AS (
+        SELECT id, realm_id FROM zulip.zerver_userprofile
+        WHERE id = $1 AND realm_id = $2 AND is_active
+    ), visible AS (
+        SELECT s.id, sub.id AS subscription_id
+        FROM actor
+        JOIN zulip.zerver_subscription AS sub ON sub.user_profile_id = actor.id AND sub.active
+        JOIN zulip.zerver_recipient AS recipient ON recipient.id = sub.recipient_id
+            AND recipient.type = 2
+        JOIN zulip.zerver_stream AS s ON s.id = recipient.type_id AND s.recipient_id = recipient.id
+            AND s.realm_id = actor.realm_id AND NOT s.deactivated",
+    ", jsonb_build_object(
+        'color', own.color,
+        'is_muted', own.is_muted,
+        'in_home_view', NOT own.is_muted,
+        'pin_to_top', own.pin_to_top,
+        'audible_notifications', own.audible_notifications,
+        'desktop_notifications', own.desktop_notifications,
+        'email_notifications', own.email_notifications,
+        'push_notifications', own.push_notifications,
+        'wildcard_mentions_notify', own.wildcard_mentions_notify
+    )::text",
+    " JOIN zulip.zerver_subscription AS own ON own.id = visible.subscription_id
+      ORDER BY own.recipient_id"
+);
+
+/// The default no-roster response for an already authenticated member.
+/// It is not registered as an HTTP endpoint.
+pub async fn read_own_subscriptions(
+    database: &impl tokio_postgres::GenericClient,
+    viewer: i32,
+    realm: i32,
+) -> Result<String, Box<dyn Error + Send + Sync>> {
+    let rows = database
+        .query(OWN_SUBSCRIPTIONS_SQL, &[&viewer, &realm])
+        .await?;
+    let mut subscriptions = rows
+        .iter()
+        .map(|row| {
+            let mut subscription = project(row, None)?;
+            let own: Map<String, Value> = serde_json::from_str(row.try_get(5)?)?;
+            subscription.fields.extend(own);
+            Ok(subscription)
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
+    subscriptions.sort_by(|left, right| left.name().cmp(right.name()));
+    Ok(format!(
+        "{{\"subscriptions\":{}}}",
+        serde_json::to_string(&subscriptions)?
+    ))
+}

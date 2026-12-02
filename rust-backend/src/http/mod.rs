@@ -13,7 +13,7 @@ mod alert_word_cache;
 pub mod alert_words;
 mod attachments;
 mod bot_storage;
-mod channel_details;
+pub mod channel_details;
 mod channel_folders;
 mod channel_id;
 mod channel_members;

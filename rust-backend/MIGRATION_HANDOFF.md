@@ -12127,3 +12127,12 @@ twelve quota charges and twelve activity records. The Rust-down request
 returned HTTP 502 and did not hit Django. OPTIONS and non-read methods
 stay with Django. Independent coverage is 45/171 OpenAPI operations and
 44/190 explicit web operations on main. No production config changed.
+
+### Own-subscriptions default projection
+
+The unrouted Rust reader uses the existing channel field projection
+with a separate active own-subscription selector and the caller's
+notification and presentation settings. Its no-roster response matched
+actual Django for members, an invited guest, an owner and an empty list.
+Archive/former exclusions, ordering and other-organization scope were
+exercised. Roster modes and HTTP routing are not enabled.
