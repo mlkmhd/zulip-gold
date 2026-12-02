@@ -12474,3 +12474,12 @@ extension or symbol is absent, Python uses the shared ordering.
 Recipient selection, scheduling and delivery are unchanged.
 The isolated suite and exact prior decision agreed across 16,384
 synthetic cases in each extension mode. No HTTP coverage changes.
+
+### Buckets for already selected missed-message emails
+
+The existing Django worker uses Rust to group only its selected messages
+by recipient and Python-normalized topic. Bucket order, message order
+and object identity are unchanged. The worker still owns visibility,
+context expansion, sorting by latest activity, and delivery. The
+extension and no-extension runs passed the same 12 focused tests.
+No standalone HTTP change.

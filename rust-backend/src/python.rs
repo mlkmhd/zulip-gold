@@ -399,6 +399,7 @@ mod _zulip_backend {
         module.add("SCHEDULED_ORM_RESULT_API", 1)?;
         module.add("PREPARED_ACTIVITY_INTERVAL_API", 1)?;
         module.add("PREPARED_MISSED_EMAIL_BATCH_API", 1)?;
+        module.add("PREPARED_MISSED_EMAIL_BUCKET_API", 1)?;
         module.add("PREPARED_MISSED_GROUP_EMAIL_TITLE_API", 1)?;
         module.add("PREPARED_MATTERMOST_NAME_API", 1)?;
         module.add("PREPARED_DURATION_TEXT_API", 1)?;
@@ -1866,7 +1867,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_missed_email_batch::{
-        format_prepared_missed_group_email_title, group_prepared_missed_email_rows,
+        bucket_prepared_missed_email_messages, format_prepared_missed_group_email_title,
+        group_prepared_missed_email_rows,
     };
 
     #[pymodule_export]

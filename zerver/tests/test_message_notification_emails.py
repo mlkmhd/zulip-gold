@@ -22,6 +22,7 @@ from zerver.actions.message_send import internal_send_private_message
 from zerver.actions.user_groups import add_subgroups_to_user_group, check_add_user_group
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.user_topics import do_set_user_topic_visibility_policy
+from zerver.lib import email_notifications
 from zerver.lib.email_notifications import (
     MissedMessageData,
     fix_emojis,
@@ -45,6 +46,31 @@ from zerver.models.streams import get_stream
 
 
 class TestMessageNotificationEmails(ZulipTestCase):
+    def test_prepared_email_topics_preserve_bucket_and_message_order(self) -> None:
+        messages = [
+            Message(id=1, recipient_id=30, subject="Σίσυφος"),
+            Message(id=2, recipient_id=31, subject="Σίσυφος"),
+            Message(id=3, recipient_id=30, subject="ΣΊΣΥΦΟΣ"),
+            Message(id=4, recipient_id=30, subject="دیگر"),
+            Message(id=5, recipient_id=30, subject="İ"),
+            Message(id=6, recipient_id=30, subject="i\u0307"),
+        ]
+        expected = [
+            ((30, "σίσυφος"), [1, 3]),
+            ((31, "σίσυφος"), [2]),
+            ((30, "دیگر"), [4]),
+            ((30, "i\u0307"), [5, 6]),
+        ]
+        with patch.object(email_notifications, "_bucket_prepared_missed_email_messages", None):
+            reference = email_notifications._bucket_missed_email_messages(iter(messages))
+        actual = email_notifications._bucket_missed_email_messages(iter(messages))
+        self.assertEqual(
+            [(key, [row.id for row in rows]) for key, rows in reference.items()], expected
+        )
+        self.assertEqual(list(actual.items()), list(reference.items()))
+        self.assertIs(next(iter(actual.values()))[0], messages[0])
+        self.assertEqual(email_notifications._bucket_missed_email_messages(iter(())), {})
+
     def test_html_email_body_keeps_visible_link_and_redacts_spoiler(self) -> None:
         user = self.example_user("hamlet")
         message = Message(

@@ -73,3 +73,25 @@ pub(crate) fn format_prepared_missed_group_email_title(names: &Bound<'_, PyAny>)
         _ => format!("{first}, {second}, and {} others", count - 2),
     })
 }
+
+/// Group Django-selected messages in encounter order without looking up any
+/// other messages. Python's topic normalization and dict semantics stay intact.
+#[pyfunction]
+pub(crate) fn bucket_prepared_missed_email_messages<'py>(
+    messages: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let py = messages.py();
+    let groups = pyo3::types::PyDict::new(py);
+    for message in messages.try_iter()? {
+        let message = message?;
+        let recipient = message.getattr("recipient_id")?;
+        let topic = message.call_method0("topic_name")?.call_method0("lower")?;
+        let key = PyTuple::new(py, [recipient, topic])?;
+        if let Some(bucket) = groups.get_item(&key)? {
+            bucket.cast::<PyList>()?.append(message)?;
+        } else {
+            groups.set_item(key, PyList::new(py, [message])?)?;
+        }
+    }
+    Ok(groups)
+}

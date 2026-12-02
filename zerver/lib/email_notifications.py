@@ -7,7 +7,7 @@ import re
 import urllib.parse
 import zoneinfo
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.headerregistry import Address
@@ -92,6 +92,13 @@ _rust_missed_group_email_title = load_native_contract(
 )
 _format_missed_group_email_title = getattr(
     _rust_missed_group_email_title, "format_prepared_missed_group_email_title", None
+)
+
+_rust_missed_email_bucket = load_native_contract(
+    "ZULIP_RUST_MISSED_EMAIL_BUCKET", "PREPARED_MISSED_EMAIL_BUCKET_API"
+)
+_bucket_prepared_missed_email_messages = getattr(
+    _rust_missed_email_bucket, "bucket_prepared_missed_email_messages", None
 )
 
 _rust_email_date_order = load_native_contract(
@@ -1030,6 +1037,19 @@ class MissedMessageData:
     mentioned_user_group_id: int | None = None
 
 
+def _bucket_missed_email_messages(
+    messages: Iterable[Message],
+) -> dict[tuple[int, str], list[Message]]:
+    native = _bucket_prepared_missed_email_messages
+    if callable(native):
+        return cast("dict[tuple[int, str], list[Message]]", native(messages))
+
+    buckets: dict[tuple[int, str], list[Message]] = defaultdict(list)
+    for message in messages:
+        buckets[(message.recipient_id, message.topic_name().lower())].append(message)
+    return buckets
+
+
 def handle_missedmessage_emails(
     user_profile_id: int, message_ids: dict[int, MissedMessageData]
 ) -> None:
@@ -1068,12 +1088,8 @@ def handle_missedmessage_emails(
     if not messages:
         return
 
-    # We bucket messages by tuples that identify similar messages.
-    # For streams it's recipient_id and topic.
-    # For direct messages it's recipient id and sender.
-    messages_by_bucket: dict[tuple[int, int | str], list[Message]] = defaultdict(list)
-    for msg in messages:
-        messages_by_bucket[(msg.recipient_id, msg.topic_name().lower())].append(msg)
+    # Group only the currently selected messages; context is added separately.
+    messages_by_bucket = _bucket_missed_email_messages(messages)
 
     message_count_by_bucket = {
         bucket_tup: len(msgs) for bucket_tup, msgs in messages_by_bucket.items()
@@ -1089,7 +1105,7 @@ def handle_missedmessage_emails(
             msg_list.extend(filtered_context_messages)
 
     # Sort emails by least recently-active discussion.
-    bucket_tups: list[tuple[tuple[int, int | str], int]] = []
+    bucket_tups: list[tuple[tuple[int, str], int]] = []
     for bucket_tup, msg_list in messages_by_bucket.items():
         max_message_id = max(msg_list, key=lambda msg: msg.id).id
         bucket_tups.append((bucket_tup, max_message_id))
