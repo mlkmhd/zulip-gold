@@ -30,6 +30,47 @@ pub fn complete(
         .all(|format| seen.contains(&format))
 }
 
+/// Evaluate the ordinary metadata shape stored in ImageAttachment JSONField.
+/// Unknown or old shapes must be handled by the existing Django path.
+#[cfg(feature = "http")]
+pub fn complete_from_metadata(
+    metadata: &serde_json::Value,
+    normal: Vec<FormatKey>,
+    transcode: Option<FormatKey>,
+    frames: i64,
+    original_width: i64,
+    original_height: i64,
+) -> Option<bool> {
+    let rows = metadata.as_array()?;
+    let variants = rows
+        .iter()
+        .map(|row| {
+            let row = row.as_object()?;
+            if row.len() != 8 {
+                return None;
+            }
+            // Physical dimensions, size and MIME are validated but are not variant keys.
+            for field in ["width", "height", "byte_size"] {
+                row.get(field)?.as_i64()?;
+            }
+            row.get("content_type")?.as_str()?;
+            Some(FormatKey {
+                extension: row.get("extension")?.as_str()?.to_owned(),
+                width: row.get("max_width")?.as_i64()?,
+                height: row.get("max_height")?.as_i64()?,
+                animated: row.get("animated")?.as_bool()?,
+            })
+        })
+        .collect::<Option<HashSet<_>>>()?;
+    Some(complete(
+        &variants,
+        normal,
+        transcode,
+        frames,
+        original_width >= original_height,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FormatKey, complete};
@@ -101,5 +142,85 @@ mod tests {
             1,
             false
         ));
+    }
+}
+
+#[cfg(all(test, feature = "http"))]
+mod metadata_tests {
+    use serde_json::{Value, json};
+
+    use super::{FormatKey, complete_from_metadata};
+
+    fn webp(width: i64, height: i64, animated: bool) -> FormatKey {
+        FormatKey {
+            extension: "webp".to_owned(),
+            width,
+            height,
+            animated,
+        }
+    }
+
+    fn row(format: &FormatKey) -> Value {
+        json!({
+            "extension": format.extension,
+            "max_width": format.width,
+            "max_height": format.height,
+            "animated": format.animated,
+            "width": 20,
+            "height": 15,
+            "byte_size": 1024,
+            "content_type": "image/webp",
+        })
+    }
+
+    #[test]
+    fn checks_all_required_variants_in_stored_json() {
+        let still = webp(840, 560, false);
+        let animated = webp(840, 560, true);
+        let transcode = webp(4032, 3024, false);
+        let portrait = webp(3024, 4032, false);
+        let variants = vec![animated.clone(), still.clone()];
+        let still_only = json!([row(&still), row(&still)]);
+        let full = json!([row(&still), row(&animated), row(&portrait)]);
+        assert_eq!(
+            complete_from_metadata(&still_only, variants.clone(), None, 1, 100, 50),
+            Some(true),
+        );
+        assert_eq!(
+            complete_from_metadata(&still_only, variants.clone(), None, 2, 100, 50),
+            Some(false),
+        );
+        assert_eq!(
+            complete_from_metadata(&full, variants.clone(), Some(transcode.clone()), 2, 50, 100),
+            Some(true),
+        );
+        assert_eq!(
+            complete_from_metadata(&full, variants, Some(transcode), 2, 100, 50),
+            Some(false),
+        );
+    }
+
+    #[test]
+    fn leaves_unknown_metadata_for_django() {
+        let still = webp(840, 560, false);
+        for (field, invalid) in [
+            ("width", json!(1.5)),
+            ("height", json!(false)),
+            ("content_type", Value::Null),
+            ("animated", json!(1)),
+            ("max_width", json!(u64::MAX)),
+            ("unexpected", json!(0)),
+        ] {
+            let mut invalid_row = row(&still);
+            invalid_row[field] = invalid;
+            assert_eq!(
+                complete_from_metadata(&json!([invalid_row]), vec![still.clone()], None, 1, 1, 1),
+                None,
+            );
+        }
+        assert_eq!(
+            complete_from_metadata(&Value::Null, vec![still], None, 1, 1, 1),
+            None
+        );
     }
 }
