@@ -12237,3 +12237,11 @@ records, no automatic fallback and manual Django restoration. The
 numeric route and non-read methods remain with Django in this stage,
 and no production settings change. Independent coverage is 48/171
 OpenAPI operations and 47/190 explicit web operations on main.
+
+### Authenticated user directory selection
+
+The unrouted Rust selection matches seven real Django response sets for
+authenticated members and guests. It keeps the explicit-ID filter
+distinct from full and partial bot-plus-self modes, and checks realm
+scope and active viewer before returning IDs. Cards, anonymous public
+view, HTTP routing, and independent coverage are not changed here.

@@ -55,6 +55,7 @@ mod subscription_status;
 mod tornado_routing;
 mod unicode_lowercase;
 mod user_agent;
+pub mod user_directory;
 mod user_reads;
 mod user_status_read;
 mod visible_target;
