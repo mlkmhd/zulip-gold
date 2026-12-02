@@ -713,7 +713,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.delete_logo_backend`                                         | Django        | —                            |
 | `GET`    | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.get_logo_backend`                                            | Django        | —                            |
 | `POST`   | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.upload_logo`                                                 | Django        | —                            |
-| `GET`    | `/api/v1/realm/subdomain/{subdomain}`              | `zerver.views.realm.check_subdomain_available`                                        | Django        | —                            |
+| `GET`    | `/api/v1/realm/subdomain/{subdomain}`              | `zerver.views.realm.check_subdomain_available`                                        | Django (آزمایش محدود Rust) | —                            |
 | `POST`   | `/api/v1/remotes/push/e2ee/notify`                 | `zilencer.views.remote_server_send_e2ee_push_notification`                            | Django (push) | —                            |
 | `POST`   | `/api/v1/remotes/push/notify`                      | `zilencer.views.remote_server_notify_push`                                            | Django (push) | `intentionally_undocumented` |
 | `POST`   | `/api/v1/remotes/push/register`                    | `zilencer.views.register_remote_push_device`                                          | Django (push) | `intentionally_undocumented` |
@@ -814,7 +814,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |
 | `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن در Django                          |
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Django                                                          |
-| `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django                                                          |
+| `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                                          |
 | `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Django                                                          |
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Django                                                          |
 | `/json/register`                                      | `POST`                   | Django                                                          |

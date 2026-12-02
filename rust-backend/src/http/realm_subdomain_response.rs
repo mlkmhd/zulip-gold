@@ -1,4 +1,4 @@
-//! Public subdomain response handling, not registered in the HTTP router.
+//! Opt-in realm subdomain availability for a configured canonical host.
 
 use std::{collections::HashSet, error::Error, io, path::Path};
 
@@ -76,6 +76,90 @@ fn invalid_policy() -> io::Error {
         io::ErrorKind::InvalidData,
         "invalid subdomain policy export",
     )
+}
+
+#[cfg(unix)]
+struct Pilot {
+    database: super::database::Database,
+    host: String,
+    policy: SubdomainPolicy,
+    responses: SubdomainResponses,
+}
+
+#[cfg(unix)]
+pub async fn pilot_router(
+    database: &str,
+    host: &str,
+    policy_file: &Path,
+    locale_dir: &Path,
+) -> Result<axum::Router, Box<dyn Error>> {
+    use std::sync::Arc;
+
+    use axum::{Router, routing::any};
+
+    if host.is_empty()
+        || host.len() > 253
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+    {
+        return Err(
+            "Subdomain availability pilot requires one canonical host without a port".into(),
+        );
+    }
+    let pilot = Arc::new(Pilot {
+        database: super::database::Database::connect(database, true).await?,
+        host: host.to_owned(),
+        policy: SubdomainPolicy::from_file(policy_file)?,
+        responses: SubdomainResponses::from_catalogs(locale_dir)?,
+    });
+    Ok(Router::new()
+        .route("/api/v1/realm/subdomain/{name}", any(read_pilot))
+        .route("/json/realm/subdomain/{name}", any(read_pilot))
+        .with_state(pilot))
+}
+
+#[cfg(unix)]
+async fn read_pilot(
+    axum::extract::State(pilot): axum::extract::State<std::sync::Arc<Pilot>>,
+    uri: axum::http::Uri,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    use axum::{body::Body, response::IntoResponse};
+
+    let mut hosts = headers.get_all(header::HOST).iter();
+    if hosts.next().map(|value| value.as_bytes()) != Some(pilot.host.as_bytes())
+        || hosts.next().is_some()
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if !name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || !(uri.path() == format!("/api/v1/realm/subdomain/{name}")
+            || uri.path() == format!("/json/realm/subdomain/{name}"))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(client) = pilot.database.client().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match pilot
+        .responses
+        .read(&client, &method, &headers, &name, &pilot.policy.inputs())
+        .await
+    {
+        Ok(response) => response.map(Body::from),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 #[cfg(test)]

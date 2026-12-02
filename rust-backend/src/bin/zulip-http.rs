@@ -37,9 +37,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         posts: enabled("ZULIP_RUST_NAVIGATION_VIEW_POSTS")?,
         details: enabled("ZULIP_RUST_NAVIGATION_VIEW_DETAILS")?,
     };
+    let subdomain_policy = env::var_os("ZULIP_RUST_REALM_SUBDOMAIN_POLICY").map(PathBuf::from);
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
-            user_read_router(
+            let app = user_read_router(
                 &locale_dir,
                 &database,
                 cache_manifest.as_deref(),
@@ -48,9 +49,33 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 draft_deletes,
                 navigation_view_writes,
             )
-            .await?
+            .await?;
+            match subdomain_policy {
+                None => app,
+                Some(policy) => {
+                    #[cfg(unix)]
+                    {
+                        let pilot = _zulip_backend::http::realm_subdomain_response::pilot_router(
+                            &database,
+                            &env::var("ZULIP_RUST_REALM_SUBDOMAIN_HOST")?,
+                            &policy,
+                            &locale_dir,
+                        )
+                        .await?;
+                        app.merge(pilot)
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        drop(policy);
+                        return Err("Subdomain availability pilot requires Unix".into());
+                    }
+                }
+            }
         }
         Err(env::VarError::NotPresent) => {
+            if subdomain_policy.is_some() {
+                return Err("Subdomain availability pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG").is_some() {
                 return Err("Local channel icon pilot requires ZULIP_RUST_DATABASE_URL".into());
             }

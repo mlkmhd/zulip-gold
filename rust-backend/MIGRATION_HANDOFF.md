@@ -12329,3 +12329,22 @@ Rust loads that export as a required, versioned policy, with a bounded
 private regular-file read on Linux and no permissive defaults for omitted
 fields. The isolated HTTP comparison consumes the exact exported file.
 Host policy, listener registration and production routing remain unchanged.
+
+### Pilot listener for realm subdomain availability
+
+The opt-in listener serves the two existing aliases at one explicitly
+configured canonical host from a read-only PostgreSQL connection. Use
+`ZULIP_RUST_REALM_SUBDOMAIN_POLICY` to opt in with the exported file and
+`ZULIP_RUST_REALM_SUBDOMAIN_HOST` for the same Django-allowed hostname as
+the staging map. The policy is loaded at startup: re-export it and restart
+after a policy change. The staging map selects only direct HTTPS, GET/HEAD,
+and a single literal ASCII slug at that hostname. Unknown hosts, alternate
+methods, and normalized/encoded original paths stay on Django. Remove
+the staging map and locations to restore Django, and unset the policy
+variable before restarting the Rust listener. This is manual rollback.
+
+The private comparison tests the actual executable and TLS nginx against
+46 Django status/body/header references and confirms the manual rollback.
+The Rust integration test uses the same router and read-only synthetic
+PostgreSQL. This limited scope does not change independent coverage counts
+or any production configuration.

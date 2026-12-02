@@ -6,24 +6,15 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     path::Path,
-    sync::Arc,
     time::Duration,
 };
 
-use axum::{
-    Router,
-    body::Body,
-    extract::{Path as RoutePath, State},
-    http::{HeaderMap, Method, Response, StatusCode, header},
-    response::IntoResponse,
-    routing::any,
-};
 use serde::Deserialize;
 
-use _zulip_backend::http::realm_subdomain_response::{SubdomainPolicy, SubdomainResponses};
+use _zulip_backend::http::realm_subdomain_response::{SubdomainPolicy, pilot_router};
 use _zulip_backend::realm_subdomain::{ReservationInputs, read_availability};
 use tokio::net::TcpListener;
-use tokio_postgres::{Client, Config, NoTls};
+use tokio_postgres::{Config, NoTls};
 
 #[tokio::test]
 #[ignore = "requires a disposable Zulip PostgreSQL fixture"]
@@ -34,10 +25,20 @@ async fn public_subdomain_availability_uses_current_database() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!(socket.starts_with('/'));
-    assert!(database.starts_with("restored_"));
+    assert!(
+        socket.starts_with('/')
+            && socket
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'-' | b'_' | b'.'))
+    );
+    assert!(
+        database.starts_with("restored_")
+            && database
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    );
     let (client, connection) = Config::new()
-        .host_path(socket)
+        .host_path(&socket)
         .port(port)
         .dbname(&database)
         .user("fixture")
@@ -45,7 +46,6 @@ async fn public_subdomain_availability_uses_current_database() {
         .await
         .unwrap();
     let driver = tokio::spawn(connection);
-    let client = Arc::new(client);
     client
         .batch_execute("SET default_transaction_read_only = on")
         .await
@@ -89,7 +89,8 @@ async fn public_subdomain_availability_uses_current_database() {
             "{name}"
         );
     }
-    compare_http_reference(Arc::clone(&client)).await;
+    let dsn = format!("host={socket} port={port} dbname={database} user=fixture");
+    compare_http_reference(&dsn).await;
 
     inputs.root_landing_page = true;
     inputs.corporate = true;
@@ -125,40 +126,6 @@ struct DjangoReference {
     cases: Vec<HttpCase>,
 }
 
-struct Rehearsal {
-    replies: SubdomainResponses,
-    client: Arc<Client>,
-    host: String,
-    policy: SubdomainPolicy,
-}
-
-async fn fixture_subdomain(
-    State(state): State<Arc<Rehearsal>>,
-    RoutePath(name): RoutePath<String>,
-    method: Method,
-    headers: HeaderMap,
-) -> Response<Body> {
-    if headers
-        .get(header::HOST)
-        .and_then(|host| host.to_str().ok())
-        != Some(state.host.as_str())
-    {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    state
-        .replies
-        .read(
-            &state.client,
-            &method,
-            &headers,
-            &name,
-            &state.policy.inputs(),
-        )
-        .await
-        .unwrap()
-        .map(Body::from)
-}
-
 async fn private_http(address: SocketAddr, request: String) -> String {
     tokio::task::spawn_blocking(move || {
         let timeout = Duration::from_secs(3);
@@ -174,13 +141,12 @@ async fn private_http(address: SocketAddr, request: String) -> String {
     .unwrap()
 }
 
-async fn compare_http_reference(client: Arc<Client>) {
+async fn compare_http_reference(dsn: &str) {
     let source = env::var("ZULGOLD_SUBDOMAIN_HTTP_REFERENCE").unwrap();
     let locale = env::var("ZULGOLD_SUBDOMAIN_LOCALE").unwrap();
     let source = Path::new(&source);
     let reference: DjangoReference = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
     let policy_file = source.with_extension("policy.json");
-    let policy = SubdomainPolicy::from_file(&policy_file).unwrap();
     {
         use std::{
             fs::Permissions,
@@ -205,15 +171,9 @@ async fn compare_http_reference(client: Arc<Client>) {
             && case.method == "GET"
             && !case.body.contains("already in use")
     }));
-    let app = Router::new()
-        .route("/api/v1/realm/subdomain/{name}", any(fixture_subdomain))
-        .route("/json/realm/subdomain/{name}", any(fixture_subdomain))
-        .with_state(Arc::new(Rehearsal {
-            replies: SubdomainResponses::from_catalogs(Path::new(&locale)).unwrap(),
-            client,
-            host: reference.host.clone(),
-            policy,
-        }));
+    let app = pilot_router(dsn, &reference.host, &policy_file, Path::new(&locale))
+        .await
+        .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
