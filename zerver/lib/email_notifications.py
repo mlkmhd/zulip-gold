@@ -1325,6 +1325,35 @@ def welcome_sender_information() -> tuple[str | None, str]:
     return (from_name, from_address)
 
 
+_build_prepared_welcome_email_links = getattr(
+    _rust_welcome_sender, "build_prepared_welcome_email_links", None
+)
+
+_REGISTERED_EMAIL_LINKS = (
+    ("getting_organization_started_link", "/help/moving-to-zulip"),
+    ("getting_user_started_link", "/help/getting-started-with-zulip"),
+)
+_TOPICS_EMAIL_LINKS = (
+    ("move_messages_link", "/help/move-content-to-another-topic"),
+    ("rename_topics_link", "/help/rename-a-topic"),
+    ("move_channels_link", "/help/move-content-to-another-channel"),
+)
+_TEAM_EMAIL_LINKS = (
+    ("get_organization_started", "/help/moving-to-zulip"),
+    ("invite_users", "/help/invite-users-to-join"),
+    ("trying_out_zulip", "/help/trying-out-zulip"),
+)
+
+
+def _welcome_email_links(realm_url: str, links: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    native = _build_prepared_welcome_email_links
+    if callable(native):
+        context = cast("dict[str, str] | None", native(realm_url, links))
+        if context is not None:
+            return context
+    return {field: realm_url + path for field, path in links}
+
+
 def send_account_registered_email(user: UserProfile, realm_creation: bool = False) -> None:
     # Imported here to avoid import cycles.
     from zerver.context_processors import common_context
@@ -1346,13 +1375,7 @@ def send_account_registered_email(user: UserProfile, realm_creation: bool = Fals
         is_realm_admin=user.is_realm_admin,
     )
 
-    account_registered_context["getting_organization_started_link"] = (
-        realm_url + "/help/moving-to-zulip"
-    )
-
-    account_registered_context["getting_user_started_link"] = (
-        realm_url + "/help/getting-started-with-zulip"
-    )
+    account_registered_context.update(_welcome_email_links(realm_url, _REGISTERED_EMAIL_LINKS))
 
     # Imported here to avoid import cycles.
     from zproject.backends import ZulipLDAPAuthBackend, email_belongs_to_ldap
@@ -1410,9 +1433,7 @@ def enqueue_welcome_emails(
 
         onboarding_zulip_topics_context.update(
             unsubscribe_link=unsubscribe_link,
-            move_messages_link=realm_url + "/help/move-content-to-another-topic",
-            rename_topics_link=realm_url + "/help/rename-a-topic",
-            move_channels_link=realm_url + "/help/move-content-to-another-channel",
+            **_welcome_email_links(realm_url, _TOPICS_EMAIL_LINKS),
         )
 
         send_future_email(
@@ -1462,9 +1483,7 @@ def enqueue_welcome_emails(
         onboarding_team_to_zulip_context = common_context(user)
         onboarding_team_to_zulip_context.update(
             unsubscribe_link=unsubscribe_link,
-            get_organization_started=realm_url + "/help/moving-to-zulip",
-            invite_users=realm_url + "/help/invite-users-to-join",
-            trying_out_zulip=realm_url + "/help/trying-out-zulip",
+            **_welcome_email_links(realm_url, _TEAM_EMAIL_LINKS),
             why_zulip="https://zulip.com/why-zulip/",
         )
 

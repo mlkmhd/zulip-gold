@@ -270,3 +270,29 @@ pub(crate) fn render_prepared_onboarding_step_rows<'py>(
     }
     Ok(Some(rows))
 }
+
+/// Build context links without normalizing the prepared realm URL.
+#[pyfunction]
+pub(crate) fn build_prepared_welcome_email_links<'py>(
+    realm_url: &Bound<'py, PyAny>,
+    links: Vec<(String, String)>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let py = realm_url.py();
+    let Ok(realm_url) = realm_url.cast_exact::<PyString>() else {
+        return Ok(None);
+    };
+    let Some(base) = python_string_bytes(realm_url) else {
+        return Ok(None);
+    };
+    let context = PyDict::new(py);
+    let mut buffer = base.to_vec();
+    for (field, path) in links {
+        buffer.truncate(base.len());
+        buffer.extend_from_slice(path.as_bytes());
+        let Some(url) = python_string_from_bytes(py, &buffer) else {
+            return Ok(None);
+        };
+        context.set_item(field, url)?;
+    }
+    Ok(Some(context))
+}

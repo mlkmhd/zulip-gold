@@ -12513,3 +12513,13 @@ supply labels; regular notification and direct-message summaries keep
 their existing inclusion. Django still decides when to hide labels or
 which email recipient, reply information and content to use. Eighteen
 isolated email cases passed in both modes. API coverage is unchanged.
+
+### Help links in registration and onboarding emails
+
+Rust assembles the three sets of already-configured realm help links
+used by registration, topics, and team email templates. The reference
+realm URL is appended without URL normalization; custom hosts, ports,
+slash behavior, Unicode, field order and the fixed external URL are
+unchanged. Django still decides email eligibility, unsubscribe tokens,
+addressing and schedule. Seven isolated tests passed in both modes.
+No independent API coverage change.

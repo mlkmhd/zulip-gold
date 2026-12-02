@@ -325,6 +325,50 @@ class TestCustomEmails(ZulipTestCase):
 
 
 class TestFollowupEmails(ZulipTestCase):
+    def test_native_welcome_email_links_preserve_exact_realm_url(self) -> None:
+        from zerver.lib import email_notifications
+
+        for base in (
+            "https://org.example:8443",
+            "https://org.example/",
+            "https://مثال.example",
+            "\ud800",
+        ):
+            choices = (
+                (
+                    email_notifications._REGISTERED_EMAIL_LINKS,
+                    [
+                        ("getting_organization_started_link", base + "/help/moving-to-zulip"),
+                        ("getting_user_started_link", base + "/help/getting-started-with-zulip"),
+                    ],
+                ),
+                (
+                    email_notifications._TOPICS_EMAIL_LINKS,
+                    [
+                        ("move_messages_link", base + "/help/move-content-to-another-topic"),
+                        ("rename_topics_link", base + "/help/rename-a-topic"),
+                        ("move_channels_link", base + "/help/move-content-to-another-channel"),
+                    ],
+                ),
+                (
+                    email_notifications._TEAM_EMAIL_LINKS,
+                    [
+                        ("get_organization_started", base + "/help/moving-to-zulip"),
+                        ("invite_users", base + "/help/invite-users-to-join"),
+                        ("trying_out_zulip", base + "/help/trying-out-zulip"),
+                    ],
+                ),
+            )
+            for links, expected in choices:
+                with self.subTest(base=base, links=links):
+                    with patch.object(
+                        email_notifications, "_build_prepared_welcome_email_links", None
+                    ):
+                        reference = email_notifications._welcome_email_links(base, links)
+                    actual = email_notifications._welcome_email_links(base, links)
+                    self.assertEqual(list(reference.items()), expected)
+                    self.assertEqual(list(actual.items()), expected)
+
     def test_account_registered_email_context(self) -> None:
         hamlet = self.example_user("hamlet")
         with mock_queue_publish("zerver.lib.send_email.queue_event_on_commit") as m:

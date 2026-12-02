@@ -1661,7 +1661,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_onboarding_text::{
-        classify_prepared_welcome_bot_reply, flatten_prepared_onboarding_newlines,
+        build_prepared_welcome_email_links, classify_prepared_welcome_bot_reply,
+        flatten_prepared_onboarding_newlines,
         format_prepared_welcome_bot_commands, prepared_onboarding_email_delay_days,
         render_prepared_onboarding_step_rows, render_unseen_onboarding_step_rows,
         select_prepared_organization_guide, select_prepared_welcome_sender,
