@@ -8,7 +8,10 @@ use std::{
 };
 
 use _zulip_backend::http::{
-    own_profile::{ReadError, read_authenticated, read_with_avatar_provider, success_body},
+    own_profile::{
+        AvatarEmailLowercase, ProfileAvatars, ReadError, read_authenticated,
+        read_with_avatar_provider, success_body,
+    },
     own_profile_presentation::{
         AvatarKind, AvatarUploadUrls, BotAsset, BotAssetCheck, BotAvatarPolicy,
         DefaultAvatarPolicy, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind,
@@ -94,7 +97,6 @@ struct AvatarHandoffCase {
     avatar_version: i16,
     avatar_source: String,
     avatar_kind: AvatarKind,
-    avatar_url: String,
     expected_url: String,
     timezone: String,
     is_bot: bool,
@@ -268,6 +270,7 @@ async fn own_profile_matches_django() {
     let defaults = private_input("profile-default-avatar.json");
     let defaults: Vec<DefaultAvatarCase> =
         serde_json::from_reader(fs::File::open(defaults).unwrap()).unwrap();
+    let lowercase = AvatarEmailLowercase::load(&private_input("profile-lowercase.json")).unwrap();
     assert_eq!(defaults.len(), 18);
     for case in defaults {
         let policy = DefaultAvatarPolicy {
@@ -279,7 +282,7 @@ async fn own_profile_matches_django() {
             case.realm,
             case.version,
             &case.email,
-            str::to_lowercase,
+            |email| lowercase.lower(email),
             |asset| {
                 assert_eq!(asset, "images/default-avatar.png");
                 Some(case.static_url)
@@ -392,6 +395,30 @@ async fn own_profile_matches_django() {
     }
     let mut first_generation = BTreeMap::new();
     for case in &handoff.cases {
+        let upload_base = format!("https://upload-{}.example.invalid/", case.generation);
+        let static_base = format!("https://static-{}.example.invalid", case.generation);
+        let mut overrides = BTreeMap::new();
+        if case.label == "realm_default" && case.generation == 2 {
+            overrides.insert(case.realm, true);
+        }
+        let resolver = ProfileAvatars {
+            default: DefaultAvatarPolicy {
+                gravatar_enabled: false,
+                gravatar_realm_overrides: &overrides,
+                default_avatar_uri: Some("https://default.example.invalid/avatar.png"),
+            },
+            bot: BotAvatarPolicy {
+                welcome_email: "handoff-bot@example.invalid",
+                notification_email: "notification@example.invalid",
+                gateway_email: "gateway@example.invalid",
+                check: BotAssetCheck::Unchecked,
+            },
+            upload: AvatarUploadUrls::S3 {
+                public_upload_root: &upload_base,
+            },
+            storage_salt: "synthetic-avatar-resolver-2026",
+            lowercase: &lowercase,
+        };
         let profile = read_with_avatar_provider(
             &tx,
             case.user,
@@ -405,12 +432,9 @@ async fn own_profile_matches_django() {
                 assert_eq!(snapshot.kind, case.avatar_kind);
                 assert_eq!(snapshot.source, case.avatar_source);
                 assert!(snapshot.delivery_email.ends_with("@example.invalid"));
-                Some(ResolvedAvatar {
-                    user_id: snapshot.user_id,
-                    realm_id: snapshot.realm_id,
-                    version: snapshot.version,
-                    kind: snapshot.kind,
-                    url: case.avatar_url.clone().into(),
+                resolver.resolve(snapshot, |asset, check| {
+                    assert!(matches!(check, BotAssetCheck::Unchecked));
+                    Some(BotAsset::Url(format!("{static_base}/{asset}")))
                 })
             },
         )
@@ -474,7 +498,7 @@ async fn own_profile_matches_django() {
                 realm_id: snapshot.realm_id,
                 version: snapshot.version.wrapping_add(1),
                 kind: snapshot.kind,
-                url: case.avatar_url.as_str().into(),
+                url: case.expected_url.as_str().into(),
             }),
         )
         .await,
@@ -494,7 +518,7 @@ async fn own_profile_matches_django() {
         .is_none()
     );
     eprintln!(
-        "8 request-time synthetic avatar callbacks match Django across 2 settings generations."
+        "8 independently generated request-time avatar URLs match Django across 2 settings generations."
     );
 
     tx.rollback().await.unwrap();

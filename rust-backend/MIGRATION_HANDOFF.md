@@ -12008,3 +12008,13 @@ against Django's real formatting methods, with no external storage access.
 System-bot resolution preserves the deployment's asset lookup and distinct
 missing-file behavior for development and production. Runtime trusted
 inputs and the actual HTTP entry point remain unregistered.
+
+### Own-profile avatar resolution across a request
+
+The isolated Rust SQL read now passes current account facts through
+the combined avatar provider. Django's small Avatar strings match
+across two trusted-settings fixture generations without passing
+Django's expected AVATAR URL to the Rust provider. Gravatar uses
+the existing exported Python-compatible Unicode table. Deployment
+loading/validation of trusted settings and asset metadata, real
+HTTP routing and the independent coverage milestone remain open.

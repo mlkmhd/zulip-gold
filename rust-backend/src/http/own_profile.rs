@@ -1,13 +1,15 @@
 //! Unrouted self-profile projection. It does not authenticate or select other users.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, io, path::Path};
 
 use serde::Serialize;
 use tokio_postgres::{Error, GenericClient};
 
 use super::own_profile_presentation::{
-    AvatarKind, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
+    AvatarKind, AvatarUploadUrls, BotAsset, BotAssetCheck, BotAvatarPolicy, DefaultAvatarPolicy,
+    Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
 };
+use super::unicode_lowercase::UnicodeLowercase;
 use crate::own_profile_payload::{CustomField, Facts, assemble};
 
 pub use crate::own_profile_payload::OwnProfile;
@@ -96,6 +98,65 @@ pub struct AvatarSnapshot<'a> {
     pub source: &'a str,
     pub delivery_email: &'a str,
     pub kind: AvatarKind,
+}
+
+/// Use the same non-secret Python Unicode table as the existing Rust
+/// listeners instead of relying on the Rust toolchain's Unicode version.
+pub struct AvatarEmailLowercase(UnicodeLowercase);
+
+impl AvatarEmailLowercase {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        UnicodeLowercase::load(path).map(Self)
+    }
+
+    pub fn lower(&self, email: &str) -> String {
+        self.0.lower(email)
+    }
+}
+
+/// A coherent generation of trusted server settings. The caller owns the
+/// lifetime of those settings, including the private storage salt.
+pub struct ProfileAvatars<'a> {
+    pub default: DefaultAvatarPolicy<'a>,
+    pub bot: BotAvatarPolicy<'a>,
+    pub upload: AvatarUploadUrls<'a>,
+    pub storage_salt: &'a str,
+    pub lowercase: &'a AvatarEmailLowercase,
+}
+
+impl ProfileAvatars<'_> {
+    pub fn resolve(
+        &self,
+        snapshot: AvatarSnapshot<'_>,
+        lookup: impl FnOnce(&str, BotAssetCheck) -> Option<BotAsset>,
+    ) -> Option<ResolvedAvatar<'static>> {
+        let url = match snapshot.kind {
+            AvatarKind::Stored => self.upload.stored(
+                snapshot.user_id,
+                snapshot.realm_id,
+                snapshot.version,
+                self.storage_salt,
+            ),
+            AvatarKind::SystemBot => self.bot.resolve(snapshot.delivery_email, lookup),
+            AvatarKind::Default => self.default.resolve(
+                snapshot.realm_id,
+                snapshot.version,
+                snapshot.delivery_email,
+                |email| self.lowercase.lower(email),
+                |asset| match lookup(asset, BotAssetCheck::Unchecked)? {
+                    BotAsset::Url(url) => Some(url),
+                    BotAsset::Missing => None,
+                },
+            ),
+        }?;
+        Some(ResolvedAvatar {
+            user_id: snapshot.user_id,
+            realm_id: snapshot.realm_id,
+            version: snapshot.version,
+            kind: snapshot.kind,
+            url: url.into(),
+        })
+    }
 }
 
 /// Resolve an avatar on each read using a trusted in-process provider, never

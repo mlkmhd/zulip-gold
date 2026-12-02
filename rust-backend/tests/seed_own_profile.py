@@ -239,6 +239,11 @@ def emit_avatar_handoff_reference(root: Path) -> None:
 
     from zerver.lib.avatar import get_avatar_field
     from zerver.lib.timezone import canonicalize_timezone
+    from zerver.lib.upload.s3 import S3UploadBackend
+    from zerver.management.commands.export_rust_alert_word_cache import (
+        lowercase_tables,
+        publish_json,
+    )
     from zerver.models import Realm, UserProfile
 
     realm = Realm.objects.get(string_id="zulip")
@@ -269,9 +274,12 @@ def emit_avatar_handoff_reference(root: Path) -> None:
         users.append(user)
     UserProfile.objects.bulk_create(users)
 
+    publish_json(root / "profile-lowercase.json", lowercase_tables())
     cases = []
     for generation in (1, 2):
-        upload_base = f"https://upload-{generation}.example.invalid"
+        upload_base = f"https://upload-{generation}.example.invalid/"
+        upload_backend = object.__new__(S3UploadBackend)
+        upload_backend.public_upload_url_base = upload_base
         static_base = f"https://static-{generation}.example.invalid"
         default_uri = "https://default.example.invalid/avatar.png"
         gravatar_overrides = {other_realm.id: True} if generation == 2 else {}
@@ -279,6 +287,7 @@ def emit_avatar_handoff_reference(root: Path) -> None:
             override_settings(
                 CROSS_REALM_BOT_EMAILS={bot_email},
                 WELCOME_BOT=bot_email,
+                AVATAR_SALT="synthetic-avatar-resolver-2026",
                 DEBUG=False,
                 STATIC_ROOT="",
                 ENABLE_GRAVATAR=False,
@@ -286,15 +295,7 @@ def emit_avatar_handoff_reference(root: Path) -> None:
                 GRAVATAR_REALM_OVERRIDE=gravatar_overrides,
             ),
             patch("zerver.lib.avatar.staticfiles_storage") as static,
-            patch(
-                "zerver.lib.avatar.user_avatar_base_path_from_ids",
-                side_effect=lambda user_id, version, realm_id: f"{realm_id}/{user_id}/{version}",
-            ) as stored_path,
-            patch(
-                "zerver.lib.avatar.get_avatar_url",
-                side_effect=lambda path, medium, base=upload_base: f"{base}/{path}.png",
-            ) as upload,
-            patch("zerver.lib.avatar.gravatar_hash", return_value="synthetic-gravatar") as gravatar,
+            patch("zerver.lib.upload.get_upload_backend", return_value=upload_backend),
         ):
             static.url.side_effect = lambda path, base=static_base: f"{base}/{path}"
             for (label, _, _, is_bot), user in zip(fixtures, users, strict=True):
@@ -307,25 +308,16 @@ def emit_avatar_handoff_reference(root: Path) -> None:
                     medium=False,
                     client_gravatar=False,
                 )
+                assert avatar is not None, (label, generation)
                 if label.startswith("stored_"):
                     kind = "stored"
-                    expected = f"{upload_base}/{user.realm_id}/{user.id}/17.png"
-                    stored_path.assert_called_with(user.id, 17, user.realm_id)
-                    upload.assert_called_with(f"{user.realm_id}/{user.id}/17", medium=False)
+                    assert avatar.startswith(upload_base)
                 elif is_bot:
                     kind = "system_bot"
-                    expected = f"{static_base}/images/static_avatars/welcome-bot.png"
                     static.url.assert_called_once_with("images/static_avatars/welcome-bot.png")
-                elif generation == 1:
-                    kind = "default"
-                    expected = "https://default.example.invalid/avatar.png?version=17"
-                    gravatar.assert_not_called()
                 else:
                     kind = "default"
-                    expected = "https://secure.gravatar.com/avatar/synthetic-gravatar?d=identicon&version=17"
-                    gravatar.assert_called_once_with(user.delivery_email)
 
-                assert avatar == expected, (label, generation)
                 timezone_name = canonicalize_timezone(user.timezone)
                 assert timezone_name == "America/New_York"
                 cases.append(
@@ -337,17 +329,15 @@ def emit_avatar_handoff_reference(root: Path) -> None:
                         "avatar_version": user.avatar_version,
                         "avatar_source": user.avatar_source,
                         "avatar_kind": kind,
-                        "avatar_url": avatar,
-                        "expected_url": expected,
+                        "expected_url": avatar,
                         "timezone": timezone_name,
                         "is_bot": is_bot,
                     }
                 )
-            assert stored_path.call_count == upload.call_count == 2
 
     with (root / "profile-avatar-handoff.json").open("x") as output:
         json.dump({"system_bot_emails": [bot_email], "cases": cases}, output)
-    print("Django avatar handoff references: 8 exact URLs across 2 settings generations.")
+    print("Django avatar handoff references: 8 real URLs across 2 settings generations.")
 
 
 def emit_default_avatar_reference(root: Path) -> None:
