@@ -12148,3 +12148,13 @@ The private Basic and signed-session own-subscriptions rehearsal now
 checks GET/HEAD, all roster modes, ignored keys, invalid literals and
 last-wins repeated query values. The binary still leaves it disabled;
 POST/DELETE and the inventory are unchanged.
+
+Own-subscriptions reads have an independent, default-off HTTP pilot.
+Set ZULIP_RUST_OWN_SUBSCRIPTION_THRESHOLD to the same positive integer
+as Django's MIN_PARTIAL_SUBSCRIBERS_CHANNEL_SIZE in a private rehearsal.
+The pilot requires the database, signed-session support and Redis.
+Disposable TLS nginx, Django default, Rust opt-in and manual rollback
+verified both aliases, 12 quota charges and 12 correctly sharded activity
+records. Django retains OPTIONS, POST and DELETE. Stopping Rust yields
+502 until explicit rollback; no production config changed. Independent
+coverage is 46/171 OpenAPI operations and 45/190 explicit web operations.

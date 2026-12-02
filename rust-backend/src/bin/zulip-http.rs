@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_OWN_SUBSCRIPTION_THRESHOLD").is_some() {
+                return Err("Own-subscriptions pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_REALM_PRESENCE_CONFIG").is_some() {
                 return Err("Realm-presence pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -266,6 +269,21 @@ async fn user_read_router(
             })
         })
         .transpose()?;
+    let own_subscription_threshold = match optional_env("ZULIP_RUST_OWN_SUBSCRIPTION_THRESHOLD")? {
+        None => None,
+        Some(value) => {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("Own-subscriptions pilot requires signed sessions and Redis".into());
+            }
+            Some(
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("Own-subscriptions threshold must be a positive integer")?,
+            )
+        }
+    };
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -293,7 +311,7 @@ async fn user_read_router(
             own_profile_rehearsal,
             presence_rehearsal,
             realm_presence_rehearsal,
-            own_subscription_threshold: None,
+            own_subscription_threshold,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,

@@ -113,6 +113,9 @@ def main() -> None:
                 http_cases.append(
                     {
                         "host": actor.realm.host,
+                        "viewer": actor.id,
+                        "label": label,
+                        "mode": mode,
                         "path": path,
                         "headers": transport,
                         "status": 200,

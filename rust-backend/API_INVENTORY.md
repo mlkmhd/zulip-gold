@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۴۵ از ۱۷۱ عملیات OpenAPI (۲۶٫۳٪)
-و ۴۴ از ۱۹۰ عملیات صریح وب (۲۳٫۲٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۴۶ از ۱۷۱ عملیات OpenAPI (۲۶٫۹٪)
+و ۴۵ از ۱۹۰ عملیات صریح وب (۲۳٫۷٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
@@ -33,6 +33,7 @@
 | `GET /api/v1/users/me` و `GET /json/users/me` با `HEAD` متناظر | Basic/session، PostgreSQL، آواتار در زمان درخواست، Redis و ثبت فعالیت RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
 | `GET /api/v1/users/{user_id_or_email}/presence` و نام مستعار وب با `HEAD` متناظر | شناسه یا ایمیل نمایشی، خواندن وضعیت حضور و تنظیم دسترسی سازمان، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
 | `GET /api/v1/realm/presence` و نام مستعار وب با `HEAD` متناظر | وضعیت حضور قدیمی سازمان با تاریخچهٔ دو هفته‌ای، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
+| `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه | Django |
 | `GET /api/v1/users/me/alert_words` و `HEAD` متناظر                                                                    | Basic Auth، خواندن PostgreSQL، سهمیهٔ مشترک Redis و صف فعالیت RabbitMQ                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
 | `GET /json/users/me/alert_words` و `HEAD` متناظر                                                                      | نشست امضاشدهٔ Django، CSRF روش‌های امن، سهمیه و فعالیت                                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی با تنظیم نشست                          | Django               |
 | `GET /api/v1/saved_snippets` و `HEAD` متناظر                                                                          | Basic Auth، خواندن PostgreSQL، سهمیهٔ Redis و صف فعالیت RabbitMQ                                      | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
@@ -667,7 +668,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/users/me/profile_data`                         | `update-profile-data`                  | `zerver.views.custom_profile_fields.update_user_custom_profile_data`           | Django                         |
 | `POST`   | `/api/v1/users/me/status`                               | `update-status`                        | `zerver.views.presence.update_user_status_backend`                             | Django                         |
 | `DELETE` | `/api/v1/users/me/subscriptions`                        | `unsubscribe`                          | `zerver.views.streams.remove_subscriptions_backend`                            | Django                         |
-| `GET`    | `/api/v1/users/me/subscriptions`                        | `get-subscriptions`                    | `zerver.views.streams.list_subscriptions_backend`                              | Django                         |
+| `GET`    | `/api/v1/users/me/subscriptions`                        | `get-subscriptions`                    | `zerver.views.streams.list_subscriptions_backend`                              | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/me/subscriptions`                        | `subscribe`                            | `zerver.views.streams.add_subscriptions_backend`                               | Django                         |
 | `PATCH`  | `/api/v1/users/me/subscriptions/muted_topics`           | `mute-topic`                           | `zerver.views.user_topics.update_muted_topic`                                  | Django                         |
 | `POST`   | `/api/v1/users/me/subscriptions/properties`             | `update-subscription-settings`         | `zerver.views.streams.update_subscription_properties_backend`                  | Django                         |
@@ -859,7 +860,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/presence`                             | `POST`                   | Django                                                          |
 | `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Django                                                          |
 | `/json/users/me/status`                               | `POST`                   | Django                                                          |
-| `/json/users/me/subscriptions`                        | `DELETE`, `GET`, `POST`  | Django                                                          |
+| `/json/users/me/subscriptions`                        | `DELETE`, `GET`, `POST`  | GET: Rust اختیاری؛ POST/DELETE: Django                          |
 | `/json/users/me/subscriptions/muted_topics`           | `PATCH`                  | Django                                                          |
 | `/json/users/me/subscriptions/properties`             | `POST`                   | Django                                                          |
 | `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Django                                                          |
