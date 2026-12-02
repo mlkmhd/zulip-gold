@@ -293,3 +293,33 @@ def capture_providers(path: Path, *, after_change: bool) -> None:
                 }
             )
     path.write_text(json.dumps(cases), encoding="utf-8")
+
+
+def capture_policy(path: Path, *, push: bool) -> None:
+    from django.core.management import call_command
+
+    assert settings.TEST_SUITE and not settings.PRODUCTION
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT inet_server_addr(), current_database(), current_setting('listen_addresses')"
+        )
+        assert cursor.fetchone() == (None, "restored_current", "")
+
+    bundle = path.with_suffix(".policy.json")
+    with override_settings(
+        ROOT_DOMAIN_LANDING_PAGE=False,
+        ROOT_SUBDOMAIN_ALIASES=["www", "entry"],
+        ZULIP_SERVICE_PUSH_NOTIFICATIONS=push,
+        ZULIP_ORG_ID="00000000-0000-0000-0000-000000000001",
+        ZULIP_ORG_KEY="secret-policy-test-witness",
+    ):
+        call_command("export_rust_public_settings", bundle)
+        call_command("export_rust_public_settings", bundle)
+        response = Client().get("/api/v1/server_settings", HTTP_HOST=Realm.host_for_subdomain(""))
+        assert response.status_code == 200
+        assert response.json()["push_notifications_enabled"] is push
+        assert bundle.stat().st_mode & 0o777 == 0o600
+        assert b"secret-policy-test-witness" not in bundle.read_bytes()
+        assert b"00000000-0000-0000-0000-000000000001" not in bundle.read_bytes()
+        assert set(bundle.parent.glob("tmp*")) == set()
+        path.write_text(json.dumps(response.json()), encoding="utf-8")

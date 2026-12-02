@@ -74,3 +74,56 @@ def export_external_provider_catalog() -> list[PublicProviderEntry]:
                 }
             )
     return entries
+
+
+def export_public_settings_policy() -> dict[str, object]:
+    from django.contrib.staticfiles.storage import staticfiles_storage
+
+    from version import API_FEATURE_LEVEL, ZULIP_MERGE_BASE, ZULIP_VERSION
+    from zerver.lib.push_notifications import push_notifications_configured
+    from zerver.lib.realm_description import _DEFAULT_REALM_DESCRIPTION, markdown_version
+    from zerver.lib.upload import get_public_upload_root_url
+    from zproject.backends import AUTH_BACKEND_NAME_MAP
+
+    active = supported_auth_backends()
+    default_icon = settings.DEFAULT_AVATAR_URI
+    if default_icon is None:
+        default_icon = staticfiles_storage.url("images/default-avatar.png") + "?version=0"
+    return {
+        "format": 1,
+        "zulip_version": ZULIP_VERSION,
+        "zulip_merge_base": ZULIP_MERGE_BASE,
+        "zulip_feature_level": API_FEATURE_LEVEL,
+        "push_notifications_enabled": push_notifications_configured(),
+        "root_subdomain_aliases": settings.ROOT_SUBDOMAIN_ALIASES,
+        "login": {
+            "root_landing_page": settings.ROOT_DOMAIN_LANDING_PAGE,
+            "ldap_allows_non_email_usernames": bool(
+                settings.LDAP_EMAIL_ATTR or settings.LDAP_APPEND_DOMAIN
+            ),
+            "methods": [
+                {
+                    "name": name,
+                    "root_supported": any(isinstance(item, cls) for item in active),
+                    "realm_supported": any(type(item) is cls for item in active),
+                }
+                for name, cls in AUTH_BACKEND_NAME_MAP.items()
+            ],
+        },
+        "branding": {
+            "root_domain_uri": settings.ROOT_DOMAIN_URI,
+            "external_host": settings.EXTERNAL_HOST,
+            "external_uri_scheme": settings.EXTERNAL_URI_SCHEME,
+            "realm_hosts": settings.REALM_HOSTS,
+            "markdown_version": markdown_version,
+            "default_description": _DEFAULT_REALM_DESCRIPTION,
+            "web_public_streams_enabled": settings.WEB_PUBLIC_STREAMS_ENABLED,
+            "limited_plan": Realm.PLAN_TYPE_LIMITED,
+            "enable_gravatar": settings.ENABLE_GRAVATAR,
+            "default_icon_url": default_icon,
+            "public_upload_base": get_public_upload_root_url()
+            if settings.LOCAL_UPLOADS_DIR is None
+            else None,
+        },
+        "external_providers": export_external_provider_catalog(),
+    }

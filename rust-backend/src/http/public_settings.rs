@@ -314,3 +314,30 @@ pub fn external_provider_advertisements<'a>(
     }
     Ok(selected)
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsPolicy {
+    format: u32,
+    pub zulip_version: String,
+    pub zulip_merge_base: String,
+    pub zulip_feature_level: u32,
+    pub push_notifications_enabled: bool,
+    pub root_subdomain_aliases: Vec<String>,
+    pub login: LoginPolicy,
+    pub branding: BrandingPolicy,
+    pub external_providers: Vec<ProviderEntry>,
+}
+
+impl SettingsPolicy {
+    pub fn from_export(contents: &[u8]) -> io::Result<Self> {
+        let config: Self = serde_json::from_slice(contents).map_err(io::Error::other)?;
+        if config.format != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported public settings export",
+            ));
+        }
+        Ok(config)
+    }
+}

@@ -12371,3 +12371,11 @@ fields and configured scopes, not raw SAML/OIDC configuration. Rust keeps
 the configured order, applies current realm backend rows, and omits
 providers restricted to particular realms for the ambiguous root. It does
 not change authentication or route the endpoint.
+
+The explicit `export_rust_public_settings PATH` command writes the
+versioned, private deployment input for these stages. It exports only
+public values and the resolved push capability, not the configuration
+or credentials of push providers or identity providers. Realm flags and
+branding remain request-time reads instead of being carried in the file.
+The Rust parser rejects unknown top-level fields or an unsupported version.
+No HTTP routes use this file yet.

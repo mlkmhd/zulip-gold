@@ -4,7 +4,8 @@ use std::{env, fs};
 
 use _zulip_backend::http::public_settings::{
     BrandingPolicy, BrandingRead, LoginFlags, LoginPolicy, ProviderAdvertisement, ProviderEntry,
-    ResolvedLogin, external_provider_advertisements, read_login_flags, read_public_branding,
+    ResolvedLogin, SettingsPolicy, external_provider_advertisements, read_login_flags,
+    read_public_branding,
 };
 use serde::Deserialize;
 use tokio_postgres::{Config, NoTls};
@@ -193,4 +194,37 @@ async fn public_providers_follow_current_methods_and_realm_scope() {
     }
     drop(client);
     driver.await.unwrap().unwrap();
+}
+
+#[test]
+#[ignore = "requires a disposable Django public settings export"]
+fn public_static_settings_export_matches_django_response() {
+    let source = env::var("ZULGOLD_PUBLIC_POLICY_REFERENCE").unwrap();
+    let source = std::path::Path::new(&source);
+    let response: serde_json::Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    let raw = fs::read(source.with_extension("policy.json")).unwrap();
+    let policies = SettingsPolicy::from_export(&raw).unwrap();
+    assert_eq!(policies.zulip_version, response["zulip_version"]);
+    assert_eq!(policies.zulip_merge_base, response["zulip_merge_base"]);
+    assert_eq!(
+        policies.zulip_feature_level,
+        response["zulip_feature_level"]
+    );
+    assert_eq!(
+        policies.push_notifications_enabled,
+        response["push_notifications_enabled"]
+    );
+    assert_eq!(policies.branding.root_domain_uri, response["realm_url"]);
+    assert_eq!(policies.root_subdomain_aliases, ["www", "entry"]);
+    assert_eq!(
+        policies.login.methods.len() + 1,
+        response["authentication_methods"]
+            .as_object()
+            .unwrap()
+            .len()
+    );
+    assert!(SettingsPolicy::from_export(b"{}").is_err());
+    let mut invalid: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    invalid["format"] = serde_json::json!(4);
+    assert!(SettingsPolicy::from_export(&serde_json::to_vec(&invalid).unwrap()).is_err());
 }
