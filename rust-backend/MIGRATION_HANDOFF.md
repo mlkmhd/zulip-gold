@@ -12082,3 +12082,8 @@ including signed values, separators, Unicode decimal digits, oversized
 numeric IDs, and Python's separate email whitespace trim. Its decimal
 table and digit cap must come from the supported runtime. The fixture
 checks every non-ASCII decimal digit against Python. No route is enabled.
+
+The private authenticated loopback listener now rehearses both
+single-presence HTTP aliases, with actual Django GET/HEAD references and
+the existing shared session/Basic dispatch. The normal binary still
+leaves presence off; no deployment route or coverage increment yet.

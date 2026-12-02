@@ -70,6 +70,7 @@ enum Endpoint {
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
+    SinglePresence,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
     ChannelMembers(Option<i64>),
@@ -132,6 +133,7 @@ impl Endpoint {
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
             Self::OwnProfile => "get_profile_backend",
+            Self::SinglePresence => "get_presence_backend",
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
             Self::ChannelMembers(_) => "get_subscribers_backend",
@@ -268,6 +270,7 @@ impl Endpoint {
                 let extra = ignored_parameters(&form, &[channel_topics::ALLOW_EMPTY, "client"]);
                 return Ok(format!("\"topics\":{topics}{extra}"));
             }
+            Self::SinglePresence => unreachable!("presence has a decoded path parameter"),
             Self::OwnProfile => {
                 let profile = state
                     .own_profile_rehearsal
@@ -534,6 +537,7 @@ pub(super) struct UserReads {
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
     own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
+    presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -631,6 +635,7 @@ impl UserReads {
             channel_topics_lowercase,
             sessions,
             own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
+            presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -885,6 +890,7 @@ enum ApiError {
     InvalidUserGroup,
     DeactivatedUserGroup,
     MissingTargetUser,
+    NoPresenceData(String),
     DeactivatedTargetUser,
     RestrictedTargetUser,
     BotRequired,
@@ -1078,6 +1084,25 @@ pub(super) async fn get_own_profile(
     headers: HeaderMap,
 ) -> Response {
     respond(state, peer, uri, headers, None, Some(Endpoint::OwnProfile)).await
+}
+
+pub(super) async fn get_single_presence(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(who): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond_with_target(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::SinglePresence),
+        Some(&who),
+    )
+    .await
 }
 
 pub(super) async fn get_user_status(
@@ -1351,6 +1376,18 @@ async fn respond(
     headers: HeaderMap,
     form: Option<(WriteOperation<'_>, Result<Form, FormError>)>,
     endpoint: Option<Endpoint>,
+) -> Response {
+    respond_with_target(state, peer, uri, headers, form, endpoint, None).await
+}
+
+async fn respond_with_target(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+    form: Option<(WriteOperation<'_>, Result<Form, FormError>)>,
+    endpoint: Option<Endpoint>,
+    target: Option<&str>,
 ) -> Response {
     let language = Locales::for_request(&headers);
     let endpoint = endpoint.unwrap_or_else(|| match uri.path() {
@@ -1836,9 +1873,11 @@ async fn respond(
                 "{{\"result\":\"success\",\"msg\":\"\"{result_fields}{extra}}}\n"
             ));
         }
-        let fields = endpoint
-            .read(&database, user_id, realm_id, uri.query(), &state)
-            .await?;
+        let fields = if matches!(endpoint, Endpoint::SinglePresence) {
+            presence_fields(&state, &database, user_id, realm_id, target.expect("decoded presence target")).await?
+        } else {
+            endpoint.read(&database, user_id, realm_id, uri.query(), &state).await?
+        };
         Ok(format!(
             "{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"
         ))
@@ -1904,6 +1943,52 @@ async fn respond(
     response
 }
 
+async fn presence_fields(
+    state: &UserReads,
+    database: &Client,
+    user_id: i32,
+    realm_id: i32,
+    raw: &str,
+) -> Result<String, ApiError> {
+    use super::single_presence::{PathSelector, ReadOutcome, Timing, project, read};
+    let pilot = state
+        .presence_rehearsal
+        .as_ref()
+        .expect("presence route configured");
+    let PathSelector::Selected(target) = pilot.selectors.classify(raw) else {
+        return Err(ApiError::MissingTargetUser);
+    };
+    let clock = || {
+        (pilot.clock)()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|_| ApiError::DatabaseUnavailable)
+    };
+    let server_timestamp = clock()?.as_secs_f64();
+    let row = match read(database, user_id, realm_id, target, pilot.group_limits).await? {
+        ReadOutcome::Unknown => return Err(ApiError::MissingTargetUser),
+        ReadOutcome::Bot => {
+            return Err(ApiError::BadRequest(
+                "Presence is not supported for bot users.",
+            ));
+        }
+        ReadOutcome::Restricted => return Err(ApiError::BadRequest("Insufficient permission")),
+        ReadOutcome::NoPresence => return Err(ApiError::NoPresenceData(raw.to_owned())),
+        ReadOutcome::Unsupported => return Err(ApiError::DatabaseUnavailable),
+        ReadOutcome::Present(row) => row,
+    };
+    let checked_at_seconds =
+        i64::try_from(clock()?.as_secs()).map_err(|_| ApiError::DatabaseUnavailable)?;
+    let timing = Timing {
+        offset_seconds: pilot.offset_seconds,
+        offline_threshold_seconds: pilot.offline_threshold_seconds,
+        checked_at_seconds,
+        server_timestamp,
+    };
+    let payload = project(&row, &timing).ok_or(ApiError::DatabaseUnavailable)?;
+    let json = serde_json::to_string(&payload).expect("presence serializes to JSON");
+    Ok(json[1..json.len() - 1].to_owned())
+}
+
 fn ignored_parameters(form: &Form, processed: &[&str]) -> String {
     let ignored = form.ignored_parameters(processed);
     if ignored.is_empty() {
@@ -1939,6 +2024,7 @@ fn error_response(
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
             | Endpoint::OwnProfile
+            | Endpoint::SinglePresence
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)
             | Endpoint::ChannelMembers(_)
@@ -2045,6 +2131,11 @@ fn error_response(
             "User group is deactivated.",
         ),
         ApiError::MissingTargetUser => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "No such user"),
+        ApiError::NoPresenceData(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "No presence data for {user_id_or_email}",
+        ),
         ApiError::DeactivatedTargetUser => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -2188,6 +2279,7 @@ fn error_response(
     };
     let translated = locales.gettext(language, message);
     let message = match &error {
+        ApiError::NoPresenceData(raw) => translated.replace("{user_id_or_email}", raw),
         ApiError::Csrf(reason) => translated.replace("{reason}", reason),
         ApiError::InvalidChannelName(name) => translated.replace("{channel_name}", name),
         ApiError::DraftSchema(error) => error.format(translated),

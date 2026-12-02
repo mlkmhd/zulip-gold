@@ -6,6 +6,7 @@ import os
 import socket
 import sys
 import unicodedata
+from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -71,8 +72,21 @@ def main() -> None:
             client = Client()
             client.force_login(actor)
             path = f"/json/users/{quote(str(selector), safe='@')}/presence"
+            api_path = path.replace("/json/", "/api/v1/", 1)
+            token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+            auth = {"Authorization": f"Basic {token}"}
+            cookie = {
+                "Cookie": f"{settings.SESSION_COOKIE_NAME}={client.cookies[settings.SESSION_COOKIE_NAME].value}"
+            }
             with override_settings(CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE=group_limits):
                 response = client.get(path, headers={"Host": actor.realm.host})
+                web_head = client.head(path, headers={"Host": actor.realm.host})
+                api = Client()
+                api_response = api.get(api_path, headers={"Host": actor.realm.host, **auth})
+                api_head = api.head(api_path, headers={"Host": actor.realm.host, **auth})
+            assert api_response.status_code == response.status_code
+            assert api_response.json() == response.json()
+            assert web_head.status_code == api_head.status_code == response.status_code
             assert response.status_code == (200 if outcome == "present" else 400), (
                 label,
                 response.status_code,
@@ -96,6 +110,11 @@ def main() -> None:
                     "group_limits": group_limits,
                     "outcome": outcome,
                     "expected": result,
+                    "transports": [
+                        {"path": path, "headers": cookie, "status": response.status_code},
+                        {"path": api_path, "headers": auth, "status": api_response.status_code},
+                    ],
+                    "host": actor.realm.host,
                 }
             )
     decimals = {
@@ -157,9 +176,14 @@ def main() -> None:
                 "selector_cases": selector_cases,
                 "decimal_digits": decimals,
                 "max_integer_digits": limit,
+                "external_host": settings.EXTERNAL_HOST,
+                "session_cookie": settings.SESSION_COOKIE_NAME,
+                "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                "auth_backends": settings.AUTHENTICATION_BACKENDS,
             }
         )
     )
+    (root / "presence-fixture-signing").write_text(settings.SECRET_KEY)
     print(f"Django recorded {len(cases)} actual synthetic presence responses.", flush=True)
 
 

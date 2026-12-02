@@ -717,6 +717,7 @@ async fn verify_private_http(
         external_host: &transport.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: profile,
+        presence_rehearsal: None,
         user_group_read_pilot: false,
         user_group_detail_read_pilot: false,
         user_group_membership_read_pilot: false,

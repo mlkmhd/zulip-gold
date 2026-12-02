@@ -291,3 +291,15 @@ pub async fn read(
         _ => ReadOutcome::Unsupported,
     })
 }
+
+/// Private opt-in config. The normal binary does not construct this.
+pub struct PresenceRehearsal {
+    pub selectors: SelectorPolicy,
+    pub group_limits: bool,
+    pub offset_seconds: i64,
+    pub offline_threshold_seconds: i64,
+    pub clock: fn() -> std::time::SystemTime,
+}
+
+pub const PATH: &str = "/api/v1/users/{id_or_email}/presence";
+pub const SESSION_PATH: &str = "/json/users/{id_or_email}/presence";

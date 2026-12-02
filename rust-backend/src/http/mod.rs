@@ -71,6 +71,7 @@ pub struct UserReadConfig<'a> {
     pub channel_id_read_pilot: bool,
     pub user_status_read_pilot: bool,
     pub own_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
+    pub presence_rehearsal: Option<single_presence::PresenceRehearsal>,
     pub subscription_status_read_pilot: bool,
     pub subscribed_channels_read_pilot: bool,
     pub channel_members_read_pilot: bool,
@@ -146,6 +147,10 @@ pub async fn router_with_user_reads(
     let channel_id_read_pilot = config.channel_id_read_pilot;
     if channel_id_read_pilot && !browser_enabled {
         return Err("Channel ID read pilot requires signed Django sessions".into());
+    }
+    let presence_rehearsal = config.presence_rehearsal.is_some();
+    if presence_rehearsal && !browser_enabled {
+        return Err("Presence rehearsal requires signed Django sessions".into());
     }
     let own_profile_rehearsal = config.own_profile_rehearsal.is_some();
     if own_profile_rehearsal && !browser_enabled {
@@ -319,6 +324,12 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(channel_id::PATH, get(user_reads::get))
             .route(channel_id::SESSION_PATH, get(user_reads::get));
+    }
+    if presence_rehearsal {
+        let read = get(user_reads::get_single_presence);
+        routes = routes
+            .route(single_presence::PATH, read.clone())
+            .route(single_presence::SESSION_PATH, read);
     }
     if own_profile_rehearsal {
         let read = get(user_reads::get_own_profile);
