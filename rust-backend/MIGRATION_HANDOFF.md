@@ -12295,3 +12295,9 @@ The separate spectator icon selector now matches six Django reference
 outcomes. It requires global and realm spectator enablement and the
 specific channel's public flag; anonymous REST still requires auth.
 Storage and HTTP routing are unchanged.
+
+The unrouted Linux local icon source reads the actual Django fixture
+PNG from a configured upload root. It opens only generated numeric and
+UUID components through owned file descriptors without following links.
+The bounded regular-file check and exact byte comparison are verified.
+S3, listener wiring, and independent coverage are not changed.

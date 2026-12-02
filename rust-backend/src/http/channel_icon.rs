@@ -83,3 +83,94 @@ pub async fn read_spectator_icon(
     }
     Ok(select_key(row.try_get(1)?, realm, channel, version))
 }
+
+#[cfg(target_os = "linux")]
+mod local {
+    use std::{
+        ffi::CString,
+        fs::File,
+        io::{self, Read},
+        os::fd::{AsRawFd, FromRawFd},
+        path::Path,
+    };
+
+    pub struct LocalIcons {
+        root: File,
+        max_bytes: u64,
+    }
+
+    impl LocalIcons {
+        pub fn open(root: &Path, max_bytes: u64) -> io::Result<Self> {
+            if !root.is_absolute() || max_bytes == 0 || max_bytes > 16 * 1024 * 1024 {
+                return Err(invalid());
+            }
+            let root = File::open(root)?;
+            if !root.metadata()?.is_dir() {
+                return Err(invalid());
+            }
+            Ok(Self { root, max_bytes })
+        }
+
+        /// Resolve only a UUID-derived filename below the configured root.
+        /// Intermediate directories and the object itself are opened without
+        /// following symbolic links and stay anchored to their descriptors.
+        pub fn read(&self, realm: i32, channel: i64, key: &str) -> io::Result<Vec<u8>> {
+            if realm <= 0 || channel <= 0 || !canonical_uuid(key) {
+                return Err(invalid());
+            }
+            let files = open_child(&self.root, "files", true)?;
+            let icons = open_child(&files, "channel-icons", true)?;
+            let realm = open_child(&icons, &realm.to_string(), true)?;
+            let channel = open_child(&realm, &channel.to_string(), true)?;
+            let file = open_child(&channel, &format!("{key}.png"), false)?;
+            let meta = file.metadata()?;
+            if !meta.is_file() || meta.len() > self.max_bytes {
+                return Err(invalid());
+            }
+            let mut out = Vec::with_capacity(meta.len() as usize);
+            file.take(self.max_bytes + 1).read_to_end(&mut out)?;
+            if out.len() as u64 > self.max_bytes {
+                return Err(invalid());
+            }
+            Ok(out)
+        }
+    }
+
+    fn canonical_uuid(key: &str) -> bool {
+        key.len() == 36
+            && key.bytes().enumerate().all(|(i, value)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    value == b'-'
+                } else {
+                    value.is_ascii_digit() || (b'a'..=b'f').contains(&value)
+                }
+            })
+    }
+
+    fn invalid() -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidInput, "invalid local channel icon")
+    }
+
+    fn open_child(parent: &File, name: &str, directory: bool) -> io::Result<File> {
+        let name = CString::new(name).map_err(|_| invalid())?;
+        let flags = libc::O_RDONLY
+            | libc::O_CLOEXEC
+            | libc::O_NOFOLLOW
+            | if directory {
+                libc::O_DIRECTORY
+            } else {
+                libc::O_NONBLOCK
+            };
+        // SAFETY: parent is an owned open descriptor and name is a
+        // NUL-terminated CString valid for the duration of this call.
+        let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: successful openat returns a new descriptor owned here.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use local::LocalIcons;

@@ -105,6 +105,8 @@ def main() -> None:
             }
         )
     (root / "channel-icon-selection.json").write_text(json.dumps(cases))
+    (root / "channel-icon-reference.png").write_bytes(blob)
+    (root / "channel-icon-upload-root").write_text(str(base))
 
     Realm.objects.filter(id=realm.id).update(enable_spectator_access=True)
     cases = []

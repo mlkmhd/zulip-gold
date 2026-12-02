@@ -1,6 +1,8 @@
 #![cfg(all(feature = "http", target_os = "linux"))]
 
-use _zulip_backend::http::channel_icon::{Selection, read_authenticated_icon, read_spectator_icon};
+use _zulip_backend::http::channel_icon::{
+    LocalIcons, Selection, read_authenticated_icon, read_spectator_icon,
+};
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -58,6 +60,12 @@ async fn authenticated_icon_selection_matches_django() {
     assert!(tx.query_one("SELECT inet_server_addr() IS NULL AND current_database() = 'zulip_test' AND current_setting('transaction_read_only') = 'on'", &[])
         .await.unwrap().get::<_, bool>(0));
     assert_eq!(cases.len(), 8);
+    let uploads = PathBuf::from(fs::read_to_string(root.join("channel-icon-upload-root")).unwrap());
+    assert!(uploads.starts_with(&root));
+    let bytes = fs::read(root.join("channel-icon-reference.png")).unwrap();
+    let store = LocalIcons::open(&uploads, 5 * 1024 * 1024).unwrap();
+    let small_store = LocalIcons::open(&uploads, 1).unwrap();
+
     for case in cases {
         let selection = read_authenticated_icon(
             &tx,
@@ -78,6 +86,15 @@ async fn authenticated_icon_selection_matches_django() {
             _ => panic!("unexpected fixture status"),
         };
         assert_eq!(selection, wanted, "{}", case.label);
+        if let Selection::Selected { key, .. } = wanted {
+            assert_eq!(store.read(case.realm, case.channel, &key).unwrap(), bytes);
+            assert!(small_store.read(case.realm, case.channel, &key).is_err());
+            assert!(
+                store
+                    .read(case.realm, case.channel, "invalid-uuid")
+                    .is_err()
+            );
+        }
     }
     let spectator: Vec<Case> =
         serde_json::from_reader(fs::File::open(root.join("channel-icon-spectator.json")).unwrap())
