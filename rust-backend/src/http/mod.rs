@@ -15,6 +15,7 @@ mod attachments;
 mod bot_storage;
 pub mod channel_details;
 mod channel_folders;
+pub mod channel_icon;
 mod channel_id;
 mod channel_members;
 mod channel_metadata;

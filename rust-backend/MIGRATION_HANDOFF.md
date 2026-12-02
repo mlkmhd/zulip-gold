@@ -12282,3 +12282,11 @@ authentication and Django write methods unchanged. Twelve authorized
 quota and activity records match across default, opt-in and explicit
 restoration. Independent coverage is 49/171 OpenAPI operations and
 48/190 explicit web operations on main. No production config changed.
+
+### Channel picture read
+
+The unrouted Rust selection validates authenticated metadata access
+and the exact optional icon version before returning only a canonical
+storage key. Eight Django fixture outcomes cover public/archived
+channels, unavailable metadata and nonexistent/stale icons. Django
+still serves bytes; no storage or routing change.
