@@ -78,6 +78,7 @@ pub struct UserReadConfig<'a> {
     pub peer_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_email_rehearsal: Option<peer_profile_card::EmailRehearsal>,
     pub directory_rehearsal: Option<user_directory::Rehearsal>,
+    pub channel_icon_rehearsal: Option<channel_icon::Rehearsal>,
     pub presence_rehearsal: Option<single_presence::PresenceRehearsal>,
     pub realm_presence_rehearsal: Option<realm_presence::Rehearsal>,
     pub own_subscription_threshold: Option<i64>,
@@ -168,6 +169,10 @@ pub async fn router_with_user_reads(
     let presence_rehearsal = config.presence_rehearsal.is_some();
     if presence_rehearsal && !browser_enabled {
         return Err("Presence rehearsal requires signed Django sessions".into());
+    }
+    let channel_icon_rehearsal = config.channel_icon_rehearsal.is_some();
+    if channel_icon_rehearsal && !browser_enabled {
+        return Err("Channel icon rehearsal requires signed Django sessions".into());
     }
     let directory_rehearsal = config.directory_rehearsal.is_some();
     if directory_rehearsal && !browser_enabled {
@@ -368,6 +373,12 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(single_presence::PATH, read.clone())
             .route(single_presence::SESSION_PATH, read);
+    }
+    if channel_icon_rehearsal {
+        let read = get(user_reads::get_channel_icon);
+        routes = routes
+            .route("/api/v1/streams/{id}/icon", read.clone())
+            .route("/json/streams/{id}/icon", read);
     }
     if directory_rehearsal {
         let read = get(user_reads::get);

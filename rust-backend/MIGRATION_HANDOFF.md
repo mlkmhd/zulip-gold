@@ -12301,3 +12301,9 @@ PNG from a configured upload root. It opens only generated numeric and
 UUID components through owned file descriptors without following links.
 The bounded regular-file check and exact byte comparison are verified.
 S3, listener wiring, and independent coverage are not changed.
+
+The local-storage icon runner now exercises binary GET and HEAD through
+the shared dispatcher with Basic and signed browser sessions. Private
+tests also compare eligible spectators and default-off listeners to
+Django. S3 and normal binary activation remain outside this checkpoint;
+the independent API inventory is unchanged.

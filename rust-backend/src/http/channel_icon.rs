@@ -174,3 +174,9 @@ mod local {
 
 #[cfg(target_os = "linux")]
 pub use local::LocalIcons;
+
+pub struct Rehearsal {
+    #[cfg(target_os = "linux")]
+    pub local: LocalIcons,
+    pub server_public_streams: bool,
+}

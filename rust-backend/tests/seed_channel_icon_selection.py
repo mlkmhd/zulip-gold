@@ -148,6 +148,70 @@ def main() -> None:
         )
     (root / "channel-icon-spectator.json").write_text(json.dumps(cases))
 
+    wire = []
+    for label, actor, scope, channel, version, enabled in (
+        ("basic-archived", owner, realm, private, None, True),
+        ("basic-public", guest, realm, public, str(key), True),
+        ("basic-stale", member, realm, public, "wrong", True),
+        ("basic-denied", guest, realm, private, None, True),
+        ("session-public", member, realm, public, None, True),
+        ("session-no-icon", owner, realm, absent, None, True),
+        ("spectator-public", None, realm, public, None, True),
+        ("spectator-stale", None, realm, public, "wrong", True),
+        ("spectator-denied", None, realm, private, None, True),
+        ("spectator-feature-off", None, realm, public, None, False),
+    ):
+        query = {"v": version} if version is not None else {}
+        client = Client()
+        credentials = {}
+        if label.startswith("basic"):
+            assert actor is not None
+            token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+            credentials = {"Authorization": f"Basic {token}"}
+        elif actor is not None:
+            client.force_login(actor)
+            credentials = {
+                "Cookie": f"{settings.SESSION_COOKIE_NAME}={client.cookies[settings.SESSION_COOKIE_NAME].value}"
+            }
+        prefix = "/api/v1" if label.startswith("basic") else "/json"
+        path = f"{prefix}/streams/{channel.id}/icon"
+        headers = {"Host": scope.host, **(credentials if label.startswith("basic") else {})}
+        with override_settings(WEB_PUBLIC_STREAMS_ENABLED=enabled):
+            response = client.get(path, query, headers=headers)
+            head = client.head(path, query, headers=headers)
+        assert response.status_code == head.status_code and not head.content
+        target = path + (f"?v={version}" if version is not None else "")
+        wire.append(
+            {
+                "label": label,
+                "viewer": actor.id if actor else None,
+                "path": target,
+                "headers": credentials,
+                "host": scope.host,
+                "enabled": enabled,
+                "status": response.status_code,
+                "body": b64encode(response.content).decode(),
+                "content_type": response["Content-Type"],
+                "cache_control": response.get("Cache-Control"),
+                "vary": response.get("Vary"),
+            }
+        )
+    print(
+        [(w["label"], w["status"], w["content_type"], w["cache_control"], w["vary"]) for w in wire]
+    )
+    (root / "channel-icon-http.json").write_text(
+        json.dumps(
+            {
+                "external_host": settings.EXTERNAL_HOST,
+                "session_cookie": settings.SESSION_COOKIE_NAME,
+                "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                "auth_backends": settings.AUTHENTICATION_BACKENDS,
+                "cases": wire,
+            }
+        )
+    )
+    (root / "channel-icon-fixture-signing").write_text(settings.SECRET_KEY)
+
 
 if __name__ == "__main__":
     main()

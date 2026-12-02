@@ -21,6 +21,7 @@ use super::{
     DraftWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
     alert_word_cache, alert_words, attachments, bot_storage, channel_details, channel_folders,
+    channel_icon::{self, Selection as IconSelection},
     channel_id,
     channel_members::{self, Outcome as ChannelMembers},
     channel_topics, custom_profile_fields,
@@ -75,6 +76,7 @@ enum Endpoint {
     NumericPeerProfile(Option<i32>),
     EmailPeerProfile,
     UserDirectory,
+    ChannelIcon(Option<i64>),
     SinglePresence,
     RealmPresence,
     OwnSubscriptions,
@@ -143,6 +145,7 @@ impl Endpoint {
             Self::NumericPeerProfile(_) => "get_member_backend",
             Self::EmailPeerProfile => "get_user_by_email",
             Self::UserDirectory => "get_members_backend",
+            Self::ChannelIcon(_) => "serve_channel_icon",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
             Self::OwnSubscriptions => "list_subscriptions_backend",
@@ -329,6 +332,7 @@ impl Endpoint {
                     serde_json::to_string(&payload).expect("realm presence serializes to JSON");
                 return Ok(body[1..body.len() - 1].to_owned());
             }
+            Self::ChannelIcon(_) => unreachable!("channel icons return a binary response"),
             Self::UserDirectory => {
                 return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
@@ -669,6 +673,7 @@ pub(super) struct UserReads {
     peer_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     peer_email_rehearsal: Option<Arc<peer_profile_card::EmailRehearsal>>,
     directory_rehearsal: Option<Arc<user_directory::Rehearsal>>,
+    channel_icon_rehearsal: Option<Arc<channel_icon::Rehearsal>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
@@ -772,6 +777,7 @@ impl UserReads {
             peer_profile_rehearsal: settings.peer_profile_rehearsal.map(Arc::new),
             peer_email_rehearsal: settings.peer_email_rehearsal.map(Arc::new),
             directory_rehearsal: settings.directory_rehearsal.map(Arc::new),
+            channel_icon_rehearsal: settings.channel_icon_rehearsal.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
@@ -1217,6 +1223,27 @@ pub(super) async fn get_channel_topics(
     respond(state, peer, uri, headers, None, Some(endpoint)).await
 }
 
+pub(super) async fn get_channel_icon(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::ChannelIcon(id.parse().ok())),
+    )
+    .await
+}
+
 pub(super) async fn get_peer_profile(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1585,6 +1612,7 @@ async fn respond_with_target(
     let browser = browser_session.is_some();
     let mut clear_session_cookie = false;
     let mut rate_limit = None;
+    let mut icon_reply = None;
     let data = async {
         let (requested_write, form) = match form {
             Some((write, form)) => (Some(write), Some(form.map_err(ApiError::Form)?)),
@@ -1636,6 +1664,15 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
+                    if let Endpoint::ChannelIcon(channel) = endpoint {
+                        let database = state.database.client().await.map_err(ApiError::database_unavailable)?;
+                        let realm = database.query_opt(
+                            "SELECT id FROM zulip.zerver_realm WHERE string_id = $1 AND NOT deactivated",
+                            &[&subdomain],
+                        ).await?.ok_or(ApiError::MissingAuthentication)?.try_get::<_, i32>(0)?;
+                        icon_reply = Some(channel_icon_reply(&state, &database, None, realm, channel, uri.query()).await?);
+                        return Ok(String::new());
+                    }
                     if matches!(endpoint, Endpoint::UserDirectory) && requested_write.is_none() {
                         let database = state.database.client().await.map_err(ApiError::database_unavailable)?;
                         let realm = database.query_opt(
@@ -2048,6 +2085,10 @@ async fn respond_with_target(
                 "{{\"result\":\"success\",\"msg\":\"\"{result_fields}{extra}}}\n"
             ));
         }
+        if let Endpoint::ChannelIcon(channel) = endpoint {
+            icon_reply = Some(channel_icon_reply(&state, &database, Some(user_id), realm_id, channel, uri.query()).await?);
+            return Ok(String::new());
+        }
         let fields = if matches!(endpoint, Endpoint::SinglePresence) {
             presence_fields(&state, &database, user_id, realm_id, target.expect("decoded presence target")).await?
         } else {
@@ -2058,8 +2099,28 @@ async fn respond_with_target(
         ))
     }
     .await;
-    let mut response = match data {
-        Ok(body) => (
+    let mut response = match (data, icon_reply) {
+        (Ok(_), Some(IconReply::Image(bytes))) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, NEVER_CACHE),
+                (header::VARY, "Accept-Language"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        (Ok(_), Some(IconReply::NotFound)) => (
+            StatusCode::NOT_FOUND,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, NEVER_CACHE),
+                (header::VARY, "Accept-Language"),
+            ],
+            "",
+        )
+            .into_response(),
+        (Ok(body), None) => (
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, "application/json"),
@@ -2069,7 +2130,7 @@ async fn respond_with_target(
             body,
         )
             .into_response(),
-        Err(error) => {
+        (Err(error), _) => {
             // Django evaluates typed-parameter templates at import under its
             // computed English default, not the later client's language.
             let error_language = if matches!(endpoint, Endpoint::ChannelList)
@@ -2162,6 +2223,65 @@ async fn presence_fields(
     let payload = project(&row, &timing).ok_or(ApiError::DatabaseUnavailable)?;
     let json = serde_json::to_string(&payload).expect("presence serializes to JSON");
     Ok(json[1..json.len() - 1].to_owned())
+}
+
+enum IconReply {
+    NotFound,
+    Image(Vec<u8>),
+}
+
+async fn channel_icon_reply(
+    state: &UserReads,
+    database: &Client,
+    actor: Option<i32>,
+    realm: i32,
+    channel: Option<i64>,
+    query: Option<&str>,
+) -> Result<IconReply, ApiError> {
+    let channel = channel.ok_or(ApiError::InvalidChannelId)?;
+    let policy = state
+        .channel_icon_rehearsal
+        .as_ref()
+        .expect("channel icon policy configured");
+    let form = Form::from_query(query).map_err(ApiError::Form)?;
+    let version = form.value("v");
+    let result = match actor {
+        Some(actor) => {
+            channel_icon::read_authenticated_icon(database, actor, realm, channel, version).await?
+        }
+        None => {
+            channel_icon::read_spectator_icon(
+                database,
+                realm,
+                channel,
+                version,
+                policy.server_public_streams,
+            )
+            .await?
+        }
+    };
+    match result {
+        IconSelection::NotFound => Ok(IconReply::NotFound),
+        IconSelection::InvalidChannel => Err(ApiError::InvalidChannelId),
+        IconSelection::AuthenticationRequired => Err(ApiError::MissingAuthentication),
+        IconSelection::Selected { key, .. } => {
+            #[cfg(target_os = "linux")]
+            {
+                let policy = Arc::clone(policy);
+                let bytes =
+                    tokio::task::spawn_blocking(move || policy.local.read(realm, channel, &key))
+                        .await
+                        .map_err(ApiError::database_unavailable)?
+                        .map_err(ApiError::database_unavailable)?;
+                Ok(IconReply::Image(bytes))
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = key;
+                Err(ApiError::DatabaseUnavailable)
+            }
+        }
+    }
 }
 
 async fn directory_fields(
@@ -2263,6 +2383,7 @@ fn error_response(
             | Endpoint::NumericPeerProfile(_)
             | Endpoint::EmailPeerProfile
             | Endpoint::UserDirectory
+            | Endpoint::ChannelIcon(_)
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
             | Endpoint::OwnSubscriptions
