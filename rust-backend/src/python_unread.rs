@@ -275,3 +275,72 @@ pub(crate) fn format_unread_details<'py>(
     }
     Ok(Some(result))
 }
+
+#[pyfunction]
+pub(crate) fn assemble_raw_unread_payload<'py>(
+    rows: &Bound<'py, PyList>,
+    output: &Bound<'py, PyAny>,
+    muted: &Bound<'py, PyAny>,
+    dm_fields: &Bound<'py, PyAny>,
+    config: (i64, i64, i64, i64, usize),
+) -> PyResult<()> {
+    let (stream_type, group_type, mention_mask, wildcard_mask, limit) = config;
+    let py = rows.py();
+    let streams = output.get_item("stream_dict")?.cast_into::<PyDict>()?;
+    let personal = output.get_item("pm_dict")?.cast_into::<PyDict>()?;
+    let groups = output.get_item("huddle_dict")?.cast_into::<PyDict>()?;
+    let unmuted = output
+        .get_item("unmuted_stream_msgs")?
+        .cast_into::<PySet>()?;
+    let mentions = output.get_item("mentions")?.cast_into::<PySet>()?;
+    let mut total = 0;
+    for row in rows.iter() {
+        total += 1;
+        let message = row.get_item("message_id")?;
+        let kind = row.get_item("recipient__type")?.extract::<i64>()?;
+        let recipient = row.get_item("recipient_id")?;
+        let stream = if kind == stream_type {
+            let channel = row.get_item("recipient__type_id")?;
+            let topic = row.get_item("topic")?;
+            let row = PyDict::new(py);
+            row.set_item("stream_id", &channel)?;
+            row.set_item("topic", &topic)?;
+            streams.set_item(&message, row)?;
+            if !muted.call1((&channel, &recipient, &topic))?.is_truthy()? {
+                unmuted.add(&message)?;
+            }
+            Some((channel, topic))
+        } else {
+            if kind == group_type {
+                let (is_personal, value): (bool, Bound<'_, PyAny>) =
+                    dm_fields.call1((&recipient,))?.extract()?;
+                let row = PyDict::new(py);
+                if is_personal {
+                    row.set_item("other_user_id", value)?;
+                    personal.set_item(&message, row)?;
+                } else {
+                    row.set_item("user_ids_string", value)?;
+                    groups.set_item(&message, row)?;
+                }
+            }
+            None
+        };
+        let flags = row.get_item("flags")?.extract::<i64>()?;
+        if flags & mention_mask != 0 {
+            mentions.add(&message)?;
+        }
+        if flags & wildcard_mask != 0 {
+            let show = match stream {
+                Some((channel, topic)) => {
+                    !muted.call1((&channel, &recipient, &topic))?.is_truthy()?
+                }
+                None => true,
+            };
+            if show {
+                mentions.add(&message)?;
+            }
+        }
+    }
+    output.set_item("old_unreads_missing", total == limit)?;
+    Ok(())
+}

@@ -786,6 +786,7 @@ mod _zulip_backend {
         module.add("REGISTER_PROFILE_PRUNE_API", 1)?;
         module.add("REGISTER_USER_PARTITION_API", 1)?;
         module.add("UNREAD_AGGREGATE_API", 1)?;
+        module.add("UNREAD_RAW_PRESENTATION_API", 1)?;
         module.add("UNREAD_DETAILS_API", 1)?;
         module.add("UNREAD_REMOVAL_API", 1)?;
         module.add("UNREAD_MOVE_API", 1)?;
@@ -978,7 +979,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_unread::{aggregate_unread_payload, format_unread_details};
+    use crate::python_unread::{
+        aggregate_unread_payload, assemble_raw_unread_payload, format_unread_details,
+    };
 
     #[pymodule_export]
     use crate::python_unread_replay::{

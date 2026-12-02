@@ -1183,6 +1183,12 @@ def get_raw_unread_data(
         return extract_unread_data_from_um_rows(rows, user_profile)
 
 
+_raw_unread_backend = load_native_contract(
+    "ZULIP_RUST_RAW_UNREAD_PRESENTATION", "UNREAD_RAW_PRESENTATION_API"
+)
+_assemble_raw_unread_payload = getattr(_raw_unread_backend, "assemble_raw_unread_payload", None)
+
+
 def extract_unread_data_from_um_rows(
     rows: list[dict[str, Any]], user_profile: UserProfile | None
 ) -> RawUnreadMessagesResult:
@@ -1243,6 +1249,34 @@ def extract_unread_data_from_um_rows(
         user_ids_string = direct_message_group_users(recipient_id)
         direct_message_group_cache[recipient_id] = user_ids_string
         return user_ids_string
+
+    def direct_message_fields(recipient_id: int) -> tuple[bool, int | str]:
+        user_ids_string = get_direct_message_group_users(recipient_id)
+        user_ids = [int(uid) for uid in user_ids_string.split(",")]
+        if len(user_ids) == 1:
+            return True, user_ids[0]
+        if len(user_ids) == 2:
+            return True, user_ids[1] if user_ids[0] == profile_id else user_ids[0]
+        return False, user_ids_string
+
+    profile_id = user_profile.id
+    native = _assemble_raw_unread_payload
+    if callable(native):
+        native(
+            rows,
+            raw_unread_messages,
+            is_row_muted,
+            direct_message_fields,
+            (
+                Recipient.STREAM,
+                Recipient.DIRECT_MESSAGE_GROUP,
+                int(UserMessage.flags.mentioned),
+                int(UserMessage.flags.stream_wildcard_mentioned)
+                | int(UserMessage.flags.topic_wildcard_mentioned),
+                MAX_UNREAD_MESSAGES,
+            ),
+        )
+        return raw_unread_messages
 
     for row in rows:
         total_unreads += 1

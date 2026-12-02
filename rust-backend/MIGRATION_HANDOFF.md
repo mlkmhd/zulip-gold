@@ -11940,3 +11940,9 @@ model fetch. Access, file policy and export jobs are unchanged.
 The existing Rust consent formatter iterates the already selected
 Django rows without constructing a duplicate Python list. Admin checks,
 realm and active non-bot selection and the legacy list binding are unchanged.
+
+### Raw unread presentation from Django-selected rows
+
+Rust builds the existing unread message maps and mention sets. Django
+still owns eligibility, recipient lookup, mute policy and saved SQL.
+The established callback order and truncation marker are unchanged.
