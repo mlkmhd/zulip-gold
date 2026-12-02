@@ -12386,3 +12386,15 @@ the legacy realm URI alias, and returns a fallback request if Markdown
 must be refreshed. Its parity test exercises a single read-only snapshot
 against actual Django GET and HEAD references. It does not activate the
 listener, change host validation, or replace client bookkeeping.
+
+The private pilot registers only `/api/v1/server_settings` when
+`ZULIP_RUST_PUBLIC_SETTINGS_POLICY` is set. Its nginx sample selects anonymous
+HTTPS GET/HEAD with a literal path; other traffic stays with Django. The
+Rust listener accepts a canonical deployment hostname, one-label subdomains
+and explicitly mapped custom hosts. Unhandled host variants and stale
+Markdown ask nginx to retry the unchanged request in Django. Realm reads
+use one read-only repeatable snapshot; a separate existing client lookup
+or creation keeps the public endpoint's bookkeeping without user activity.
+Removing the staging includes and unsetting the policy restores Django.
+Browser-session requests and the full independent coverage gate are not
+included in this pilot.

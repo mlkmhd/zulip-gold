@@ -241,7 +241,7 @@ pub(super) fn client_name(
         .collect()
 }
 
-async fn resolve_client(db: &Client, name: &str) -> Result<i32, tokio_postgres::Error> {
+pub(super) async fn resolve_client(db: &Client, name: &str) -> Result<i32, tokio_postgres::Error> {
     let lookup = "SELECT id FROM zulip.zerver_client WHERE name = $1";
     if let Some(client) = db.query_opt(lookup, &[&name]).await? {
         return client.try_get("id");

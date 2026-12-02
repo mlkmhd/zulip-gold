@@ -38,6 +38,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         details: enabled("ZULIP_RUST_NAVIGATION_VIEW_DETAILS")?,
     };
     let subdomain_policy = env::var_os("ZULIP_RUST_REALM_SUBDOMAIN_POLICY").map(PathBuf::from);
+    let public_settings_policy =
+        env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").map(PathBuf::from);
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -50,7 +52,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 navigation_view_writes,
             )
             .await?;
-            match subdomain_policy {
+            let app = match subdomain_policy {
                 None => app,
                 Some(policy) => {
                     #[cfg(unix)]
@@ -70,9 +72,32 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         return Err("Subdomain availability pilot requires Unix".into());
                     }
                 }
+            };
+            match public_settings_policy {
+                None => app,
+                Some(policy) => {
+                    #[cfg(unix)]
+                    {
+                        let pilot = _zulip_backend::http::public_settings::pilot_router(
+                            &database,
+                            &policy,
+                            &locale_dir,
+                        )
+                        .await?;
+                        app.merge(pilot)
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        drop(policy);
+                        return Err("Public server settings pilot requires Unix".into());
+                    }
+                }
             }
         }
         Err(env::VarError::NotPresent) => {
+            if public_settings_policy.is_some() {
+                return Err("Public server settings pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if subdomain_policy.is_some() {
                 return Err("Subdomain availability pilot requires ZULIP_RUST_DATABASE_URL".into());
             }

@@ -500,3 +500,179 @@ struct SettingsError<'a> {
     msg: &'a str,
     code: &'static str,
 }
+
+#[cfg(unix)]
+struct SettingsPilot {
+    db: super::database::Database,
+    responses: SettingsResponses,
+    policy: SettingsPolicy,
+}
+
+#[cfg(unix)]
+pub async fn pilot_router(
+    database: &str,
+    policy_file: &std::path::Path,
+    locale_dir: &std::path::Path,
+) -> Result<axum::Router, Box<dyn std::error::Error>> {
+    use axum::{Router, routing::any};
+    use std::{
+        fs::OpenOptions,
+        io::Read,
+        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+        sync::Arc,
+    };
+
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(policy_file)?;
+    let metadata = file.metadata()?;
+    const MAX_POLICY: u64 = 512 * 1024;
+    if !metadata.is_file()
+        || metadata.permissions().mode() & 0o077 != 0
+        || metadata.len() > MAX_POLICY
+    {
+        return Err("server settings require a bounded, private policy file".into());
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_POLICY + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_POLICY {
+        return Err("server settings policy exceeded its file limit".into());
+    }
+    let policy = SettingsPolicy::from_export(&raw)?;
+    if !canonical_hostname(&policy.branding.external_host) {
+        return Err(
+            "server settings pilot requires a canonical external host without a port".into(),
+        );
+    }
+    if policy
+        .branding
+        .realm_hosts
+        .iter()
+        .any(|(realm, host)| !canonical_label(realm) || !canonical_hostname(host))
+    {
+        return Err("server settings pilot requires canonical custom hosts without ports".into());
+    }
+    let pilot = Arc::new(SettingsPilot {
+        db: super::database::Database::connect(database, false).await?,
+        policy,
+        responses: SettingsResponses::from_catalogs(locale_dir)?,
+    });
+    Ok(Router::new()
+        .route("/api/v1/server_settings", any(serve_settings))
+        .with_state(pilot))
+}
+
+#[cfg(unix)]
+fn canonical_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+#[cfg(unix)]
+fn canonical_hostname(host: &str) -> bool {
+    host.len() <= 253 && host.split('.').all(canonical_label)
+}
+
+#[cfg(unix)]
+fn host_subdomain<'a>(host: &'a str, policy: &'a SettingsPolicy) -> Option<&'a str> {
+    if !canonical_hostname(host) {
+        return None;
+    }
+    let external = &policy.branding.external_host;
+    if host == external {
+        return Some("");
+    }
+    if let Some(label) = host
+        .strip_suffix(external)
+        .and_then(|part| part.strip_suffix('.'))
+    {
+        if !canonical_label(label) {
+            return None;
+        }
+        if policy
+            .root_subdomain_aliases
+            .iter()
+            .any(|alias| alias == label)
+        {
+            return Some("");
+        }
+        return Some(label);
+    }
+    policy
+        .branding
+        .realm_hosts
+        .iter()
+        .find_map(|(subdomain, exact_host)| (host == exact_host).then_some(subdomain.as_str()))
+}
+
+#[cfg(unix)]
+async fn serve_settings(
+    axum::extract::State(pilot): axum::extract::State<std::sync::Arc<SettingsPilot>>,
+    uri: axum::http::Uri,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use super::activity::{client_name, resolve_client};
+    use axum::{
+        body::Body,
+        http::{Method, StatusCode, header},
+        response::IntoResponse,
+    };
+    use tokio_postgres::IsolationLevel;
+
+    // Only the staging reverse proxy consumes this fallback response.
+    let fallback = || StatusCode::IM_A_TEAPOT.into_response();
+    if uri.path() != "/api/v1/server_settings"
+        || !matches!(method, Method::GET | Method::HEAD)
+        || headers.contains_key(header::COOKIE)
+        || headers.contains_key(header::AUTHORIZATION)
+    {
+        return fallback();
+    }
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|value| value.to_str().ok()) else {
+        return fallback();
+    };
+    if hosts.next().is_some() {
+        return fallback();
+    }
+    let Some(subdomain) = host_subdomain(host, &pilot.policy) else {
+        return fallback();
+    };
+    let Ok(mut writer) = pilot.db.writer().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Ok(tx) = writer
+        .build_transaction()
+        .read_only(true)
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .start()
+        .await
+    else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let result = pilot
+        .responses
+        .read(&tx, subdomain, &pilot.policy, &method, &headers)
+        .await;
+    if tx.commit().await.is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    match result {
+        Ok(SettingsResponse::Ready(response)) => {
+            let client = client_name(None, uri.query(), &headers);
+            if resolve_client(&writer, &client).await.is_err() {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            response.map(Body::from)
+        }
+        Ok(SettingsResponse::NeedsDjango) => fallback(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
