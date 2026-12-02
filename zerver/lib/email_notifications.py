@@ -100,6 +100,9 @@ _rust_missed_email_bucket = load_native_contract(
 _bucket_prepared_missed_email_messages = getattr(
     _rust_missed_email_bucket, "bucket_prepared_missed_email_messages", None
 )
+_order_prepared_missed_email_buckets = getattr(
+    _rust_missed_email_bucket, "order_prepared_missed_email_buckets", None
+)
 
 _rust_email_date_order = load_native_contract(
     "ZULIP_RUST_NOTIFICATION_DATE_ORDER", "PREPARED_NOTIFICATION_DATE_ORDER_API"
@@ -1050,6 +1053,17 @@ def _bucket_missed_email_messages(
     return buckets
 
 
+def _order_missed_email_buckets(
+    buckets: dict[tuple[int, str], list[Message]],
+) -> list[tuple[int, str]]:
+    native = _order_prepared_missed_email_buckets
+    if callable(native):
+        ordered = cast("list[tuple[int, str]] | None", native(buckets))
+        if ordered is not None:
+            return ordered
+    return sorted(buckets, key=lambda bucket: max(buckets[bucket], key=lambda msg: msg.id).id)
+
+
 def handle_missedmessage_emails(
     user_profile_id: int, message_ids: dict[int, MissedMessageData]
 ) -> None:
@@ -1104,16 +1118,8 @@ def handle_missedmessage_emails(
             )
             msg_list.extend(filtered_context_messages)
 
-    # Sort emails by least recently-active discussion.
-    bucket_tups: list[tuple[tuple[int, str], int]] = []
-    for bucket_tup, msg_list in messages_by_bucket.items():
-        max_message_id = max(msg_list, key=lambda msg: msg.id).id
-        bucket_tups.append((bucket_tup, max_message_id))
-
-    bucket_tups = sorted(bucket_tups, key=lambda x: x[1])
-
-    # Send an email per bucket.
-    for bucket_tup, ignored_max_id in bucket_tups:
+    # Send an email per bucket, starting with the least recently-active discussion.
+    for bucket_tup in _order_missed_email_buckets(messages_by_bucket):
         unique_messages = {}
         for m in messages_by_bucket[bucket_tup]:
             message_info = message_ids.get(m.id)

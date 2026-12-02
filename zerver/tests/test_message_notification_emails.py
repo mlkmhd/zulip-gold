@@ -71,6 +71,29 @@ class TestMessageNotificationEmails(ZulipTestCase):
         self.assertIs(next(iter(actual.values()))[0], messages[0])
         self.assertEqual(email_notifications._bucket_missed_email_messages(iter(())), {})
 
+    def test_prepared_email_bucket_order_is_stable_after_adding_context(self) -> None:
+        first, second, third = (9, "first"), (9, "second"), (9, "third")
+        buckets = {first: [Message(id=3)], second: [Message(id=5)], third: [Message(id=2)]}
+        self.assertEqual(
+            email_notifications._order_missed_email_buckets(buckets), [third, first, second]
+        )
+        buckets[first].append(Message(id=9))
+        self.assertEqual(
+            email_notifications._order_missed_email_buckets(buckets), [third, second, first]
+        )
+        buckets[second].append(Message(id=9))
+        expected = [third, first, second]
+        with patch.object(email_notifications, "_order_prepared_missed_email_buckets", None):
+            self.assertEqual(email_notifications._order_missed_email_buckets(buckets), expected)
+        self.assertEqual(email_notifications._order_missed_email_buckets(buckets), expected)
+        if callable(native := email_notifications._order_prepared_missed_email_buckets):
+            self.assertEqual(native(buckets), expected)
+        self.assertEqual(email_notifications._order_missed_email_buckets({}), [])
+        buckets[third].append(Message(id=1 << 70))
+        self.assertEqual(
+            email_notifications._order_missed_email_buckets(buckets), [first, second, third]
+        )
+
     def test_html_email_body_keeps_visible_link_and_redacts_spoiler(self) -> None:
         user = self.example_user("hamlet")
         message = Message(

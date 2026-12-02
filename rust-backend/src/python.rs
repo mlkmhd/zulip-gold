@@ -1868,7 +1868,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_missed_email_batch::{
         bucket_prepared_missed_email_messages, format_prepared_missed_group_email_title,
-        group_prepared_missed_email_rows,
+        group_prepared_missed_email_rows, order_prepared_missed_email_buckets,
     };
 
     #[pymodule_export]

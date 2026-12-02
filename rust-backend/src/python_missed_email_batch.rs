@@ -95,3 +95,30 @@ pub(crate) fn bucket_prepared_missed_email_messages<'py>(
     }
     Ok(groups)
 }
+
+/// Rank existing buckets after Django has added its authorized context.
+#[pyfunction]
+pub(crate) fn order_prepared_missed_email_buckets<'py>(
+    buckets: &Bound<'py, PyAny>,
+) -> Option<Vec<Bound<'py, PyAny>>> {
+    let buckets = buckets.cast_exact::<pyo3::types::PyDict>().ok()?;
+    let mut ranked = Vec::with_capacity(buckets.len());
+    for (key, messages) in buckets.iter() {
+        let messages = messages.cast_exact::<PyList>().ok()?;
+        let mut latest = None;
+        for message in messages.iter() {
+            let id: i64 = message
+                .getattr("id")
+                .ok()?
+                .cast_exact::<PyInt>()
+                .ok()?
+                .extract()
+                .ok()?;
+            latest = Some(latest.map_or(id, |previous: i64| previous.max(id)));
+        }
+        ranked.push((latest?, key));
+    }
+    // Stable ordering retains encounter order when two buckets share a maximum.
+    ranked.sort_by_key(|(latest, _)| *latest);
+    Some(ranked.into_iter().map(|(_, key)| key).collect())
+}

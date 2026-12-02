@@ -12483,3 +12483,9 @@ and object identity are unchanged. The worker still owns visibility,
 context expansion, sorting by latest activity, and delivery. The
 extension and no-extension runs passed the same 12 focused tests.
 No standalone HTTP change.
+
+The same native path now orders completed buckets after Django has
+added its authorized context. It sorts by each bucket's highest message
+ID and preserves encounter order for equal maxima. Older or unsupported
+values use the original ordering rule in Django. Thirteen focused tests
+passed in both extension modes. Filtering and delivery are unchanged.
