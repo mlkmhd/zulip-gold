@@ -12405,3 +12405,13 @@ legacy authentication flags from the request host but reads login display
 and branding from the authenticated account's realm, as Django does.
 Unverified, inactive, duplicate or unhandled cookie state still goes to
 Django, as does stale realm Markdown. This does not change login itself.
+
+### Authenticated invitation list: current realm projection
+
+A read-only SQL statement applies live viewer role, organization and
+creator scope before selecting invitation payloads. It keeps email and
+reusable records separate, verifies confirmation content types and expiry,
+and rejects guests or bots. Rust formats the existing public shape and
+uses the viewer's trusted canonical realm URL for reusable links. The
+comparison uses only disposable fake records. No HTTP registration or
+coverage change is included.
