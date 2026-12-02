@@ -185,6 +185,45 @@ def main() -> None:
         )
     (root / "directory-spectator.json").write_text(json.dumps(spectator))
 
+    token = b64encode(f"{owner.delivery_email}:{owner.api_key}".encode()).decode()
+    option_cases = []
+    for case_number, raw in enumerate(
+        (
+            None,
+            "[]",
+            json.dumps([member.id, member.id, inactive.id]),
+            json.dumps([member.id, 2147483648, -2147483649, 2**64]),
+            "null",
+            "{}",
+            "bad",
+            "[1,true]",
+            '["1"]',
+            "[1.0]",
+        )
+    ):
+        query = {"user_ids": raw} if raw is not None else {}
+        response = Client().get(
+            "/api/v1/users",
+            query,
+            headers={"Host": owner.realm.host, "Authorization": f"Basic {token}"},
+        )
+        result = response.json()
+        expected = (
+            sorted(row["user_id"] for row in result["members"])
+            if response.status_code == 200
+            else result["msg"]
+        )
+        option_cases.append(
+            {
+                "case": case_number,
+                "actor": owner.id,
+                "realm": realm.id,
+                "query": raw,
+                "expected": expected,
+            }
+        )
+    (root / "directory-option-cases.json").write_text(json.dumps(option_cases))
+
 
 if __name__ == "__main__":
     main()

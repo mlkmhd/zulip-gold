@@ -258,3 +258,36 @@ pub async fn read_directory(
     }
     Ok(Some(result))
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UserIdsError {
+    InvalidJson,
+    ExpectedList,
+    ExpectedInteger(usize),
+}
+
+/// Keep an omitted list distinct from an explicitly empty one. Valid
+/// integers outside the PostgreSQL ID range cannot match a row.
+pub fn parse_user_ids(raw: Option<&str>) -> Result<Option<Vec<i32>>, UserIdsError> {
+    use jiter::JsonValue;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let value = JsonValue::parse(raw.as_bytes(), true).map_err(|_| UserIdsError::InvalidJson)?;
+    let JsonValue::Array(items) = value else {
+        return Err(UserIdsError::ExpectedList);
+    };
+    let mut ids = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            JsonValue::Int(value) => {
+                if let Ok(id) = i32::try_from(*value) {
+                    ids.push(id);
+                }
+            }
+            JsonValue::BigInt(_) => {}
+            _ => return Err(UserIdsError::ExpectedInteger(index)),
+        }
+    }
+    Ok(Some(ids))
+}

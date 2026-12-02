@@ -12263,3 +12263,8 @@ in one read-only SQL statement. It preserves empty results distinct
 from denied realm scope, works on the shared client without starting or
 sharing a transaction, and reuses the same 13 Django parity cases. No
 new HTTP behavior or independent coverage is counted.
+
+The scoped Rust directory now has a separately tested parser for the
+strict user_ids JSON filter. Ten actual Django cases check omitted and
+empty lists, duplicates, oversized numeric IDs, malformed JSON, and
+indexed item errors. No request routing or independent coverage change.

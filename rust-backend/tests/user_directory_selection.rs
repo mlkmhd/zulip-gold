@@ -2,7 +2,10 @@
 
 use _zulip_backend::http::{
     own_profile::ProfileReadRehearsal,
-    user_directory::{DirectorySelection, authenticated_ids, read_directory, spectator_ids},
+    user_directory::{
+        DirectorySelection, UserIdsError, authenticated_ids, parse_user_ids, read_directory,
+        spectator_ids,
+    },
 };
 use serde::Deserialize;
 use std::{
@@ -165,6 +168,39 @@ async fn authenticated_directory_matches_django() {
     eprintln!(
         "13 directory card sets match Django, with authenticated fields and spectator redaction."
     );
+    #[derive(Deserialize)]
+    struct OptionCase {
+        case: usize,
+        actor: i32,
+        realm: i32,
+        query: Option<String>,
+        expected: serde_json::Value,
+    }
+    let option_cases: Vec<OptionCase> =
+        serde_json::from_reader(fs::File::open(root.join("directory-option-cases.json")).unwrap())
+            .unwrap();
+    assert_eq!(option_cases.len(), 10);
+    for case in option_cases {
+        let actual = match parse_user_ids(case.query.as_deref()) {
+            Ok(ids) => serde_json::to_value(
+                authenticated_ids(&tx, case.actor, case.realm, ids.as_deref(), false)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap(),
+            Err(UserIdsError::InvalidJson) => serde_json::json!("user_ids is not valid JSON"),
+            Err(UserIdsError::ExpectedList) => serde_json::json!("user_ids is not a list"),
+            Err(UserIdsError::ExpectedInteger(index)) => {
+                serde_json::json!(format!("user_ids[{index}] is not an integer"))
+            }
+        };
+        assert_eq!(
+            actual, case.expected,
+            "directory user_ids option {}",
+            case.case
+        );
+    }
+    eprintln!("10 directory user_ids selections and typed errors match actual Django.");
     tx.rollback().await.unwrap();
     let shared = read_directory(
         &client,
