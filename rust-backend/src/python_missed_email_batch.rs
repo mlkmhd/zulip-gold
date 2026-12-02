@@ -156,3 +156,35 @@ pub(crate) fn deduplicate_prepared_missed_email_bucket<'py>(
     }
     Ok(unique.values())
 }
+
+/// Summarize existing row metadata for missed-email template flags.
+#[pyfunction]
+pub(crate) fn summarize_prepared_missed_email_flags<'py>(
+    rows: &Bound<'py, PyList>,
+    unique_triggers: &Bound<'py, pyo3::types::PySet>,
+    personal_trigger: &str,
+    flag_triggers: Vec<(String, String, bool)>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let flags = pyo3::types::PyDict::new(rows.py());
+    let direct_mention = unique_triggers.contains(personal_trigger)?;
+    let mut mention = direct_mention;
+    let mut personal_mentioned = false;
+    if direct_mention {
+        for row in rows.iter() {
+            if row.get_item("trigger")?.eq(personal_trigger)?
+                && row.get_item("mentioned_user_group_id")?.is_none()
+            {
+                personal_mentioned = true;
+                break;
+            }
+        }
+    }
+    for (flag, trigger, counts_as_mention) in flag_triggers {
+        let present = unique_triggers.contains(trigger)?;
+        mention |= counts_as_mention && present;
+        flags.set_item(flag, present)?;
+    }
+    flags.set_item("mention", mention)?;
+    flags.set_item("personal_mentioned", personal_mentioned)?;
+    Ok(flags)
+}

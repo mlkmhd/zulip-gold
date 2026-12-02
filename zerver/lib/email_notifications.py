@@ -106,6 +106,9 @@ _order_prepared_missed_email_buckets = getattr(
 _deduplicate_prepared_missed_email_bucket = getattr(
     _rust_missed_email_bucket, "deduplicate_prepared_missed_email_bucket", None
 )
+_summarize_prepared_missed_email_flags = getattr(
+    _rust_missed_email_bucket, "summarize_prepared_missed_email_flags", None
+)
 
 _rust_email_date_order = load_native_contract(
     "ZULIP_RUST_NOTIFICATION_DATE_ORDER", "PREPARED_NOTIFICATION_DATE_ORDER_API"
@@ -827,6 +830,48 @@ def _missed_group_email_title(names: list[str]) -> str:
     return "{}, and {} others".format(", ".join(names[:2]), len(names) - 2)
 
 
+_MISSED_EMAIL_FLAG_TRIGGERS = (
+    ("topic_wildcard_mentioned", NotificationTriggers.TOPIC_WILDCARD_MENTION, True),
+    ("stream_wildcard_mentioned", NotificationTriggers.STREAM_WILDCARD_MENTION, True),
+    ("stream_email_notify", NotificationTriggers.STREAM_EMAIL, False),
+    ("followed_topic_email_notify", NotificationTriggers.FOLLOWED_TOPIC_EMAIL, False),
+    (
+        "topic_wildcard_mentioned_in_followed_topic",
+        NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+        True,
+    ),
+    (
+        "stream_wildcard_mentioned_in_followed_topic",
+        NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC,
+        True,
+    ),
+)
+
+
+def _missed_email_flags(
+    rows: list[dict[str, Any]], unique_triggers: set[str | None]
+) -> dict[str, bool]:
+    # Rows are the renderer's existing mixed message object and metadata contract.
+    native = _summarize_prepared_missed_email_flags
+    if callable(native):
+        return cast(
+            "dict[str, bool]",
+            native(
+                rows, unique_triggers, NotificationTriggers.MENTION, _MISSED_EMAIL_FLAG_TRIGGERS
+            ),
+        )
+
+    flags = {key: trigger in unique_triggers for key, trigger, _ in _MISSED_EMAIL_FLAG_TRIGGERS}
+    flags["mention"] = NotificationTriggers.MENTION in unique_triggers or any(
+        flags[key] for key, _, counts_as_mention in _MISSED_EMAIL_FLAG_TRIGGERS if counts_as_mention
+    )
+    flags["personal_mentioned"] = any(
+        row["trigger"] == NotificationTriggers.MENTION and row["mentioned_user_group_id"] is None
+        for row in rows
+    )
+    return flags
+
+
 def do_send_missedmessage_events_reply_in_zulip(
     user_profile: UserProfile, missed_messages: list[dict[str, Any]], message_count: int
 ) -> None:
@@ -877,33 +922,9 @@ def do_send_missedmessage_events_reply_in_zulip(
     triggers = [message["trigger"] for message in missed_messages]
     unique_triggers = set(triggers)
 
-    personal_mentioned = any(
-        message["trigger"] == NotificationTriggers.MENTION
-        and message["mentioned_user_group_id"] is None
-        for message in missed_messages
-    )
-
-    mention = (
-        NotificationTriggers.MENTION in unique_triggers
-        or NotificationTriggers.TOPIC_WILDCARD_MENTION in unique_triggers
-        or NotificationTriggers.STREAM_WILDCARD_MENTION in unique_triggers
-        or NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC in unique_triggers
-        or NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC in unique_triggers
-    )
-
-    context.update(
-        mention=mention,
-        personal_mentioned=personal_mentioned,
-        topic_wildcard_mentioned=NotificationTriggers.TOPIC_WILDCARD_MENTION in unique_triggers,
-        stream_wildcard_mentioned=NotificationTriggers.STREAM_WILDCARD_MENTION in unique_triggers,
-        stream_email_notify=NotificationTriggers.STREAM_EMAIL in unique_triggers,
-        followed_topic_email_notify=NotificationTriggers.FOLLOWED_TOPIC_EMAIL in unique_triggers,
-        topic_wildcard_mentioned_in_followed_topic=NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC
-        in unique_triggers,
-        stream_wildcard_mentioned_in_followed_topic=NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC
-        in unique_triggers,
-        mentioned_user_group_name=mentioned_user_group_name,
-    )
+    flags = _missed_email_flags(missed_messages, unique_triggers)
+    mention = flags["mention"]
+    context.update(flags, mentioned_user_group_name=mentioned_user_group_name)
 
     # If this setting (email mirroring integration) is enabled, only then
     # can users reply to email to send message to Zulip. Thus, one must

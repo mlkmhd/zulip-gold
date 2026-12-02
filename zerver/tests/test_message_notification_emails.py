@@ -118,6 +118,44 @@ class TestMessageNotificationEmails(ZulipTestCase):
             self.assertEqual(native(iter(messages), metadata), expected)
         self.assertEqual(email_notifications._prepare_missed_email_bucket([], metadata), [])
 
+    def test_prepared_email_flags_distinguish_group_personal_and_context(self) -> None:
+        for index in range(256):
+            choices = [
+                (None, None),
+                (NotificationTriggers.MENTION, 4),
+                (NotificationTriggers.MENTION, None),
+                (NotificationTriggers.TOPIC_WILDCARD_MENTION, None),
+                (NotificationTriggers.STREAM_WILDCARD_MENTION, None),
+                (NotificationTriggers.TOPIC_WILDCARD_MENTION_IN_FOLLOWED_TOPIC, None),
+                (NotificationTriggers.STREAM_WILDCARD_MENTION_IN_FOLLOWED_TOPIC, None),
+                (NotificationTriggers.STREAM_EMAIL, None),
+                (NotificationTriggers.FOLLOWED_TOPIC_EMAIL, None),
+            ]
+            rows = [
+                dict(trigger=trigger, mentioned_user_group_id=group)
+                for bit, (trigger, group) in enumerate(choices)
+                if bit == 0 or index & (1 << (bit - 1))
+            ]
+            unique = {row["trigger"] for row in rows}
+            expected = {
+                "mention": bool(index & 63),
+                "personal_mentioned": bool(index & 2),
+                "topic_wildcard_mentioned": bool(index & 4),
+                "stream_wildcard_mentioned": bool(index & 8),
+                "topic_wildcard_mentioned_in_followed_topic": bool(index & 16),
+                "stream_wildcard_mentioned_in_followed_topic": bool(index & 32),
+                "stream_email_notify": bool(index & 64),
+                "followed_topic_email_notify": bool(index & 128),
+            }
+            with self.subTest(index=index):
+                with patch.object(
+                    email_notifications, "_summarize_prepared_missed_email_flags", None
+                ):
+                    self.assertEqual(
+                        email_notifications._missed_email_flags(rows, unique), expected
+                    )
+                self.assertEqual(email_notifications._missed_email_flags(rows, unique), expected)
+
     def test_html_email_body_keeps_visible_link_and_redacts_spoiler(self) -> None:
         user = self.example_user("hamlet")
         message = Message(

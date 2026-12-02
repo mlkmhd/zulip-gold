@@ -12497,3 +12497,11 @@ context rows without metadata, match the Python implementation. The
 worker's pre-context count, visibility checks and delivery are unchanged.
 Fourteen isolated Django tests passed with and without the extension.
 This does not change independent API coverage.
+
+Rust also summarizes the existing selected rows for missed-email flags.
+The same trigger constants distinguish a direct personal mention from
+group and wildcard mentions, and notification subscriptions do not
+count as mentions. Neither the upstream trigger choice nor user
+reactivation, access filtering, and delivery change. Fifteen isolated
+tests passed in both extension modes, including all 256 combinations of
+trigger metadata with a context row. No change to independent coverage.
