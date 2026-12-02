@@ -149,6 +149,20 @@ pub struct BrandingPolicy {
     pub public_upload_base: Option<String>,
 }
 
+impl BrandingPolicy {
+    pub(super) fn realm_url(&self, subdomain: &str) -> String {
+        let host = if subdomain.is_empty() {
+            self.external_host.clone()
+        } else {
+            self.realm_hosts
+                .get(subdomain)
+                .cloned()
+                .unwrap_or_else(|| format!("{subdomain}.{}", self.external_host))
+        };
+        format!("{}{host}", self.external_uri_scheme)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 pub struct PublicBranding {
     pub realm_url: String,
@@ -217,15 +231,6 @@ pub async fn read_public_branding(
     };
 
     let subdomain: String = row.try_get("string_id").map_err(io::Error::other)?;
-    let host = if subdomain.is_empty() {
-        policy.external_host.clone()
-    } else {
-        policy
-            .realm_hosts
-            .get(&subdomain)
-            .cloned()
-            .unwrap_or_else(|| format!("{subdomain}.{}", policy.external_host))
-    };
     let source: String = row.try_get("icon_source").map_err(io::Error::other)?;
     let icon = if source == "U" {
         let version: i32 = row.try_get("icon_version").map_err(io::Error::other)?;
@@ -253,7 +258,7 @@ pub async fn read_public_branding(
     };
 
     Ok(BrandingRead::Available(PublicBranding {
-        realm_url: format!("{}{host}", policy.external_uri_scheme),
+        realm_url: policy.realm_url(&subdomain),
         realm_name: Some(row.try_get("name").map_err(io::Error::other)?),
         realm_icon: Some(icon),
         realm_description: Some(if rendered.is_empty() {
@@ -527,6 +532,36 @@ struct SettingsError<'a> {
     code: &'static str,
 }
 
+impl SettingsPolicy {
+    #[cfg(unix)]
+    pub fn from_file(policy_file: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
+        use std::{
+            fs::OpenOptions,
+            io::Read,
+            os::unix::fs::{OpenOptionsExt, PermissionsExt},
+        };
+
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(policy_file)?;
+        let metadata = file.metadata()?;
+        const MAX_POLICY: u64 = 512 * 1024;
+        if !metadata.is_file()
+            || metadata.permissions().mode() & 0o077 != 0
+            || metadata.len() > MAX_POLICY
+        {
+            return Err("server settings require a bounded, private policy file".into());
+        }
+        let mut raw = Vec::new();
+        file.take(MAX_POLICY + 1).read_to_end(&mut raw)?;
+        if raw.len() as u64 > MAX_POLICY {
+            return Err("server settings policy exceeded its file limit".into());
+        }
+        Self::from_export(&raw).map_err(Into::into)
+    }
+}
+
 #[cfg(unix)]
 struct SettingsPilot {
     db: super::database::Database,
@@ -543,31 +578,9 @@ pub async fn pilot_router(
     session: Option<super::SessionConfig<'_>>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     use axum::{Router, routing::any};
-    use std::{
-        fs::OpenOptions,
-        io::Read,
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
-        sync::Arc,
-    };
+    use std::sync::Arc;
 
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(policy_file)?;
-    let metadata = file.metadata()?;
-    const MAX_POLICY: u64 = 512 * 1024;
-    if !metadata.is_file()
-        || metadata.permissions().mode() & 0o077 != 0
-        || metadata.len() > MAX_POLICY
-    {
-        return Err("server settings require a bounded, private policy file".into());
-    }
-    let mut raw = Vec::new();
-    file.take(MAX_POLICY + 1).read_to_end(&mut raw)?;
-    if raw.len() as u64 > MAX_POLICY {
-        return Err("server settings policy exceeded its file limit".into());
-    }
-    let policy = SettingsPolicy::from_export(&raw)?;
+    let policy = SettingsPolicy::from_file(policy_file)?;
     if !canonical_hostname(&policy.branding.external_host) {
         return Err(
             "server settings pilot requires a canonical external host without a port".into(),

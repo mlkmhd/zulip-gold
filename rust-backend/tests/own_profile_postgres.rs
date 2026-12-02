@@ -736,6 +736,7 @@ async fn verify_private_http(
         channel_list_read_pilot: false,
         read_receipts_read_pilot: false,
         export_consents_read_pilot: false,
+        invitation_policy: None,
         channel_topics_lowercase_file: None,
         rate_limit: rate_limit_url.as_deref().map(|url| RateLimitConfig {
             url,

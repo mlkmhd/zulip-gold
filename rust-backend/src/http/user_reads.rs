@@ -30,6 +30,7 @@ use super::{
     form::{Form, FormError},
     group_detail_request::{self, DetailKind, DetailReadError},
     group_listing_request::{self, ReadError as GroupReadError},
+    invitation_reads::{self, InvitationRead},
     linkifiers,
     locale::Locales,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
@@ -87,6 +88,7 @@ enum Endpoint {
     ChannelList,
     ReadReceipts(Option<i64>),
     ExportConsents,
+    InvitationList,
     UserGroups,
     GroupDetail(DetailKind, Option<i64>),
     GroupMembership(Option<i64>, Option<i32>),
@@ -156,6 +158,7 @@ impl Endpoint {
             Self::ChannelList => "get_streams_backend",
             Self::ReadReceipts(_) => "read_receipts",
             Self::ExportConsents => "get_users_export_consents",
+            Self::InvitationList => "get_user_invites",
             Self::UserGroups => "get_user_groups",
             Self::GroupDetail(DetailKind::Members, _) => "get_user_group_members",
             Self::GroupDetail(DetailKind::Subgroups, _) => "get_subgroups_of_user_group",
@@ -518,6 +521,26 @@ impl Endpoint {
                 let extra = ignored_parameters(&form, &["client"]);
                 return Ok(format!("\"stream\":{stream}{extra}"));
             }
+            Self::InvitationList => {
+                let policy = state
+                    .invitation_policy
+                    .as_ref()
+                    .expect("invitation route configured");
+                let entries =
+                    invitation_reads::read_with_origin(database, user_id, realm_id, |realm| {
+                        policy.realm_url(realm)
+                    })
+                    .await
+                    .map_err(ApiError::database_unavailable)?;
+                match entries {
+                    InvitationRead::Allowed(entries) => {
+                        ("invites", serde_json::to_string(&entries))
+                    }
+                    InvitationRead::Guest => return Err(ApiError::UserGroupGuest),
+                    InvitationRead::Bot => return Err(ApiError::InvitationBot),
+                    InvitationRead::MissingActor => return Err(ApiError::DeactivatedUser),
+                }
+            }
             Self::ExportConsents => {
                 // Django's untyped endpoint ignores extra query parameters.
                 let consents = export_consents::read(database, user_id, realm_id)
@@ -677,6 +700,7 @@ pub(super) struct UserReads {
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
+    invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -781,6 +805,7 @@ impl UserReads {
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
+            invitation_policy: settings.invitation_policy.map(Arc::new),
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -1031,6 +1056,7 @@ enum ApiError {
     Unauthorized(&'static str),
     BadRequest(&'static str),
     UserGroupGuest,
+    InvitationBot,
     AdministratorRequired,
     InvalidUserGroup,
     DeactivatedUserGroup,
@@ -1384,6 +1410,23 @@ pub(super) async fn get_export_consents(
         headers,
         None,
         Some(Endpoint::ExportConsents),
+    )
+    .await
+}
+
+pub(super) async fn get_invitations(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::InvitationList),
     )
     .await
 }
@@ -2394,6 +2437,7 @@ fn error_response(
             | Endpoint::ChannelList
             | Endpoint::ReadReceipts(_)
             | Endpoint::ExportConsents
+            | Endpoint::InvitationList
             | Endpoint::UserGroups
             | Endpoint::GroupDetail(..)
             | Endpoint::GroupMembership(..)
@@ -2478,6 +2522,11 @@ fn error_response(
             StatusCode::BAD_REQUEST,
             "UNAUTHORIZED_PRINCIPAL",
             "Must be an organization administrator",
+        ),
+        ApiError::InvitationBot => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "This endpoint does not accept bot requests.",
         ),
         ApiError::UserGroupGuest => (
             StatusCode::BAD_REQUEST,
@@ -2713,6 +2762,7 @@ fn error_response(
         | ApiError::NavigationViewNotFound
         | ApiError::DraftSyncDisabled
         | ApiError::UserGroupGuest
+        | ApiError::InvitationBot
         | ApiError::InvalidUserGroup
         | ApiError::DeactivatedUserGroup
         | ApiError::MissingTargetUser

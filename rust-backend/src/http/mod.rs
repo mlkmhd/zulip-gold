@@ -93,6 +93,7 @@ pub struct UserReadConfig<'a> {
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
     pub export_consents_read_pilot: bool,
+    pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
     pub rate_limit: Option<RateLimitConfig<'a>>,
     pub activity: Option<ActivityConfig<'a>>,
@@ -218,6 +219,14 @@ pub async fn router_with_user_reads(
     let read_receipts_read_pilot = config.read_receipts_read_pilot;
     if read_receipts_read_pilot && !browser_enabled {
         return Err("Read receipts read pilot requires signed Django sessions".into());
+    }
+    let invitation_reads = config.invitation_policy.is_some();
+    if invitation_reads
+        && (!browser_enabled || config.rate_limit.is_none() || config.activity.is_none())
+    {
+        return Err(
+            "Invitation-list pilot requires signed sessions, rate limits and activity".into(),
+        );
     }
     let export_consents_read_pilot = config.export_consents_read_pilot;
     if export_consents_read_pilot && !browser_enabled {
@@ -443,6 +452,12 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(read_receipts::PATH, read.clone())
             .route(read_receipts::SESSION_PATH, read);
+    }
+    if invitation_reads {
+        let read = get(user_reads::get_invitations);
+        routes = routes
+            .route(invitation_reads::PATH, read.clone())
+            .route(invitation_reads::SESSION_PATH, read);
     }
     if export_consents_read_pilot {
         let read = get(user_reads::get_export_consents);

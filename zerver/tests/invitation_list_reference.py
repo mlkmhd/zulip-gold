@@ -23,7 +23,8 @@ def capture(path: Path) -> None:
         cursor.execute(
             "SELECT inet_server_addr(), current_database(), current_setting('listen_addresses')"
         )
-        assert cursor.fetchone() == (None, "restored_current", "")
+        address, database, listen = cursor.fetchone()
+        assert address is None and database in {"restored_current", "zulip_test"} and listen == ""
 
     primary = Realm.objects.get(string_id="zulip")
     neighbor = Realm.objects.get(string_id="zephyr")

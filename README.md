@@ -4,7 +4,7 @@
 
 A fork of [Zulip](https://github.com/zulip/zulip) with a redesigned web interface, more control over regional display settings, and new options for channel pictures and reaction notifications.
 
-**Rust backend migration is in progress.** Standalone Rust HTTP is verified for **24.6% of the OpenAPI inventory** and **21.6% of the explicit web operation inventory**. Django remains the default. [See how we measure progress](https://github.com/mlkmhd/zulip-gold/blob/main/README.md#backend-migration-python-and-rust).
+**Rust backend migration is in progress.** Standalone Rust HTTP is verified for **29.2% of the OpenAPI inventory** and **25.8% of the explicit web operation inventory**. Django remains the default. [See how we measure progress](https://github.com/mlkmhd/zulip-gold/blob/main/README.md#backend-migration-python-and-rust).
 
 [![The modern Zulip web interface in dark mode, with a custom channel picture, incoming and outgoing message bubbles, and emoji reactions](https://raw.githubusercontent.com/mlkmhd/zulip-gold/main/docs/_static/zulip-fork-dark.png)](https://github.com/mlkmhd/zulip-gold/blob/main/docs/_static/zulip-fork-dark.png)
 
@@ -25,12 +25,12 @@ _The Modern interface in dark mode, showing a sample launch-planning conversatio
 
 Zulip Gold is migrating its backend from Python/Django to Rust in stages. Django remains the default and the reference for compatibility. Django can call Rust through a Python extension for selected tasks while still handling those requests. An opt-in Rust HTTP service can handle some operations directly.
 
-These figures are the verified snapshot for [Zulip Gold 13.2.2](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.2).
+These figures reflect isolated verification on the current main branch, not the released or deployed version. The stable [Zulip Gold 13.2.2 release](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.2) recorded 42 OpenAPI and 41 web operations.
 
 | Verified standalone Rust HTTP coverage |        Operations |
 | -------------------------------------- | ----------------: |
-| OpenAPI inventory                      | 42 of 171 (24.6%) |
-| Explicit web operation inventory       | 41 of 190 (21.6%) |
+| OpenAPI inventory                      | 50 of 171 (29.2%) |
+| Explicit web operation inventory       | 49 of 190 (25.8%) |
 
 These inventories overlap, so the counts should not be added. They exclude Rust code called from Django and do not measure how much of the whole backend has migrated.
 

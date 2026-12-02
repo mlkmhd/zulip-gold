@@ -5,13 +5,17 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use tokio_postgres::Client;
 
+pub(super) const PATH: &str = "/api/v1/invites";
+pub(super) const SESSION_PATH: &str = "/json/invites";
+
 const SQL: &str = "
     WITH actor AS (
-        SELECT id, realm_id, role, bot_type
-        FROM zulip.zerver_userprofile
-        WHERE id = $1 AND realm_id = $2 AND is_active
+        SELECT u.id, u.realm_id, u.role, u.bot_type, realm.string_id
+        FROM zulip.zerver_userprofile u
+        JOIN zulip.zerver_realm realm ON realm.id = u.realm_id
+        WHERE u.id = $1 AND u.realm_id = $2 AND u.is_active
     )
-    SELECT actor.role, actor.bot_type, invite.*
+    SELECT actor.role, actor.bot_type, actor.string_id, invite.*
     FROM actor
     LEFT JOIN LATERAL (
         SELECT 1 AS kind, p.id, p.referred_by_id, p.invited_as,
@@ -90,6 +94,15 @@ pub async fn read(
     realm_id: i32,
     realm_url: &str,
 ) -> io::Result<InvitationRead> {
+    read_with_origin(db, viewer_id, realm_id, |_| realm_url.to_owned()).await
+}
+
+pub(super) async fn read_with_origin(
+    db: &Client,
+    viewer_id: i32,
+    realm_id: i32,
+    origin: impl FnOnce(&str) -> String,
+) -> io::Result<InvitationRead> {
     let rows = db
         .query(SQL, &[&viewer_id, &realm_id])
         .await
@@ -105,6 +118,7 @@ pub async fn read(
     if bot.is_some() {
         return Ok(InvitationRead::Bot);
     }
+    let realm_url = origin(first.try_get("string_id").map_err(io::Error::other)?);
     let mut invitations = Vec::new();
     for row in rows {
         let kind: Option<i32> = row.try_get("kind").map_err(io::Error::other)?;

@@ -12415,3 +12415,14 @@ and rejects guests or bots. Rust formats the existing public shape and
 uses the viewer's trusted canonical realm URL for reusable links. The
 comparison uses only disposable fake records. No HTTP registration or
 coverage change is included.
+
+Use the owner-private `export_rust_public_settings` file for the canonical
+realm URL and opt in with `ZULIP_RUST_INVITATION_READ_POLICY` on the local
+Rust listener. The two existing GET/HEAD aliases share authenticated
+dispatcher, rate limiter, live role and activity behavior. Invite creation,
+resend and revocation stay on Django, as does OPTIONS. In private TLS tests
+the Basic and signed browser reads preserved quota and activity records;
+disabling the staging includes restored Django. Rust downtime returns
+502 instead of silently forwarding an already-routed request.
+Independent opt-in coverage: 50/171 OpenAPI operations (29.2%) and
+49/190 explicit web operations (25.8%). Production defaults are unchanged.

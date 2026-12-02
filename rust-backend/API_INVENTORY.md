@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۴۹ از ۱۷۱ عملیات OpenAPI (۲۸٫۷٪)
-و ۴۸ از ۱۹۰ عملیات صریح وب (۲۵٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۵۰ از ۱۷۱ عملیات OpenAPI (۲۹٫۲٪)
+و ۴۹ از ۱۹۰ عملیات صریح وب (۲۵٫۸٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
@@ -551,7 +551,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/export/realm/{export_id}`                      | `delete-realm-export`                  | `zerver.views.realm_export.delete_realm_export`                                | Django                         |
 | `POST`   | `/api/v1/fetch_api_key`                                 | `fetch-api-key`                        | `zerver.views.auth.api_fetch_api_key`                                          | Django                         |
 | `GET`    | `/api/v1/get_stream_id`                                 | `get-stream-id`                        | `zerver.views.streams.json_get_stream_id`                                      | Rust اختیاری                   |
-| `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Django                         |
+| `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Rust اختیاری                   |
 | `POST`   | `/api/v1/invites`                                       | `send-invites`                         | `zerver.views.invite.invite_users_backend`                                     | Django                         |
 | `POST`   | `/api/v1/invites/multiuse`                              | `create-invite-link`                   | `zerver.views.invite.generate_multiuse_invite_backend`                         | Django                         |
 | `DELETE` | `/api/v1/invites/multiuse/{invite_id}`                  | `revoke-invite-link`                   | `zerver.views.invite.revoke_multiuse_invite`                                   | Django                         |
@@ -772,7 +772,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/export/realm/{export_id}`                      | `DELETE`                 | Django                                                          |
 | `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
-| `/json/invites`                                       | `GET`, `POST`            | Django                                                          |
+| `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                                                          |
 | `/json/invites/multiuse`                              | `POST`                   | Django                                                          |
 | `/json/invites/multiuse/{invite_id}`                  | `DELETE`                 | Django                                                          |
 | `/json/invites/{invite_id}`                           | `DELETE`                 | Django                                                          |

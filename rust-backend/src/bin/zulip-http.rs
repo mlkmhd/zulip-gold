@@ -122,6 +122,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if subdomain_policy.is_some() {
                 return Err("Subdomain availability pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_INVITATION_READ_POLICY").is_some() {
+                return Err("Invitation-list pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG").is_some() {
                 return Err("Local channel icon pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -407,6 +410,31 @@ async fn user_read_router(
                 .map_err(|_| "Local channel icon pilot configuration could not be loaded")
         })
         .transpose()?;
+    let invitation_policy = match env::var_os("ZULIP_RUST_INVITATION_READ_POLICY") {
+        None => None,
+        Some(path) => {
+            #[cfg(unix)]
+            {
+                Some(
+                    _zulip_backend::http::public_settings::SettingsPolicy::from_file(Path::new(
+                        &path,
+                    ))?
+                    .branding,
+                )
+            }
+            #[cfg(not(unix))]
+            {
+                drop(path);
+                return Err("Invitation-list pilot requires Unix".into());
+            }
+        }
+    };
+    if invitation_policy.as_ref().is_some_and(|policy| {
+        policy.external_host != external_host
+            || !matches!(policy.external_uri_scheme.as_str(), "http://" | "https://")
+    }) {
+        return Err("Invitation-list policy does not match the authorized deployment host".into());
+    }
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -447,6 +475,7 @@ async fn user_read_router(
             channel_list_read_pilot: enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?,
             read_receipts_read_pilot: enabled("ZULIP_RUST_READ_RECEIPTS_READ_PILOT")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
+            invitation_policy,
             channel_topics_lowercase_file: channel_topics_lowercase_file.as_deref(),
             emoji_url_base: emoji_url_base.as_deref(),
             rate_limit: redis_url.as_deref().map(|url| RateLimitConfig {
