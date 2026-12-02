@@ -3,7 +3,7 @@
 use std::{collections::HashSet, io};
 
 use serde::Deserialize;
-use tokio_postgres::Client;
+use tokio_postgres::GenericClient;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,7 +39,7 @@ pub struct LoginFlags {
 /// Resolve the stored realm and enabled method rows in one consistent query.
 /// No login decision is made here: these are advertised public flags only.
 pub async fn read_login_flags(
-    db: &Client,
+    db: &impl GenericClient,
     subdomain: &str,
     policy: &LoginPolicy,
 ) -> io::Result<ResolvedLogin> {
@@ -168,7 +168,7 @@ pub enum BrandingRead {
 /// Resolve branding for the selected realm. The stored rendering is reused
 /// only when Django would reuse it; it is not a new Markdown renderer.
 pub async fn read_public_branding(
-    db: &Client,
+    db: &impl GenericClient,
     realm_id: Option<i32>,
     policy: &BrandingPolicy,
 ) -> io::Result<BrandingRead> {
@@ -340,4 +340,163 @@ impl SettingsPolicy {
         }
         Ok(config)
     }
+}
+
+#[derive(Debug)]
+pub enum SettingsResponse {
+    Ready(axum::http::Response<Vec<u8>>),
+    NeedsDjango,
+}
+
+pub struct SettingsResponses(super::locale::Locales);
+
+impl SettingsResponses {
+    pub fn from_catalogs(directory: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
+        super::locale::Locales::load(directory).map(Self)
+    }
+
+    /// Build the complete anonymous response from one database snapshot.
+    /// The caller still owns host validation and client bookkeeping.
+    pub async fn read(
+        &self,
+        db: &impl tokio_postgres::GenericClient,
+        subdomain: &str,
+        policy: &SettingsPolicy,
+        method: &axum::http::Method,
+        headers: &axum::http::HeaderMap,
+    ) -> io::Result<SettingsResponse> {
+        use super::{locale::Locales, user_agent};
+        use axum::http::{Method, Response, StatusCode, header};
+
+        let language = Locales::for_request(headers);
+        let response = Response::builder()
+            .header(header::CONTENT_LANGUAGE, language)
+            .header(header::VARY, "Accept-Language, Cookie");
+        if !matches!(*method, Method::GET | Method::HEAD) {
+            return Ok(SettingsResponse::Ready(
+                response
+                    .status(StatusCode::METHOD_NOT_ALLOWED)
+                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                    .header(header::CONTENT_LENGTH, "0")
+                    .header(header::ALLOW, "GET, HEAD")
+                    .body(Vec::new())
+                    .expect("static response fields"),
+            ));
+        }
+
+        let value = headers.get(header::USER_AGENT).map(user_agent::decode);
+        let agent = value.as_deref().unwrap_or("Missing User-Agent");
+        let Some(parts) = user_agent::parse(agent) else {
+            return Ok(SettingsResponse::NeedsDjango);
+        };
+        let incompatible = parts
+            .name("name")
+            .is_some_and(|name| name.as_str() == "ZulipInvalid");
+        let login = read_login_flags(db, subdomain, &policy.login).await?;
+        let (status, body) = match login {
+            ResolvedLogin::InvalidSubdomain | ResolvedLogin::SubdomainRequired => {
+                let source = if login == ResolvedLogin::InvalidSubdomain {
+                    "Invalid subdomain"
+                } else {
+                    "Subdomain required"
+                };
+                (
+                    StatusCode::BAD_REQUEST,
+                    serde_json::to_vec(&SettingsError {
+                        result: "error",
+                        msg: self.0.gettext(language, source),
+                        code: "BAD_REQUEST",
+                    }),
+                )
+            }
+            ResolvedLogin::Available(login) => {
+                let BrandingRead::Available(branding) =
+                    read_public_branding(db, login.realm_id, &policy.branding).await?
+                else {
+                    return Ok(SettingsResponse::NeedsDjango);
+                };
+                let selected_subdomain = login.realm_id.map(|_| subdomain);
+                let external_providers = external_provider_advertisements(
+                    &policy.external_providers,
+                    &login,
+                    selected_subdomain,
+                )?;
+                (
+                    StatusCode::OK,
+                    serde_json::to_vec(&SettingsSuccess {
+                        result: "success",
+                        msg: "",
+                        authentication_methods: OrderedMethods(&login.authentication_methods),
+                        zulip_version: &policy.zulip_version,
+                        zulip_merge_base: &policy.zulip_merge_base,
+                        zulip_feature_level: policy.zulip_feature_level,
+                        push_notifications_enabled: policy.push_notifications_enabled,
+                        is_incompatible: incompatible,
+                        email_auth_enabled: login.email_auth_enabled,
+                        require_email_format_usernames: login.require_email_format_usernames,
+                        realm_url: &branding.realm_url,
+                        realm_name: branding.realm_name.as_deref(),
+                        realm_icon: branding.realm_icon.as_deref(),
+                        realm_description: branding.realm_description.as_deref(),
+                        realm_web_public_access_enabled: branding.realm_web_public_access_enabled,
+                        external_authentication_methods: external_providers,
+                        realm_uri: &branding.realm_url,
+                    }),
+                )
+            }
+        };
+        let mut body = body.map_err(io::Error::other)?;
+        body.push(b'\n');
+        let len = body.len();
+        if *method == Method::HEAD {
+            body.clear();
+        }
+        Ok(SettingsResponse::Ready(
+            response
+                .status(status)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_LENGTH, len)
+                .body(body)
+                .expect("valid response fields"),
+        ))
+    }
+}
+
+struct OrderedMethods<'a>(&'a [(String, bool)]);
+
+impl serde::Serialize for OrderedMethods<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, enabled)| (name, enabled)))
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SettingsSuccess<'a> {
+    result: &'static str,
+    msg: &'static str,
+    authentication_methods: OrderedMethods<'a>,
+    zulip_version: &'a str,
+    zulip_merge_base: &'a str,
+    zulip_feature_level: u32,
+    push_notifications_enabled: bool,
+    is_incompatible: bool,
+    email_auth_enabled: bool,
+    require_email_format_usernames: bool,
+    realm_url: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    realm_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    realm_icon: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    realm_description: Option<&'a str>,
+    realm_web_public_access_enabled: bool,
+    external_authentication_methods: Vec<&'a ProviderAdvertisement>,
+    realm_uri: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct SettingsError<'a> {
+    result: &'static str,
+    msg: &'a str,
+    code: &'static str,
 }

@@ -12379,3 +12379,10 @@ or credentials of push providers or identity providers. Realm flags and
 branding remain request-time reads instead of being carried in the file.
 The Rust parser rejects unknown top-level fields or an unsupported version.
 No HTTP routes use this file yet.
+
+The anonymous response composer uses the shared client parser, ordered
+public fields and selected locale. It omits unscoped branding, adds
+the legacy realm URI alias, and returns a fallback request if Markdown
+must be refreshed. Its parity test exercises a single read-only snapshot
+against actual Django GET and HEAD references. It does not activate the
+listener, change host validation, or replace client bookkeeping.

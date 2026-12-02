@@ -4,8 +4,8 @@ use std::{env, fs};
 
 use _zulip_backend::http::public_settings::{
     BrandingPolicy, BrandingRead, LoginFlags, LoginPolicy, ProviderAdvertisement, ProviderEntry,
-    ResolvedLogin, SettingsPolicy, external_provider_advertisements, read_login_flags,
-    read_public_branding,
+    ResolvedLogin, SettingsPolicy, SettingsResponse, SettingsResponses,
+    external_provider_advertisements, read_login_flags, read_public_branding,
 };
 use serde::Deserialize;
 use tokio_postgres::{Config, NoTls};
@@ -227,4 +227,107 @@ fn public_static_settings_export_matches_django_response() {
     let mut invalid: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     invalid["format"] = serde_json::json!(4);
     assert!(SettingsPolicy::from_export(&serde_json::to_vec(&invalid).unwrap()).is_err());
+}
+
+#[derive(Deserialize)]
+struct SettingsWireCase {
+    subdomain: String,
+    agent: Option<String>,
+    language: String,
+    method: String,
+    status: u16,
+    body: String,
+    headers: std::collections::BTreeMap<String, Option<String>>,
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL fixture and Django wire responses"]
+async fn public_settings_composer_matches_anonymous_django_responses() {
+    use axum::http::{HeaderMap, HeaderValue, Method, header};
+    use tokio_postgres::IsolationLevel;
+
+    let socket = env::var("ZULGOLD_SUBDOMAIN_PG_SOCKET").unwrap();
+    let database = env::var("ZULGOLD_SUBDOMAIN_PG_DATABASE").unwrap();
+    let port = env::var("ZULGOLD_SUBDOMAIN_PG_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let file = env::var("ZULGOLD_PUBLIC_WIRE_REFERENCE").unwrap();
+    let locale = env::var("ZULGOLD_SUBDOMAIN_LOCALE").unwrap();
+    assert!(socket.starts_with('/'));
+    assert_eq!(database, "restored_current");
+    let (mut client, connection) = Config::new()
+        .host_path(socket)
+        .port(port)
+        .dbname(&database)
+        .user("fixture")
+        .connect(NoTls)
+        .await
+        .unwrap();
+    let driver = tokio::spawn(connection);
+    let tx = client
+        .build_transaction()
+        .read_only(true)
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .start()
+        .await
+        .unwrap();
+    let proof = tx
+        .query_one(
+            "SELECT inet_server_addr()::text, current_database(), current_setting('transaction_read_only')",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(proof.get::<_, Option<String>>(0).is_none());
+    assert_eq!(proof.get::<_, String>(1), database);
+    assert_eq!(proof.get::<_, String>(2), "on");
+    let path = std::path::Path::new(&file);
+    let cases: Vec<SettingsWireCase> = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let policy =
+        SettingsPolicy::from_export(&fs::read(path.with_extension("policy.json")).unwrap())
+            .unwrap();
+    let composer = SettingsResponses::from_catalogs(std::path::Path::new(&locale)).unwrap();
+    assert_eq!(cases.len(), 12);
+    for case in cases {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::ACCEPT_LANGUAGE,
+            HeaderValue::from_str(&case.language).unwrap(),
+        );
+        if let Some(agent) = &case.agent {
+            headers.insert(header::USER_AGENT, HeaderValue::from_str(agent).unwrap());
+        }
+        let method: Method = case.method.parse().unwrap();
+        let SettingsResponse::Ready(response) = composer
+            .read(&tx, &case.subdomain, &policy, &method, &headers)
+            .await
+            .unwrap()
+        else {
+            panic!(
+                "unexpected fallback for {:?} {} {:?}",
+                case.subdomain, method, case.agent
+            );
+        };
+        let details = format!(
+            "{method} {:?} {:?} {}",
+            case.subdomain, case.agent, case.language
+        );
+        assert_eq!(response.status().as_u16(), case.status, "{details}");
+        assert_eq!(
+            String::from_utf8_lossy(response.body()),
+            case.body,
+            "{details}"
+        );
+        for (key, value) in case.headers {
+            assert_eq!(
+                response.headers().get(&key).map(|v| v.to_str().unwrap()),
+                value.as_deref(),
+                "{details} {key}"
+            );
+        }
+    }
+    tx.commit().await.unwrap();
+    drop(client);
+    driver.await.unwrap().unwrap();
 }

@@ -323,3 +323,58 @@ def capture_policy(path: Path, *, push: bool) -> None:
         assert b"00000000-0000-0000-0000-000000000001" not in bundle.read_bytes()
         assert set(bundle.parent.glob("tmp*")) == set()
         path.write_text(json.dumps(response.json()), encoding="utf-8")
+
+
+def capture_wire(path: Path, *, landing: bool) -> None:
+    from django.core.management import call_command
+
+    assert settings.TEST_SUITE and not settings.PRODUCTION
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT inet_server_addr(), current_database(), current_setting('listen_addresses')"
+        )
+        assert cursor.fetchone() == (None, "restored_current", "")
+
+    with override_settings(ROOT_DOMAIN_LANDING_PAGE=landing):
+        call_command("export_rust_public_settings", path.with_suffix(".policy.json"))
+        cases = []
+        for subdomain, agent, language in (
+            ("", None, "en"),
+            ("", "ZulipInvalid/1.0", "fr"),
+            ("zulip", "ZulipInvalid", "en"),
+            ("zulip", "ZulipMobile/14.0 (Android)", "en"),
+            ("zulip", "", "fr"),
+            ("unknown-fixture", "ZulipTerminal/1.0", "fr"),
+        ):
+            for method in ("GET", "HEAD"):
+                headers = {"HTTP_ACCEPT_LANGUAGE": language}
+                if agent is not None:
+                    headers["HTTP_USER_AGENT"] = agent
+                response = Client().generic(
+                    method,
+                    "/api/v1/server_settings",
+                    HTTP_HOST=Realm.host_for_subdomain(subdomain),
+                    **headers,
+                )
+                assert response.status_code in {200, 400}
+                cases.append(
+                    {
+                        "subdomain": subdomain,
+                        "agent": agent,
+                        "language": language,
+                        "method": method,
+                        "status": response.status_code,
+                        "body": response.content.decode(),
+                        "headers": {
+                            header: response.headers.get(header)
+                            for header in (
+                                "Content-Type",
+                                "Content-Language",
+                                "Content-Length",
+                                "Vary",
+                                "Allow",
+                            )
+                        },
+                    }
+                )
+        path.write_text(json.dumps(cases), encoding="utf-8")
