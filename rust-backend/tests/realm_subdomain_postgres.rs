@@ -20,7 +20,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use _zulip_backend::http::realm_subdomain_response::SubdomainResponses;
+use _zulip_backend::http::realm_subdomain_response::{SubdomainPolicy, SubdomainResponses};
 use _zulip_backend::realm_subdomain::{ReservationInputs, read_availability};
 use tokio::net::TcpListener;
 use tokio_postgres::{Client, Config, NoTls};
@@ -122,38 +122,14 @@ struct HttpCase {
 #[derive(Deserialize)]
 struct DjangoReference {
     host: String,
-    policy: SyntheticPolicy,
     cases: Vec<HttpCase>,
-}
-
-#[derive(Deserialize)]
-struct SyntheticPolicy {
-    root_landing_page: bool,
-    social_auth_name: Option<String>,
-    self_hosting_management_name: Option<String>,
-    corporate: bool,
-    zulip_names: HashSet<String>,
-    generic_names: HashSet<String>,
-}
-
-impl SyntheticPolicy {
-    fn inputs(&self) -> ReservationInputs<'_> {
-        ReservationInputs {
-            root_landing_page: self.root_landing_page,
-            social_auth_name: self.social_auth_name.as_deref(),
-            self_hosting_management_name: self.self_hosting_management_name.as_deref(),
-            corporate: self.corporate,
-            zulip_names: &self.zulip_names,
-            generic_names: &self.generic_names,
-        }
-    }
 }
 
 struct Rehearsal {
     replies: SubdomainResponses,
     client: Arc<Client>,
     host: String,
-    policy: SyntheticPolicy,
+    policy: SubdomainPolicy,
 }
 
 async fn fixture_subdomain(
@@ -201,7 +177,26 @@ async fn private_http(address: SocketAddr, request: String) -> String {
 async fn compare_http_reference(client: Arc<Client>) {
     let source = env::var("ZULGOLD_SUBDOMAIN_HTTP_REFERENCE").unwrap();
     let locale = env::var("ZULGOLD_SUBDOMAIN_LOCALE").unwrap();
+    let source = Path::new(&source);
     let reference: DjangoReference = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    let policy_file = source.with_extension("policy.json");
+    let policy = SubdomainPolicy::from_file(&policy_file).unwrap();
+    {
+        use std::{
+            fs::Permissions,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let parent = source.parent().unwrap();
+        let link = parent.join("reader-policy-symlink.json");
+        symlink(&policy_file, &link).unwrap();
+        assert!(SubdomainPolicy::from_file(&link).is_err());
+        fs::remove_file(link).unwrap();
+        let nonprivate = parent.join("reader-policy-nonprivate.json");
+        fs::copy(&policy_file, &nonprivate).unwrap();
+        fs::set_permissions(&nonprivate, Permissions::from_mode(0o644)).unwrap();
+        assert!(SubdomainPolicy::from_file(&nonprivate).is_err());
+        fs::remove_file(nonprivate).unwrap();
+    }
     assert_eq!(reference.host, "testserver");
     assert_eq!(reference.cases.len(), 46);
     assert!(reference.cases.iter().any(|case| {
@@ -217,7 +212,7 @@ async fn compare_http_reference(client: Arc<Client>) {
             replies: SubdomainResponses::from_catalogs(Path::new(&locale)).unwrap(),
             client,
             host: reference.host.clone(),
-            policy: reference.policy,
+            policy,
         }));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

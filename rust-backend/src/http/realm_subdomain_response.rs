@@ -1,13 +1,131 @@
 //! Public subdomain response handling, not registered in the HTTP router.
 
-use std::{error::Error, path::Path};
+use std::{collections::HashSet, error::Error, io, path::Path};
 
 use axum::http::{HeaderMap, Method, Response, StatusCode, header};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_postgres::Client;
 
 use super::locale::Locales;
 use crate::realm_subdomain::{Availability, ReservationInputs, read_availability};
+
+/// Resolved policy supplied by the deployment's Django settings export.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubdomainPolicy {
+    format: u32,
+    root_landing_page: bool,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    social_auth_name: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    self_hosting_management_name: Option<String>,
+    corporate: bool,
+    zulip_names: HashSet<String>,
+    generic_names: HashSet<String>,
+}
+
+impl SubdomainPolicy {
+    #[cfg(unix)]
+    pub fn from_file(path: &Path) -> io::Result<Self> {
+        use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
+
+        // Reliably reject non-regular inputs without waiting on a pipe.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        use std::os::unix::fs::PermissionsExt;
+        const MAX_BYTES: u64 = 65_536;
+        if !metadata.is_file()
+            || metadata.permissions().mode() & 0o077 != 0
+            || metadata.len() > MAX_BYTES
+        {
+            return Err(invalid_policy());
+        }
+        let mut contents = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut contents)?;
+        if contents.len() as u64 > MAX_BYTES {
+            return Err(invalid_policy());
+        }
+        Self::from_export(&contents)
+    }
+
+    pub fn from_export(contents: &[u8]) -> io::Result<Self> {
+        let policy: Self = serde_json::from_slice(contents).map_err(|_| invalid_policy())?;
+        if policy.format != 1 || policy.zulip_names.is_empty() || policy.generic_names.is_empty() {
+            return Err(invalid_policy());
+        }
+        Ok(policy)
+    }
+
+    pub fn inputs(&self) -> ReservationInputs<'_> {
+        ReservationInputs {
+            root_landing_page: self.root_landing_page,
+            social_auth_name: self.social_auth_name.as_deref(),
+            self_hosting_management_name: self.self_hosting_management_name.as_deref(),
+            corporate: self.corporate,
+            zulip_names: &self.zulip_names,
+            generic_names: &self.generic_names,
+        }
+    }
+}
+
+fn invalid_policy() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid subdomain policy export",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn example() -> serde_json::Value {
+        json!({
+            "format": 1,
+            "root_landing_page": true,
+            "social_auth_name": null,
+            "self_hosting_management_name": "hosting",
+            "corporate": false,
+            "zulip_names": ["stream"],
+            "generic_names": ["www"],
+        })
+    }
+
+    #[test]
+    fn accepts_the_exact_supported_export_and_requires_nullable_fields() {
+        let original = example();
+        let parse = |value: &serde_json::Value| {
+            SubdomainPolicy::from_export(&serde_json::to_vec(value).unwrap())
+        };
+        let policy = parse(&original).unwrap();
+        let inputs = policy.inputs();
+        assert_eq!(inputs.social_auth_name, None);
+        assert_eq!(inputs.self_hosting_management_name, Some("hosting"));
+        assert!(inputs.root_landing_page);
+        assert!(!inputs.corporate);
+        assert!(inputs.zulip_names.contains("stream"));
+        assert!(inputs.generic_names.contains("www"));
+        for field in original.as_object().unwrap().keys() {
+            let mut invalid = original.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(parse(&invalid).is_err(), "{field}");
+        }
+        let mut invalid = original.clone();
+        invalid["format"] = json!(2);
+        assert!(parse(&invalid).is_err());
+        let mut invalid = original.clone();
+        invalid["typo"] = json!(true);
+        assert!(parse(&invalid).is_err());
+        let mut invalid = original;
+        invalid["generic_names"] = json!([]);
+        assert!(parse(&invalid).is_err());
+    }
+}
 
 pub struct SubdomainResponses(Locales);
 

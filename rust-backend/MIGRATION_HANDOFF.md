@@ -12324,3 +12324,8 @@ versioned file, atomically and with mode 0600. Re-export after changing
 the policy. The Django HTTP comparison fixture uses the same exporter
 rather than maintaining a second mapping. This does not register a Rust
 route or increase independent coverage.
+
+Rust loads that export as a required, versioned policy, with a bounded
+private regular-file read on Linux and no permissive defaults for omitted
+fields. The isolated HTTP comparison consumes the exact exported file.
+Host policy, listener registration and production routing remain unchanged.

@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from django.conf import settings
 from django.core.management import call_command
@@ -61,15 +60,11 @@ def capture(path: Path) -> None:
         route = f"{prefix}/realm/subdomain/zulip"
         cases.append(probe(client, "OPTIONS", route, "fr"))
         cases.append(probe(client, "GET", route, "en", "fr"))
-    with TemporaryDirectory(dir=path.parent) as directory:
-        policy_file = Path(directory) / "policy.json"
-        call_command("export_rust_subdomain_policy", policy_file)
-        policy = json.loads(policy_file.read_bytes())
+    call_command("export_rust_subdomain_policy", path.with_suffix(".policy.json"))
     path.write_text(
         json.dumps(
             {
                 "host": "testserver",
-                "policy": policy,
                 "cases": cases,
             }
         ),
