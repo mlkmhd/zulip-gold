@@ -1559,6 +1559,38 @@ class ThumbnailStatusEndpointTest(ZulipTestCase):
         missing.assert_called_once_with(attachment)
         probe.assert_not_called()
 
+    def test_readiness_transcode_matches_reference(self) -> None:
+        probe = getattr(native_thumbnail_status._backend, "thumbnail_transcode_required", None)
+        for content_type, expected, supported in [
+            (None, False, True),
+            ("", False, True),
+            ("IMAGE/JPEG", False, True),
+            ("image/heic", True, True),
+            ("image/tiff; name=sample", True, False),
+        ]:
+            with self.subTest(content_type=content_type):
+                attachment = ImageAttachment(
+                    content_type=content_type,
+                    frames=1,
+                    original_width_px=20,
+                    original_height_px=30,
+                )
+                self.assertEqual(thumbnail.needs_transcoded_format(attachment), expected)
+                computed = native_thumbnail_status.readiness_transcode_required(
+                    content_type, thumbnail.INLINE_MIME_TYPES
+                )
+                self.assertEqual(computed, expected if callable(probe) and supported else None)
+                self.assertEqual(
+                    thumbnail.has_ready_thumbnail(attachment),
+                    not thumbnail.missing_thumbnails(attachment),
+                )
+        with patch.object(native_thumbnail_status, "_backend", SimpleNamespace()):
+            self.assertIsNone(
+                native_thumbnail_status.readiness_transcode_required(
+                    "image/tiff", thumbnail.INLINE_MIME_TYPES
+                )
+            )
+
     def test_thumbnail_status_without_ready_thumbnails(self) -> None:
         hamlet = self.example_user("hamlet")
         self.login_user(hamlet)

@@ -1049,7 +1049,7 @@ mod _zulip_backend {
     use crate::python_thumbnail_status::{
         parse_canonical_thumbnail_format, thumbnail_format_string, thumbnail_frame_load_options,
         thumbnail_has_stored_variant, thumbnail_missing_indexes, thumbnail_status_complete,
-        thumbnail_transcode_indexes,
+        thumbnail_transcode_indexes, thumbnail_transcode_required,
     };
 
     #[pymodule_export]

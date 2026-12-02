@@ -56,6 +56,13 @@ def completeness(
     )
 
 
+def readiness_transcode_required(content_type: str | None, inline_mime: list[str]) -> bool | None:
+    native = getattr(_backend, "thumbnail_transcode_required", None)
+    if not callable(native):
+        return None
+    return cast("bool | None", native(content_type, inline_mime))
+
+
 def selection_available() -> bool:
     return callable(getattr(_selection_backend, "thumbnail_transcode_indexes", None))
 

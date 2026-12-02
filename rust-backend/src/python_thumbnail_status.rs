@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
-use crate::thumbnail_status::{FormatKey, complete};
+use crate::thumbnail_status::{FormatKey, complete, transcode_required};
 
 fn integer(value: &Bound<'_, PyAny>) -> Option<i64> {
     value.cast_exact::<PyInt>().ok()?.extract().ok()
@@ -106,6 +106,30 @@ pub(crate) fn thumbnail_status_complete(
         integer(frames)?,
         integer(original_width)? >= integer(original_height)?,
     ))
+}
+
+/// Decide the extra readiness variant for an ordinary MIME type.
+#[pyfunction]
+pub(crate) fn thumbnail_transcode_required(
+    content_type: &Bound<'_, PyAny>,
+    inline_mime: &Bound<'_, PyAny>,
+) -> Option<bool> {
+    let content_type = if content_type.is_none() {
+        None
+    } else {
+        Some(content_type.cast_exact::<PyString>().ok()?.to_str().ok()?)
+    };
+    let inline_mime = inline_mime
+        .cast_exact::<PyList>()
+        .ok()?
+        .iter()
+        .map(|kind| kind.cast_into_exact::<PyString>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let inline_mime = inline_mime
+        .iter()
+        .map(|kind| kind.to_str().ok())
+        .collect::<Option<Vec<_>>>()?;
+    transcode_required(content_type, &inline_mime)
 }
 
 fn mark_stored(value: &Bound<'_, PyAny>, formats: &[FormatKey], found: &mut [bool]) -> Option<()> {

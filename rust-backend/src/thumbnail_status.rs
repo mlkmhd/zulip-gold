@@ -38,7 +38,7 @@ pub fn complete(
 /// simple MIME values are evaluated here. Parameters, whitespace and legacy
 /// header forms must still use Django's header parser. This does not decide
 /// how to decode or serve the uploaded file.
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "python"))]
 pub fn transcode_required(content_type: Option<&str>, inline_mime: &[&str]) -> Option<bool> {
     let Some(content_type) = content_type.filter(|value| !value.is_empty()) else {
         return Some(false);

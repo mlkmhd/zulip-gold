@@ -424,6 +424,7 @@ def missing_thumbnails(image_attachment: ImageAttachment) -> list[ThumbnailForma
 _reference_configured_thumbnail_formats = configured_thumbnail_formats
 _reference_missing_thumbnails = missing_thumbnails
 _reference_needs_transcoded_format = needs_transcoded_format
+_reference_bare_content_type = bare_content_type
 _reference_thumbnail_format_key = thumbnail_key
 _THUMBNAIL_READINESS_FIELDS = frozenset(
     {"thumbnail_metadata", "content_type", "frames", "original_width_px", "original_height_px"}
@@ -468,12 +469,19 @@ def _ordinary_thumbnail_plan_inputs(image_attachment: ImageAttachment) -> bool:
 
 def has_ready_thumbnail(image_attachment: ImageAttachment) -> bool:
     if native_thumbnail_status.available() and _ordinary_thumbnail_plan_inputs(image_attachment):
+        transcode = (
+            native_thumbnail_status.readiness_transcode_required(
+                image_attachment.content_type, INLINE_MIME_TYPES
+            )
+            if bare_content_type is _reference_bare_content_type
+            else None
+        )
+        if transcode is None:
+            transcode = needs_transcoded_format(image_attachment)
         status = native_thumbnail_status.completeness(
             image_attachment.thumbnail_metadata,
             tuple(thumbnail_key(format) for format in THUMBNAIL_OUTPUT_FORMATS),
-            thumbnail_key(TRANSCODED_IMAGE_FORMAT)
-            if needs_transcoded_format(image_attachment)
-            else None,
+            thumbnail_key(TRANSCODED_IMAGE_FORMAT) if transcode else None,
             image_attachment.frames,
             image_attachment.original_width_px,
             image_attachment.original_height_px,

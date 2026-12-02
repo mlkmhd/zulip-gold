@@ -12455,3 +12455,11 @@ MIME headers and unknown metadata to Django. A standalone Rust probe
 consumed the actual export and agreed with 576 synthetic Django
 readiness results. Nothing installs the export or wires the HTTP
 route yet; attachment access and independent coverage are unchanged.
+
+The existing Django readiness path now calls the same Rust MIME
+decision when the active extension provides it. Missing optional
+symbols, complex MIME headers and custom Python parsing continue
+through the existing Python decision. Seven thumbnail status tests
+passed both with and without the extension against isolated Django
+and synthetic PostgreSQL. There is no change to routing, attachment
+access, image decoding, file serving, or independent API coverage.
