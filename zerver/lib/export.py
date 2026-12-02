@@ -16,7 +16,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -3286,6 +3286,9 @@ def get_export_type_slug(export_type: int) -> str:
 _realm_export_rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_REALM_EXPORT_ROWS", "PREPARED_REALM_EXPORT_ROWS_API"
 )
+_render_projected_realm_export_rows = getattr(
+    _realm_export_rows_backend, "render_projected_realm_export_rows", None
+)
 _render_prepared_realm_export_rows = getattr(
     _realm_export_rows_backend, "render_prepared_realm_export_rows", None
 )
@@ -3311,27 +3314,32 @@ def get_realm_exports_serialized(realm: Realm) -> list[dict[str, Any]]:
     # appropriate way to express for who issued them; this requires an
     # API change.
     all_exports = RealmExport.objects.filter(realm=realm).exclude(acting_user=None)
-    rows = []
-    for export in all_exports:
-        export_url = None
-        export_path = export.export_path
-        pending = export.status in [RealmExport.REQUESTED, RealmExport.STARTED]
 
-        if export.status == RealmExport.SUCCEEDED:
-            assert export_path is not None
-            export_url = zerver.lib.upload.get_export_tarball_url(realm, export_path)
+    # The FK ID is already selected; we do not need to fetch the user model.
+    def prepared_rows() -> Generator[
+        tuple[int, int, int, str | None, int | None, int | None, bool, bool, str], None, None
+    ]:
+        for export in all_exports:
+            export_url = None
+            export_path = export.export_path
+            pending = export.status in [RealmExport.REQUESTED, RealmExport.STARTED]
 
-        deleted_timestamp = (
-            datetime_to_timestamp(export.date_deleted) if export.date_deleted else None
-        )
-        failed_timestamp = datetime_to_timestamp(export.date_failed) if export.date_failed else None
-        acting_user = export.acting_user
-        assert acting_user is not None
-        rows.append(
-            (
+            if export.status == RealmExport.SUCCEEDED:
+                assert export_path is not None
+                export_url = zerver.lib.upload.get_export_tarball_url(realm, export_path)
+
+            deleted_timestamp = (
+                datetime_to_timestamp(export.date_deleted) if export.date_deleted else None
+            )
+            failed_timestamp = (
+                datetime_to_timestamp(export.date_failed) if export.date_failed else None
+            )
+            acting_user_id = export.acting_user_id
+            assert acting_user_id is not None
+            yield (
                 export.id,
                 datetime_to_timestamp(export.date_requested),
-                acting_user.id,
+                acting_user_id,
                 export_url,
                 deleted_timestamp,
                 failed_timestamp,
@@ -3339,7 +3347,15 @@ def get_realm_exports_serialized(realm: Realm) -> list[dict[str, Any]]:
                 export.status == RealmExport.EXPORT_FROM_PRIOR_SERVER,
                 get_export_type_slug(export.type),
             )
-        )
+
+    native = _render_projected_realm_export_rows
+    if callable(native):
+        rendered = native(prepared_rows())
+        if rendered is None:
+            raise AssertionError("invalid prepared realm export rows")
+        return cast(list[dict[str, Any]], rendered)
+
+    rows = list(prepared_rows())
     if callable(_render_prepared_realm_export_rows):
         rendered = _render_prepared_realm_export_rows(rows)
         if rendered is not None:

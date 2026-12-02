@@ -11927,3 +11927,10 @@ Rust consumes the original owner-filtered Django QuerySet and its
 prefetched messages. The formatter preflights model types before calling
 the existing timestamp and display adapters; the legacy list binding
 is retained unchanged. Attachment access and file mutations are unchanged.
+
+### Realm export list without an intermediate Python list
+
+Rust consumes prepared admin export rows in one pass. Django still
+chooses rows, converts timestamps, and resolves URLs only for succeeded
+exports. It reuses the already selected acting-user ID without a separate
+model fetch. Access, file policy and export jobs are unchanged.

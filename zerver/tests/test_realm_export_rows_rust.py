@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+import orjson
 from django.utils.timezone import now as timezone_now
 
 from zerver.lib import export
@@ -70,10 +71,25 @@ class RealmExportRowsRustTest(ZulipTestCase):
         )
         url = "https://example.test/synthetic.tar.gz"
         with patch("zerver.lib.upload.get_export_tarball_url", return_value=url) as signed_url:
-            with patch.object(export, "_render_prepared_realm_export_rows", None):
+            with (
+                patch.object(export, "_render_prepared_realm_export_rows", None),
+                patch.object(export, "_render_projected_realm_export_rows", None),
+            ):
                 expected = export.get_realm_exports_serialized(realm)
+            native = export._render_projected_realm_export_rows
+            if callable(native):
+                with (
+                    patch.object(
+                        export, "_render_projected_realm_export_rows", wraps=native
+                    ) as render,
+                    self.assert_database_query_count(1),
+                ):
+                    projected = export.get_realm_exports_serialized(realm)
+                render.assert_called_once()
+                self.assertEqual(orjson.dumps(projected), orjson.dumps(expected))
+                self.assertEqual(signed_url.call_count, 2)
             result = self.assert_json_success(self.client_get("/json/export/realm"))["exports"]
-            self.assertEqual(signed_url.call_count, 2)
+            self.assertEqual(signed_url.call_count, 3 if callable(native) else 2)
             for args in signed_url.call_args_list:
                 self.assertEqual(args.args, (realm, "synthetic.tar.gz"))
         self.assertEqual(result, expected)

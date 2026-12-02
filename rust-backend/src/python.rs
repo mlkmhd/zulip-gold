@@ -6327,6 +6327,13 @@ mod _zulip_backend {
     fn render_prepared_realm_export_rows<'py>(
         rows: &Bound<'py, PyList>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
+        render_projected_realm_export_rows(rows.as_any())
+    }
+
+    #[pyfunction]
+    fn render_projected_realm_export_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
         const KEYS: [&str; 9] = [
             "id",
             "export_time",
@@ -6339,7 +6346,8 @@ mod _zulip_backend {
             "export_type",
         ];
         let mut ordered = std::collections::BTreeMap::new();
-        for row in rows.iter() {
+        for row in rows.try_iter()? {
+            let row = row?;
             let Ok(row) = row.cast_exact::<PyTuple>() else {
                 return Ok(None);
             };
