@@ -11982,3 +11982,11 @@ or mismatched resolution fails explicitly, without using a stale URL.
 The existing prepared presentation adapter is retained. The provider
 is exercised only in the isolated fixture; there is no HTTP or runtime
 provider registration, credential, policy, or coverage change.
+
+### Own-profile successful GET body
+
+On Ubuntu 24.04 x86-64, the existing Django native bridge and the
+unrouted Rust serializer have identical successful body bytes for the
+11 isolated Basic and session cases. The pure Python path has the same
+decoded fields but emits a different field order. This does not verify
+HEAD, headers, authentication, runtime avatar resolution, or routing.

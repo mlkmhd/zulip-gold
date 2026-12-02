@@ -16,7 +16,7 @@ from django.conf import settings
 from read_proxy_fixture import validate_fixture, validate_local_root, verify_private_database
 
 
-def emit_reference(path: Path) -> None:
+def emit_reference(path: Path, *, native_wire: bool) -> None:
     from django.test import Client
 
     from zerver.actions.message_send import internal_send_private_message
@@ -24,6 +24,7 @@ def emit_reference(path: Path) -> None:
     from zerver.lib.timezone import canonicalize_timezone
     from zerver.models import CustomProfileField, CustomProfileFieldValue, UserProfile
     from zerver.models.users import is_cross_realm_bot_email
+    from zerver.views import users as user_views
 
     members = UserProfile.objects.filter(realm__string_id="zulip", is_active=True)
     owner = members.get(delivery_email="desdemona@zulip.com")
@@ -116,9 +117,28 @@ def emit_reference(path: Path) -> None:
             else:
                 client.force_login(user)
                 url = "/json/users/me"
-            response = client.get(url, {"ignored_example": "1"}, headers=headers)
+            query = {"ignored_example": "1"}
+            response = client.get(url, query, headers=headers)
             assert response.status_code == 200
             body = response.json()
+            native_body = None
+            if native_wire:
+                with (
+                    patch.dict(os.environ),
+                    patch.object(
+                        user_views,
+                        "get_own_profile_with_rust",
+                        wraps=user_views.get_own_profile_with_rust,
+                    ) as native_profile,
+                ):
+                    del os.environ["ZULIP_RUST_OWN_PROFILE_PAYLOAD"]
+                    native_response = client.get(url, query, headers=headers)
+                native_profile.assert_called_once()
+                assert native_response.status_code == 200
+                assert native_response.headers["Content-Type"] == response.headers["Content-Type"]
+                assert native_response.json() == body
+                assert native_response.content != response.content
+                native_body = native_response.content.decode("utf-8")
             assert body.pop("result") == "success" and body.pop("msg") == ""
             assert "ignored_parameters_unsupported" not in body
             assert body["user_id"] == user.id and body["delivery_email"] == user.delivery_email
@@ -154,6 +174,7 @@ def emit_reference(path: Path) -> None:
                     "avatar_kind": avatar_kind,
                     "avatar_version": user.avatar_version,
                     "payload": body,
+                    "native_body": native_body,
                 }
             )
 
@@ -161,6 +182,8 @@ def emit_reference(path: Path) -> None:
     with path.open("x") as output:
         json.dump(profiles, output)
     print("Django self-profile references: 6 Basic and 5 session responses.")
+    if native_wire:
+        print("Django default native bridge and pure Python fallback have equal decoded bodies but different bytes.")
 
 
 def emit_presentation_reference(root: Path) -> None:
@@ -328,6 +351,7 @@ def emit_avatar_handoff_reference(root: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
+    parser.add_argument("--native-wire", action="store_true")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -337,7 +361,7 @@ def main() -> None:
     django.setup()
     verify_private_database()
     with patch.dict(os.environ, {"ZULIP_RUST_OWN_PROFILE_PAYLOAD": "0"}):
-        emit_reference(root / "own-profile.json")
+        emit_reference(root / "own-profile.json", native_wire=args.native_wire)
     emit_presentation_reference(root)
     emit_avatar_handoff_reference(root)
 

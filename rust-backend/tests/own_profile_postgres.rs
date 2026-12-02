@@ -8,7 +8,7 @@ use std::{
 };
 
 use _zulip_backend::http::{
-    own_profile::{ReadError, read_authenticated, read_with_avatar_provider},
+    own_profile::{ReadError, read_authenticated, read_with_avatar_provider, success_body},
     own_profile_presentation::{
         AvatarKind, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind, system_bot,
     },
@@ -26,6 +26,7 @@ struct ReferenceCase {
     avatar_kind: AvatarKind,
     avatar_version: i16,
     payload: Value,
+    native_body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +162,7 @@ async fn own_profile_matches_django() {
     assert_eq!(local.get::<_, String>(2), "");
     assert_eq!(local.get::<_, String>(3), "on");
 
+    let mut byte_matches = 0;
     for case in cases {
         let presentation_for = |user_id, realm_id, version, kind| Presentation {
             avatar: ResolvedAvatar {
@@ -200,6 +202,15 @@ async fn own_profile_matches_django() {
             .await
             .unwrap()
             .unwrap();
+        if let Some(expected) = &case.native_body {
+            assert_eq!(
+                success_body(&result).unwrap(),
+                expected.as_bytes(),
+                "{}",
+                case.mode
+            );
+            byte_matches += 1;
+        }
         assert_eq!(
             serde_json::to_value(result).unwrap(),
             case.payload,
@@ -213,6 +224,12 @@ async fn own_profile_matches_django() {
                 .is_none()
         );
     }
+    if env::var_os("ZULIP_OWN_PROFILE_REQUIRE_NATIVE_WIRE").is_some() {
+        assert_eq!(byte_matches, 11);
+    }
+    eprintln!(
+        "{byte_matches} exact successful GET bodies matched the default Django native bridge."
+    );
     let handoff: AvatarHandoffCases = serde_json::from_reader(
         fs::File::open(private_input("profile-avatar-handoff.json")).unwrap(),
     )

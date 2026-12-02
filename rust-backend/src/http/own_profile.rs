@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use serde::Serialize;
 use tokio_postgres::{Error, GenericClient};
 
 use super::own_profile_presentation::{
@@ -10,6 +11,26 @@ use super::own_profile_presentation::{
 use crate::own_profile_payload::{CustomField, Facts, assemble};
 
 pub use crate::own_profile_payload::OwnProfile;
+
+/// Encode the successful GET body in the supported Django native bridge's
+/// field order, including the response newline. This does not register a route.
+pub fn success_body(profile: &OwnProfile) -> Result<Vec<u8>, serde_json::Error> {
+    #[derive(Serialize)]
+    struct Payload<'a> {
+        result: &'static str,
+        msg: &'static str,
+        #[serde(flatten)]
+        profile: &'a OwnProfile,
+    }
+
+    let mut body = serde_json::to_vec(&Payload {
+        result: "success",
+        msg: "",
+        profile,
+    })?;
+    body.push(b'\n');
+    Ok(body)
+}
 
 const PROFILE: &str = r#"
     SELECT u.id, u.email, u.delivery_email, u.full_name, u.avatar_source, u.avatar_version,
