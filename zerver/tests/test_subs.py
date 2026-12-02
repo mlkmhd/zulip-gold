@@ -9,6 +9,7 @@ from unittest import mock
 import orjson
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import QuerySet
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
@@ -4437,12 +4438,26 @@ class SubscriptionAPITest(ZulipTestCase):
         self.assertEqual(active_ids, {huge})
         self.assertEqual(resolve(rows, recipients, False)[2], set())
         self.assertIsNone(resolve([active, {"recipient_id": True}], recipients, True))
+        projected = native_channel_payload._resolve_projected_subscription_rows
+        if projected is not None:
+            projected_rows, present_ids, projected_active = projected(iter(rows), recipients, True)
+            self.assertEqual(
+                (projected_rows, present_ids, projected_active), (resolved, all_ids, active_ids)
+            )
+            for actual, expected in zip(projected_rows, resolved, strict=True):
+                self.assertIs(actual[0], expected[0])
+            self.assertIsNone(projected(iter([active, {"recipient_id": True}]), recipients, True))
 
     def test_resolved_subscription_rows_keep_response_bytes(self) -> None:
         user = self.test_user
         self.login_user(user)
         stream = self.subscribe(user, "Resolved row فارسی")
-        native = native_channel_payload._resolve_prepared_subscription_rows
+        legacy = "_resolve_prepared_subscription_rows"
+        projected = "_resolve_projected_subscription_rows"
+        resolvers = {
+            legacy: native_channel_payload._resolve_prepared_subscription_rows,
+            projected: native_channel_payload._resolve_projected_subscription_rows,
+        }
 
         def fetch(session: bool, mode: str) -> "TestHttpResponse":
             params = {"include_subscribers": mode}
@@ -4450,32 +4465,47 @@ class SubscriptionAPITest(ZulipTestCase):
                 return self.client_get("/json/users/me/subscriptions", params)
             return self.api_get(user, "/api/v1/users/me/subscriptions", params)
 
-        def prove_native(
-            rows: list[dict[str, object]], recipients: dict[int, int], collect_active: bool
-        ) -> object:
-            assert native is not None
-            result = native(rows, recipients, collect_active)
-            assert result is not None
-            return result
-
         for session in (False, True):
             for mode in ("true", "partial", "false"):
                 with self.subTest(session=session, mode=mode):
-                    with mock.patch.object(
-                        native_channel_payload, "_resolve_prepared_subscription_rows", None
+                    with (
+                        mock.patch.object(native_channel_payload, legacy, None),
+                        mock.patch.object(native_channel_payload, projected, None),
                     ):
                         reference = fetch(session, mode)
-                    witness = mock.Mock(side_effect=prove_native) if native is not None else None
-                    with mock.patch.object(
-                        native_channel_payload, "_resolve_prepared_subscription_rows", witness
-                    ):
-                        actual = fetch(session, mode)
-                    self.assertEqual(actual.content, reference.content)
-                    active_rows = self.assert_json_success(actual)["subscriptions"]
+                    active_rows = self.assert_json_success(reference)["subscriptions"]
                     self.assertEqual(sum(row["stream_id"] == stream.id for row in active_rows), 1)
-                    if witness is not None:
-                        witness.assert_called_once()
-                        self.assertEqual(witness.call_args.args[2], mode != "false")
+                    for binding, resolve in resolvers.items():
+                        if resolve is None:
+                            continue
+                        for decline in (False, True) if binding == projected else (False,):
+                            with self.subTest(binding=binding, decline=decline):
+                                witness = (
+                                    mock.Mock(side_effect=lambda *_args: None)
+                                    if decline
+                                    else mock.Mock(wraps=resolve)
+                                )
+                                with (
+                                    mock.patch.object(
+                                        native_channel_payload,
+                                        legacy,
+                                        witness if binding == legacy else None,
+                                    ),
+                                    mock.patch.object(
+                                        native_channel_payload,
+                                        projected,
+                                        witness if binding == projected else None,
+                                    ),
+                                ):
+                                    actual = fetch(session, mode)
+                                self.assert_json_success(actual)
+                                self.assertEqual(actual.content, reference.content)
+                                witness.assert_called_once()
+                                self.assertIs(
+                                    type(witness.call_args.args[0]),
+                                    QuerySet if binding == projected else list,
+                                )
+                                self.assertEqual(witness.call_args.args[2], mode != "false")
 
     def test_native_channel_order_is_stable_and_atomic(self) -> None:
         order = native_channel_payload._order_prepared_subscription_lists

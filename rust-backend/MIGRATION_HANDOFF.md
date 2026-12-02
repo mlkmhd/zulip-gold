@@ -11959,3 +11959,10 @@ Rust builds the existing display indexes from Django's channel QuerySet
 without making a second list of row references. The indexes retain the
 original row objects and order, including for policy labels added later.
 Django still selects channels and enforces the same visibility rules.
+
+### Subscription display rows from the selected query
+
+Rust builds the existing resolved subscription rows and stream-ID sets
+directly from the Django QuerySet. It uses the unchanged channel index,
+preserves row identity, order and the three subscriber response modes,
+and leaves all Django selection and visibility rules unchanged.

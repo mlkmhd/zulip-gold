@@ -897,6 +897,10 @@ mod _zulip_backend {
         module.add("PREPARED_SUBSCRIPTION_ROSTERS_API", 1)?;
         module.add("PREPARED_SUBSCRIBER_ROWS_API", 1)?;
         module.add("PREPARED_SUBSCRIPTION_ROW_SELECTION_API", 1)?;
+        module.add_function(wrap_pyfunction!(
+            resolve_projected_subscription_rows,
+            module
+        )?)?;
         module.add("PREPARED_SUBSCRIPTION_ORDER_API", 1)?;
         module.add_function(wrap_pyfunction!(order_prepared_subscription_lists, module)?)?;
         module.add_function(wrap_pyfunction!(
@@ -6871,18 +6875,36 @@ mod _zulip_backend {
         recipients: &Bound<'py, PyDict>,
         collect_active: bool,
     ) -> PyResult<Option<ResolvedSubscriptionRows<'py>>> {
+        resolve_subscription_rows(rows.py(), rows.iter().map(Ok), recipients, collect_active)
+    }
+
+    #[pyfunction]
+    fn resolve_projected_subscription_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+        recipients: &Bound<'py, PyDict>,
+        collect_active: bool,
+    ) -> PyResult<Option<ResolvedSubscriptionRows<'py>>> {
+        resolve_subscription_rows(rows.py(), rows.try_iter()?, recipients, collect_active)
+    }
+
+    fn resolve_subscription_rows<'py>(
+        py: Python<'py>,
+        rows: impl Iterator<Item = PyResult<Bound<'py, PyAny>>>,
+        recipients: &Bound<'py, PyDict>,
+        collect_active: bool,
+    ) -> PyResult<Option<ResolvedSubscriptionRows<'py>>> {
         if !recipients.iter().all(|(key, value)| {
             key.cast_exact::<PyInt>().is_ok() && value.cast_exact::<PyInt>().is_ok()
         }) {
             return Ok(None);
         }
-        let py = rows.py();
         let recipient_key = pyo3::intern!(py, "recipient_id");
         let active_key = pyo3::intern!(py, "active");
         let selected = PyList::empty(py);
         let all_ids = PySet::empty(py)?;
         let active_ids = PySet::empty(py)?;
-        for row in rows.iter() {
+        for row in rows {
+            let row = row?;
             let Some(data) = crate::python_schedule_replay::fields(&row) else {
                 return Ok(None);
             };
