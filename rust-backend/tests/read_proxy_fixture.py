@@ -448,6 +448,7 @@ http {{
         "PATH",
         "HOME",
         "DJANGO_SETTINGS_MODULE",
+        "ZULGOLD_FIXTURE_ROOT",
         "ISOLATED_PG_SOCKET",
         "ISOLATED_PG_ROLE",
         "PYTHONPATH",

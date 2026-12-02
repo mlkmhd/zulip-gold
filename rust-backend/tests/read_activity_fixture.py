@@ -136,9 +136,8 @@ def private_activity_broker(
                     yield config, connection.channel()
 
     finally:
-        assert not any(loopback_listener_present(port) for port in ports), (
-            "private broker listeners remain after shutdown"
-        )
+        # The launcher can return just before its broker listener closes.
+        wait_until(lambda: not any(loopback_listener_present(port) for port in ports), timeout=5)
 
 
 def rust_activity_environment(broker: PrivateActivity) -> dict[str, str]:

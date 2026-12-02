@@ -12052,3 +12052,12 @@ Unicode table), tzdata.zi, staticfiles.json and static/ (collected files).
 Use a trusted private bundle containing settings exported from the same
 Django deployment. No live proxy or default deployment configuration changed.
 Separate activity and staging ingress/rollback checks remain before counting.
+
+The disposable nginx fixture verified Django default, opt-in Rust,
+and rollback for actual Basic and signed-session GET/HEAD requests.
+All 12 requests published the expected activity record, spanning
+both shards. OPTIONS and anonymous DELETE stayed on Django. Stopping
+Rust produced HTTP 502 without automatic fallback or activity; removing
+the staging include and reloading restored Django. Standalone coverage
+is now 43/171 OpenAPI operations and 42/190 explicit web operations on
+main, with no change to default deployment or the stable release.
