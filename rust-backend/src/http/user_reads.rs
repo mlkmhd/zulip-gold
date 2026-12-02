@@ -381,7 +381,8 @@ impl Endpoint {
                         ApiError::RestrictedTargetUser
                     }
                     peer_profile_card::ReadError::AvatarUnavailable
-                    | peer_profile_card::ReadError::EmailPolicyUnavailable => {
+                    | peer_profile_card::ReadError::EmailPolicyUnavailable
+                    | peer_profile_card::ReadError::MalformedDirectoryFields(_) => {
                         ApiError::DatabaseUnavailable
                     }
                 })?

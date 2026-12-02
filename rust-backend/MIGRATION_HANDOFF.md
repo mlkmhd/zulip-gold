@@ -12257,3 +12257,9 @@ snapshot, batching selected IDs, requested profile fields, and user
 rows instead of fetching them per card. Thirteen synthetic Django cases
 compare cards by user ID, including omitted spectator timezone and
 profile fields and day-only dates. This does not activate either route.
+
+The directory now obtains its authorization, payload and batched fields
+in one read-only SQL statement. It preserves empty results distinct
+from denied realm scope, works on the shared client without starting or
+sharing a transaction, and reuses the same 13 Django parity cases. No
+new HTTP behavior or independent coverage is counted.

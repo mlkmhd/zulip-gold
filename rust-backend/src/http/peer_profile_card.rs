@@ -172,6 +172,7 @@ pub enum ReadError {
     AvatarUnavailable,
     InsufficientPermission,
     EmailPolicyUnavailable,
+    MalformedDirectoryFields(serde_json::Error),
 }
 
 impl From<Error> for ReadError {

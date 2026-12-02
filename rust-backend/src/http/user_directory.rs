@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use tokio_postgres::{Error, GenericClient, Transaction};
+use tokio_postgres::{Error, GenericClient};
 
 use super::{
     own_profile::ProfileReadRehearsal,
@@ -107,23 +107,70 @@ pub async fn spectator_ids(
         .transpose()
 }
 
-const DIRECTORY_ROWS: &str = "
+const DIRECTORY_SNAPSHOT: &str = "
+    WITH RECURSIVE scope AS (
+        SELECT r.id AS realm_id, actor.id AS viewer, actor.role,
+               policy.usergroup_ptr_id AS access_group, policy.name
+          FROM zulip.zerver_realm AS r
+          LEFT JOIN zulip.zerver_userprofile AS actor ON actor.id = $1 AND actor.realm_id = r.id AND actor.is_active
+          LEFT JOIN zulip.zerver_namedusergroup AS policy
+            ON policy.usergroup_ptr_id = r.can_access_all_users_group_id
+           AND policy.realm_id = r.id AND policy.is_system_group
+           AND policy.name IN ('role:everyone', 'role:members')
+         WHERE r.id = $2 AND NOT r.deactivated
+           AND (
+                ($1::integer IS NOT NULL AND actor.id IS NOT NULL AND policy.name IS NOT NULL)
+                OR ($1::integer IS NULL AND $5 AND r.enable_spectator_access AND r.plan_type <> 2
+                    AND EXISTS (
+                        SELECT 1 FROM zulip.zerver_stream AS s
+                         WHERE s.realm_id = r.id AND s.is_web_public
+                           AND NOT s.invite_only AND s.history_public_to_subscribers
+                    ))
+           )
+    ), member_groups(id) AS (
+        SELECT m.user_group_id
+          FROM scope
+          JOIN zulip.zerver_usergroupmembership AS m ON scope.viewer = m.user_profile_id AND scope.role = 600
+        UNION
+        SELECT relation.supergroup_id
+          FROM zulip.zerver_groupgroupmembership AS relation
+          JOIN member_groups AS g ON g.id = relation.subgroup_id
+    ), shared_users(id) AS (
+        SELECT DISTINCT sub.user_profile_id
+          FROM scope
+          JOIN zulip.zerver_subscription AS own ON own.user_profile_id = scope.viewer AND own.active
+          JOIN zulip.zerver_recipient AS recipient ON recipient.id = own.recipient_id
+          JOIN zulip.zerver_subscription AS sub ON sub.recipient_id = own.recipient_id AND sub.active
+         WHERE scope.role = 600 AND (recipient.type = 3 OR (recipient.type = 2 AND sub.is_user_active))
+    ), visible AS MATERIALIZED (
+        SELECT u.*
+          FROM scope JOIN zulip.zerver_userprofile AS u ON u.realm_id = scope.realm_id
+          LEFT JOIN shared_users AS shared ON shared.id = u.id
+         WHERE (
+             ($3::integer[] IS NOT NULL AND u.id = ANY($3))
+             OR ($3::integer[] IS NULL AND (NOT $4 OR u.is_bot OR u.id = scope.viewer))
+         ) AND (
+             scope.viewer IS NULL OR scope.role <> 600 OR u.id = scope.viewer OR u.is_bot
+             OR shared.id IS NOT NULL OR scope.name = 'role:everyone'
+             OR EXISTS (SELECT 1 FROM member_groups AS g WHERE g.id = scope.access_group)
+         )
+    ), custom AS (
+        SELECT u.id, jsonb_agg(jsonb_build_array(field.id, field.field_type, val.value, val.rendered_value)) AS fields
+          FROM visible AS u
+          JOIN zulip.zerver_customprofilefieldvalue AS val ON val.user_profile_id = u.id
+          JOIN zulip.zerver_customprofilefield AS field ON field.id = val.field_id AND field.realm_id = u.realm_id
+         WHERE $6 AND $1::integer IS NOT NULL AND NOT u.is_bot
+         GROUP BY u.id
+    )
     SELECT u.email, u.id, u.avatar_source, u.avatar_version, u.role,
            u.is_bot, u.full_name, u.timezone, u.is_active,
            to_char(u.date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') || '+00:00',
            u.delivery_email, u.is_imported_stub, u.is_deleted, u.bot_type, u.bot_owner_id,
-           u.email_address_visibility, COALESCE(actor.role, 0)::smallint
-      FROM zulip.zerver_userprofile AS u
-      LEFT JOIN zulip.zerver_userprofile AS actor ON actor.id = $1 AND actor.realm_id = $2
-     WHERE u.realm_id = $2 AND u.id = ANY($3)
+           u.email_address_visibility, COALESCE(scope.role, 0)::smallint, custom.fields::text
+      FROM scope
+      LEFT JOIN visible AS u ON u.realm_id = scope.realm_id
+      LEFT JOIN custom ON custom.id = u.id
      ORDER BY u.id";
-
-const DIRECTORY_FIELDS: &str = "
-    SELECT val.user_profile_id, field.id, field.field_type, val.value, val.rendered_value
-      FROM zulip.zerver_customprofilefieldvalue AS val
-      JOIN zulip.zerver_customprofilefield AS field ON field.id = val.field_id
-      JOIN zulip.zerver_userprofile AS target ON target.id = val.user_profile_id AND NOT target.is_bot
-     WHERE val.user_profile_id = ANY($1) AND field.realm_id = $2";
 
 #[derive(Clone, Copy)]
 pub struct DirectorySelection<'a> {
@@ -136,10 +183,11 @@ pub struct DirectorySelection<'a> {
     pub client_gravatar: bool,
 }
 
-/// Use a single read-only repeatable-read transaction for visibility and
-/// profile data so a membership update cannot split their snapshots.
+/// PostgreSQL uses one statement snapshot for visibility, card rows and
+/// profile fields. A shared connection can serve independent requests
+/// without opening a session-level transaction.
 pub async fn read_directory(
-    db: &Transaction<'_>,
+    db: &impl GenericClient,
     selection: DirectorySelection<'_>,
     policy: &ProfileReadRehearsal,
 ) -> Result<Option<Vec<ProfileCard>>, ReadError> {
@@ -152,46 +200,46 @@ pub async fn read_directory(
         include_fields,
         client_gravatar,
     } = selection;
-    let visible = match actor {
-        Some(actor) => authenticated_ids(db, actor, realm, ids, partial).await?,
-        None => match spectator_ids(db, realm, ids, partial, server_public_streams).await? {
-            Some(ids) => ids,
-            None => return Ok(None),
-        },
-    };
-    if visible.is_empty() {
-        return Ok(Some(Vec::new()));
+    let rows = db
+        .query(
+            DIRECTORY_SNAPSHOT,
+            &[
+                &actor,
+                &realm,
+                &ids,
+                &partial,
+                &server_public_streams,
+                &include_fields,
+            ],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Ok(None);
     }
     let include_fields = include_fields && actor.is_some();
-    let mut fields_by_user = BTreeMap::<i32, BTreeMap<i64, ProfileField>>::new();
-    if include_fields {
-        for field in db.query(DIRECTORY_FIELDS, &[&visible, &realm]).await? {
-            let field_type: i16 = field.try_get(2)?;
-            let value = ProfileField {
-                value: field.try_get(3)?,
-                rendered_value: if matches!(field_type, 1 | 2) {
-                    Some(field.try_get(4)?)
-                } else {
-                    None
-                },
-            };
-            fields_by_user
-                .entry(field.try_get(0)?)
-                .or_default()
-                .insert(field.try_get(1)?, value);
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.try_get::<_, Option<i32>>(1)?.is_none() {
+            continue;
         }
-    }
-    let mut result = Vec::with_capacity(visible.len());
-    for row in db
-        .query(DIRECTORY_ROWS, &[&actor, &realm, &visible])
-        .await?
-    {
         let fields = if include_fields && !row.try_get::<_, bool>(5)? {
-            Some(
-                fields_by_user
-                    .remove(&row.try_get::<_, i32>(1)?)
-                    .unwrap_or_default(),
-            )
+            let raw: Option<&str> = row.try_get(17)?;
+            let raw = raw.unwrap_or("[]");
+            let parsed: Vec<(i64, i16, String, Option<String>)> =
+                serde_json::from_str(raw).map_err(ReadError::MalformedDirectoryFields)?;
+            let fields: BTreeMap<_, _> = parsed
+                .into_iter()
+                .map(|(id, field_type, value, rendered)| {
+                    (
+                        id,
+                        ProfileField {
+                            value,
+                            rendered_value: matches!(field_type, 1 | 2).then_some(rendered),
+                        },
+                    )
+                })
+                .collect();
+            Some(fields)
         } else {
             None
         };

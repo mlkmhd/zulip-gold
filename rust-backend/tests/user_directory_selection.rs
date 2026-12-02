@@ -166,6 +166,23 @@ async fn authenticated_directory_matches_django() {
         "13 directory card sets match Django, with authenticated fields and spectator redaction."
     );
     tx.rollback().await.unwrap();
+    let shared = read_directory(
+        &client,
+        DirectorySelection {
+            actor: Some(cases[0].actor),
+            realm: cases[0].realm,
+            ids: None,
+            partial: false,
+            server_public_streams: false,
+            include_fields: true,
+            client_gravatar: false,
+        },
+        &policy,
+    )
+    .await
+    .unwrap();
+    assert_eq!(serde_json::to_value(shared).unwrap(), cases[0].cards);
+    eprintln!("Directory snapshot also matches Django on the shared client without a transaction.");
     drop(client);
     connected.await.unwrap().unwrap();
     eprintln!(
