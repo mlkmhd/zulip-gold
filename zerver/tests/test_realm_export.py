@@ -7,7 +7,10 @@ import botocore.exceptions
 import orjson
 import time_machine
 from django.conf import settings
+from django.db import connection
+from django.db.models import QuerySet
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now as timezone_now
 
 from analytics.models import RealmCount
@@ -25,6 +28,7 @@ from zerver.lib.test_helpers import (
 )
 from zerver.models import Realm, RealmExport, UserProfile
 from zerver.models.realms import RealmExportSlug
+from zerver.views import realm_export
 from zerver.views.realm_export import export_realm
 
 
@@ -465,7 +469,29 @@ class RealmExportTest(ZulipTestCase):
             UserProfile.EMAIL_ADDRESS_VISIBILITY_NOBODY,
             acting_user=aaron,
         )
-        result = self.client_get("/json/export/realm/consents")
+        path = "/json/export/realm/consents"
+        self.assert_json_success(self.client_get(path))
+        with (
+            patch.object(realm_export, "_render_projected_export_consent_rows", None),
+            patch.object(realm_export, "_render_prepared_export_consent_rows", None),
+            CaptureQueriesContext(connection) as old_queries,
+        ):
+            expected = self.client_get(path)
+        native = realm_export._render_projected_export_consent_rows
+        if callable(native):
+            with (
+                patch.object(
+                    realm_export, "_render_projected_export_consent_rows", wraps=native
+                ) as render,
+                CaptureQueriesContext(connection) as new_queries,
+            ):
+                result = self.client_get(path)
+            render.assert_called_once()
+            self.assertIsInstance(render.call_args.args[0], QuerySet)
+            self.assert_length(new_queries.captured_queries, len(old_queries.captured_queries))
+        else:
+            result = self.client_get(path)
+        self.assertEqual(result.content, expected.content)
         response_dict = self.assert_json_success(result)
         export_consents = response_dict["export_consents"]
         for export_consent in export_consents:

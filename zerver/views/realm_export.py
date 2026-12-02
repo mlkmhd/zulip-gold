@@ -144,6 +144,9 @@ def delete_realm_export(request: HttpRequest, user: UserProfile, export_id: int)
 _export_consent_rows_backend = load_native_contract(
     "ZULIP_RUST_PREPARED_EXPORT_CONSENT_ROWS", "PREPARED_EXPORT_CONSENT_ROWS_API"
 )
+_render_projected_export_consent_rows = getattr(
+    _export_consent_rows_backend, "render_projected_export_consent_rows", None
+)
 _render_prepared_export_consent_rows = getattr(
     _export_consent_rows_backend, "render_prepared_export_consent_rows", None
 )
@@ -156,8 +159,11 @@ def get_users_export_consents(request: HttpRequest, user: UserProfile) -> HttpRe
         "allow_private_data_export",
         "email_address_visibility",
     )
+    projected = _render_projected_export_consent_rows
     native = _render_prepared_export_consent_rows
-    if native is not None:
+    if callable(projected):
+        export_consents = projected(rows)
+    elif native is not None:
         export_consents = native(list(rows))
     else:
         export_consents = [

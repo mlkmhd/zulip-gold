@@ -6308,12 +6308,20 @@ mod _zulip_backend {
     fn render_prepared_export_consent_rows<'py>(
         rows: &Bound<'py, PyList>,
     ) -> PyResult<Bound<'py, PyList>> {
+        render_projected_export_consent_rows(rows.as_any())
+    }
+
+    #[pyfunction]
+    fn render_projected_export_consent_rows<'py>(
+        rows: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
         let py = rows.py();
         let output = PyList::empty(py);
         let user_id = pyo3::intern!(py, "user_id");
         let consented = pyo3::intern!(py, "consented");
         let email_visibility = pyo3::intern!(py, "email_address_visibility");
-        for values in rows.iter() {
+        for values in rows.try_iter()? {
+            let values = values?;
             let row = PyDict::new(py);
             row.set_item(user_id, values.get_item(0)?)?;
             row.set_item(consented, values.get_item(1)?)?;

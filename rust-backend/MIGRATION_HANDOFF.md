@@ -11934,3 +11934,9 @@ Rust consumes prepared admin export rows in one pass. Django still
 chooses rows, converts timestamps, and resolves URLs only for succeeded
 exports. It reuses the already selected acting-user ID without a separate
 model fetch. Access, file policy and export jobs are unchanged.
+
+### Export consent list from the selected QuerySet
+
+The existing Rust consent formatter iterates the already selected
+Django rows without constructing a duplicate Python list. Admin checks,
+realm and active non-bot selection and the legacy list binding are unchanged.
