@@ -12034,3 +12034,8 @@ dispatcher with private synthetic accounts. Successful GET bytes,
 HEAD status and headers, and valid foreign-organization rejection
 are compared directly to Django. The normal listener remains
 disabled for own profile, with no change to proxy or coverage.
+
+The same private listener can exercise the shared Redis rate limiter
+through an owner-only fixture socket, verifying quota headers and the
+bounded rejection without serving a profile. No running deployment or
+rate-limit rules are changed.

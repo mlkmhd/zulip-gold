@@ -10,7 +10,7 @@ use std::{
 };
 
 use _zulip_backend::http::{
-    SessionConfig, UserReadConfig,
+    ClientIpSource, RateLimitConfig, SessionConfig, UserReadConfig,
     own_profile::{
         AvatarEmailLowercase, ProfileAvatars, ProfileReadRehearsal, ReadError, read_authenticated,
         read_with_avatar_provider, success_body,
@@ -667,6 +667,19 @@ async fn verify_private_http(
         )
         .unwrap(),
     };
+    let rate_limit_url = (env::var_os("ZULIP_OWN_PROFILE_TEST_REDIS").is_some()).then(|| {
+        let path = root.join("profile-redis.sock");
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert!(metadata.file_type().is_socket());
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+        assert_eq!(metadata.uid(), fs::metadata(root).unwrap().uid());
+        assert!(
+            path.to_string_lossy()
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/-._".contains(c))
+        );
+        format!("redis+unix://{}", path.display())
+    });
     let config = |profile| UserReadConfig {
         database: &dsn,
         external_host: &transport.external_host,
@@ -685,7 +698,13 @@ async fn verify_private_http(
         read_receipts_read_pilot: false,
         export_consents_read_pilot: false,
         channel_topics_lowercase_file: None,
-        rate_limit: None,
+        rate_limit: rate_limit_url.as_deref().map(|url| RateLimitConfig {
+            url,
+            key_prefix: "fixture-own-profile:",
+            rules: "[[60,30]]",
+            client_ip_source: ClientIpSource::Unspecified,
+            debug_rate_limiting: false,
+        }),
         activity: None,
         alert_word_cache_manifest: None,
         alert_word_lowercase_file: None,
@@ -721,6 +740,7 @@ async fn verify_private_http(
         tokio::spawn(async move { axum::serve(a, enabled).await.unwrap() }),
         tokio::spawn(async move { axum::serve(b, disabled).await.unwrap() }),
     ];
+    let verify_rate_limit = rate_limit_url.is_some();
     tokio::task::spawn_blocking(move || {
         assert_eq!(transport.cases.len(), 11);
         for case in &transport.cases {
@@ -772,6 +792,25 @@ async fn verify_private_http(
                 200
             );
             assert_eq!(tcp_read(active, case, "DELETE", &case.host, false).0, 405);
+        }
+        if verify_rate_limit {
+            let case = &transport.cases[0];
+            let mut observed = false;
+            for _ in 0..31 {
+                let (status, body, headers) = tcp_read(active, case, "GET", &case.host, true);
+                assert_eq!(headers.get("x-ratelimit-limit").map(String::as_str), Some("30"));
+                if status == 429 {
+                    let delay: f64 = headers["retry-after"].parse().unwrap();
+                    assert!(delay > 0.0 && delay <= 60.0);
+                    assert!(!body.contains("delivery_email"));
+                    observed = true;
+                    break;
+                }
+                assert_eq!(status, 200);
+                assert_eq!(body.as_bytes(), case.body.as_bytes());
+            }
+            assert!(observed, "fixture rule did not return 429");
+            eprintln!("Actual loopback TCP: shared fixture Redis limiter sends quota headers and a 429 with Retry-After, without profile data.");
         }
     })
     .await
