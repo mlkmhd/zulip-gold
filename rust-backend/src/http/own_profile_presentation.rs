@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use md5::{Digest, Md5};
+use sha2::Sha256;
 
 use crate::avatar_source_plan::{AvatarSourcePlan, select};
 
@@ -80,11 +81,7 @@ impl DefaultAvatarPolicy<'_> {
             // MD5 is the existing Gravatar wire format, not used as a security primitive.
             let digest = Md5::digest(lower_email(delivery_email).as_bytes());
             let mut url = String::from("https://secure.gravatar.com/avatar/");
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            for &byte in digest.iter() {
-                url.push(char::from(HEX[usize::from(byte >> 4)]));
-                url.push(char::from(HEX[usize::from(byte & 15)]));
-            }
+            append_hex(&mut url, &digest);
             url.push_str(&format!("?d=identicon&version={avatar_version}"));
             return Some(url);
         }
@@ -124,6 +121,113 @@ fn version_default_url(url: &str, version: i16) -> Option<String> {
         value.push_str(fragment);
     }
     Some(value)
+}
+
+fn append_hex(output: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &byte in bytes {
+        output.push(char::from(HEX[usize::from(byte >> 4)]));
+        output.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+}
+
+pub enum AvatarUploadUrls<'a> {
+    Local,
+    S3 { public_upload_root: &'a str },
+}
+
+impl AvatarUploadUrls<'_> {
+    /// Preserve the stored object naming convention. The salt must come from
+    /// the authorized storage configuration and is never part of the URL.
+    pub fn stored(
+        &self,
+        user_id: i32,
+        realm_id: i32,
+        version: i16,
+        storage_salt: &str,
+    ) -> Option<String> {
+        if storage_salt.is_empty() {
+            return None;
+        }
+        let base = match self {
+            Self::Local => "/user_avatars/",
+            Self::S3 { public_upload_root } => {
+                let remainder = public_upload_root
+                    .strip_prefix("https://")
+                    .or_else(|| public_upload_root.strip_prefix("http://"))?;
+                let (authority, prefix) = remainder.split_once('/')?;
+                if authority.is_empty()
+                    || !public_upload_root.ends_with('/')
+                    || prefix.contains("//")
+                    || prefix.split('/').any(|part| matches!(part, "." | ".."))
+                    || remainder.chars().any(|c| {
+                        c.is_ascii_whitespace()
+                            || c.is_ascii_control()
+                            || matches!(c, '#' | '?' | '\\' | '@')
+                    })
+                {
+                    return None;
+                }
+                public_upload_root
+            }
+        };
+        let mut key = Sha256::new();
+        key.update(format!("{user_id}:{version}:").as_bytes());
+        key.update(storage_salt.as_bytes());
+        let hash = key.finalize();
+        let mut url = format!("{base}{realm_id}/");
+        append_hex(&mut url, &hash[..20]);
+        url.push_str(".png");
+        Some(url)
+    }
+}
+
+/// If an existence check is required, the authoritative asset lookup must
+/// distinguish known missing assets from metadata being unavailable.
+#[derive(Clone, Copy)]
+pub enum BotAssetCheck {
+    DevFinder,
+    ProductionStorage,
+    Unchecked,
+}
+
+pub enum BotAsset {
+    Url(String),
+    Missing,
+}
+
+pub struct BotAvatarPolicy<'a> {
+    pub welcome_email: &'a str,
+    pub notification_email: &'a str,
+    pub gateway_email: &'a str,
+    pub check: BotAssetCheck,
+}
+
+impl BotAvatarPolicy<'_> {
+    /// For an already recognized system bot, resolve the small avatar from
+    /// the deployment's own asset names and existence checks.
+    pub fn resolve(
+        &self,
+        email: &str,
+        lookup: impl FnOnce(&str, BotAssetCheck) -> Option<BotAsset>,
+    ) -> Option<String> {
+        let name = if email == self.gateway_email {
+            "emailgateway"
+        } else if email == self.notification_email {
+            "notification-bot"
+        } else if email == self.welcome_email {
+            "welcome-bot"
+        } else {
+            "unknown"
+        };
+        match lookup(&format!("images/static_avatars/{name}.png"), self.check)? {
+            BotAsset::Url(url) => Some(url),
+            BotAsset::Missing if matches!(self.check, BotAssetCheck::ProductionStorage) => {
+                Some("images/default-avatar.png".into())
+            }
+            BotAsset::Missing => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

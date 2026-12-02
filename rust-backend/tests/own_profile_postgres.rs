@@ -10,8 +10,9 @@ use std::{
 use _zulip_backend::http::{
     own_profile::{ReadError, read_authenticated, read_with_avatar_provider, success_body},
     own_profile_presentation::{
-        AvatarKind, DefaultAvatarPolicy, Presentation, ResolvedAvatar, TimezoneAliases,
-        avatar_kind, system_bot,
+        AvatarKind, AvatarUploadUrls, BotAsset, BotAssetCheck, BotAvatarPolicy,
+        DefaultAvatarPolicy, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind,
+        system_bot,
     },
 };
 use serde::Deserialize;
@@ -28,6 +29,27 @@ struct DefaultAvatarCase {
     version: i16,
     static_url: String,
     url: String,
+}
+
+#[derive(Deserialize)]
+struct UploadAndBotCases {
+    stored: Vec<StoredCase>,
+    bots: Vec<BotCase>,
+}
+#[derive(Deserialize)]
+struct StoredCase {
+    backend: String,
+    version: i16,
+    url: String,
+}
+#[derive(Deserialize)]
+struct BotCase {
+    email: String,
+    path: String,
+    manifest_url: String,
+    mode: String,
+    present: bool,
+    url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +305,67 @@ async fn own_profile_matches_django() {
             .is_none()
     );
     eprintln!("18 real Django default-avatar URL cases matched the Rust resolver.");
+    let storage_cases: UploadAndBotCases = serde_json::from_reader(
+        fs::File::open(private_input("profile-upload-bot-avatar.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(storage_cases.stored.len(), 8);
+    for case in storage_cases.stored {
+        let sdk = match case.backend.as_str() {
+            "local" => AvatarUploadUrls::Local,
+            "s3" => AvatarUploadUrls::S3 {
+                public_upload_root: "https://assets.example.invalid/bucket/prefix/",
+            },
+            _ => panic!("unexpected fixture storage"),
+        };
+        assert_eq!(
+            sdk.stored(524, 713, case.version, "synthetic-own-profile-avatar-only")
+                .as_deref(),
+            Some(case.url.as_str())
+        );
+        assert!(sdk.stored(524, 713, case.version, "").is_none());
+    }
+    for public_upload_root in [
+        "https://assets.example.invalid/bucket/../prefix/",
+        "https://assets.example.invalid/bucket//prefix/",
+        "https://assets.example.invalid/bucket/?q=/",
+    ] {
+        assert!(
+            AvatarUploadUrls::S3 { public_upload_root }
+                .stored(524, 713, 17, "synthetic-own-profile-avatar-only")
+                .is_none()
+        );
+    }
+    assert_eq!(storage_cases.bots.len(), 25);
+    for case in storage_cases.bots {
+        let check = match case.mode.as_str() {
+            "dev" => BotAssetCheck::DevFinder,
+            "production" => BotAssetCheck::ProductionStorage,
+            "unchecked" => BotAssetCheck::Unchecked,
+            _ => panic!("unexpected asset mode"),
+        };
+        let policy = BotAvatarPolicy {
+            welcome_email: "welcome@example.invalid",
+            notification_email: "notify@example.invalid",
+            gateway_email: "gateway@example.invalid",
+            check,
+        };
+        let url = policy.resolve(&case.email, |path, actual_check| {
+            assert_eq!(path, case.path);
+            assert_eq!(
+                std::mem::discriminant(&actual_check),
+                std::mem::discriminant(&check)
+            );
+            Some(if case.present {
+                BotAsset::Url(case.manifest_url)
+            } else {
+                BotAsset::Missing
+            })
+        });
+        assert_eq!(url, case.url);
+        assert!(policy.resolve(&case.email, |_, _| None).is_none());
+    }
+    eprintln!("8 local/S3 and 25 system-bot Django avatar cases matched Rust.");
     let handoff: AvatarHandoffCases = serde_json::from_reader(
         fs::File::open(private_input("profile-avatar-handoff.json")).unwrap(),
     )

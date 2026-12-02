@@ -12000,3 +12000,11 @@ cases without mocking its hash or URL generation. Rust still needs
 approved runtime configuration, exact case normalization and static
 storage lookup. Stored and bot avatar resolution and HTTP registration
 are not covered by this resolver.
+
+### Own-profile stored and system-bot avatars
+
+The synthetic fixtures now compare the small local and S3 URL formats
+against Django's real formatting methods, with no external storage access.
+System-bot resolution preserves the deployment's asset lookup and distinct
+missing-file behavior for development and production. Runtime trusted
+inputs and the actual HTTP entry point remain unregistered.

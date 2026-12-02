@@ -399,6 +399,108 @@ def emit_default_avatar_reference(root: Path) -> None:
     print("Django small default avatar references: 18 public URL cases.")
 
 
+def emit_upload_and_bot_avatar_reference(root: Path) -> None:
+    from django.test import override_settings
+
+    from zerver.lib.avatar import get_avatar_field, get_static_avatar_url
+    from zerver.lib.upload.local import LocalUploadBackend
+    from zerver.lib.upload.s3 import S3UploadBackend
+    from zerver.models import UserProfile
+
+    # These methods only format URLs, so no client or storage connection is needed.
+    local = object.__new__(LocalUploadBackend)
+    s3 = object.__new__(S3UploadBackend)
+    s3.public_upload_url_base = "https://assets.example.invalid/bucket/prefix/"
+    salt = "synthetic-own-profile-avatar-only"
+    stored = []
+    for backend_name, backend in (("local", local), ("s3", s3)):
+        for version in (17, 18):
+            for source in (UserProfile.AVATAR_FROM_USER, UserProfile.AVATAR_FROM_JDENTICON):
+                with (
+                    override_settings(AVATAR_SALT=salt, CROSS_REALM_BOT_EMAILS=set()),
+                    patch("zerver.lib.upload.get_upload_backend", return_value=backend),
+                ):
+                    url = get_avatar_field(
+                        524,
+                        713,
+                        "stored@example.invalid",
+                        source,
+                        version,
+                        medium=False,
+                        client_gravatar=False,
+                    )
+                stored.append(
+                    {
+                        "backend": backend_name,
+                        "version": version,
+                        "url": url,
+                    }
+                )
+
+    bots = []
+    names = {
+        "welcome@example.invalid": "welcome-bot",
+        "notify@example.invalid": "notification-bot",
+        "gateway@example.invalid": "emailgateway",
+        "unknown@example.invalid": "unknown",
+        "WELCOME@example.invalid": "unknown",
+    }
+    for email, file_name in names.items():
+        path = f"images/static_avatars/{file_name}.png"
+        manifest_url = f"https://assets.example.invalid/static/{file_name}.abc123.png"
+        for mode, present in (
+            ("dev", True),
+            ("dev", False),
+            ("production", True),
+            ("production", False),
+            ("unchecked", True),
+        ):
+            with (
+                override_settings(
+                    DEBUG=mode == "dev",
+                    STATIC_ROOT="" if mode == "unchecked" else "/synthetic-static",
+                    WELCOME_BOT="welcome@example.invalid",
+                    NOTIFICATION_BOT="notify@example.invalid",
+                    EMAIL_GATEWAY_BOT="gateway@example.invalid",
+                ),
+                patch("zerver.lib.avatar.staticfiles_storage") as storage,
+                patch("django.contrib.staticfiles.finders.find") as finder,
+            ):
+                storage.url.return_value = manifest_url
+                storage.exists.return_value = present
+                finder.return_value = "/synthetic-static/asset" if present else None
+                if mode == "dev" and not present:
+                    try:
+                        get_static_avatar_url(email, medium=False)
+                    except AssertionError:
+                        url = None
+                    else:
+                        raise AssertionError("Missing development file should fail")
+                else:
+                    url = get_static_avatar_url(email, medium=False)
+                if mode == "dev":
+                    finder.assert_called_once_with(path)
+                if mode == "production":
+                    storage.exists.assert_called_once_with(path)
+                if present:
+                    storage.url.assert_called_once_with(path)
+                else:
+                    storage.url.assert_not_called()
+            bots.append(
+                {
+                    "email": email,
+                    "path": path,
+                    "manifest_url": manifest_url,
+                    "mode": mode,
+                    "present": present,
+                    "url": url,
+                }
+            )
+    with (root / "profile-upload-bot-avatar.json").open("x") as output:
+        json.dump({"stored": stored, "bots": bots}, output)
+    print("Django small-avatar references: 8 local/S3 and 25 system-bot cases.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
@@ -416,6 +518,7 @@ def main() -> None:
     emit_presentation_reference(root)
     emit_avatar_handoff_reference(root)
     emit_default_avatar_reference(root)
+    emit_upload_and_bot_avatar_reference(root)
 
 
 if __name__ == "__main__":
