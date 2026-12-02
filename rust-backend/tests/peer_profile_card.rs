@@ -274,6 +274,8 @@ struct Transport {
     host: String,
     status: u16,
     body: Value,
+    #[serde(default)]
+    email: bool,
 }
 
 async fn verify_tcp(root: &Path) {
@@ -288,13 +290,19 @@ async fn verify_tcp(root: &Path) {
     );
     let sign_path = root.join("peer-profile-fixture-signing");
     let backends = fixture.auth_backends.to_string();
-    let config = |enabled: bool| UserReadConfig {
+    let config = |enabled: bool, email: bool| UserReadConfig {
         database: &dsn,
         external_host: &fixture.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: None,
         peer_profile_rehearsal: enabled.then(|| {
             _zulip_backend::http::own_profile::ProfileReadRehearsal::from_pilot_directory(
+                &root.join("peer-avatar-policy"),
+            )
+            .unwrap()
+        }),
+        peer_email_rehearsal: email.then(|| {
+            _zulip_backend::http::peer_profile_card::EmailRehearsal::from_pilot_directory(
                 &root.join("peer-avatar-policy"),
             )
             .unwrap()
@@ -340,8 +348,8 @@ async fn verify_tcp(root: &Path) {
 
     let mut listeners = Vec::<SocketAddr>::new();
     let mut servers = Vec::new();
-    for variant in [false, true] {
-        let app = router_with_user_reads(Path::new("../locale"), config(variant))
+    for (numeric, email) in [(false, false), (true, false), (false, true), (true, true)] {
+        let app = router_with_user_reads(Path::new("../locale"), config(numeric, email))
             .await
             .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -351,28 +359,24 @@ async fn verify_tcp(root: &Path) {
         }));
     }
     tokio::task::spawn_blocking(move || {
-        assert_eq!(fixture.cases.len(), 32);
+        assert_eq!(fixture.cases.len(), 64);
         for case in fixture.cases {
-            let (status, data) = call(listeners[1], &case.host, &case, "GET", true);
-            assert_eq!(status, case.status, "{}", case.path);
-            assert_eq!(
-                serde_json::from_str::<Value>(&data).unwrap(),
-                case.body,
-                "{}",
-                case.path
-            );
-            let (head, empty) = call(listeners[1], &case.host, &case, "HEAD", true);
-            assert_eq!(head, case.status);
-            assert!(empty.is_empty());
-            assert_eq!(call(listeners[0], &case.host, &case, "GET", true).0, 404);
-            assert!(matches!(
-                call(listeners[1], &case.host, &case, "GET", false).0,
-                302 | 401
-            ));
+            let enabled = if case.email { 2 } else { 1 };
+            let other = if case.email { 1 } else { 2 };
+            for active in [enabled, 3] {
+                let (status, data) = call(listeners[active], &case.host, &case, "GET", true);
+                assert_eq!(status, case.status, "{}", case.path);
+                assert_eq!(serde_json::from_str::<Value>(&data).unwrap(), case.body, "{}", case.path);
+                let (head, empty) = call(listeners[active], &case.host, &case, "HEAD", true);
+                assert_eq!(head, case.status);
+                assert!(empty.is_empty());
+            }
+            for off in [0, other] {
+                assert_eq!(call(listeners[off], &case.host, &case, "GET", true).0, 404);
+            }
+            assert!(matches!(call(listeners[enabled], &case.host, &case, "GET", false).0, 302 | 401));
         }
-        eprintln!(
-            "32 actual Basic/session numeric-profile GET/HEAD cases match Django on private TCP."
-        );
+        eprintln!("64 Basic/session numeric and email profile cases match Django on private TCP, separately and together.");
     })
     .await
     .unwrap();

@@ -12223,3 +12223,9 @@ domain and decimal-table file alongside the existing avatar policy.
 The fixture rejects broad file access and an unconfigured realm before
 lookup, then verifies all eight legacy alias responses using the loaded
 policy. Neither the binary nor HTTP router enables email profiles yet.
+
+The private peer profile HTTP dispatcher can exercise email and numeric
+aliases independently and together without registering a duplicate path.
+Sixty-four Basic/session GET/HEAD cases match actual synthetic Django
+responses. Default binary settings still leave peer email disabled;
+production routing and coverage are unchanged.

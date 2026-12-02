@@ -324,6 +324,7 @@ async fn user_read_router(
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
             own_profile_rehearsal,
             peer_profile_rehearsal,
+            peer_email_rehearsal: None,
             presence_rehearsal,
             realm_presence_rehearsal,
             own_subscription_threshold,

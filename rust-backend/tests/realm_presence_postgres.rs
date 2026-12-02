@@ -135,6 +135,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         emoji_url_base: None,
         own_profile_rehearsal: None,
         peer_profile_rehearsal: None,
+        peer_email_rehearsal: None,
         presence_rehearsal: None,
         realm_presence_rehearsal: presence,
         own_subscription_threshold: None,

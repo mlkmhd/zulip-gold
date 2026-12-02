@@ -72,6 +72,7 @@ enum Endpoint {
     UserStatus(Option<i32>),
     OwnProfile,
     NumericPeerProfile(Option<i32>),
+    EmailPeerProfile,
     SinglePresence,
     RealmPresence,
     OwnSubscriptions,
@@ -138,6 +139,7 @@ impl Endpoint {
             Self::UserStatus(_) => "get_status_backend",
             Self::OwnProfile => "get_profile_backend",
             Self::NumericPeerProfile(_) => "get_member_backend",
+            Self::EmailPeerProfile => "get_user_by_email",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
             Self::OwnSubscriptions => "list_subscriptions_backend",
@@ -163,6 +165,7 @@ impl Endpoint {
         user_id: i32,
         realm_id: i32,
         query: Option<&str>,
+        target_value: Option<&str>,
         state: &UserReads,
     ) -> Result<String, ApiError> {
         let (field, serialized) = match self {
@@ -323,7 +326,7 @@ impl Endpoint {
                     serde_json::to_string(&payload).expect("realm presence serializes to JSON");
                 return Ok(body[1..body.len() - 1].to_owned());
             }
-            Self::NumericPeerProfile(target) => {
+            Self::NumericPeerProfile(_) | Self::EmailPeerProfile => {
                 let form = Form::from_query(query).map_err(ApiError::Form)?;
                 let client_gravatar = form
                     .json_bool("client_gravatar")
@@ -333,21 +336,43 @@ impl Endpoint {
                     .json_bool("include_custom_profile_fields")
                     .map_err(ApiError::Form)?
                     .unwrap_or(false);
-                let profile = peer_profile_card::read_numeric_with_runtime_presentation(
-                    database,
-                    CardSelection {
-                        actor: user_id,
-                        realm: realm_id,
-                        target: target.ok_or(ApiError::MissingTargetUser)?,
-                        include_fields,
-                        client_gravatar,
-                    },
-                    state
-                        .peer_profile_rehearsal
-                        .as_ref()
-                        .expect("peer profile rehearsal configured"),
-                )
-                .await
+                let profile = match self {
+                    Self::NumericPeerProfile(target) => {
+                        peer_profile_card::read_numeric_with_runtime_presentation(
+                            database,
+                            CardSelection {
+                                actor: user_id,
+                                realm: realm_id,
+                                target: target.ok_or(ApiError::MissingTargetUser)?,
+                                include_fields,
+                                client_gravatar,
+                            },
+                            state
+                                .peer_profile_rehearsal
+                                .as_ref()
+                                .expect("numeric peer profile configured"),
+                        )
+                        .await
+                    }
+                    Self::EmailPeerProfile => {
+                        state
+                            .peer_email_rehearsal
+                            .as_ref()
+                            .expect("peer email profile configured")
+                            .read(
+                                database,
+                                CardSelection {
+                                    actor: user_id,
+                                    realm: realm_id,
+                                    target: target_value.expect("decoded peer email"),
+                                    include_fields,
+                                    client_gravatar,
+                                },
+                            )
+                            .await
+                    }
+                    _ => unreachable!("peer profile variant"),
+                }
                 .map_err(|error| match error {
                     peer_profile_card::ReadError::Database(error) => {
                         ApiError::database_unavailable(error)
@@ -635,6 +660,7 @@ pub(super) struct UserReads {
     sessions: Option<Arc<Sessions>>,
     own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     peer_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
+    peer_email_rehearsal: Option<Arc<peer_profile_card::EmailRehearsal>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
@@ -736,6 +762,7 @@ impl UserReads {
             sessions,
             own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
             peer_profile_rehearsal: settings.peer_profile_rehearsal.map(Arc::new),
+            peer_email_rehearsal: settings.peer_email_rehearsal.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
@@ -1181,18 +1208,25 @@ pub(super) async fn get_channel_topics(
     respond(state, peer, uri, headers, None, Some(endpoint)).await
 }
 
-pub(super) async fn get_numeric_peer_profile(
+pub(super) async fn get_peer_profile(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(id): Path<String>,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    if !numeric_group_path(&id) {
+    let endpoint = if numeric_group_path(&id) && state.peer_profile_rehearsal.is_some() {
+        Endpoint::NumericPeerProfile(id.parse().ok())
+    } else if !numeric_group_path(&id)
+        && id != "me"
+        && !id.contains('/')
+        && state.peer_email_rehearsal.is_some()
+    {
+        Endpoint::EmailPeerProfile
+    } else {
         return StatusCode::NOT_FOUND.into_response();
-    }
-    let endpoint = Endpoint::NumericPeerProfile(id.parse().ok());
-    respond(state, peer, uri, headers, None, Some(endpoint)).await
+    };
+    respond_with_target(state, peer, uri, headers, None, Some(endpoint), Some(&id)).await
 }
 
 pub(super) async fn get_own_profile(
@@ -1888,7 +1922,7 @@ async fn respond_with_target(
                     .await?;
                 // Django reads the current list again after the event has been published.
                 let fields = Endpoint::AlertWords
-                    .read(&database, user_id, realm_id, uri.query(), &state)
+                    .read(&database, user_id, realm_id, uri.query(), None, &state)
                     .await?;
                 let processed: &[_] = if requested_write.is_some_and(WriteOperation::is_post)
                     || form.has_query_client()
@@ -1998,7 +2032,7 @@ async fn respond_with_target(
         let fields = if matches!(endpoint, Endpoint::SinglePresence) {
             presence_fields(&state, &database, user_id, realm_id, target.expect("decoded presence target")).await?
         } else {
-            endpoint.read(&database, user_id, realm_id, uri.query(), &state).await?
+            endpoint.read(&database, user_id, realm_id, uri.query(), target, &state).await?
         };
         Ok(format!(
             "{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"
@@ -2147,6 +2181,7 @@ fn error_response(
             | Endpoint::UserStatus(_)
             | Endpoint::OwnProfile
             | Endpoint::NumericPeerProfile(_)
+            | Endpoint::EmailPeerProfile
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
             | Endpoint::OwnSubscriptions

@@ -422,6 +422,43 @@ def main() -> None:
     )
     email_policy.chmod(0o600)
 
+    for case in email_cases + aliases:
+        actor = users.get(id=case["actor"])
+        token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+        auth = {"Authorization": f"Basic {token}"}
+        api = Client()
+        web = Client()
+        web.force_login(actor)
+        cookie = {
+            "Cookie": f"{settings.SESSION_COOKIE_NAME}={web.cookies[settings.SESSION_COOKIE_NAME].value}"
+        }
+        for prefix, client, credentials in (("/api/v1", api, auth), ("/json", web, cookie)):
+            path = f"{prefix}/users/{quote(case['target'], safe='@')}?client_gravatar=false&include_custom_profile_fields=true"
+            headers = {"Host": actor.realm.host, **(auth if client is api else {})}
+            with override_settings(
+                ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}, DEFAULT_AVATAR_URI=None
+            ):
+                response = client.get(path, headers=headers)
+                head = client.head(path, headers=headers)
+            assert response.status_code == head.status_code and not head.content
+            assert response.json() == case["expected"]
+            transports.append(
+                {
+                    "label": case["label"],
+                    "viewer": actor.id,
+                    "path": path,
+                    "headers": credentials,
+                    "host": actor.realm.host,
+                    "status": response.status_code,
+                    "body": response.json(),
+                    "email": True,
+                }
+            )
+    fixture_path = root / "peer-profile-http.json"
+    fixture = json.loads(fixture_path.read_text())
+    fixture["cases"] = transports
+    fixture_path.write_text(json.dumps(fixture))
+
 
 if __name__ == "__main__":
     main()
