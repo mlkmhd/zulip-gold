@@ -122,3 +122,37 @@ pub(crate) fn order_prepared_missed_email_buckets<'py>(
     ranked.sort_by_key(|(latest, _)| *latest);
     Some(ranked.into_iter().map(|(_, key)| key).collect())
 }
+
+/// Prepare an individual bucket after recipient, topic and context selection.
+#[pyfunction]
+pub(crate) fn deduplicate_prepared_missed_email_bucket<'py>(
+    messages: &Bound<'py, PyAny>,
+    message_ids: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = messages.py();
+    let none = py.None().into_bound(py);
+    let unique = pyo3::types::PyDict::new(py);
+
+    for message in messages.try_iter()? {
+        let message = message?;
+        let info = message_ids.call_method1("get", (message.getattr("id")?,))?;
+        let row = pyo3::types::PyDict::new(py);
+        row.set_item("message", &message)?;
+        let trigger = if info.is_truthy()? {
+            info.getattr("trigger")?
+        } else {
+            none.clone()
+        };
+        row.set_item("trigger", trigger)?;
+        let group = if info.is_none() {
+            none.clone()
+        } else {
+            info.getattr("mentioned_user_group_id")?
+        };
+        row.set_item("mentioned_user_group_id", group)?;
+
+        // Assignment replaces the row without moving the message's first position.
+        unique.set_item(message.getattr("id")?, row)?;
+    }
+    Ok(unique.values())
+}

@@ -94,6 +94,30 @@ class TestMessageNotificationEmails(ZulipTestCase):
             email_notifications._order_missed_email_buckets(buckets), [first, second, third]
         )
 
+    def test_prepared_email_bucket_keeps_last_duplicate_in_first_position(self) -> None:
+        first = Message(id=17, content="original")
+        replacement = Message(id=17, content="authorized context copy")
+        context = Message(id=3)
+        other = Message(id=26)
+        messages = [first, context, other, replacement]
+        metadata = {17: MissedMessageData("group_mention", 6), 26: MissedMessageData("")}
+        expected = [
+            dict(message=replacement, trigger="group_mention", mentioned_user_group_id=6),
+            dict(message=context, trigger=None, mentioned_user_group_id=None),
+            dict(message=other, trigger="", mentioned_user_group_id=None),
+        ]
+        with patch.object(email_notifications, "_deduplicate_prepared_missed_email_bucket", None):
+            reference = email_notifications._prepare_missed_email_bucket(iter(messages), metadata)
+        actual = email_notifications._prepare_missed_email_bucket(iter(messages), metadata)
+        self.assertEqual(reference, expected)
+        self.assertEqual(actual, expected)
+        self.assertEqual(list(actual[0]), ["message", "trigger", "mentioned_user_group_id"])
+        self.assertIs(actual[0]["message"], replacement)
+        self.assertIs(actual[1]["message"], context)
+        if callable(native := email_notifications._deduplicate_prepared_missed_email_bucket):
+            self.assertEqual(native(iter(messages), metadata), expected)
+        self.assertEqual(email_notifications._prepare_missed_email_bucket([], metadata), [])
+
     def test_html_email_body_keeps_visible_link_and_redacts_spoiler(self) -> None:
         user = self.example_user("hamlet")
         message = Message(

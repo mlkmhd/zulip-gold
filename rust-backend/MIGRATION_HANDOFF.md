@@ -12489,3 +12489,11 @@ added its authorized context. It sorts by each bucket's highest message
 ID and preserves encounter order for equal maxima. Older or unsupported
 values use the original ordering rule in Django. Thirteen focused tests
 passed in both extension modes. Filtering and delivery are unchanged.
+
+Before handing a selected bucket to the existing renderer, the native
+path now keeps the last row for each duplicate message ID at its first
+encounter position. Object identity and trigger/group metadata, including
+context rows without metadata, match the Python implementation. The
+worker's pre-context count, visibility checks and delivery are unchanged.
+Fourteen isolated Django tests passed with and without the extension.
+This does not change independent API coverage.

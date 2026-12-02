@@ -103,6 +103,9 @@ _bucket_prepared_missed_email_messages = getattr(
 _order_prepared_missed_email_buckets = getattr(
     _rust_missed_email_bucket, "order_prepared_missed_email_buckets", None
 )
+_deduplicate_prepared_missed_email_bucket = getattr(
+    _rust_missed_email_bucket, "deduplicate_prepared_missed_email_bucket", None
+)
 
 _rust_email_date_order = load_native_contract(
     "ZULIP_RUST_NOTIFICATION_DATE_ORDER", "PREPARED_NOTIFICATION_DATE_ORDER_API"
@@ -1064,6 +1067,27 @@ def _order_missed_email_buckets(
     return sorted(buckets, key=lambda bucket: max(buckets[bucket], key=lambda msg: msg.id).id)
 
 
+def _prepare_missed_email_bucket(
+    messages: Iterable[Message], message_ids: dict[int, MissedMessageData]
+) -> list[dict[str, Any]]:
+    # This is the existing heterogeneous row contract of the email renderer.
+    native = _deduplicate_prepared_missed_email_bucket
+    if callable(native):
+        return cast("list[dict[str, Any]]", native(messages, message_ids))
+
+    unique_messages = {}
+    for m in messages:
+        message_info = message_ids.get(m.id)
+        unique_messages[m.id] = dict(
+            message=m,
+            trigger=message_info.trigger if message_info else None,
+            mentioned_user_group_id=(
+                message_info.mentioned_user_group_id if message_info is not None else None
+            ),
+        )
+    return list(unique_messages.values())
+
+
 def handle_missedmessage_emails(
     user_profile_id: int, message_ids: dict[int, MissedMessageData]
 ) -> None:
@@ -1120,19 +1144,9 @@ def handle_missedmessage_emails(
 
     # Send an email per bucket, starting with the least recently-active discussion.
     for bucket_tup in _order_missed_email_buckets(messages_by_bucket):
-        unique_messages = {}
-        for m in messages_by_bucket[bucket_tup]:
-            message_info = message_ids.get(m.id)
-            unique_messages[m.id] = dict(
-                message=m,
-                trigger=message_info.trigger if message_info else None,
-                mentioned_user_group_id=(
-                    message_info.mentioned_user_group_id if message_info is not None else None
-                ),
-            )
         do_send_missedmessage_events_reply_in_zulip(
             user_profile,
-            list(unique_messages.values()),
+            _prepare_missed_email_bucket(messages_by_bucket[bucket_tup], message_ids),
             message_count_by_bucket[bucket_tup],
         )
 
