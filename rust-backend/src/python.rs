@@ -467,6 +467,7 @@ mod _zulip_backend {
         module.add("PREPARED_ANALYTICS_CHART_PAYLOAD_API", 1)?;
         module.add("ANALYTICS_SUBGROUP_PROJECTION_API", 1)?;
         module.add("ANALYTICS_TIME_BUCKETS_API", 1)?;
+        module.add("ANALYTICS_FILL_DIAGNOSTICS_API", 1)?;
         module.add("ANALYTICS_CHART_TIMESTAMP_API", 1)?;
         module.add("SAVED_SNIPPET_DISPLAY_API", 1)?;
         module.add("SAVED_SNIPPET_PROJECTED_ROWS_API", 1)?;
@@ -1696,8 +1697,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_analytics_time_buckets::{
-        convert_prepared_utc, make_prepared_utc_ceiling, make_prepared_utc_floor,
-        plan_analytics_time_buckets, walk_prepared_analytics_time_grid,
+        classify_prepared_analytics_fill_lag, convert_prepared_utc, make_prepared_utc_ceiling,
+        make_prepared_utc_floor, plan_analytics_time_buckets,
+        summarize_prepared_analytics_fill_lag, walk_prepared_analytics_time_grid,
     };
 
     #[pymodule_export]

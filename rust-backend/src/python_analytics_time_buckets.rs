@@ -118,3 +118,64 @@ pub(crate) fn convert_prepared_utc<'py>(
     }
     dt.call_method1("astimezone", (utc,))
 }
+
+/// The command has already validated UTC and the fill-time boundary.
+#[pyfunction]
+pub(crate) fn classify_prepared_analytics_fill_lag(
+    days: i64,
+    seconds: u32,
+    microseconds: u32,
+    daily: bool,
+) -> u8 {
+    // i128 also accommodates the full range of a Python timedelta.
+    let lag =
+        (i128::from(days) * 86_400 + i128::from(seconds)) * 1_000_000 + i128::from(microseconds);
+    let (warning, critical) = if daily {
+        (26 * 3600, 50 * 3600)
+    } else {
+        (90 * 60, 150 * 60)
+    };
+    if lag > critical * 1_000_000 {
+        2
+    } else if lag > warning * 1_000_000 {
+        1
+    } else {
+        0
+    }
+}
+
+#[pyfunction]
+pub(crate) fn summarize_prepared_analytics_fill_lag(
+    warning: &Bound<'_, pyo3::types::PyList>,
+    critical: &Bound<'_, pyo3::types::PyList>,
+) -> Option<(&'static str, String)> {
+    fn join(values: &Bound<'_, pyo3::types::PyList>) -> Option<String> {
+        let mut output = String::new();
+        for (index, value) in values.iter().enumerate() {
+            if index != 0 {
+                output.push_str(", ");
+            }
+            output.push_str(
+                value
+                    .cast_exact::<pyo3::types::PyString>()
+                    .ok()?
+                    .to_str()
+                    .ok()?,
+            );
+        }
+        Some(output)
+    }
+
+    if critical.is_empty() && warning.is_empty() {
+        return Some(("ok", "FillState looks fine.".to_owned()));
+    }
+    let warnings = join(warning)?;
+    if critical.is_empty() {
+        return Some(("warning", format!("Missed filling {warnings} once.")));
+    }
+    let critical = join(critical)?;
+    Some((
+        "critical",
+        format!("Missed filling {warnings} once. Missed filling {critical} at least twice."),
+    ))
+}
