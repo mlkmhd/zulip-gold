@@ -992,8 +992,9 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_group_payload::{
         append_and_sort_register_group_ids, assemble_group_membership,
-        assemble_realm_group_payload, materialize_prepared_anonymous_group_models,
-        realm_group_payload_permission_fields, subtract_register_group_ids,
+        assemble_projected_group_membership, assemble_realm_group_payload,
+        materialize_prepared_anonymous_group_models, realm_group_payload_permission_fields,
+        subtract_register_group_ids,
     };
 
     #[pymodule_export]

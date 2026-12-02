@@ -16,6 +16,16 @@ pub(crate) fn assemble_group_membership<'py>(
     rows: &Bound<'py, PyList>,
     members_model: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
+    assemble_projected_group_membership(py, groups, rows.as_any(), members_model)
+}
+
+#[pyfunction]
+pub(crate) fn assemble_projected_group_membership<'py>(
+    py: Python<'py>,
+    groups: &Bound<'py, PyList>,
+    rows: &Bound<'py, PyAny>,
+    members_model: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
     let Some(groups) = groups
         .iter()
         .map(|value| id(&value))
@@ -23,8 +33,9 @@ pub(crate) fn assemble_group_membership<'py>(
     else {
         return Ok(None);
     };
-    let mut parsed = Vec::with_capacity(rows.len());
-    for row in rows.iter() {
+    let mut parsed = Vec::new();
+    for row in rows.try_iter()? {
+        let row = row?;
         let Ok(row) = row.cast_exact::<PyTuple>() else {
             return Ok(None);
         };

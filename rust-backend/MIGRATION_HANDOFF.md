@@ -11946,3 +11946,9 @@ realm and active non-bot selection and the legacy list binding are unchanged.
 Rust builds the existing unread message maps and mention sets. Django
 still owns eligibility, recipient lookup, mute policy and saved SQL.
 The established callback order and truncation marker are unchanged.
+
+### Group membership display directly from the selected union
+
+Rust reads the existing Django union rows without a Python list copy.
+Selection, deactivated-user exclusion, sorting and the compatibility
+list binding stay unchanged. A native decline reuses the same query rows.

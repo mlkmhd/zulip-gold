@@ -6,6 +6,7 @@ from unittest import mock
 import orjson
 import time_machine
 from django.db import connection, transaction
+from django.db.models import QuerySet
 from django.http import HttpResponse
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now as timezone_now
@@ -143,6 +144,25 @@ class UserGroupTestCase(ZulipTestCase):
                 assemble.assert_called_once()
                 self.assertEqual(assemble.call_args.args[0], ids)
                 self.assertTrue(assemble.call_args.kwargs["prepared"])
+                if native_group_payload.projected_membership_available():
+                    self.assertIsInstance(assemble.call_args.args[1], QuerySet)
+                    backend = native_group_payload._membership_backend
+
+                    def decline(groups: object, rows: Iterable[object], model: object) -> None:
+                        self.assertIsNotNone(next(iter(rows), None))
+
+                    with (
+                        mock.patch.object(
+                            backend, "assemble_projected_group_membership", side_effect=decline
+                        ) as reject,
+                        CaptureQueriesContext(connection) as declined_queries,
+                    ):
+                        self.assertEqual(get_members_and_subgroups_of_groups(ids), reference)
+                    reject.assert_called_once()
+                    self.assertEqual(
+                        [query["sql"] for query in declined_queries],
+                        [query["sql"] for query in reference_queries],
+                    )
             else:
                 assemble.assert_not_called()
 

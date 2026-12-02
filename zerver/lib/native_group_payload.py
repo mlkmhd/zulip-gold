@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from importlib import import_module
 from typing import TYPE_CHECKING, cast
 
@@ -66,14 +66,24 @@ def membership_available(*, prepared: bool = False) -> bool:
     return callable(getattr(backend, "assemble_group_membership", None))
 
 
+def projected_membership_available() -> bool:
+    return callable(getattr(_membership_backend, "assemble_projected_group_membership", None))
+
+
 def assemble_membership(
     groups: list[int],
-    rows: list[tuple[str, int, int]],
+    rows: Iterable[tuple[str, int, int]],
     members_model: type[UserGroupMembersData],
     *,
     prepared: bool = False,
 ) -> dict[int, UserGroupMembersData] | None:
     backend = _membership_backend if prepared else _backend
+    if prepared:
+        projected = getattr(backend, "assemble_projected_group_membership", None)
+        if callable(projected):
+            return cast(
+                "dict[int, UserGroupMembersData] | None", projected(groups, rows, members_model)
+            )
     native = getattr(backend, "assemble_group_membership", None)
     if native is None:
         return None

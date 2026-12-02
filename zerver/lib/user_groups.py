@@ -673,13 +673,15 @@ def get_members_and_subgroups_of_groups(
     else:
         use_legacy = use_prepared = False
     if use_legacy or use_prepared:
-        materialized = list(all_members)
+        if not (use_prepared and native_group_payload.projected_membership_available()):
+            all_members = list(all_members)
+        # Ordinary QuerySet iteration keeps the same selected rows available
+        # on a native decline without issuing the union query a second time.
         native = native_group_payload.assemble_membership(
-            list(group_ids), materialized, UserGroupMembersData, prepared=use_prepared
+            list(group_ids), all_members, UserGroupMembersData, prepared=use_prepared
         )
         if native is not None:
             return native
-        all_members = materialized
 
     group_members_dict: dict[int, UserGroupMembersData] = dict()
     for group_id in group_ids:
