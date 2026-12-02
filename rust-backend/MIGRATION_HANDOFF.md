@@ -11966,3 +11966,10 @@ Rust builds the existing resolved subscription rows and stream-ID sets
 directly from the Django QuerySet. It uses the unchanged channel index,
 preserves row identity, order and the three subscriber response modes,
 and leaves all Django selection and visibility rules unchanged.
+
+### Channel folder display models from selected rows
+
+Rust builds the folder display objects as a batch from the existing
+Django QuerySet using the same timestamp and dataclass constructors.
+Django retains the authenticated and spectator queries, archive policy,
+sorting mode, and existing single-object behavior.

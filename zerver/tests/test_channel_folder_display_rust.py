@@ -171,6 +171,40 @@ class ChannelFolderDisplayRustTest(TestCase):
 
 
 class ChannelFolderDefaultNativeDisplayTest(ZulipTestCase):
+    def test_selected_folder_models_match_reference_with_one_query(self) -> None:
+        native = display._build_prepared_channel_folder_models
+        if native is None:
+            self.skipTest("Prepared folder model projection is unavailable")
+        realm = self.example_user("hamlet").realm
+        ChannelFolder.objects.create(realm=realm, name="پوشهٔ آزمایشی", order=12)
+        ChannelFolder.objects.create(realm=realm, name="Archived", is_archived=True)
+        for include_archived in (False, True):
+            with (
+                self.subTest(include_archived=include_archived),
+                patch.object(display, "_build_prepared_channel_folder_models", None),
+                patch.object(display, "_build_prepared_channel_folder_data", None),
+                self.assert_database_query_count(1),
+            ):
+                reference = display.get_channel_folders_in_realm(realm, include_archived)
+            self.assertTrue(reference)
+            for decline in (True, False):
+
+                def render(*args: object, should_decline: bool = decline) -> object:
+                    result = native(*args)
+                    self.assertIsNotNone(result)
+                    return None if should_decline else result
+
+                with (
+                    self.subTest(decline=decline),
+                    patch.object(
+                        display, "_build_prepared_channel_folder_models", side_effect=render
+                    ) as witness,
+                    self.assert_database_query_count(1),
+                ):
+                    actual = display.get_channel_folders_in_realm(realm, include_archived)
+                    self.assertEqual(actual, reference)
+                    witness.assert_called_once()
+
     @patch.object(display, "_assemble_ordered_channel_folder_payloads", None)
     def test_realm_and_spectator_dispatch_after_existing_selection(self) -> None:
         if not supports_default_rust_backend() or os.environ.get(

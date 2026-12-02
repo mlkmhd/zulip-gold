@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, cast
 
+from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
 from zerver.lib.exceptions import JsonableError
@@ -59,6 +60,9 @@ _assemble_ordered_channel_folder_payloads = getattr(
 _build_prepared_channel_folder_data = getattr(
     _channel_folder_response_backend, "build_prepared_channel_folder_data", None
 )
+_build_prepared_channel_folder_models = getattr(
+    _channel_folder_response_backend, "build_prepared_channel_folder_models", None
+)
 
 
 def format_channel_folder_payloads(folders: list[ChannelFolderData]) -> list[dict[str, Any]]:
@@ -110,6 +114,24 @@ def get_channel_folder_data(channel_folder: ChannelFolder) -> ChannelFolderData:
     )
 
 
+_reference_folder_data = get_channel_folder_data
+_reference_folder_builder = _build_prepared_channel_folder_data
+
+
+def _render_selected_folder_models(folders: QuerySet[ChannelFolder]) -> list[ChannelFolderData]:
+    native = _build_prepared_channel_folder_models
+    if (
+        native is not None
+        and type(folders) is QuerySet
+        and get_channel_folder_data is _reference_folder_data
+        and _build_prepared_channel_folder_data is _reference_folder_builder
+    ):
+        result = native(folders, ChannelFolder, ChannelFolderData, datetime_to_timestamp)
+        if result is not None:
+            return cast(list[ChannelFolderData], result)
+    return [get_channel_folder_data(folder) for folder in folders]
+
+
 def _native_channel_folder_order_for_display(
     channel_folders: list[ChannelFolderData], key: Literal["order", "id"]
 ) -> list[ChannelFolderData] | None:
@@ -150,7 +172,7 @@ def _load_realm_folder_rows(realm: Realm, include_archived: bool) -> list[Channe
     if not include_archived:
         folders = folders.exclude(is_archived=True)
 
-    return [get_channel_folder_data(channel_folder) for channel_folder in folders]
+    return _render_selected_folder_models(folders)
 
 
 def _order_realm_folder_rows(channel_folders: list[ChannelFolderData]) -> list[ChannelFolderData]:
@@ -191,7 +213,7 @@ def get_channel_folders_for_spectators(realm: Realm) -> list[ChannelFolderData]:
         get_web_public_streams_queryset(realm).values_list("folder_id", flat=True)
     )
     folders = ChannelFolder.objects.filter(id__in=folder_ids_for_web_public_streams)
-    channel_folders = [get_channel_folder_data(channel_folder) for channel_folder in folders]
+    channel_folders = _render_selected_folder_models(folders)
     projected = _native_channel_folder_order_for_display(channel_folders, "id")
     if projected is not None:
         return projected

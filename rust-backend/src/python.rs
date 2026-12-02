@@ -5288,6 +5288,30 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn build_prepared_channel_folder_models<'py>(
+        folders: &Bound<'py, PyAny>,
+        model: &Bound<'py, PyAny>,
+        make_data: &Bound<'py, PyAny>,
+        timestamp: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let mut selected = Vec::new();
+        for row in folders.try_iter()? {
+            let row = row?;
+            if !row.get_type().is(model) {
+                return Ok(None);
+            }
+            selected.push(row);
+        }
+        let output = PyList::empty(folders.py());
+        for row in selected {
+            output.append(build_prepared_channel_folder_data(
+                &row, make_data, timestamp,
+            )?)?;
+        }
+        Ok(Some(output))
+    }
+
+    #[pyfunction]
     fn channel_folder_create_envelope<'py>(id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
         prepared_get_envelope(id, "channel_folder_id")
     }
