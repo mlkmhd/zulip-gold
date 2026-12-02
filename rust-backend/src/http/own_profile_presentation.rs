@@ -2,6 +2,10 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use md5::{Digest, Md5};
 use sha2::Sha256;
@@ -191,9 +195,97 @@ pub enum BotAssetCheck {
     Unchecked,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum BotAsset {
     Url(String),
     Missing,
+}
+
+/// Read only the fixed own-profile assets from a trusted deployment manifest.
+pub struct ProfileStaticAssets {
+    static_url: String,
+    static_root: PathBuf,
+    assets: BTreeMap<String, String>,
+}
+
+impl ProfileStaticAssets {
+    pub fn load(manifest: &Path, static_root: &Path, static_url: &str) -> io::Result<Self> {
+        #[derive(serde::Deserialize)]
+        struct Manifest {
+            version: String,
+            paths: BTreeMap<String, String>,
+        }
+
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid own-profile static settings",
+            )
+        };
+        let body: Manifest = serde_json::from_slice(&fs::read(manifest)?).map_err(|_| invalid())?;
+        if !matches!(body.version.as_str(), "1.0" | "1.1")
+            || !static_root.is_dir()
+            || !static_url.ends_with('/')
+            || static_url.contains(['?', '#', '\\', '@'])
+            || version_default_url(static_url, 0).is_none()
+        {
+            return Err(invalid());
+        }
+        let mut assets = BTreeMap::new();
+        for path in [
+            "images/default-avatar.png",
+            "images/static_avatars/welcome-bot.png",
+            "images/static_avatars/notification-bot.png",
+            "images/static_avatars/emailgateway.png",
+            "images/static_avatars/unknown.png",
+        ] {
+            if let Some(mapped) = body.paths.get(path) {
+                let (folder, filename) = mapped.rsplit_once('/').ok_or_else(invalid)?;
+                let expected_folder = path.rsplit_once('/').expect("static asset has a folder").0;
+                if folder != expected_folder
+                    || !filename.ends_with(".png")
+                    || !filename
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+                {
+                    return Err(invalid());
+                }
+                assets.insert(path.to_owned(), mapped.clone());
+            }
+        }
+        Ok(Self {
+            static_url: static_url.to_owned(),
+            static_root: static_root.canonicalize()?,
+            assets,
+        })
+    }
+
+    pub fn lookup(&self, asset: &str, check: BotAssetCheck) -> Option<BotAsset> {
+        if !matches!(
+            asset,
+            "images/default-avatar.png"
+                | "images/static_avatars/welcome-bot.png"
+                | "images/static_avatars/notification-bot.png"
+                | "images/static_avatars/emailgateway.png"
+                | "images/static_avatars/unknown.png"
+        ) {
+            return None;
+        }
+        match check {
+            BotAssetCheck::DevFinder => return None,
+            BotAssetCheck::ProductionStorage => match self.static_root.join(asset).try_exists() {
+                Ok(false) => return Some(BotAsset::Missing),
+                Err(_) => return None,
+                Ok(true) => {}
+            },
+            BotAssetCheck::Unchecked => {}
+        }
+        Some(BotAsset::Url(format!(
+            "{}{}",
+            self.static_url,
+            self.assets.get(asset)?
+        )))
+    }
 }
 
 pub struct BotAvatarPolicy<'a> {

@@ -12018,3 +12018,11 @@ Django's expected AVATAR URL to the Rust provider. Gravatar uses
 the existing exported Python-compatible Unicode table. Deployment
 loading/validation of trusted settings and asset metadata, real
 HTTP routing and the independent coverage milestone remain open.
+
+### Own-profile production static manifest contract
+
+The scoped avatar provider can use the existing immutable deployment
+manifest, preserving hashed system-bot filenames and the separate
+lookup for original-file existence. The private fixture compares the
+actual Django storage backend to Rust. Development asset finder stays
+unsupported by this manifest-only adapter; HTTP wiring remains open.

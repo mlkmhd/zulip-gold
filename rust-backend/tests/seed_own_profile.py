@@ -491,6 +491,46 @@ def emit_upload_and_bot_avatar_reference(root: Path) -> None:
     print("Django small-avatar references: 8 local/S3 and 25 system-bot cases.")
 
 
+def emit_profile_manifest_reference(root: Path) -> None:
+    from django.test import override_settings
+
+    from zerver.lib.avatar import get_gravatar_url, get_static_avatar_url
+    from zerver.lib.storage import ZulipStorage
+
+    static_root = root / "avatar-static"
+    files = ("images/default-avatar.png", "images/static_avatars/welcome-bot.png")
+    for path in files:
+        target = static_root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"synthetic test asset")
+    paths = {
+        files[0]: files[0],
+        files[1]: "images/static_avatars/welcome-bot.aabbccddeeff.png",
+    }
+    manifest = root / "staticfiles.json"
+    manifest.write_text(json.dumps({"version": "1.1", "paths": paths, "hash": "fixture"}))
+    with override_settings(
+        DEBUG=False,
+        STATIC_ROOT=str(static_root),
+        STATIC_URL="https://assets.example.invalid/static/",
+        DEPLOY_ROOT=str(root),
+        ENABLE_GRAVATAR=False,
+        DEFAULT_AVATAR_URI=None,
+        GRAVATAR_REALM_OVERRIDE={},
+        WELCOME_BOT="welcome@example.invalid",
+        NOTIFICATION_BOT="notification@example.invalid",
+    ):
+        storage = ZulipStorage()
+        with patch("zerver.lib.avatar.staticfiles_storage", storage):
+            data = {
+                "default": get_gravatar_url("someone@example.invalid", 17, 1),
+                "known": get_static_avatar_url("welcome@example.invalid", False),
+                "missing": get_static_avatar_url("notification@example.invalid", False),
+            }
+    (root / "profile-manifest-reference.json").write_text(json.dumps(data))
+    print("Django manifest lookup: hashed bot, missing bot and versioned default URLs.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
@@ -509,6 +549,7 @@ def main() -> None:
     emit_avatar_handoff_reference(root)
     emit_default_avatar_reference(root)
     emit_upload_and_bot_avatar_reference(root)
+    emit_profile_manifest_reference(root)
 
 
 if __name__ == "__main__":

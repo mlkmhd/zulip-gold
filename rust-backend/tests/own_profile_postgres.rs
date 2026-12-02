@@ -14,8 +14,8 @@ use _zulip_backend::http::{
     },
     own_profile_presentation::{
         AvatarKind, AvatarUploadUrls, BotAsset, BotAssetCheck, BotAvatarPolicy,
-        DefaultAvatarPolicy, Presentation, ResolvedAvatar, TimezoneAliases, avatar_kind,
-        system_bot,
+        DefaultAvatarPolicy, Presentation, ProfileStaticAssets, ResolvedAvatar, TimezoneAliases,
+        avatar_kind, system_bot,
     },
 };
 use serde::Deserialize;
@@ -369,6 +369,59 @@ async fn own_profile_matches_django() {
         assert!(policy.resolve(&case.email, |_, _| None).is_none());
     }
     eprintln!("8 local/S3 and 25 system-bot Django avatar cases matched Rust.");
+    let assets = ProfileStaticAssets::load(
+        &private_input("staticfiles.json"),
+        &root.join("avatar-static"),
+        "https://assets.example.invalid/static/",
+    )
+    .unwrap();
+    let expected_manifest: Value = serde_json::from_reader(
+        fs::File::open(private_input("profile-manifest-reference.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        policy
+            .resolve(
+                1,
+                17,
+                "someone@example.invalid",
+                str::to_lowercase,
+                |file| match assets.lookup(file, BotAssetCheck::Unchecked)? {
+                    BotAsset::Url(url) => Some(url),
+                    BotAsset::Missing => None,
+                }
+            )
+            .as_deref(),
+        expected_manifest["default"].as_str()
+    );
+    let bot_assets = BotAvatarPolicy {
+        welcome_email: "welcome@example.invalid",
+        notification_email: "notification@example.invalid",
+        gateway_email: "gateway@example.invalid",
+        check: BotAssetCheck::ProductionStorage,
+    };
+    for (email, key) in [
+        ("welcome@example.invalid", "known"),
+        ("notification@example.invalid", "missing"),
+    ] {
+        assert_eq!(
+            bot_assets
+                .resolve(email, |file, check| assets.lookup(file, check))
+                .as_deref(),
+            expected_manifest[key].as_str()
+        );
+    }
+    assert!(
+        assets
+            .lookup("../staticfiles.json", BotAssetCheck::ProductionStorage)
+            .is_none()
+    );
+    assert!(
+        assets
+            .lookup("images/default-avatar.png", BotAssetCheck::DevFinder)
+            .is_none()
+    );
+    eprintln!("Actual Django manifest hashed, missing and versioned defaults matched.");
     let handoff: AvatarHandoffCases = serde_json::from_reader(
         fs::File::open(private_input("profile-avatar-handoff.json")).unwrap(),
     )
