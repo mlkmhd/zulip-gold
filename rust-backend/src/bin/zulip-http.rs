@@ -7,7 +7,8 @@ use std::{
 
 use _zulip_backend::http::{
     ActivityConfig, ClientIpSource, DraftWriteConfig, RateLimitConfig, SessionConfig,
-    UserReadConfig, WebPostScheme, router, router_with_user_reads,
+    UserReadConfig, WebPostScheme, own_profile::ProfileReadRehearsal, router,
+    router_with_user_reads,
 };
 use axum::Router;
 use tokio::net::TcpListener;
@@ -50,6 +51,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?
         }
         Err(env::VarError::NotPresent) => {
+            if env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR").is_some() {
+                return Err("Own-profile pilot requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_USER_GROUP_READ_PILOT")? {
                 return Err("User-group read pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -222,6 +226,15 @@ async fn user_read_router(
     };
     let cookie_name = optional_env("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = optional_env("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+    let own_profile_rehearsal = env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR")
+        .map(|directory| {
+            if secret_file.is_none() || redis_url.is_none() {
+                return Err("Own-profile pilot requires signed sessions and Redis");
+            }
+            ProfileReadRehearsal::from_pilot_directory(Path::new(&directory))
+                .map_err(|_| "Own-profile pilot bundle could not be loaded")
+        })
+        .transpose()?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -246,7 +259,7 @@ async fn user_read_router(
                 "ZULIP_RUST_USER_GROUP_MEMBERSHIP_READ_PILOT",
             )?,
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
-            own_profile_rehearsal: None,
+            own_profile_rehearsal,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,

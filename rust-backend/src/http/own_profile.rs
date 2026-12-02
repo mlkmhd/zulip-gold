@@ -163,8 +163,7 @@ impl ProfileAvatars<'_> {
     }
 }
 
-/// Owned configuration for a private authenticated listener rehearsal.
-/// The normal binary never supplies this configuration.
+/// Settings for the explicitly enabled standalone own-profile listener.
 pub struct ProfileReadRehearsal {
     pub system_bot_emails: BTreeSet<String>,
     pub welcome_email: String,
@@ -174,12 +173,126 @@ pub struct ProfileReadRehearsal {
     pub gravatar_overrides: BTreeMap<i32, bool>,
     pub default_avatar_uri: Option<String>,
     pub storage_salt: String,
+    pub public_upload_root: Option<String>,
     pub lowercase: AvatarEmailLowercase,
     pub aliases: TimezoneAliases,
     pub assets: ProfileStaticAssets,
 }
 
+#[cfg(target_os = "linux")]
+mod pilot_config {
+    use super::*;
+    use std::{fs, io::Read, os::unix::fs::PermissionsExt};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Policy {
+        system_bot_emails: BTreeSet<String>,
+        welcome_email: String,
+        notification_email: String,
+        gateway_email: String,
+        gravatar_enabled: bool,
+        gravatar_overrides: BTreeMap<i32, bool>,
+        default_avatar_uri: Option<String>,
+        static_url: String,
+        upload: Upload,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum Upload {
+        Local,
+        S3 { public_upload_root: String },
+    }
+
+    fn invalid() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid own-profile pilot bundle",
+        )
+    }
+
+    fn read(path: &Path, max: u64) -> io::Result<String> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.file_type().is_file() || metadata.permissions().mode() & 0o077 != 0 {
+            return Err(invalid());
+        }
+        let mut content = String::new();
+        fs::File::open(path)?
+            .take(max + 1)
+            .read_to_string(&mut content)?;
+        if content.len() as u64 > max || content.is_empty() {
+            return Err(invalid());
+        }
+        Ok(content)
+    }
+
+    pub(super) fn load(directory: &Path) -> io::Result<ProfileReadRehearsal> {
+        let metadata = fs::symlink_metadata(directory)?;
+        if !directory.is_absolute()
+            || !metadata.file_type().is_dir()
+            || metadata.permissions().mode() & 0o777 != 0o700
+        {
+            return Err(invalid());
+        }
+        let policy: Policy = serde_json::from_str(&read(&directory.join("policy.json"), 65_536)?)
+            .map_err(|_| invalid())?;
+        let storage_salt = read(&directory.join("avatar-salt"), 4096)?;
+        let aliases = TimezoneAliases::parse(&read(&directory.join("tzdata.zi"), 4_194_304)?)
+            .map_err(|_| invalid())?;
+        let public_upload_root = match policy.upload {
+            Upload::Local => None,
+            Upload::S3 { public_upload_root } => {
+                if (AvatarUploadUrls::S3 {
+                    public_upload_root: &public_upload_root,
+                })
+                .stored(1, 1, 1, &storage_salt)
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+                Some(public_upload_root)
+            }
+        };
+        Ok(ProfileReadRehearsal {
+            system_bot_emails: policy.system_bot_emails,
+            welcome_email: policy.welcome_email,
+            notification_email: policy.notification_email,
+            gateway_email: policy.gateway_email,
+            gravatar_enabled: policy.gravatar_enabled,
+            gravatar_overrides: policy.gravatar_overrides,
+            default_avatar_uri: policy.default_avatar_uri,
+            storage_salt,
+            public_upload_root,
+            lowercase: AvatarEmailLowercase::load(&directory.join("lowercase.json"))?,
+            aliases,
+            assets: ProfileStaticAssets::load(
+                &directory.join("staticfiles.json"),
+                &directory.join("static"),
+                &policy.static_url,
+            )?,
+        })
+    }
+}
+
 impl ProfileReadRehearsal {
+    /// Load a trusted operator-provisioned bundle; no environment is inspected
+    /// and no files are read when the explicit opt-in is absent.
+    pub fn from_pilot_directory(directory: &Path) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            pilot_config::load(directory)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = directory;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "own-profile pilot requires Linux",
+            ))
+        }
+    }
+
     pub(super) async fn read(
         &self,
         db: &impl GenericClient,
@@ -198,7 +311,12 @@ impl ProfileReadRehearsal {
                 gateway_email: &self.gateway_email,
                 check: BotAssetCheck::ProductionStorage,
             },
-            upload: AvatarUploadUrls::Local,
+            upload: self
+                .public_upload_root
+                .as_deref()
+                .map_or(AvatarUploadUrls::Local, |public_upload_root| {
+                    AvatarUploadUrls::S3 { public_upload_root }
+                }),
             storage_salt: &self.storage_salt,
             lowercase: &self.lowercase,
         };

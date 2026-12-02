@@ -12039,3 +12039,16 @@ The same private listener can exercise the shared Redis rate limiter
 through an owner-only fixture socket, verifying quota headers and the
 bounded rejection without serving a profile. No running deployment or
 rate-limit rules are changed.
+
+### Own-profile opt-in HTTP binary
+
+On Linux, explicitly setting ZULIP_RUST_OWN_PROFILE_PILOT_DIR to
+an owner-private directory enables the existing authenticated loopback
+GET and HEAD handlers. Off is the default. The binary requires the
+existing database, signed-session and Redis settings. The bundle contains
+policy.json (explicit local or canonical S3 upload URL policy), avatar-salt
+(raw secret, separate from policy), lowercase.json (Python-compatible
+Unicode table), tzdata.zi, staticfiles.json and static/ (collected files).
+Use a trusted private bundle containing settings exported from the same
+Django deployment. No live proxy or default deployment configuration changed.
+Separate activity and staging ingress/rollback checks remain before counting.

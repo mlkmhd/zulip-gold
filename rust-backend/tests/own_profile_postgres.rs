@@ -4,9 +4,10 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream},
     path::PathBuf,
+    process::{Child, Command, Stdio},
 };
 
 use _zulip_backend::http::{
@@ -646,6 +647,36 @@ async fn verify_private_http(
     let sign_path = root.join("profile-synthetic-session-signing");
     let salt = fs::read_to_string(root.join("profile-synthetic-avatar-salt")).unwrap();
     let backends = transport.auth_backends.to_string();
+    let pilot = root.join("profile-pilot");
+    fs::create_dir(&pilot).unwrap();
+    fs::set_permissions(&pilot, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        pilot.join("policy.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "system_bot_emails": bot_emails,
+            "welcome_email": transport.welcome,
+            "notification_email": transport.notification,
+            "gateway_email": transport.gateway,
+            "gravatar_enabled": transport.gravatar,
+            "gravatar_overrides": transport.gravatar_overrides,
+            "default_avatar_uri": transport.default_avatar_uri,
+            "static_url": transport.static_url,
+            "upload": {"kind": "local"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(pilot.join("policy.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    for (from, to) in [
+        ("profile-synthetic-avatar-salt", "avatar-salt"),
+        ("profile-tzdata.zi", "tzdata.zi"),
+        ("profile-lowercase.json", "lowercase.json"),
+        ("staticfiles.json", "staticfiles.json"),
+    ] {
+        fs::copy(root.join(from), pilot.join(to)).unwrap();
+        fs::set_permissions(pilot.join(to), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    std::os::unix::fs::symlink(root.join("avatar-static"), pilot.join("static")).unwrap();
     let profile = ProfileReadRehearsal {
         system_bot_emails: bot_emails.clone(),
         welcome_email: transport.welcome,
@@ -655,6 +686,7 @@ async fn verify_private_http(
         gravatar_overrides: transport.gravatar_overrides,
         default_avatar_uri: transport.default_avatar_uri,
         storage_salt: salt,
+        public_upload_root: None,
         lowercase: AvatarEmailLowercase::load(&root.join("profile-lowercase.json")).unwrap(),
         aliases: TimezoneAliases::parse(
             &fs::read_to_string(root.join("profile-tzdata.zi")).unwrap(),
@@ -740,6 +772,21 @@ async fn verify_private_http(
         tokio::spawn(async move { axum::serve(a, enabled).await.unwrap() }),
         tokio::spawn(async move { axum::serve(b, disabled).await.unwrap() }),
     ];
+    let binary_env = [
+        ("ZULIP_RUST_DATABASE_URL", dsn),
+        ("ZULIP_RUST_EXTERNAL_HOST", transport.external_host.clone()),
+        ("ZULIP_RUST_DJANGO_AUTH_BACKENDS", backends),
+        (
+            "ZULIP_RUST_DJANGO_SECRET_KEY_FILE",
+            sign_path.to_str().unwrap().into(),
+        ),
+        (
+            "ZULIP_RUST_SESSION_COOKIE_NAME",
+            transport.session_cookie.clone(),
+        ),
+        ("ZULIP_RUST_CSRF_COOKIE_NAME", transport.csrf_cookie.clone()),
+        ("ZULIP_LOCALE_DIR", "../locale".into()),
+    ];
     let verify_rate_limit = rate_limit_url.is_some();
     tokio::task::spawn_blocking(move || {
         assert_eq!(transport.cases.len(), 11);
@@ -794,6 +841,48 @@ async fn verify_private_http(
             assert_eq!(tcp_read(active, case, "DELETE", &case.host, false).0, 405);
         }
         if verify_rate_limit {
+            let redis = rate_limit_url.as_ref().unwrap();
+            let command = || {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_zulip-http"));
+                cmd.env_clear().envs(binary_env.iter().map(|(key, value)| (*key, value)))
+                    .env("ZULIP_RUST_REDIS_URL", redis)
+                    .env("ZULIP_RUST_RATE_LIMIT_RULES", "[[60,30]]")
+                    .env("ZULIP_RUST_REDIS_KEY_PREFIX", "fixture-own-profile-binary:")
+                    .arg("127.0.0.1:0");
+                cmd
+            };
+            let (mut off, off_addr) = start_profile_binary(command());
+            for case in &transport.cases {
+                assert_eq!(tcp_read(off_addr, case, "GET", &case.host, true).0, 404);
+            }
+            off.0.kill().unwrap();
+            assert!(off.0.wait().is_ok());
+            let mut bad = command();
+            bad.env("ZULIP_RUST_OWN_PROFILE_PILOT_DIR", pilot.join("missing"));
+            let rejected = bad.output().unwrap();
+            assert!(!rejected.status.success());
+            assert!(String::from_utf8_lossy(&rejected.stderr)
+                .contains("Own-profile pilot bundle could not be loaded"));
+            fs::set_permissions(pilot.join("avatar-salt"), fs::Permissions::from_mode(0o640)).unwrap();
+            let mut permissive = command();
+            permissive.env("ZULIP_RUST_OWN_PROFILE_PILOT_DIR", &pilot);
+            let rejected = permissive.output().unwrap();
+            assert!(!rejected.status.success());
+            assert!(String::from_utf8_lossy(&rejected.stderr)
+                .contains("Own-profile pilot bundle could not be loaded"));
+            fs::set_permissions(pilot.join("avatar-salt"), fs::Permissions::from_mode(0o600)).unwrap();
+            let mut on = command();
+            on.env("ZULIP_RUST_OWN_PROFILE_PILOT_DIR", &pilot);
+            let (_child, on_addr) = start_profile_binary(on);
+            for case in &transport.cases {
+                let (status, body, _) = tcp_read(on_addr, case, "GET", &case.host, true);
+                assert_eq!(status, 200);
+                assert_eq!(body.as_bytes(), case.body.as_bytes());
+                let (head, empty, _) = tcp_read(on_addr, case, "HEAD", &case.host, true);
+                assert_eq!(head, case.head_status);
+                assert!(empty.is_empty());
+            }
+            eprintln!("Normal binary: 11 exact GETs, HEAD, default-off 404s and startup refusal for a missing bundle or group-readable salt.");
             let case = &transport.cases[0];
             let mut observed = false;
             for _ in 0..31 {
@@ -821,6 +910,34 @@ async fn verify_private_http(
     eprintln!(
         "Actual loopback TCP: 11 exact GETs, HEAD, disabled routes, core GET/HEAD headers, anonymous/wrong-host and foreign-organization rejection, no DELETE dispatch."
     );
+}
+
+struct FixtureProcess(Child);
+
+impl Drop for FixtureProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_profile_binary(mut command: Command) -> (FixtureProcess, SocketAddr) {
+    let mut child = FixtureProcess(command.stderr(Stdio::piped()).spawn().unwrap());
+    let mut stderr = BufReader::new(child.0.stderr.take().unwrap());
+    let mut line = String::new();
+    assert!(
+        stderr.read_line(&mut line).unwrap() > 0,
+        "private binary exited before binding"
+    );
+    let address = line
+        .strip_prefix("Zulip HTTP listening on ")
+        .expect("private binary startup failed")
+        .trim()
+        .parse()
+        .unwrap();
+    // Keep stderr attached without reading potentially sensitive request details.
+    child.0.stderr = Some(stderr.into_inner());
+    (child, address)
 }
 
 fn tcp_read(
