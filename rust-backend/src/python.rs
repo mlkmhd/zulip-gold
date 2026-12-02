@@ -1732,7 +1732,8 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_migration_display::{
-        format_migration_display_row, strip_migration_display_sgr,
+        format_migration_display_row, render_prepared_migration_status_row,
+        strip_migration_display_sgr,
     };
 
     #[pymodule_export]

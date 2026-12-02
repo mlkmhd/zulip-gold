@@ -62,3 +62,38 @@ pub(crate) fn format_migration_display_row<'py>(
     }
     python_string_from_bytes(title.py(), &output)
 }
+
+/// Render only a row already selected by the Django migration graph.
+#[pyfunction]
+pub(crate) fn render_prepared_migration_status_row<'py>(
+    key: &Bound<'py, PyAny>,
+    nodes: &Bound<'py, PyAny>,
+    applied: &Bound<'py, PyAny>,
+    recorded: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyString>>> {
+    let py = key.py();
+    let title = key.get_item(1)?;
+    if title.cast_exact::<PyString>().is_err() {
+        return Ok(None);
+    }
+    let replaces = nodes.get_item(key)?.getattr("replaces")?;
+    let count = if replaces.is_truthy()? {
+        replaces.len()?
+    } else {
+        0
+    };
+    let badge = if !applied.call_method1("get", (key,))?.is_truthy()? {
+        " "
+    } else if recorded.contains(key)? {
+        "X"
+    } else {
+        "-"
+    };
+    let badge = PyString::new(py, badge);
+    let count = PyInt::new(py, count);
+    Ok(format_migration_display_row(
+        badge.as_any(),
+        &title,
+        count.as_any(),
+    ))
+}

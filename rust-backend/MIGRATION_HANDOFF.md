@@ -12523,3 +12523,12 @@ slash behavior, Unicode, field order and the fixed external URL are
 unchanged. Django still decides email eligibility, unsubscribe tokens,
 addressing and schedule. Seven isolated tests passed in both modes.
 No independent API coverage change.
+
+### Prepared database migration status rows
+
+Rust renders the applied, substituted, and pending badges and squash
+suffix for already selected status rows. Django still loads the graph
+and recorded migrations, filters stale rows, chooses display order,
+and owns all schema changes. The prepared row cannot change database
+state. Real showmigrations comparisons and synthetic row-state cases
+passed with and without the extension. No independent API change.

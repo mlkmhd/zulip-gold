@@ -2,7 +2,7 @@ import os
 import re
 from importlib import import_module
 from io import StringIO
-from typing import Any, TypeAlias, TypedDict
+from typing import Any, TypeAlias, TypedDict, cast
 
 from django.db import connection
 from django.db.migrations.loader import MigrationLoader
@@ -22,6 +22,9 @@ _rust_strip_migration_display_sgr = getattr(
 )
 _rust_format_migration_display_row = getattr(
     _rust_migration_display, "format_migration_display_row", None
+)
+_rust_render_prepared_migration_status_row = getattr(
+    _rust_migration_display, "render_prepared_migration_status_row", None
 )
 
 AppMigrations: TypeAlias = dict[str, list[str]]
@@ -174,6 +177,22 @@ def parse_migration_status(
                     and plan_node[0] == app_name
                     and plan_node[1] not in apps_stale_migrations
                 ):
+                    native = _rust_render_prepared_migration_status_row
+                    if native is not None:
+                        rendered = cast(
+                            "str | None",
+                            native(
+                                plan_node,
+                                graph.nodes,
+                                loader.applied_migrations,
+                                recorded_migrations,
+                            ),
+                        )
+                        if rendered is not None:
+                            migrations_dict[app_name].append(rendered)
+                            shown.add(plan_node)
+                            continue
+
                     # Give it a nice title if it's a squashed one
                     title = plan_node[1]
 

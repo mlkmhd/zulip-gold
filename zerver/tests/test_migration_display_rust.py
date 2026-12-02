@@ -69,7 +69,7 @@ class MigrationDisplayRustTest(TestCase):
         if spy is not None:
             spy.assert_called_once_with(value)
 
-    def test_graph_selection_remains_python_and_only_decorated_rows_are_formatted(self) -> None:
+    def test_legacy_graph_selection_formats_only_decorated_rows(self) -> None:
         native = migration_status._rust_format_migration_display_row
         spy = Mock(wraps=native) if native is not None else None
         recorded = ("prepared", "001_recorded")
@@ -90,6 +90,7 @@ class MigrationDisplayRustTest(TestCase):
             patch.object(migration_status, "MigrationLoader", return_value=loader),
             patch.object(migration_status, "MigrationRecorder") as recorder,
             patch.object(migration_status, "_rust_format_migration_display_row", spy),
+            patch.object(migration_status, "_rust_render_prepared_migration_status_row", None),
         ):
             recorder.return_value.applied_migrations.return_value = {recorded: True}
             self.assertEqual(
@@ -112,6 +113,54 @@ class MigrationDisplayRustTest(TestCase):
                     (" ", "003_pending", 0),
                 ],
             )
+
+    def test_prepared_graph_rows_match_reference_state_and_selection(self) -> None:
+        recorded = ("prepared", "001_recorded")
+        substituted = ("prepared", "002_جانشین")
+        pending = ("prepared", "003_pending")
+        stale = ("prepared", "004_stale")
+        foreign = ("foreign", "005_foreign")
+        loader = Mock()
+        loader.migrated_apps = {"prepared", "blank"}
+        loader.graph.leaf_nodes.side_effect = lambda app: [pending] if app == "prepared" else []
+        loader.graph.forwards_plan.return_value = [
+            recorded,
+            substituted,
+            stale,
+            pending,
+            foreign,
+            recorded,
+        ]
+        loader.graph.nodes = {
+            recorded: SimpleNamespace(replaces=[]),
+            substituted: SimpleNamespace(replaces=("a", "b")),
+            pending: SimpleNamespace(replaces=[]),
+        }
+        loader.applied_migrations = {recorded: True, substituted: True, pending: False}
+        expected = {
+            "blank": ["(no migrations)"],
+            "prepared": [
+                "[X] 001_recorded",
+                "[-] 002_جانشین (2 squashed migrations)",
+                "[ ] 003_pending",
+            ],
+        }
+        with (
+            patch.object(migration_status, "MigrationLoader", return_value=loader),
+            patch.object(migration_status, "MigrationRecorder") as recorder,
+        ):
+            recorder.return_value.applied_migrations.return_value = {recorded: True, pending: True}
+            native = migration_status._rust_render_prepared_migration_status_row
+            if native is not None:
+                with patch.object(
+                    migration_status, "_rust_render_prepared_migration_status_row", wraps=native
+                ) as spy:
+                    self.assertEqual(migration_status.parse_migration_status([stale]), expected)
+                self.assertEqual(
+                    [call.args[0] for call in spy.call_args_list], [recorded, substituted, pending]
+                )
+            with patch.object(migration_status, "_rust_render_prepared_migration_status_row", None):
+                self.assertEqual(migration_status.parse_migration_status([stale]), expected)
 
     def test_decline_uses_legacy_regex_and_python_row_format(self) -> None:
         def show_results(*args: object, **options: object) -> None:
