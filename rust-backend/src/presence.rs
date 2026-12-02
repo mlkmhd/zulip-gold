@@ -3,12 +3,14 @@
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const MAX_EXACT_TRUNCATION: i64 = (1_i64 << 33) * MICROS_PER_SECOND;
 const MAX_LEGACY_OFFSET_SECONDS: i64 = 1_000_000;
+#[cfg(any(feature = "python", test))]
 const MONTH_STARTS: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct UtcInstant(i64);
 
 impl UtcInstant {
+    #[cfg(any(feature = "python", test))]
     pub(crate) fn from_datetime_parts(
         year: i64,
         month: usize,
@@ -50,6 +52,11 @@ impl UtcInstant {
         (micros.abs() < MAX_EXACT_TRUNCATION).then_some(Self(micros))
     }
 
+    #[cfg(feature = "http")]
+    pub(crate) fn from_epoch_microseconds(value: i64) -> Option<Self> {
+        (value.checked_abs()? < MAX_EXACT_TRUNCATION).then_some(Self(value))
+    }
+
     pub(crate) fn timestamp(self) -> i64 {
         self.0 / MICROS_PER_SECOND
     }
@@ -75,6 +82,26 @@ pub(crate) fn legacy_presence(
     })
 }
 
+pub(crate) struct SinglePresence {
+    pub(crate) active_timestamp: i64,
+    pub(crate) idle_timestamp: i64,
+    pub(crate) legacy: LegacyPresence,
+}
+
+impl SinglePresence {
+    pub(crate) fn new(active: UtcInstant, connected: UtcInstant, offset: i64) -> Option<Self> {
+        Some(Self {
+            active_timestamp: active.timestamp(),
+            idle_timestamp: connected.timestamp(),
+            legacy: legacy_presence(active, connected, offset)?,
+        })
+    }
+
+    pub(crate) fn is_offline(&self, now: i64, threshold: i64) -> bool {
+        i128::from(now) - i128::from(self.legacy.timestamp) > i128::from(threshold)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +121,16 @@ mod tests {
             951_827_696
         );
         assert!(UtcInstant::from_datetime_parts(9999, 12, 31, 23, 59, 59, 999_999).is_none());
+    }
+
+    #[test]
+    fn offline_is_strict_and_does_not_change_legacy_timestamp() {
+        let p = SinglePresence::new(UtcInstant(0), UtcInstant(120_000_000), 70).unwrap();
+        assert_eq!((p.active_timestamp, p.idle_timestamp), (0, 120));
+        assert_eq!(p.legacy.timestamp, 120);
+        assert!(!p.legacy.is_active);
+        assert!(!p.is_offline(220, 100));
+        assert!(p.is_offline(221, 100));
     }
 
     #[test]

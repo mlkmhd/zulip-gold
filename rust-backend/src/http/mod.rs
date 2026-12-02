@@ -47,6 +47,7 @@ pub mod realm_subdomain_response;
 mod saved_snippets;
 mod scheduled_messages;
 mod session;
+pub mod single_presence;
 mod subscribed_channels;
 mod subscription_status;
 mod tornado_routing;

@@ -12061,3 +12061,12 @@ Rust produced HTTP 502 without automatic fallback or activity; removing
 the staging include and reloading restored Django. Standalone coverage
 is now 43/171 OpenAPI operations and 42/190 explicit web operations on
 main, with no change to default deployment or the stable release.
+
+### Single-user presence projection
+
+The existing Python extension and an unrouted Rust HTTP payload adapter
+now share one active/idle/offline timestamp projection for an already
+selected row. Exact standalone fixtures cover active, idle, stale,
+null timestamps, and the offline boundary. Target selection, realm scope,
+guest visibility, authentication, and ingress are unchanged. This slice
+does not add an independent endpoint to the inventory.

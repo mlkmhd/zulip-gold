@@ -2,7 +2,7 @@ use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString, PyTuple};
 
-use crate::presence::{UtcInstant, legacy_presence};
+use crate::presence::{SinglePresence, UtcInstant, legacy_presence};
 
 type DatePolicy<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
 
@@ -403,23 +403,25 @@ pub(crate) fn build_single_presence_from_rows<'py>(
     ) else {
         return Ok(None);
     };
-    let Some(legacy) = legacy_presence(active, connected, spec.offset) else {
+    let Some(projection) = SinglePresence::new(active, connected, spec.offset) else {
         return Ok(None);
     };
     let now = clock.call0()?.extract::<i64>()?;
-    let status = if legacy.is_active {
+    let status = if projection.legacy.is_active {
         &spec.active
     } else {
         &spec.idle
     };
     let website = PyDict::new(py);
     website.set_item("status", status)?;
-    website.set_item("timestamp", legacy.timestamp)?;
+    website.set_item("timestamp", projection.legacy.timestamp)?;
     let aggregated = website.copy()?;
-    if i128::from(now) - i128::from(legacy.timestamp) > i128::from(offline_threshold) {
+    if projection.is_offline(now, offline_threshold) {
         aggregated.set_item("status", "offline")?;
     }
-    let presence = modern(py, active, connected)?;
+    let presence = PyDict::new(py);
+    presence.set_item("active_timestamp", projection.active_timestamp)?;
+    presence.set_item("idle_timestamp", projection.idle_timestamp)?;
     presence.set_item("aggregated", aggregated)?;
     presence.set_item("website", website)?;
     let result = PyDict::new(py);

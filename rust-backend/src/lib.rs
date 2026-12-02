@@ -201,7 +201,7 @@ mod python_media;
 #[cfg(feature = "python")]
 mod python_highlight;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "python", feature = "http", test))]
 mod presence;
 
 #[cfg(feature = "python")]
