@@ -1,6 +1,6 @@
 #![cfg(all(feature = "http", target_os = "linux"))]
 
-use _zulip_backend::http::user_directory::authenticated_ids;
+use _zulip_backend::http::user_directory::{authenticated_ids, spectator_ids};
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -77,6 +77,40 @@ async fn authenticated_directory_matches_django() {
             .await
             .unwrap()
             .is_empty()
+    );
+    #[derive(Deserialize)]
+    struct SpectatorCase {
+        label: String,
+        realm: i32,
+        public_enabled: bool,
+        partial: bool,
+        selector: Option<Vec<i32>>,
+        expected: Option<Vec<i32>>,
+    }
+    let spectators: Vec<SpectatorCase> =
+        serde_json::from_reader(fs::File::open(root.join("directory-spectator.json")).unwrap())
+            .unwrap();
+    assert_eq!(spectators.len(), 6);
+    for case in spectators {
+        let ids = spectator_ids(
+            &tx,
+            case.realm,
+            case.selector.as_deref(),
+            case.partial,
+            case.public_enabled,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids, case.expected, "{}", case.label);
+    }
+    assert!(
+        spectator_ids(&tx, -1, None, false, true)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    eprintln!(
+        "6 synthetic spectator directory selections match Django and anonymous API authentication is unchanged."
     );
     tx.rollback().await.unwrap();
     drop(client);

@@ -58,3 +58,40 @@ pub async fn authenticated_ids(
         .map(|row| row.try_get(0))
         .collect()
 }
+
+const SPECTATOR_IDS: &str = "
+    SELECT ARRAY(
+        SELECT u.id
+          FROM zulip.zerver_userprofile AS u
+         WHERE u.realm_id = realm.id
+           AND (($2::integer[] IS NOT NULL AND u.id = ANY($2))
+                OR ($2::integer[] IS NULL AND (NOT $3 OR u.is_bot)))
+         ORDER BY u.id
+    )
+      FROM zulip.zerver_realm AS realm
+     WHERE realm.id = $1 AND NOT realm.deactivated
+       AND realm.enable_spectator_access AND realm.plan_type <> 2
+       AND EXISTS (
+           SELECT 1 FROM zulip.zerver_stream AS s
+            WHERE s.realm_id = realm.id AND s.is_web_public
+              AND NOT s.invite_only AND s.history_public_to_subscribers
+       )";
+
+/// Return None if the realm has not enabled public spectator access.
+/// The caller provides a realm selected by the authenticated host machinery,
+/// and separately decides which HTTP alias may call this spectator reader.
+pub async fn spectator_ids(
+    db: &impl GenericClient,
+    realm: i32,
+    ids: Option<&[i32]>,
+    partial: bool,
+    server_public_streams: bool,
+) -> Result<Option<Vec<i32>>, Error> {
+    if !server_public_streams {
+        return Ok(None);
+    }
+    db.query_opt(SPECTATOR_IDS, &[&realm, &ids, &partial])
+        .await?
+        .map(|row| row.try_get(0))
+        .transpose()
+}

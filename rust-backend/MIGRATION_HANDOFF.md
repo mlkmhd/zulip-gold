@@ -12245,3 +12245,9 @@ authenticated members and guests. It keeps the explicit-ID filter
 distinct from full and partial bot-plus-self modes, and checks realm
 scope and active viewer before returning IDs. Cards, anonymous public
 view, HTTP routing, and independent coverage are not changed here.
+
+The separate unrouted spectator selector checks server opt-in, realm
+enablement, plan and existence of a public-history channel. On the
+synthetic Django database it matches six anonymous web outcomes; the
+API continues to require credentials. No spectator card serialization
+or anonymous router activation is included here.

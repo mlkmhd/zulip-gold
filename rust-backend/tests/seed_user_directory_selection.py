@@ -86,6 +86,54 @@ def main() -> None:
         )
     (root / "directory-selection.json").write_text(json.dumps(cases))
 
+    other = Realm.objects.get(string_id="zephyr")
+    owner_role = realm.plan_type
+    assert owner_role != Realm.PLAN_TYPE_LIMITED
+    Realm.objects.filter(id__in=[realm.id, other.id]).update(enable_spectator_access=True)
+    Stream.objects.filter(realm=other).update(is_web_public=False)
+    Stream.objects.filter(id=stream.id).update(
+        is_web_public=True,
+        invite_only=False,
+        history_public_to_subscribers=True,
+    )
+    spectator = []
+    for label, scope, public_enabled, partial, selector in (
+        ("public-full", realm, True, False, None),
+        ("public-bots-only", realm, True, True, None),
+        ("public-requested", realm, True, True, [inactive.id, bot.id, foreign.id]),
+        ("public-empty", realm, True, False, []),
+        ("global-disabled", realm, False, False, None),
+        ("no-public-stream", other, True, False, None),
+    ):
+        query = {"user_ids": json.dumps(selector)} if selector is not None else {}
+        with override_settings(PARTIAL_USERS=partial, WEB_PUBLIC_STREAMS_ENABLED=public_enabled):
+            response = Client().get("/json/users", query, headers={"Host": scope.host})
+            blocked = Client().get("/api/v1/users", query, headers={"Host": scope.host})
+        assert blocked.status_code == 401, (label, blocked.status_code)
+        expected = None
+        if label in ("global-disabled", "no-public-stream"):
+            assert response.status_code in (400, 401, 403), (label, response.status_code)
+        else:
+            assert response.status_code == 200, (label, response.status_code)
+            members = response.json()["members"]
+            for row in members:
+                assert row["delivery_email"] is None and "timezone" not in row
+                assert len(row["date_joined"]) == 10 and "profile_data" not in row
+            expected = sorted(row["user_id"] for row in members)
+            if label == "public-bots-only":
+                assert bot.id in expected and inactive.id not in expected
+        spectator.append(
+            {
+                "label": label,
+                "realm": scope.id,
+                "public_enabled": public_enabled,
+                "partial": partial,
+                "selector": selector,
+                "expected": expected,
+            }
+        )
+    (root / "directory-spectator.json").write_text(json.dumps(spectator))
+
 
 if __name__ == "__main__":
     main()
