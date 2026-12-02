@@ -175,6 +175,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         emoji_url_base: None,
         own_profile_rehearsal: None,
         presence_rehearsal: presence,
+        realm_presence_rehearsal: None,
         user_group_read_pilot: false,
         user_group_detail_read_pilot: false,
         user_group_membership_read_pilot: false,

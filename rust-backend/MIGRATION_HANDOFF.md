@@ -12114,3 +12114,7 @@ bot viewer and a separate realm. History is capped at fourteen days and
 returns eligible active humans and visible email keys, without the
 single-user offline marker or an update cursor. No endpoint routing,
 policy defaults or independent coverage changed.
+
+Both legacy realm-presence aliases now have private TCP fixtures using
+the existing Basic and signed-session request dispatcher. The normal
+binary leaves this pilot off; no deployment route or coverage increment.

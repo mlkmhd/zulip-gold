@@ -273,6 +273,7 @@ async fn user_read_router(
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
             own_profile_rehearsal,
             presence_rehearsal,
+            realm_presence_rehearsal: None,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,

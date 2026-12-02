@@ -96,10 +96,32 @@ def main() -> None:
             token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
             client = Client()
             with override_settings(CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE=limits):
+                auth = {"Authorization": f"Basic {token}"}
                 reply = client.get(
-                    "/api/v1/realm/presence",
-                    headers={"Host": actor.realm.host, "Authorization": f"Basic {token}"},
+                    "/api/v1/realm/presence", headers={"Host": actor.realm.host, **auth}
                 )
+                assert (
+                    client.head(
+                        "/api/v1/realm/presence", headers={"Host": actor.realm.host, **auth}
+                    ).status_code
+                    == 200
+                )
+                transports = [{"path": "/api/v1/realm/presence", "headers": auth}]
+                if not actor.is_bot:
+                    web = Client()
+                    web.force_login(actor)
+                    cookie = {
+                        "Cookie": f"{settings.SESSION_COOKIE_NAME}={web.cookies[settings.SESSION_COOKIE_NAME].value}"
+                    }
+                    web_get = web.get("/json/realm/presence", headers={"Host": actor.realm.host})
+                    assert web_get.status_code == 200 and web_get.json() == reply.json()
+                    assert (
+                        web.head(
+                            "/json/realm/presence", headers={"Host": actor.realm.host}
+                        ).status_code
+                        == 200
+                    )
+                    transports.append({"path": "/json/realm/presence", "headers": cookie})
             assert reply.status_code == 200, (label, reply.status_code)
             result = reply.json()
             assert result.pop("result") == "success" and result.pop("msg") == ""
@@ -115,6 +137,8 @@ def main() -> None:
                     "realm": actor.realm_id,
                     "limits": limits,
                     "expected": result,
+                    "host": actor.realm.host,
+                    "transports": transports,
                 }
             )
     (root / "realm-presence-reference.json").write_text(
@@ -124,9 +148,14 @@ def main() -> None:
                 "server_timestamp": clock.timestamp(),
                 "offset_seconds": settings.PRESENCE_LEGACY_EVENT_OFFSET_FOR_ACTIVITY_SECONDS,
                 "cases": cases,
+                "external_host": settings.EXTERNAL_HOST,
+                "session_cookie": settings.SESSION_COOKIE_NAME,
+                "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                "auth_backends": settings.AUTHENTICATION_BACKENDS,
             }
         )
     )
+    (root / "realm-presence-fixture-signing").write_text(settings.SECRET_KEY)
     print(f"Django recorded {len(cases)} legacy realm-presence responses.", flush=True)
 
 

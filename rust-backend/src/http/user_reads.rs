@@ -71,6 +71,7 @@ enum Endpoint {
     UserStatus(Option<i32>),
     OwnProfile,
     SinglePresence,
+    RealmPresence,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
     ChannelMembers(Option<i64>),
@@ -134,6 +135,7 @@ impl Endpoint {
             Self::UserStatus(_) => "get_status_backend",
             Self::OwnProfile => "get_profile_backend",
             Self::SinglePresence => "get_presence_backend",
+            Self::RealmPresence => "get_statuses_for_realm",
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
             Self::ChannelMembers(_) => "get_subscribers_backend",
@@ -271,6 +273,31 @@ impl Endpoint {
                 return Ok(format!("\"topics\":{topics}{extra}"));
             }
             Self::SinglePresence => unreachable!("presence has a decoded path parameter"),
+            Self::RealmPresence => {
+                use super::realm_presence::{ReadOutcome, Timing, read};
+                let pilot = state
+                    .realm_presence_rehearsal
+                    .as_ref()
+                    .expect("realm presence configured");
+                let when = (pilot.clock)()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_err(|_| ApiError::DatabaseUnavailable)?;
+                let timing = Timing {
+                    sampled_at_us: i64::try_from(when.as_micros())
+                        .map_err(|_| ApiError::DatabaseUnavailable)?,
+                    offset_seconds: pilot.offset_seconds,
+                    server_timestamp: when.as_secs_f64(),
+                };
+                let payload =
+                    match read(database, user_id, realm_id, pilot.group_limits, &timing).await? {
+                        ReadOutcome::Present(payload) => payload,
+                        ReadOutcome::UnknownViewer => return Err(ApiError::MissingAuthentication),
+                        ReadOutcome::Unsupported => return Err(ApiError::DatabaseUnavailable),
+                    };
+                let body =
+                    serde_json::to_string(&payload).expect("realm presence serializes to JSON");
+                return Ok(body[1..body.len() - 1].to_owned());
+            }
             Self::OwnProfile => {
                 let profile = state
                     .own_profile_rehearsal
@@ -538,6 +565,7 @@ pub(super) struct UserReads {
     sessions: Option<Arc<Sessions>>,
     own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
+    realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -636,6 +664,7 @@ impl UserReads {
             sessions,
             own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
+            realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -1397,6 +1426,9 @@ async fn respond_with_target(
         bot_storage::PATH | bot_storage::SESSION_PATH => Endpoint::BotStorage,
         linkifiers::PATH | linkifiers::SESSION_PATH => Endpoint::Linkifiers,
         realm_domains::PATH | realm_domains::SESSION_PATH => Endpoint::RealmDomains,
+        super::realm_presence::PATH | super::realm_presence::SESSION_PATH => {
+            Endpoint::RealmPresence
+        }
         realm_emoji::PATH | realm_emoji::SESSION_PATH => Endpoint::RealmEmoji,
         custom_profile_fields::PATH | custom_profile_fields::SESSION_PATH => {
             Endpoint::CustomProfileFields
@@ -2025,6 +2057,7 @@ fn error_response(
             | Endpoint::UserStatus(_)
             | Endpoint::OwnProfile
             | Endpoint::SinglePresence
+            | Endpoint::RealmPresence
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)
             | Endpoint::ChannelMembers(_)

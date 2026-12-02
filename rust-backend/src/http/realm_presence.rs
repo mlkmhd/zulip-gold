@@ -153,3 +153,13 @@ pub async fn read(
         server_timestamp: timing.server_timestamp,
     }))
 }
+
+pub const PATH: &str = "/api/v1/realm/presence";
+pub const SESSION_PATH: &str = "/json/realm/presence";
+
+/// Private opt-in config, separate from the single-user route.
+pub struct Rehearsal {
+    pub group_limits: bool,
+    pub offset_seconds: i64,
+    pub clock: fn() -> std::time::SystemTime,
+}

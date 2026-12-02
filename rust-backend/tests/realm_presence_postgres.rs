@@ -16,6 +16,10 @@ struct Fixture {
     server_timestamp: f64,
     offset_seconds: i64,
     cases: Vec<Case>,
+    external_host: String,
+    session_cookie: String,
+    csrf_cookie: String,
+    auth_backends: Value,
 }
 #[derive(Deserialize)]
 struct Case {
@@ -24,6 +28,14 @@ struct Case {
     realm: i32,
     limits: bool,
     expected: Value,
+    host: String,
+    transports: Vec<Transport>,
+}
+
+#[derive(Deserialize)]
+struct Transport {
+    path: String,
+    headers: std::collections::BTreeMap<String, String>,
 }
 
 #[tokio::test]
@@ -90,4 +102,165 @@ async fn legacy_realm_presence_matches_django() {
         "{} legacy realm batches matched Django; history, guest filtering and tenant boundaries checked.",
         fixture.cases.len()
     );
+    verify_tcp(&root, fixture).await;
+}
+
+async fn verify_tcp(root: &Path, fixture: Fixture) {
+    use _zulip_backend::http::{
+        SessionConfig, UserReadConfig, realm_presence::Rehearsal, router_with_user_reads,
+    };
+    use std::{
+        net::SocketAddr,
+        time::{Duration, SystemTime},
+    };
+    fn fixture_clock() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs_f64(1796198400.25)
+    }
+    assert_eq!(
+        fixture_clock()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64(),
+        fixture.server_timestamp
+    );
+    let dsn = format!(
+        "host={}/pg-sock port=55439 user=fixture dbname=zulip_test",
+        root.display()
+    );
+    let sign_path = root.join("realm-presence-fixture-signing");
+    let backends = fixture.auth_backends.to_string();
+    let config = |presence| UserReadConfig {
+        database: &dsn,
+        external_host: &fixture.external_host,
+        emoji_url_base: None,
+        own_profile_rehearsal: None,
+        presence_rehearsal: None,
+        realm_presence_rehearsal: presence,
+        user_group_read_pilot: false,
+        user_group_detail_read_pilot: false,
+        user_group_membership_read_pilot: false,
+        channel_id_read_pilot: false,
+        user_status_read_pilot: false,
+        subscription_status_read_pilot: false,
+        subscribed_channels_read_pilot: false,
+        channel_members_read_pilot: false,
+        channel_details_read_pilot: false,
+        channel_list_read_pilot: false,
+        read_receipts_read_pilot: false,
+        export_consents_read_pilot: false,
+        channel_topics_lowercase_file: None,
+        rate_limit: None,
+        activity: None,
+        alert_word_cache_manifest: None,
+        alert_word_lowercase_file: None,
+        alert_word_posts: false,
+        draft_deletes: false,
+        draft_writes: None,
+        reminder_deletes: false,
+        scheduled_message_deletes: false,
+        bot_storage_deletes: false,
+        bot_storage_size_limit: None,
+        navigation_view_posts: false,
+        navigation_view_details: false,
+        web_post_scheme: None,
+        saved_snippet_max_content_length: None,
+        session: Some(SessionConfig {
+            secret_file: &sign_path,
+            backends: &backends,
+            cookie_name: &fixture.session_cookie,
+            csrf_cookie_name: &fixture.csrf_cookie,
+        }),
+    };
+
+    let settings = |group_limits| Rehearsal {
+        group_limits,
+        offset_seconds: fixture.offset_seconds,
+        clock: fixture_clock,
+    };
+    let mut listeners = Vec::<SocketAddr>::new();
+    let mut servers = Vec::new();
+    for variant in [None, Some(settings(false)), Some(settings(true))] {
+        let app = router_with_user_reads(Path::new("../locale"), config(variant))
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listeners.push(listener.local_addr().unwrap());
+        servers.push(tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap()
+        }));
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut verified = 0;
+        for case in fixture.cases {
+            let addr = listeners[usize::from(case.limits) + 1];
+            for transport in case.transports {
+                let (status, data) = call(addr, &case.host, &transport, "GET", true);
+                assert_eq!(status, 200, "{}", case.label);
+                let mut payload: Value = serde_json::from_str(&data).unwrap();
+                assert_eq!(
+                    payload.as_object_mut().unwrap().remove("result"),
+                    Some("success".into())
+                );
+                assert_eq!(
+                    payload.as_object_mut().unwrap().remove("msg"),
+                    Some("".into())
+                );
+                assert_eq!(payload, case.expected, "{}", case.label);
+                let (status, body) = call(addr, &case.host, &transport, "HEAD", true);
+                assert_eq!(status, 200);
+                assert!(body.is_empty());
+                assert_eq!(
+                    call(listeners[0], &case.host, &transport, "GET", true).0,
+                    404
+                );
+                assert!(matches!(
+                    call(addr, &case.host, &transport, "GET", false).0,
+                    302 | 401
+                ));
+                verified += 1;
+            }
+        }
+        assert_eq!(verified, 9);
+        eprintln!("9 Basic/session GET/HEAD cases match Django on private realm-presence TCP.");
+    })
+    .await
+    .unwrap();
+    for server in servers {
+        server.abort();
+    }
+}
+
+fn call(
+    addr: std::net::SocketAddr,
+    host: &str,
+    transport: &Transport,
+    method: &str,
+    authenticated: bool,
+) -> (u16, String) {
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        time::Duration,
+    };
+    let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(
+        tcp,
+        "{method} {} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n",
+        transport.path
+    )
+    .unwrap();
+    if authenticated {
+        for (k, v) in &transport.headers {
+            write!(tcp, "{k}: {v}\r\n").unwrap();
+        }
+    }
+    write!(tcp, "\r\n").unwrap();
+    let mut response = String::new();
+    tcp.read_to_string(&mut response).unwrap();
+    let (meta, data) = response.split_once("\r\n\r\n").unwrap();
+    (
+        meta.split_whitespace().nth(1).unwrap().parse().unwrap(),
+        data.to_owned(),
+    )
 }
