@@ -339,6 +339,7 @@ async fn user_read_router(
             own_profile_rehearsal,
             peer_profile_rehearsal,
             peer_email_rehearsal,
+            directory_rehearsal: None,
             presence_rehearsal,
             realm_presence_rehearsal,
             own_subscription_threshold,

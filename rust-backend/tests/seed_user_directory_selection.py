@@ -224,6 +224,84 @@ def main() -> None:
         )
     (root / "directory-option-cases.json").write_text(json.dumps(option_cases))
 
+    wire = []
+    for case in cases + spectator:
+        is_spectator = "actor" not in case
+        realm_scope = Realm.objects.get(id=case["realm"])
+        client = Client()
+        credentials = {}
+        if not is_spectator:
+            actor = users.get(id=case["actor"])
+            token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+            credentials = {"Authorization": f"Basic {token}"}
+        params = {
+            "client_gravatar": "false",
+            "include_custom_profile_fields": "true",
+            "z": "ignored",
+        }
+        if case["selector"] is not None:
+            params["user_ids"] = json.dumps(case["selector"])
+        from urllib.parse import urlencode
+
+        loc = "/json/users" if is_spectator else "/api/v1/users"
+        path = loc + "?" + urlencode(params)
+        public = case.get("public_enabled", True)
+        with override_settings(
+            PARTIAL_USERS=case["partial"],
+            WEB_PUBLIC_STREAMS_ENABLED=public,
+            ENABLE_GRAVATAR=True,
+            GRAVATAR_REALM_OVERRIDE={},
+            DEFAULT_AVATAR_URI=None,
+        ):
+            response = client.get(path, headers={"Host": realm_scope.host, **credentials})
+            head = client.head(path, headers={"Host": realm_scope.host, **credentials})
+        assert response.status_code == head.status_code and not head.content
+        wire.append(
+            {
+                "path": path,
+                "headers": credentials,
+                "host": realm_scope.host,
+                "partial": case["partial"],
+                "public": public,
+                "status": response.status_code,
+                "body": response.json(),
+            }
+        )
+    member_api = next(case for case in cases if case["label"] == "member-full")
+    for suffix in ("", "?user_ids=[1,true]", "?user_ids={}", "?user_ids=bad"):
+        actor = users.get(id=member_api["actor"])
+        client = Client()
+        client.force_login(actor)
+        cookie = {
+            "Cookie": f"{settings.SESSION_COOKIE_NAME}={client.cookies[settings.SESSION_COOKIE_NAME].value}"
+        }
+        path = "/json/users" + suffix
+        response = client.get(path, headers={"Host": actor.realm.host})
+        assert response.status_code == (400 if suffix else 200)
+        wire.append(
+            {
+                "path": path,
+                "headers": cookie,
+                "host": actor.realm.host,
+                "partial": False,
+                "public": True,
+                "status": response.status_code,
+                "body": response.json(),
+            }
+        )
+    (root / "directory-http.json").write_text(
+        json.dumps(
+            {
+                "external_host": settings.EXTERNAL_HOST,
+                "session_cookie": settings.SESSION_COOKIE_NAME,
+                "csrf_cookie": settings.CSRF_COOKIE_NAME,
+                "auth_backends": settings.AUTHENTICATION_BACKENDS,
+                "cases": wire,
+            }
+        )
+    )
+    (root / "directory-fixture-signing").write_text(settings.SECRET_KEY)
+
 
 if __name__ == "__main__":
     main()

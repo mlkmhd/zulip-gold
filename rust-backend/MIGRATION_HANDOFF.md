@@ -12268,3 +12268,9 @@ The scoped Rust directory now has a separately tested parser for the
 strict user_ids JSON filter. Ten actual Django cases check omitted and
 empty lists, duplicates, oversized numeric IDs, malformed JSON, and
 indexed item errors. No request routing or independent coverage change.
+
+The directory HTTP runner is now opt-in for private testing. Seventeen
+public, protected and authenticated paths share the existing dispatcher
+and preserve Basic authentication on REST. Actual synthetic Django
+GET and HEAD results cover limit and field options and strict item
+errors. Normal binary and the independent coverage are unchanged.

@@ -43,6 +43,7 @@ use super::{
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
     unicode_lowercase::UnicodeLowercase,
+    user_directory::{self, DirectorySelection, UserIdsError},
     user_status_read::{self, ReadOutcome as StatusReadOutcome},
 };
 
@@ -73,6 +74,7 @@ enum Endpoint {
     OwnProfile,
     NumericPeerProfile(Option<i32>),
     EmailPeerProfile,
+    UserDirectory,
     SinglePresence,
     RealmPresence,
     OwnSubscriptions,
@@ -140,6 +142,7 @@ impl Endpoint {
             Self::OwnProfile => "get_profile_backend",
             Self::NumericPeerProfile(_) => "get_member_backend",
             Self::EmailPeerProfile => "get_user_by_email",
+            Self::UserDirectory => "get_members_backend",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
             Self::OwnSubscriptions => "list_subscriptions_backend",
@@ -325,6 +328,9 @@ impl Endpoint {
                 let body =
                     serde_json::to_string(&payload).expect("realm presence serializes to JSON");
                 return Ok(body[1..body.len() - 1].to_owned());
+            }
+            Self::UserDirectory => {
+                return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
             Self::NumericPeerProfile(_) | Self::EmailPeerProfile => {
                 let form = Form::from_query(query).map_err(ApiError::Form)?;
@@ -662,6 +668,7 @@ pub(super) struct UserReads {
     own_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     peer_profile_rehearsal: Option<Arc<ProfileReadRehearsal>>,
     peer_email_rehearsal: Option<Arc<peer_profile_card::EmailRehearsal>>,
+    directory_rehearsal: Option<Arc<user_directory::Rehearsal>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
@@ -764,6 +771,7 @@ impl UserReads {
             own_profile_rehearsal: settings.own_profile_rehearsal.map(Arc::new),
             peer_profile_rehearsal: settings.peer_profile_rehearsal.map(Arc::new),
             peer_email_rehearsal: settings.peer_email_rehearsal.map(Arc::new),
+            directory_rehearsal: settings.directory_rehearsal.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
@@ -1566,6 +1574,7 @@ async fn respond_with_target(
         scheduled_messages::REMINDERS_PATH | scheduled_messages::SESSION_REMINDERS_PATH => {
             Endpoint::Reminders
         }
+        "/api/v1/users" | "/json/users" => Endpoint::UserDirectory,
         _ => Endpoint::AlertWords,
     });
     let browser_session = if uri.path().starts_with("/json/") {
@@ -1627,6 +1636,15 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
+                    if matches!(endpoint, Endpoint::UserDirectory) && requested_write.is_none() {
+                        let database = state.database.client().await.map_err(ApiError::database_unavailable)?;
+                        let realm = database.query_opt(
+                            "SELECT id FROM zulip.zerver_realm WHERE string_id = $1 AND NOT deactivated",
+                            &[&subdomain],
+                        ).await?.ok_or(ApiError::MissingAuthentication)?.try_get::<_, i32>(0)?;
+                        let fields = directory_fields(&state, &database, None, realm, uri.query()).await?;
+                        return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"));
+                    }
                     return Err(ApiError::MissingAuthentication);
                 }
             };
@@ -2146,6 +2164,67 @@ async fn presence_fields(
     Ok(json[1..json.len() - 1].to_owned())
 }
 
+async fn directory_fields(
+    state: &UserReads,
+    database: &Client,
+    actor: Option<i32>,
+    realm: i32,
+    query: Option<&str>,
+) -> Result<String, ApiError> {
+    let policy = state
+        .directory_rehearsal
+        .as_ref()
+        .expect("directory pilot configured");
+    let form = Form::from_query(query).map_err(ApiError::Form)?;
+    let client_gravatar = form
+        .json_bool("client_gravatar")
+        .map_err(ApiError::Form)?
+        .unwrap_or(true);
+    let include_fields = form
+        .json_bool("include_custom_profile_fields")
+        .map_err(ApiError::Form)?
+        .unwrap_or(false);
+    let ids = user_directory::parse_user_ids(form.value("user_ids")).map_err(|error| {
+        ApiError::Form(match error {
+            UserIdsError::InvalidJson => FormError::InvalidJson("user_ids"),
+            UserIdsError::ExpectedList => FormError::ExpectedList("user_ids"),
+            UserIdsError::ExpectedInteger(index) => {
+                FormError::ExpectedIntegerItem("user_ids", index)
+            }
+        })
+    })?;
+    let cards = user_directory::read_directory(
+        database,
+        DirectorySelection {
+            actor,
+            realm,
+            ids: ids.as_deref(),
+            partial: policy.partial,
+            server_public_streams: policy.server_public_streams,
+            include_fields,
+            client_gravatar,
+        },
+        &policy.presentation,
+    )
+    .await
+    .map_err(|error| match error {
+        peer_profile_card::ReadError::Database(error) => ApiError::database_unavailable(error),
+        _ => ApiError::DatabaseUnavailable,
+    })?
+    .ok_or(ApiError::MissingAuthentication)?;
+    let body = serde_json::to_string(&cards).expect("directory serializes to JSON");
+    let extra = ignored_parameters(
+        &form,
+        &[
+            "client_gravatar",
+            "include_custom_profile_fields",
+            "user_ids",
+            "client",
+        ],
+    );
+    Ok(format!("\"members\":{body}{extra}"))
+}
+
 fn ignored_parameters(form: &Form, processed: &[&str]) -> String {
     let ignored = form.ignored_parameters(processed);
     if ignored.is_empty() {
@@ -2183,6 +2262,7 @@ fn error_response(
             | Endpoint::OwnProfile
             | Endpoint::NumericPeerProfile(_)
             | Endpoint::EmailPeerProfile
+            | Endpoint::UserDirectory
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
             | Endpoint::OwnSubscriptions
@@ -2353,6 +2433,11 @@ fn error_response(
             "BAD_REQUEST",
             "{var_name} is not valid JSON",
         ),
+        ApiError::Form(FormError::ExpectedIntegerItem(..)) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "{var_name} is not an integer",
+        ),
         ApiError::Form(FormError::ExpectedList(_)) => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -2458,9 +2543,9 @@ fn error_response(
             | FormError::ExpectedList(name)
             | FormError::ExpectedDict(name),
         ) => translated.replace("{var_name}", name),
-        ApiError::Form(FormError::ExpectedString(name, index)) => {
-            translated.replace("{var_name}", &format!("{name}[{index}]"))
-        }
+        ApiError::Form(
+            FormError::ExpectedString(name, index) | FormError::ExpectedIntegerItem(name, index),
+        ) => translated.replace("{var_name}", &format!("{name}[{index}]")),
         ApiError::Form(FormError::ExpectedDictString(name, key)) => {
             translated.replace("{var_name}", &format!("{name}[{key}]"))
         }

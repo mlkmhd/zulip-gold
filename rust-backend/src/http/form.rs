@@ -17,6 +17,7 @@ pub(super) enum FormError {
     InvalidJson(&'static str),
     ExpectedBoolean(&'static str),
     ExpectedList(&'static str),
+    ExpectedIntegerItem(&'static str, usize),
     ExpectedDict(&'static str),
     ExpectedString(&'static str, usize),
     ExpectedDictString(&'static str, String),

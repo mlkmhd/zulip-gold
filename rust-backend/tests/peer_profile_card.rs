@@ -307,6 +307,7 @@ async fn verify_tcp(root: &Path) {
             )
             .unwrap()
         }),
+        directory_rehearsal: None,
         presence_rehearsal: None,
         realm_presence_rehearsal: None,
         own_subscription_threshold: None,

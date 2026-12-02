@@ -291,3 +291,10 @@ pub fn parse_user_ids(raw: Option<&str>) -> Result<Option<Vec<i32>>, UserIdsErro
     }
     Ok(Some(ids))
 }
+
+/// Private pilot settings; callers must opt in explicitly.
+pub struct Rehearsal {
+    pub presentation: ProfileReadRehearsal,
+    pub partial: bool,
+    pub server_public_streams: bool,
+}
