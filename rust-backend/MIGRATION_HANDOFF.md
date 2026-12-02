@@ -12167,3 +12167,10 @@ for different delivery-email visibility, gravatar choices, custom fields,
 and human/bot and inactive cards. Unlike /users/me, its envelope uses
 the user key and omits the private max_message_id field. No authorization,
 avatar URL generation, HTTP routing, or coverage changes in this slice.
+
+The unrouted numeric card projection can now read the exact authorized
+PostgreSQL target with actor and realm scope, role-based delivery-email
+masking, and requested profile fields. Five synthetic snapshots compare
+to the actual Django HTTP body, with the avatar provider fixture-driven.
+Guest target selection, runtime avatar resolution, and live HTTP routing
+are not exercised by or enabled by this checkpoint.

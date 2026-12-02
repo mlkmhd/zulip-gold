@@ -116,6 +116,47 @@ def main() -> None:
     assert "profile_data" not in cards["public-server"]
     (root / "peer-profile-card.json").write_text(json.dumps(cases))
 
+    users.filter(id=target.id).update(
+        email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_ADMINS,
+        is_active=True,
+        is_deleted=False,
+    )
+    from scripts.lib.zulip_tools import get_tzdata_zi
+
+    with get_tzdata_zi() as tzdata:
+        (root / "peer-tzdata.zi").write_text(tzdata.read())
+    refs = []
+    for label, actor, peer, custom, gravatar in (
+        ("member-hidden", member, target, True, True),
+        ("administrator-visible", administrator, target, True, True),
+        ("self-visible", target, target, False, False),
+        ("member-public", member, administrator, False, True),
+        ("bot", administrator, bot, True, False),
+    ):
+        token = b64encode(f"{actor.delivery_email}:{actor.api_key}".encode()).decode()
+        with override_settings(ENABLE_GRAVATAR=True):
+            result = Client().get(
+                f"/api/v1/users/{peer.id}",
+                {
+                    "client_gravatar": json.dumps(gravatar),
+                    "include_custom_profile_fields": json.dumps(custom),
+                },
+                headers={"Host": actor.realm.host, "Authorization": f"Basic {token}"},
+            )
+        assert result.status_code == 200
+        refs.append(
+            {
+                "label": label,
+                "actor": actor.id,
+                "realm": realm.id,
+                "target": peer.id,
+                "include_fields": custom,
+                "client_gravatar": gravatar,
+                "expected": result.json(),
+            }
+        )
+    (root / "peer-profile-db.json").write_text(json.dumps(refs))
+
 
 if __name__ == "__main__":
     main()
