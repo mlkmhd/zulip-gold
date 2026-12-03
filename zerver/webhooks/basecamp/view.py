@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -35,6 +36,30 @@ ALL_EVENT_TYPES = [
     "todo",
     "comment",
 ]
+
+
+_basecamp_display = load_native_contract("ZULIP_RUST_BASECAMP_DISPLAY", "BASECAMP_DISPLAY_API")
+_render_prepared_basecamp = getattr(_basecamp_display, "render_prepared_basecamp", None)
+
+_BODY_VARIANTS = {
+    DOCUMENT_TEMPLATE: "document",
+    QUESTION_TEMPLATE: "question",
+    QUESTIONS_ANSWER_TEMPLATE: "answer",
+    COMMENT_TEMPLATE: "comment",
+    MESSAGE_TEMPLATE: "message",
+    TODO_LIST_TEMPLATE: "todo list",
+    TODO_TEMPLATE: "todo task",
+}
+
+
+def _render_notice(template: str, **fields: str) -> str:
+    if callable(_render_prepared_basecamp):
+        variant = _BODY_VARIANTS.get(template.removesuffix("."))
+        if variant is not None:
+            rendered = _render_prepared_basecamp(variant, template.endswith("."), fields)
+            if isinstance(rendered, str):
+                return rendered
+    return template.format(**fields)
 
 
 @webhook_view("Basecamp", all_event_types=ALL_EVENT_TYPES)
@@ -126,7 +151,8 @@ def get_questions_answer_body(event: str, payload: WildValue) -> str:
     title = question["title"].tame(check_string)
     template = add_punctuation_if_necessary(QUESTIONS_ANSWER_TEMPLATE, title)
 
-    return template.format(
+    return _render_notice(
+        template,
         user_name=get_event_creator(payload),
         verb=verb,
         answer_url=get_topic_url(payload),
@@ -140,7 +166,8 @@ def get_comment_body(event: str, payload: WildValue) -> str:
     task = payload["recording"]["parent"]
     template = add_punctuation_if_necessary(COMMENT_TEMPLATE, task["title"].tame(check_string))
 
-    return template.format(
+    return _render_notice(
+        template,
         user_name=get_event_creator(payload),
         verb=verb,
         answer_url=get_topic_url(payload),
@@ -170,7 +197,8 @@ def get_generic_body(event: str, payload: WildValue, prefix: str, template: str)
     title = get_topic_title(payload)
     template = add_punctuation_if_necessary(template, title)
 
-    return template.format(
+    return _render_notice(
+        template,
         user_name=get_event_creator(payload),
         verb=verb,
         title=get_topic_title(payload),

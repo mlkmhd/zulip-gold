@@ -994,3 +994,39 @@ pub(crate) fn render_prepared_beeminder(
         "You are going to derail from goal **{goal_name}** in **{time} hours**. You need **{limsum}** to avoid derailing.\n* Pledge: **\x24{pledge}** {expression}\n"
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_basecamp(
+    variant: &Bound<'_, PyAny>,
+    period: bool,
+    values: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let values = values.cast_exact::<pyo3::types::PyDict>().ok()?;
+    let field = |key| -> Option<String> {
+        let value = values.get_item(key).ok()??;
+        Some(text(&value)?.to_owned())
+    };
+    let variant = text(variant)?;
+    let creator = field("user_name")?;
+    let verb = field("verb")?;
+    let target = match variant {
+        "document" | "question" | "message" | "todo list" | "todo task" => {
+            format!("{variant} [{}]({})", field("title")?, field("url")?)
+        }
+        "answer" => format!(
+            "[answer]({}) of the question [{}]({})",
+            field("answer_url")?,
+            field("question_title")?,
+            field("question_url")?
+        ),
+        "comment" => format!(
+            "[comment]({}) of the task [{}]({})",
+            field("answer_url")?,
+            field("task_title")?,
+            field("task_url")?
+        ),
+        _ => return None,
+    };
+    let end = if period { "." } else { "" };
+    Some(format!("{creator} {verb} the {target}{end}"))
+}
