@@ -119,6 +119,15 @@ class SonarqubeDisplayRustTest(TestCase):
             self.assertIsNone(metric)
             self.assertIsNone(join)
 
+    def test_prepared_analysis_keeps_empty_branch_and_surrogates(self) -> None:
+        for branch in (None, "", "feature/آ", "\ud800"):
+            for conditions in ("", "* First condition.\n* \udc00"):
+                with self.subTest(branch=branch, conditions=conditions):
+                    args = ("پروژه", "https://example.com/analysis", branch, "error", conditions)
+                    with patch.object(view, "_rust_render_sonarqube_analysis", None):
+                        reference = view._render_analysis(*args)
+                    self.assertEqual(view._render_analysis(*args), reference)
+
     def test_declines_malformed_and_legacy_error(self) -> None:
         self.assertEqual(view.parse_metric_name(Derived("not_used")), "override _")
         self.assertEqual(view.parse_metric_name("_\ud800_"), " \ud800 ")

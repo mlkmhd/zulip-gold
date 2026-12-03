@@ -1832,6 +1832,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_sonarqube_display::{
         format_sonarqube_metric_label, join_sonarqube_condition_lines,
+        render_prepared_sonarqube_analysis,
     };
 
     #[pymodule_export]

@@ -43,3 +43,38 @@ pub(crate) fn join_sonarqube_condition_lines<'py>(
     }
     python_string_from_bytes(py, &text)
 }
+
+fn append_field(text: &mut Vec<u8>, value: &Bound<'_, PyAny>) -> Option<()> {
+    text.extend_from_slice(&python_string_bytes(value.cast_exact::<PyString>().ok()?)?);
+    Some(())
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_sonarqube_analysis<'py>(
+    py: Python<'py>,
+    project_name: &Bound<'py, PyAny>,
+    project_url: &Bound<'py, PyAny>,
+    branch: &Bound<'py, PyAny>,
+    quality_gate_status: &Bound<'py, PyAny>,
+    conditions: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let mut text = b"Project [".to_vec();
+    append_field(&mut text, project_name)?;
+    text.extend_from_slice(b"](");
+    append_field(&mut text, project_url)?;
+    text.extend_from_slice(b") analysis");
+    if !branch.is_none() {
+        text.extend_from_slice(b" of branch ");
+        append_field(&mut text, branch)?;
+    }
+    text.extend_from_slice(b" resulted in ");
+    append_field(&mut text, quality_gate_status)?;
+    let conditions = python_string_bytes(conditions.cast_exact::<PyString>().ok()?)?;
+    if conditions.is_empty() {
+        text.push(b'.');
+    } else {
+        text.extend_from_slice(b":\n");
+        text.extend_from_slice(&conditions);
+    }
+    python_string_from_bytes(py, &text)
+}

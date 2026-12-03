@@ -23,6 +23,10 @@ _rust_join_sonarqube_condition_lines = getattr(
     _rust_sonarqube_display, "join_sonarqube_condition_lines", None
 )
 
+_rust_render_sonarqube_analysis = getattr(
+    _rust_sonarqube_display, "render_prepared_sonarqube_analysis", None
+)
+
 TOPIC_WITH_BRANCH = "{} / {}"
 
 MESSAGE_WITH_BRANCH_AND_CONDITIONS = "Project [{}]({}) analysis of branch {} resulted in {}:\n"
@@ -30,7 +34,7 @@ MESSAGE_WITH_BRANCH_AND_WITHOUT_CONDITIONS = (
     "Project [{}]({}) analysis of branch {} resulted in {}."
 )
 MESSAGE_WITHOUT_BRANCH_AND_WITH_CONDITIONS = "Project [{}]({}) analysis resulted in {}:\n"
-MESSAGE_WITHOUT_BRANCH_AND_CONDITIONS = "Project [{}]({}) analysis resulted in {}."
+MESSAGE_WITHOUT_BRANCH_AND_WITHOUT_CONDITIONS = "Project [{}]({}) analysis resulted in {}."
 
 INVERSE_OPERATORS = {
     "WORSE_THAN": "should be better or equal to",
@@ -96,16 +100,7 @@ def render_body_with_branch(payload: WildValue) -> str:
 
     conditions = parse_conditions(payload["qualityGate"]["conditions"])
 
-    if not conditions:
-        return MESSAGE_WITH_BRANCH_AND_WITHOUT_CONDITIONS.format(
-            project_name, project_url, branch, quality_gate_status
-        )
-    msg = MESSAGE_WITH_BRANCH_AND_CONDITIONS.format(
-        project_name, project_url, branch, quality_gate_status
-    )
-    msg += conditions
-
-    return msg
+    return _render_analysis(project_name, project_url, branch, quality_gate_status, conditions)
 
 
 def render_body_without_branch(payload: WildValue) -> str:
@@ -118,16 +113,43 @@ def render_body_without_branch(payload: WildValue) -> str:
         quality_gate_status = "error"
     conditions = parse_conditions(payload["qualityGate"]["conditions"])
 
-    if not conditions:
-        return MESSAGE_WITHOUT_BRANCH_AND_CONDITIONS.format(
-            project_name, project_url, quality_gate_status
-        )
-    msg = MESSAGE_WITHOUT_BRANCH_AND_WITH_CONDITIONS.format(
-        project_name, project_url, quality_gate_status
-    )
-    msg += conditions
+    return _render_analysis(project_name, project_url, None, quality_gate_status, conditions)
 
-    return msg
+
+def _render_analysis(
+    project_name: str,
+    project_url: str,
+    branch: str | None,
+    quality_gate_status: str,
+    conditions: str,
+) -> str:
+    if callable(_rust_render_sonarqube_analysis):
+        rendered = _rust_render_sonarqube_analysis(
+            project_name, project_url, branch, quality_gate_status, conditions
+        )
+        if isinstance(rendered, str):
+            return rendered
+    if branch is None:
+        if not conditions:
+            return MESSAGE_WITHOUT_BRANCH_AND_WITHOUT_CONDITIONS.format(
+                project_name, project_url, quality_gate_status
+            )
+        return (
+            MESSAGE_WITHOUT_BRANCH_AND_WITH_CONDITIONS.format(
+                project_name, project_url, quality_gate_status
+            )
+            + conditions
+        )
+    if not conditions:
+        return MESSAGE_WITH_BRANCH_AND_WITHOUT_CONDITIONS.format(
+            project_name, project_url, branch, quality_gate_status
+        )
+    return (
+        MESSAGE_WITH_BRANCH_AND_CONDITIONS.format(
+            project_name, project_url, branch, quality_gate_status
+        )
+        + conditions
+    )
 
 
 @webhook_view("Sonarqube")
