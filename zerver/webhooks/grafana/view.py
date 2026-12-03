@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse
@@ -123,6 +124,119 @@ def _render_legacy_alert_body(
     return body.strip()
 
 
+@dataclass
+class PreparedCurrentGrafanaAlert:
+    status: str
+    topic_label: str
+    has_name: bool
+    start: str
+    end: str | None
+    labels: list[tuple[str, str]]
+    values: list[tuple[str, str]]
+    value_string: str | None
+    annotations: list[tuple[str, str]]
+    generator: str | None
+    silence: str | None
+    image: str | None
+
+
+_grafana_current_backend = load_native_contract(
+    "ZULIP_RUST_GRAFANA_CURRENT_DISPLAY", "GRAFANA_CURRENT_DISPLAY_API"
+)
+_render_prepared_grafana_current = getattr(
+    _grafana_current_backend, "render_prepared_grafana_current", None
+)
+
+
+def _prepare_current_alert(alert: WildValue) -> PreparedCurrentGrafanaAlert:
+    status = alert["status"].tame(check_string_in(["firing", "resolved"]))
+    if "alertname" in alert["labels"] and alert["labels"]["alertname"]:
+        topic_label = alert["labels"]["alertname"].tame(check_string)
+        has_name = True
+    else:
+        topic_label = alert["fingerprint"].tame(check_string)
+        has_name = False
+
+    start = get_global_time(alert["startsAt"].tame(check_string))
+    raw_end = alert["endsAt"].tame(check_string)
+    end = None if raw_end == "0001-01-01T00:00:00Z" else get_global_time(raw_end)
+    labels = []
+    if alert["labels"]:
+        labels = [(key, value.tame(check_string)) for key, value in alert["labels"].items()]
+
+    values = []
+    value_string = None
+    if alert.get("values"):
+        values = [(key, str(value.tame(check_anything))) for key, value in alert["values"].items()]
+    elif alert.get("valueString"):
+        value_string = alert["valueString"].tame(check_string)
+
+    annotations = []
+    if alert.get("annotations"):
+        annotations = [
+            (key, value.tame(check_string)) for key, value in alert["annotations"].items()
+        ]
+
+    generator = alert["generatorURL"].tame(check_string) if alert.get("generatorURL") else None
+    silence = alert["silenceURL"].tame(check_string) if alert.get("silenceURL") else None
+    image = alert["imageURL"].tame(check_string) if alert.get("imageURL") else None
+    return PreparedCurrentGrafanaAlert(
+        status,
+        topic_label,
+        has_name,
+        start,
+        end,
+        labels,
+        values,
+        value_string,
+        annotations,
+        generator,
+        silence,
+        image,
+    )
+
+
+def _render_current_alert(alert: PreparedCurrentGrafanaAlert) -> tuple[str, str]:
+    if _render_prepared_grafana_current is not None:
+        native = cast("tuple[str, str] | None", _render_prepared_grafana_current(alert))
+        if native is not None:
+            return native
+
+    body = ALERT_STATUS_TEMPLATE.format(
+        alert_icon=":alert:" if alert.status == "firing" else ":checkbox:",
+        alert_state=alert.status.upper(),
+    )
+    if alert.has_name:
+        body += "**" + alert.topic_label + "**\n\n"
+    body += START_TIME_TEMPLATE.format(start_time=alert.start)
+    if alert.end is not None:
+        body += END_TIME_TEMPLATE.format(end_time=alert.end)
+
+    if alert.labels:
+        body += MESSAGE_LABELS_TEMPLATE.format(
+            label_information="".join(f"- {key}: {value}\n" for key, value in alert.labels)
+        )
+    if alert.values:
+        body += MESSAGE_VALUES_TEMPLATE.format(
+            value_information="".join(f"- {key}: {value}\n" for key, value in alert.values)
+        )
+    elif alert.value_string is not None:
+        body += MESSAGE_VALUES_TEMPLATE.format(value_information=alert.value_string) + "\n"
+    if alert.annotations:
+        body += MESSAGE_ANNOTATIONS_TEMPLATE.format(
+            annotation_information="".join(
+                f"- {key}: {value}\n" for key, value in alert.annotations
+            )
+        )
+    if alert.generator is not None:
+        body += MESSAGE_GENERATOR_TEMPLATE.format(generator_url=alert.generator)
+    if alert.silence is not None:
+        body += MESSAGE_SILENCE_TEMPLATE.format(silence_url=alert.silence)
+    if alert.image is not None:
+        body += MESSAGE_IMAGE_TEMPLATE.format(image_url=alert.image)
+    return NEW_TOPIC_TEMPLATE.format(alertname=alert.topic_label), body + "\n"
+
+
 @webhook_view("Grafana", all_event_types=ALL_EVENT_TYPES)
 @typed_endpoint
 def api_grafana_webhook(
@@ -139,79 +253,9 @@ def api_grafana_webhook(
         # - https://grafana.com/docs/grafana/v10.0/alerting/alerting-rules/manage-contact-points/webhook-notifier/
         # - https://grafana.com/docs/grafana/v11.0/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/
         for alert in payload["alerts"]:
-            status = alert["status"].tame(check_string_in(["firing", "resolved"]))
-            if status == "firing":
-                body = ALERT_STATUS_TEMPLATE.format(
-                    alert_icon=":alert:", alert_state=status.upper()
-                )
-            else:
-                body = ALERT_STATUS_TEMPLATE.format(
-                    alert_icon=":checkbox:", alert_state=status.upper()
-                )
-
-            if "alertname" in alert["labels"] and alert["labels"]["alertname"]:
-                alertname = alert["labels"]["alertname"].tame(check_string)
-                topic_name = NEW_TOPIC_TEMPLATE.format(alertname=alertname)
-                body += "**" + alertname + "**\n\n"
-            else:
-                # if no alertname, fallback to the alert fingerprint
-                topic_name = NEW_TOPIC_TEMPLATE.format(
-                    alertname=alert["fingerprint"].tame(check_string)
-                )
-
-            body += START_TIME_TEMPLATE.format(
-                start_time=get_global_time(alert["startsAt"].tame(check_string))
-            )
-
-            end_time = alert["endsAt"].tame(check_string)
-            if end_time != "0001-01-01T00:00:00Z":
-                body += END_TIME_TEMPLATE.format(end_time=get_global_time(end_time))
-
-            if alert["labels"]:
-                label_information = ""
-                for key, value in alert["labels"].items():
-                    label_information += "- " + key + ": " + value.tame(check_string) + "\n"
-                body += MESSAGE_LABELS_TEMPLATE.format(label_information=label_information)
-
-            if alert.get("values"):
-                value_information = ""
-                for key, value in alert["values"].items():
-                    value_information += "- " + key + ": " + str(value.tame(check_anything)) + "\n"
-                body += MESSAGE_VALUES_TEMPLATE.format(value_information=value_information)
-            elif alert.get("valueString"):
-                body += (
-                    MESSAGE_VALUES_TEMPLATE.format(
-                        value_information=alert["valueString"].tame(check_string)
-                    )
-                    + "\n"
-                )
-
-            if alert.get("annotations"):
-                annotation_information = ""
-                for key, value in alert["annotations"].items():
-                    annotation_information += "- " + key + ": " + value.tame(check_string) + "\n"
-                body += MESSAGE_ANNOTATIONS_TEMPLATE.format(
-                    annotation_information=annotation_information
-                )
-
-            if alert.get("generatorURL"):
-                body += MESSAGE_GENERATOR_TEMPLATE.format(
-                    generator_url=alert["generatorURL"].tame(check_string)
-                )
-
-            if alert.get("silenceURL"):
-                body += MESSAGE_SILENCE_TEMPLATE.format(
-                    silence_url=alert["silenceURL"].tame(check_string)
-                )
-
-            if alert.get("imageURL"):
-                body += MESSAGE_IMAGE_TEMPLATE.format(
-                    image_url=alert["imageURL"].tame(check_string)
-                )
-
-            body += "\n"
-
-            check_send_webhook_message(request, user_profile, topic_name, body, status)
+            prepared = _prepare_current_alert(alert)
+            topic_name, body = _render_current_alert(prepared)
+            check_send_webhook_message(request, user_profile, topic_name, body, prepared.status)
 
         return json_success(request)
 

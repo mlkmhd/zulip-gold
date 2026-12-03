@@ -7,15 +7,15 @@ use pyo3::types::{PyList, PyString, PyTuple};
 
 use crate::draft_text::is_python_whitespace;
 
+fn text<'a>(value: &'a Bound<'_, PyAny>) -> Option<&'a str> {
+    value.cast_exact::<PyString>().ok()?.to_str().ok()
+}
+
 #[pyfunction]
 pub(crate) fn render_prepared_grafana_legacy(
     fields: &Bound<'_, PyTuple>,
     matches: &Bound<'_, PyList>,
 ) -> Option<String> {
-    fn text<'a>(value: &'a Bound<'_, PyAny>) -> Option<&'a str> {
-        value.cast_exact::<PyString>().ok()?.to_str().ok()
-    }
-
     let [state, rule, url, message, image] = fields.iter().collect::<Vec<_>>().try_into().ok()?;
     let state = text(&state)?;
     let icon = match state {
@@ -47,4 +47,79 @@ pub(crate) fn render_prepared_grafana_legacy(
     }
     let trimmed = body.trim_matches(is_python_whitespace);
     Some(trimmed.to_owned())
+}
+
+fn append_rows(body: &mut String, rows: &Bound<'_, PyList>) -> Option<()> {
+    for value in rows.iter() {
+        let row = value.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 2 {
+            return None;
+        }
+        let key = row.get_item(0).ok()?;
+        let value = row.get_item(1).ok()?;
+        writeln!(body, "- {}: {}", text(&key)?, text(&value)?).ok()?;
+    }
+    Some(())
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_grafana_current(
+    alert: &Bound<'_, PyAny>,
+) -> Option<(String, String)> {
+    let status_obj = alert.getattr("status").ok()?;
+    let status = text(&status_obj)?;
+    let icon = match status {
+        "firing" => ":alert:",
+        "resolved" => ":checkbox:",
+        _ => return None,
+    };
+    let title = alert.getattr("topic_label").ok()?;
+    let title = text(&title)?;
+    let mut body = format!("{icon} **{}**\n\n", status.to_ascii_uppercase());
+    if alert.getattr("has_name").ok()?.is_truthy().ok()? {
+        write!(body, "**{title}**\n\n").ok()?;
+    }
+    let start = alert.getattr("start").ok()?;
+    write!(body, "This alert was fired at {}.", text(&start)?).ok()?;
+    let end = alert.getattr("end").ok()?;
+    if !end.is_none() {
+        write!(body, "\n\nThis alert was resolved at {}.", text(&end)?).ok()?;
+    }
+    let labels = alert.getattr("labels").ok()?;
+    let labels = labels.cast_exact::<PyList>().ok()?;
+    if !labels.is_empty() {
+        body.push_str("\n\nLabels:\n");
+        append_rows(&mut body, labels)?;
+        body.push('\n');
+    }
+    let values = alert.getattr("values").ok()?;
+    let values = values.cast_exact::<PyList>().ok()?;
+    if !values.is_empty() {
+        body.push_str("Values:\n");
+        append_rows(&mut body, values)?;
+        body.push('\n');
+    } else {
+        let value_string = alert.getattr("value_string").ok()?;
+        if !value_string.is_none() {
+            write!(body, "Values:\n{}\n\n", text(&value_string)?).ok()?;
+        }
+    }
+    let annotations = alert.getattr("annotations").ok()?;
+    let annotations = annotations.cast_exact::<PyList>().ok()?;
+    if !annotations.is_empty() {
+        body.push_str("Annotations:\n");
+        append_rows(&mut body, annotations)?;
+    }
+    for (field, label) in [
+        ("generator", "Generator"),
+        ("silence", "Silence"),
+        ("image", "Image"),
+    ] {
+        let link = alert.getattr(field).ok()?;
+        if !link.is_none() {
+            write!(body, "\n[{label}]({})", text(&link)?).ok()?;
+        }
+    }
+    body.push('\n');
+    Some((format!("[{title}]"), body))
 }
