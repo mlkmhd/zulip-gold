@@ -19,7 +19,16 @@ populate_prepared_realm_logo_snapshot = getattr(
 )
 
 
+_source_backend = load_native_contract("ZULIP_RUST_REALM_LOGO_SOURCE", "REALM_LOGO_SOURCE_API")
+_select_realm_logo_source = getattr(_source_backend, "select_realm_logo_source", None)
+
+
 def get_realm_logo_source(realm: Realm, night: bool) -> str:
+    if callable(_select_realm_logo_source) and type(realm) is Realm and type(night) is bool:
+        return cast(
+            str,
+            _select_realm_logo_source(realm, night, Realm.PLAN_TYPE_LIMITED, Realm.LOGO_DEFAULT),
+        )
     if realm.plan_type == Realm.PLAN_TYPE_LIMITED:
         return Realm.LOGO_DEFAULT
     if night:

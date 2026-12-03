@@ -894,6 +894,7 @@ mod _zulip_backend {
             module
         )?)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
+        module.add("REALM_LOGO_SOURCE_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
         module.add_function(wrap_pyfunction!(render_prepared_realm_domain_row, module)?)?;
@@ -6583,6 +6584,23 @@ mod _zulip_backend {
         fields.set_item("icon_source", source)?;
         fields.set_item("icon_url", url)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn select_realm_logo_source<'py>(
+        realm: &Bound<'py, PyAny>,
+        night: bool,
+        limited_plan: &Bound<'py, PyAny>,
+        default_source: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if realm.getattr("plan_type")?.eq(limited_plan)? {
+            return Ok(default_source.clone());
+        }
+        realm.getattr(if night {
+            "night_logo_source"
+        } else {
+            "logo_source"
+        })
     }
 
     #[pyfunction]
