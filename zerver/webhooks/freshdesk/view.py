@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import authenticated_rest_api_view
 from zerver.lib.markdown.from_html import convert_html_to_markdown
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -27,6 +28,26 @@ TICKET_CREATION_TEMPLATE = """
 * **Priority**: {priority}
 * **Status**: {status}
 """.strip()
+
+
+_freshdesk_display = load_native_contract("ZULIP_RUST_FRESHDESK_DISPLAY", "FRESHDESK_DISPLAY_API")
+_render_prepared_freshdesk = getattr(_freshdesk_display, "render_prepared_freshdesk", None)
+
+_BODY_VARIANTS = {
+    NOTE_TEMPLATE: "note",
+    PROPERTY_CHANGE_TEMPLATE: "property",
+    TICKET_CREATION_TEMPLATE: "created",
+}
+
+
+def _render_notice(template: str, **fields: str) -> str:
+    if callable(_render_prepared_freshdesk):
+        variant = _BODY_VARIANTS.get(template)
+        if variant is not None:
+            rendered = _render_prepared_freshdesk(variant, fields)
+            if isinstance(rendered, str):
+                return rendered
+    return template.format(**fields)
 
 
 def property_name(property: str, index: int) -> str:
@@ -83,7 +104,8 @@ def parse_freshdesk_event(event_string: str) -> list[str]:
 def format_freshdesk_note_message(ticket: WildValue, event_info: list[str]) -> str:
     """There are public (visible to customers) and private note types."""
     note_type = event_info[1]
-    content = NOTE_TEMPLATE.format(
+    content = _render_notice(
+        NOTE_TEMPLATE,
         name=ticket["requester_name"].tame(check_string),
         email=ticket["requester_email"].tame(check_string),
         note_type=note_type,
@@ -99,7 +121,8 @@ def format_freshdesk_property_change_message(ticket: WildValue, event_info: list
     configuration, so if we change multiple properties, we only get the before
     and after data for the first one.
     """
-    content = PROPERTY_CHANGE_TEMPLATE.format(
+    content = _render_notice(
+        PROPERTY_CHANGE_TEMPLATE,
         name=ticket["requester_name"].tame(check_string),
         email=ticket["requester_email"].tame(check_string),
         ticket_id=ticket["ticket_id"].tame(check_string),
@@ -115,7 +138,8 @@ def format_freshdesk_property_change_message(ticket: WildValue, event_info: list
 def format_freshdesk_ticket_creation_message(ticket: WildValue) -> str:
     """They send us the description as HTML."""
     cleaned_description = convert_html_to_markdown(ticket["ticket_description"].tame(check_string))
-    content = TICKET_CREATION_TEMPLATE.format(
+    content = _render_notice(
+        TICKET_CREATION_TEMPLATE,
         name=ticket["requester_name"].tame(check_string),
         email=ticket["requester_email"].tame(check_string),
         ticket_id=ticket["ticket_id"].tame(check_string),

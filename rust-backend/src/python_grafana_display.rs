@@ -1030,3 +1030,41 @@ pub(crate) fn render_prepared_basecamp(
     let end = if period { "." } else { "" };
     Some(format!("{creator} {verb} the {target}{end}"))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_freshdesk(
+    variant: &Bound<'_, PyAny>,
+    values: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let values = values.cast_exact::<pyo3::types::PyDict>().ok()?;
+    let field = |key| -> Option<String> {
+        let value = values.get_item(key).ok()??;
+        Some(text(&value)?.to_owned())
+    };
+    let name = field("name")?;
+    let email = field("email")?;
+    let ticket_id = field("ticket_id")?;
+    let ticket_url = field("ticket_url")?;
+    let actor = format!("{name} <{email}>");
+    let ticket = format!("[ticket #{ticket_id}]({ticket_url})");
+    match text(variant)? {
+        "note" => Some(format!(
+            "{actor} added a {} note to {ticket}.",
+            field("note_type")?
+        )),
+        "property" => Some(format!(
+            "{actor} updated {ticket}:\n\n* **{}**: {} -> {}",
+            field("property_name")?,
+            field("old")?,
+            field("new")?,
+        )),
+        "created" => Some(format!(
+            "{actor} created {ticket}:\n\n``` quote\n{}\n```\n\n* **Type**: {}\n* **Priority**: {}\n* **Status**: {}",
+            field("description")?,
+            field("type")?,
+            field("priority")?,
+            field("status")?,
+        )),
+        _ => None,
+    }
+}

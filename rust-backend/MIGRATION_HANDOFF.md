@@ -7,6 +7,14 @@
 
 هدف این است که کل کد پایتون این فورک، شامل سرور، workerها، ابزارهای نصب و مدیریت، مهاجرت‌های پایگاه داده و تست‌ها، با Rust جایگزین شود. API و رفتار قابل مشاهدهٔ برنامه باید در طول مهاجرت سازگار بمانند. در توسعه، مسیر سازگاری موبایل و عملیات منتقل‌شدهٔ واژه‌های هشدار، متن‌های ذخیره‌شده، پیش‌نویس‌ها، فضای ذخیره‌سازی ربات، لینک‌سازها، دامنه‌های مجاز، تعاریف پروفایل، نماهای ناوبری، فایل‌های آپلودشده، ایموجی‌های سفارشی، پوشه‌های کانال، پیام‌های زمان‌بندی‌شده و یادآوری‌ها در سرویس HTTP مستقل Rust اجرا می‌شوند. بخش‌هایی از اعتبارسنجی، آماده‌سازی پیام و عملیات پایگاه داده از داخل Django به Rust واگذار شده‌اند. Django مبنای مقایسه و مسیر پیش‌فرض استقرار است.
 
+## متن اعلان‌های Freshdesk
+
+Rust renders prepared public/private notes, ticket property changes, and
+ticket creation notices. Django still parses the event, validates the
+fields, converts HTML, selects the message topic and sends the message.
+Existing webhook fixtures and prepared text parity cover both extension
+modes. This does not change independent HTTP coverage.
+
 ## متن اعلان‌های Basecamp
 
 Rust متن آمادهٔ هفت گونهٔ اعلان پروژه را با همان عنوان، پیوند،
