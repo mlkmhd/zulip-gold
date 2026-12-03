@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 from zerver.actions.message_send import send_rate_limited_pm_notification_to_bot_owner
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.send_email import FromAddress
 from zerver.lib.timestamp import datetime_to_global_time
@@ -78,6 +79,33 @@ ALL_EVENT_TYPES = [
 ]
 
 
+_freshstatus_display = load_native_contract(
+    "ZULIP_RUST_FRESHSTATUS_DISPLAY", "FRESHSTATUS_DISPLAY_API"
+)
+_render_prepared_freshstatus = getattr(_freshstatus_display, "render_prepared_freshstatus", None)
+_render_prepared_freshstatus_services = getattr(
+    _freshstatus_display, "render_prepared_freshstatus_services", None
+)
+
+BODY_TEMPLATES = {
+    "incident_open": FRESHSTATUS_MESSAGE_TEMPLATE_INCIDENT_OPEN,
+    "incident_closed": FRESHSTATUS_MESSAGE_TEMPLATE_INCIDENT_CLOSED,
+    "incident_note": FRESHSTATUS_MESSAGE_TEMPLATE_INCIDENT_NOTE_CREATED,
+    "maintenance_planned": FRESHSTATUS_MESSAGE_TEMPLATE_SCHEDULED_MAINTENANCE_PLANNED,
+    "maintenance_closed": FRESHSTATUS_MESSAGE_TEMPLATE_SCHEDULED_MAINTENANCE_CLOSED,
+    "maintenance_note": FRESHSTATUS_MESSAGE_TEMPLATE_SCHEDULED_MAINTENANCE_NOTE_CREATED,
+    "unsupported": FRESHSTATUS_MESSAGE_EVENT_NOT_SUPPORTED,
+}
+
+
+def _render_event(kind: str, **fields: str) -> str:
+    if _render_prepared_freshstatus is not None:
+        rendered = _render_prepared_freshstatus(kind, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return BODY_TEMPLATES[kind].format(**fields)
+
+
 def get_global_time(dt_str: str) -> str:
     dt = datetime.fromisoformat(dt_str)
     return datetime_to_global_time(dt)
@@ -114,6 +142,16 @@ def api_freshstatus_webhook(
 
 
 def get_services_content(services_data: list[dict[str, str]]) -> str:
+    if _render_prepared_freshstatus_services is not None:
+        names = [
+            str(service.get("service_name"))
+            for service in services_data[:FRESHSTATUS_SERVICES_LIMIT]
+        ]
+        remaining = max(len(services_data) - FRESHSTATUS_SERVICES_LIMIT, 0)
+        rendered = _render_prepared_freshstatus_services(names, remaining)
+        if isinstance(rendered, str):
+            return rendered
+
     services_content = ""
     for service in services_data[:FRESHSTATUS_SERVICES_LIMIT]:
         services_content += FRESHSTATUS_SERVICES_ROW_TEMPLATE.format(
@@ -150,7 +188,7 @@ def get_body_for_maintenance_planned_event(payload: WildValue) -> str:
         "scheduled_end_time": get_global_time(payload["scheduled_end_time"].tame(check_string)),
         "affected_services": get_services_content(services_data),
     }
-    return FRESHSTATUS_MESSAGE_TEMPLATE_SCHEDULED_MAINTENANCE_PLANNED.format(**data)
+    return _render_event("maintenance_planned", **data)
 
 
 def get_body_for_incident_open_event(payload: WildValue) -> str:
@@ -164,7 +202,7 @@ def get_body_for_incident_open_event(payload: WildValue) -> str:
         "start_time": get_global_time(payload["start_time"].tame(check_string)),
         "affected_services": get_services_content(services_data),
     }
-    return FRESHSTATUS_MESSAGE_TEMPLATE_INCIDENT_OPEN.format(**data)
+    return _render_event("incident_open", **data)
 
 
 def get_body_for_http_request(payload: WildValue) -> str:
@@ -179,23 +217,17 @@ def get_body_for_http_request(payload: WildValue) -> str:
         title = payload["title"].tame(check_string)
         message = payload["message"].tame(check_string)
         if incident_status == "Closed":
-            return FRESHSTATUS_MESSAGE_TEMPLATE_INCIDENT_CLOSED.format(title=title, message=message)
+            return _render_event("incident_closed", title=title, message=message)
         elif incident_status == "Open":
-            return FRESHSTATUS_MESSAGE_TEMPLATE_INCIDENT_NOTE_CREATED.format(
-                title=title, message=message
-            )
+            return _render_event("incident_note", title=title, message=message)
     elif event_type == "MAINTENANCE_PLANNED":
         return get_body_for_maintenance_planned_event(payload)
     elif event_type == "MAINTENANCE_NOTE_CREATE":
         title = payload["title"].tame(check_string)
         message = payload["message"].tame(check_string)
         if payload["incident_status"].tame(check_string) == "Closed":
-            return FRESHSTATUS_MESSAGE_TEMPLATE_SCHEDULED_MAINTENANCE_CLOSED.format(
-                title=title, message=message
-            )
+            return _render_event("maintenance_closed", title=title, message=message)
         else:
-            return FRESHSTATUS_MESSAGE_TEMPLATE_SCHEDULED_MAINTENANCE_NOTE_CREATED.format(
-                title=title, message=message
-            )
+            return _render_event("maintenance_note", title=title, message=message)
 
-    return FRESHSTATUS_MESSAGE_EVENT_NOT_SUPPORTED.format(event_type=event_type)
+    return _render_event("unsupported", event_type=event_type)

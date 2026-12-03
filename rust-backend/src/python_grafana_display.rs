@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
 use crate::draft_text::is_python_whitespace;
 
@@ -237,4 +237,64 @@ pub(crate) fn render_prepared_uptimerobot_transition(
             "{name} ({url}) is back UP ({details}).\nIt was down for {duration}."
         ))
     }
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_freshstatus_services(
+    names: &Bound<'_, PyList>,
+    remaining: usize,
+) -> Option<String> {
+    let mut body = String::new();
+    for name in names.iter() {
+        writeln!(body, "* {}", text(&name)?).ok()?;
+    }
+    if remaining != 0 {
+        write!(body, "[and {remaining} more service(s)]").ok()?;
+    }
+    body.truncate(body.trim_end_matches(is_python_whitespace).len());
+    Some(body)
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_freshstatus(
+    kind: &Bound<'_, PyString>,
+    fields: &Bound<'_, PyDict>,
+) -> Option<String> {
+    let field = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    let kind = kind.to_str().ok()?;
+    if kind == "unsupported" {
+        return Some(format!(
+            "The event ({}) is not supported yet.",
+            field("event_type")?
+        ));
+    }
+    let title = field("title")?;
+    let body = match kind {
+        "incident_open" => format!(
+            "The following incident has been opened: **{title}**\n**Description:** {}\n\
+             **Start Time:** {}\n**Affected Services:**\n{}",
+            field("description")?,
+            field("start_time")?,
+            field("affected_services")?
+        ),
+        "maintenance_planned" => format!(
+            "The following scheduled maintenance has been opened: **{title}**\n**Description:** {}\n\
+             **Scheduled Start Time:** {}\n**Scheduled End Time:** {}\n**Affected Services:**\n{}",
+            field("description")?,
+            field("scheduled_start_time")?,
+            field("scheduled_end_time")?,
+            field("affected_services")?
+        ),
+        "incident_closed" | "maintenance_closed" | "incident_note" | "maintenance_note" => {
+            let prefix = match kind {
+                "incident_closed" => "The following incident has been closed",
+                "maintenance_closed" => "The following scheduled maintenance has been closed",
+                "incident_note" => "The following note has been added to the incident",
+                _ => "The following note has been added to the scheduled maintenance",
+            };
+            format!("{prefix}: **{title}**\n**Note:** {}", field("message")?)
+        }
+        _ => return None,
+    };
+    Some(body)
 }
