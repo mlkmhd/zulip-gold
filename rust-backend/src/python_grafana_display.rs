@@ -558,3 +558,57 @@ pub(crate) fn render_prepared_codeship(
         "[Build]({build_url}) triggered by {committer} on {branch} branch {status}."
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_sentry_traceback(lines: &Bound<'_, PyList>) -> Option<String> {
+    let mut body = String::new();
+    for line in lines.iter() {
+        let line = text(&line)?;
+        if !line.is_empty() {
+            body.push_str("     ");
+            body.push_str(line);
+        }
+        body.push('\n');
+    }
+    Some(body)
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_sentry_issue(
+    action: &Bound<'_, PyAny>,
+    fields: &Bound<'_, PyDict>,
+) -> Option<String> {
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    let title = get("title")?;
+    match text(action)? {
+        "created" => {
+            let emoji = get("severity_emoji")?;
+            let prefix = if emoji.is_empty() {
+                String::new()
+            } else {
+                format!("{emoji} ")
+            };
+            let level = get("level")?;
+            let time = get("global_time")?;
+            let assignee = get("assignee")?;
+            Some(format!(
+                "{prefix}**New issue created:** {title}\n\x60\x60\x60quote\n\
+                 **level:** {level}\n**timestamp:** {time}\n**assignee:** {assignee}\n\x60\x60\x60"
+            ))
+        }
+        "resolved" => Some(format!(
+            "\nIssue **{title}** was marked as resolved by **{}**.\n",
+            get("actor")?
+        )),
+        "assigned" => Some(format!(
+            "\nIssue **{title}** has now been assigned to **{}** by **{}**.\n",
+            get("assignee")?,
+            get("actor")?
+        )),
+        "ignored" => Some(format!(
+            "\nIssue **{title}** was ignored by **{}**.\n",
+            get("actor")?
+        )),
+        _ => None,
+    }
+}

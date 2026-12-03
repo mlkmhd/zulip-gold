@@ -7,6 +7,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -83,6 +84,29 @@ severity_emoji_map = {
 }
 
 
+_sentry_display = load_native_contract("ZULIP_RUST_SENTRY_DISPLAY", "SENTRY_DISPLAY_API")
+_render_prepared_sentry_traceback = getattr(
+    _sentry_display, "render_prepared_sentry_traceback", None
+)
+_render_prepared_sentry_issue = getattr(_sentry_display, "render_prepared_sentry_issue", None)
+
+ISSUE_TEMPLATES = {
+    "created": ISSUE_CREATED_MESSAGE_TEMPLATE,
+    "resolved": ISSUE_RESOLVED_MESSAGE_TEMPLATE,
+    "assigned": ISSUE_ASSIGNED_MESSAGE_TEMPLATE,
+    "ignored": ISSUE_IGNORED_MESSAGE_TEMPLATE,
+}
+
+
+def _render_issue(action: str, context: dict[str, str]) -> str:
+    if _render_prepared_sentry_issue is not None:
+        rendered = _render_prepared_sentry_issue(action, context)
+        if isinstance(rendered, str):
+            return rendered
+    body = ISSUE_TEMPLATES[action].format(**context)
+    return body.strip() if action == "created" else body
+
+
 def get_global_time(dt_str: str) -> str:
     dt = datetime.fromisoformat(dt_str)
     return datetime_to_global_time(dt)
@@ -98,6 +122,10 @@ def is_sample_event(event: dict[str, Any]) -> bool:
 
 
 def convert_lines_to_traceback_string(lines: list[str] | None) -> str:
+    if _render_prepared_sentry_traceback is not None and is_exact_runtime_type(lines, list):
+        rendered = _render_prepared_sentry_traceback(lines)
+        if isinstance(rendered, str):
+            return rendered
     traceback = ""
     if lines is not None:
         for line in lines:
@@ -216,14 +244,14 @@ def handle_issue_payload(
             "global_time": global_time,
             "assignee": assignee,
         }
-        body = ISSUE_CREATED_MESSAGE_TEMPLATE.format(**context).strip()
+        body = _render_issue(action, context)
 
     elif action == "resolved":
         context = {
             "title": topic_name,
             "actor": actor["name"],
         }
-        body = ISSUE_RESOLVED_MESSAGE_TEMPLATE.format(**context)
+        body = _render_issue(action, context)
 
     elif action == "assigned":
         context = {
@@ -231,14 +259,14 @@ def handle_issue_payload(
             "assignee": assignee,
             "actor": actor["name"],
         }
-        body = ISSUE_ASSIGNED_MESSAGE_TEMPLATE.format(**context)
+        body = _render_issue(action, context)
 
     elif action == "ignored":
         context = {
             "title": topic_name,
             "actor": actor["name"],
         }
-        body = ISSUE_IGNORED_MESSAGE_TEMPLATE.format(**context)
+        body = _render_issue(action, context)
 
     else:
         raise UnsupportedWebhookEventTypeError(f"{action} action")
