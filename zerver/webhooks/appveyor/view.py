@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 from pydantic.alias_generators import to_snake
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -18,6 +19,18 @@ APPVEYOR_MESSAGE_TEMPLATE = """
 * **Started**: {started}
 * **Finished**: {finished}
 """.strip()
+
+
+_appveyor_display = load_native_contract("ZULIP_RUST_APPVEYOR_DISPLAY", "APPVEYOR_DISPLAY_API")
+_render_prepared_appveyor = getattr(_appveyor_display, "render_prepared_appveyor", None)
+
+
+def _render_build(data: dict[str, str]) -> str:
+    if _render_prepared_appveyor is not None:
+        rendered = _render_prepared_appveyor(data)
+        if isinstance(rendered, str):
+            return rendered
+    return APPVEYOR_MESSAGE_TEMPLATE.format(**data)
 
 
 def get_global_time(dt_str: str) -> str:
@@ -66,4 +79,4 @@ def get_body(payload: WildValue) -> str:
         for field, value in ((field, event_data[field].tame(check_string)) for field in fields)
     }
 
-    return APPVEYOR_MESSAGE_TEMPLATE.format(**data)
+    return _render_build(data)

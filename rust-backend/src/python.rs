@@ -515,6 +515,7 @@ mod _zulip_backend {
         module.add("CIRCLECI_DISPLAY_API", 1)?;
         module.add("BUILDBOT_DISPLAY_API", 1)?;
         module.add("TEAMCITY_DISPLAY_API", 1)?;
+        module.add("APPVEYOR_DISPLAY_API", 1)?;
         module.add("GIT_DISPLAY_PEOPLE_API", 1)?;
         module.add("UPDOWN_DURATION_DISPLAY_API", 1)?;
         module.add("SONARQUBE_DISPLAY_API", 1)?;
@@ -1899,7 +1900,7 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_grafana_display::{
-        render_prepared_alertmanager_groups, render_prepared_buildbot,
+        render_prepared_alertmanager_groups, render_prepared_appveyor, render_prepared_buildbot,
         render_prepared_circleci_result, render_prepared_freshstatus,
         render_prepared_freshstatus_services, render_prepared_grafana_current,
         render_prepared_grafana_legacy, render_prepared_pingdom_status,

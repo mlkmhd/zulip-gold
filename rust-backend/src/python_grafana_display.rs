@@ -365,3 +365,23 @@ pub(crate) fn render_prepared_teamcity(fields: &Bound<'_, PyTuple>) -> Option<St
         "{name} build {number} {status} See [changes]({changes_url}) and [build log]({url})."
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_appveyor(fields: &Bound<'_, PyDict>) -> Option<String> {
+    let field = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    Some(format!(
+        "[Build {} {} {}]({}):\n\
+         * **Commit**: [{}: {}]({}) by {}\n\
+         * **Started**: {}\n* **Finished**: {}",
+        field("project_name")?,
+        field("build_version")?,
+        field("status")?,
+        field("build_url")?,
+        field("commit_id")?,
+        field("commit_message")?,
+        field("commit_url")?,
+        field("committer_name")?,
+        field("started")?,
+        field("finished")?
+    ))
+}
