@@ -6,6 +6,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import AnomalousWebhookPayloadError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -79,6 +80,47 @@ def parse_legacy_alert(payload: WildValue) -> GrafanaLegacyAlert:
     rule_name = payload["ruleName"].tame(check_string)
     rule_url = payload["ruleUrl"].tame(check_string)
     return GrafanaLegacyAlert(title, state, rule_name, rule_url)
+
+
+_grafana_legacy_backend = load_native_contract(
+    "ZULIP_RUST_GRAFANA_LEGACY_DISPLAY", "GRAFANA_LEGACY_DISPLAY_API"
+)
+_render_prepared_grafana_legacy = getattr(
+    _grafana_legacy_backend, "render_prepared_grafana_legacy", None
+)
+
+
+def _render_legacy_alert_body(
+    alert: GrafanaLegacyAlert,
+    matches: list[tuple[str, str]],
+    message: str | None,
+    image: str | None,
+) -> str:
+    state = alert.state
+    if _render_prepared_grafana_legacy is not None:
+        result = _render_prepared_grafana_legacy(
+            (state, alert.rule_name, alert.rule_url, message, image), matches
+        )
+        if isinstance(result, str):
+            return result
+
+    if state == "alerting":
+        icon = ":alert:"
+    elif state == "ok":
+        icon = ":squared_ok:"
+    else:
+        icon = ":info:"
+
+    body = OLD_MESSAGE_TEMPLATE.format(
+        alert_message="" if message is None else message + "\n\n",
+        alert_status=ALERT_STATUS_TEMPLATE.format(alert_icon=icon, alert_state=state.upper()),
+        rule_name=alert.rule_name,
+        rule_url=alert.rule_url,
+        eval_matches="".join(f"**{metric}:** {value}\n" for metric, value in matches),
+    )
+    if image is not None:
+        body += f"\n[Click to view visualization]({image})"
+    return body.strip()
 
 
 @webhook_view("Grafana", all_event_types=ALL_EVENT_TYPES)
@@ -184,41 +226,16 @@ def api_grafana_webhook(
 
     topic_name = OLD_TOPIC_TEMPLATE.format(alert_title=legacy_alert.title)
 
-    eval_matches_text = ""
+    matches = []
     if "evalMatches" in payload:
         for match in payload["evalMatches"]:
-            eval_matches_text += "**{}:** {}\n".format(
-                match["metric"].tame(check_string),
-                match["value"].tame(check_none_or(check_union([check_int, check_float]))),
-            )
+            metric = match["metric"].tame(check_string)
+            value = match["value"].tame(check_none_or(check_union([check_int, check_float])))
+            matches.append((metric, format(value)))
 
-    message_text = ""
-    if "message" in payload:
-        message_text = payload["message"].tame(check_string) + "\n\n"
-
+    message = payload["message"].tame(check_string) if "message" in payload else None
+    image = payload["imageUrl"].tame(check_string) if "imageUrl" in payload else None
     state = legacy_alert.state
-    if state == "alerting":
-        alert_status = ALERT_STATUS_TEMPLATE.format(alert_icon=":alert:", alert_state=state.upper())
-    elif state == "ok":
-        alert_status = ALERT_STATUS_TEMPLATE.format(
-            alert_icon=":squared_ok:", alert_state=state.upper()
-        )
-    else:
-        alert_status = ALERT_STATUS_TEMPLATE.format(alert_icon=":info:", alert_state=state.upper())
-
-    body = OLD_MESSAGE_TEMPLATE.format(
-        alert_message=message_text,
-        alert_status=alert_status,
-        rule_name=legacy_alert.rule_name,
-        rule_url=legacy_alert.rule_url,
-        eval_matches=eval_matches_text,
-    )
-
-    if "imageUrl" in payload:
-        body += "\n[Click to view visualization]({visualization})".format(
-            visualization=payload["imageUrl"].tame(check_string)
-        )
-
-    body = body.strip()
+    body = _render_legacy_alert_body(legacy_alert, matches, message, image)
     check_send_webhook_message(request, user_profile, topic_name, body, state)
     return json_success(request)
