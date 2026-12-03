@@ -537,3 +537,24 @@ pub(crate) fn group_prepared_gocd_jobs(jobs: &Bound<'_, PyList>) -> Option<Strin
     }
     Some(body)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_codeship(
+    build_url: &Bound<'_, PyAny>,
+    committer: &Bound<'_, PyAny>,
+    branch: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let build_url = text(build_url)?;
+    let committer = text(committer)?;
+    let branch = text(branch)?;
+    let status = match text(status)? {
+        "testing" => "started".to_owned(),
+        "error" => "failed".to_owned(),
+        "success" => "succeeded".to_owned(),
+        status => format!("has {status} status"),
+    };
+    Some(format!(
+        "[Build]({build_url}) triggered by {committer} on {branch} branch {status}."
+    ))
+}

@@ -2,6 +2,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -19,6 +20,23 @@ CODESHIP_STATUS_MAPPER = {
     "error": "failed",
     "success": "succeeded",
 }
+
+
+_codeship_display = load_native_contract("ZULIP_RUST_CODESHIP_DISPLAY", "CODESHIP_DISPLAY_API")
+_render_prepared_codeship = getattr(_codeship_display, "render_prepared_codeship", None)
+
+
+def _render_build_notice(build_url: str, committer: str, branch: str, status: str) -> str:
+    if _render_prepared_codeship is not None:
+        rendered = _render_prepared_codeship(build_url, committer, branch, status)
+        if isinstance(rendered, str):
+            return rendered
+    return CODESHIP_MESSAGE_TEMPLATE.format(
+        build_url=build_url,
+        committer=committer,
+        branch=branch,
+        status=CODESHIP_STATUS_MAPPER.get(status, CODESHIP_DEFAULT_STATUS.format(status=status)),
+    )
 
 
 @webhook_view("Codeship")
@@ -44,16 +62,9 @@ def get_topic_for_http_request(payload: WildValue) -> str:
 
 
 def get_body_for_http_request(payload: WildValue) -> str:
-    return CODESHIP_MESSAGE_TEMPLATE.format(
-        build_url=payload["build_url"].tame(check_string),
-        committer=payload["committer"].tame(check_string),
-        branch=payload["branch"].tame(check_string),
-        status=get_status_message(payload),
-    )
-
-
-def get_status_message(payload: WildValue) -> str:
-    build_status = payload["status"].tame(check_string)
-    return CODESHIP_STATUS_MAPPER.get(
-        build_status, CODESHIP_DEFAULT_STATUS.format(status=build_status)
+    return _render_build_notice(
+        payload["build_url"].tame(check_string),
+        payload["committer"].tame(check_string),
+        payload["branch"].tame(check_string),
+        payload["status"].tame(check_string),
     )
