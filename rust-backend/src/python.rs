@@ -1822,7 +1822,10 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_updown_duration_display::format_updown_duration_display;
+    use crate::python_updown_duration_display::{
+        format_updown_duration_display, render_prepared_updown_outage,
+        render_prepared_updown_recovery,
+    };
 
     #[pymodule_export]
     use crate::python_display_recipient_order::{

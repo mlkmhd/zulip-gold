@@ -25,6 +25,11 @@ _rust_format_updown_duration_display = getattr(
     _rust_updown_duration, "format_updown_duration_display", None
 )
 
+_rust_render_updown_recovery = getattr(
+    _rust_updown_duration, "render_prepared_updown_recovery", None
+)
+_rust_render_updown_outage = getattr(_rust_updown_duration, "render_prepared_updown_outage", None)
+
 TOPIC_TEMPLATE = "{service_url}"
 
 
@@ -38,16 +43,26 @@ def send_message_for_event(
 
 
 def get_body_for_up_event(event: WildValue) -> str:
-    body = "Service is `up`"
     event_downtime = event["downtime"]
-    if event_downtime["started_at"].tame(check_none_or(check_string)):
-        body = f"{body} again"
+    recovered = bool(event_downtime["started_at"].tame(check_none_or(check_string)))
+    string_date = ""
+    if recovered:
         duration = event_downtime["duration"].tame(check_none_or(check_int))
         if duration:
             string_date = get_time_string_based_on_duration(duration)
-            if string_date:
-                body = f"{body} after {string_date}"
-    return f"{body}."
+    return _render_recovery(recovered, string_date)
+
+
+def _render_recovery(recovered: bool, string_date: str) -> str:
+    if callable(_rust_render_updown_recovery):
+        rendered = _rust_render_updown_recovery(recovered, string_date)
+        if isinstance(rendered, str):
+            return rendered
+    if not recovered:
+        return "Service is `up`."
+    if string_date:
+        return f"Service is `up` again after {string_date}."
+    return "Service is `up` again."
 
 
 def get_time_string_based_on_duration(duration: int) -> str:
@@ -86,11 +101,16 @@ def get_body_for_down_event(event: WildValue) -> str:
     started_at = event["downtime"]["started_at"].tame(check_string)
     dt = datetime.fromisoformat(started_at)
     pretty_started_at = datetime_to_global_time(dt)
-    return "Service is `down`. It returned a {} error at {}.".format(
-        event["downtime"]["error"].tame(check_none_or(check_string)),
-        # started_at is not None in a "down" event.
-        pretty_started_at,
-    )
+    error = event["downtime"]["error"].tame(check_none_or(check_string))
+    return _render_outage(error, pretty_started_at)
+
+
+def _render_outage(error: str | None, pretty_started_at: str) -> str:
+    if callable(_rust_render_updown_outage):
+        rendered = _rust_render_updown_outage(error, pretty_started_at)
+        if isinstance(rendered, str):
+            return rendered
+    return f"Service is `down`. It returned a {error} error at {pretty_started_at}."
 
 
 EVENT_TYPE_BODY_MAPPER = {

@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use pyo3::prelude::*;
-use pyo3::types::PyInt;
+use pyo3::types::{PyInt, PyString};
 
 #[pyfunction]
 pub(crate) fn format_updown_duration_display(duration: &Bound<'_, PyAny>) -> Option<String> {
@@ -30,4 +30,37 @@ pub(crate) fn format_updown_duration_display(duration: &Bound<'_, PyAny>) -> Opt
         }
     }
     Some(display)
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_updown_recovery(
+    recovered: bool,
+    string_date: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let string_date = string_date.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    Some(match (recovered, string_date) {
+        (false, _) => "Service is \x60up\x60.".to_owned(),
+        (true, "") => "Service is \x60up\x60 again.".to_owned(),
+        (true, duration) => format!("Service is \x60up\x60 again after {duration}."),
+    })
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_updown_outage(
+    error: &Bound<'_, PyAny>,
+    pretty_started_at: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let error = if error.is_none() {
+        "None"
+    } else {
+        error.cast_exact::<PyString>().ok()?.to_str().ok()?
+    };
+    let pretty_started_at = pretty_started_at
+        .cast_exact::<PyString>()
+        .ok()?
+        .to_str()
+        .ok()?;
+    Some(format!(
+        "Service is \x60down\x60. It returned a {error} error at {pretty_started_at}."
+    ))
 }
