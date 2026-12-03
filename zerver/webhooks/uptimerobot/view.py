@@ -5,6 +5,7 @@ from django.utils.translation import gettext as _
 from zerver.actions.message_send import send_rate_limited_pm_notification_to_bot_owner
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import JsonableError, UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.send_email import FromAddress
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -29,6 +30,34 @@ UPTIMEROBOT_MESSAGE_DOWN_TEMPLATE = (
     "{monitor_friendly_name} ({monitor_url}) is DOWN ({alert_details})."
 )
 ALL_EVENT_TYPES = ["up", "down"]
+
+
+_uptimerobot_display = load_native_contract(
+    "ZULIP_RUST_UPTIMEROBOT_DISPLAY", "UPTIMEROBOT_DISPLAY_API"
+)
+_render_prepared_uptimerobot_transition = getattr(
+    _uptimerobot_display, "render_prepared_uptimerobot_transition", None
+)
+
+
+def _render_transition(name: str, url: str, details: str, duration: str | None) -> str:
+    if _render_prepared_uptimerobot_transition is not None:
+        rendered = _render_prepared_uptimerobot_transition((name, url, details, duration))
+        if isinstance(rendered, str):
+            return rendered
+
+    if duration is not None:
+        return UPTIMEROBOT_MESSAGE_UP_TEMPLATE.format(
+            monitor_friendly_name=name,
+            monitor_url=url,
+            alert_details=details,
+            alert_friendly_duration=duration,
+        )
+    return UPTIMEROBOT_MESSAGE_DOWN_TEMPLATE.format(
+        monitor_friendly_name=name,
+        monitor_url=url,
+        alert_details=details,
+    )
 
 
 @webhook_view("UptimeRobot", all_event_types=ALL_EVENT_TYPES)
@@ -63,19 +92,12 @@ def get_topic_for_http_request(payload: WildValue) -> str:
 
 def get_event_and_body_for_http_request(payload: WildValue) -> tuple[str, str]:
     alert_type = payload["alert_type_friendly_name"].tame(check_string)
-    match alert_type:
-        case "Up":
-            return "up", UPTIMEROBOT_MESSAGE_UP_TEMPLATE.format(
-                monitor_friendly_name=payload["monitor_friendly_name"].tame(check_string),
-                monitor_url=payload["monitor_url"].tame(check_string),
-                alert_details=payload["alert_details"].tame(check_string),
-                alert_friendly_duration=payload["alert_friendly_duration"].tame(check_string),
-            )
-        case "Down":
-            return "down", UPTIMEROBOT_MESSAGE_DOWN_TEMPLATE.format(
-                monitor_friendly_name=payload["monitor_friendly_name"].tame(check_string),
-                monitor_url=payload["monitor_url"].tame(check_string),
-                alert_details=payload["alert_details"].tame(check_string),
-            )
-        case _:  # nocoverage
-            raise UnsupportedWebhookEventTypeError(alert_type)
+    if alert_type not in ("Up", "Down"):  # nocoverage
+        raise UnsupportedWebhookEventTypeError(alert_type)
+    name = payload["monitor_friendly_name"].tame(check_string)
+    url = payload["monitor_url"].tame(check_string)
+    details = payload["alert_details"].tame(check_string)
+    if alert_type == "Up":
+        duration = payload["alert_friendly_duration"].tame(check_string)
+        return "up", _render_transition(name, url, details, duration)
+    return "down", _render_transition(name, url, details, None)

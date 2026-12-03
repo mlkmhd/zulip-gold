@@ -220,3 +220,21 @@ pub(crate) fn render_prepared_statuspage_update(
     };
     Some((format!("{name}: {description}"), body))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_uptimerobot_transition(
+    fields: &Bound<'_, PyTuple>,
+) -> Option<String> {
+    let [name, url, details, duration] = fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let name = text(&name)?;
+    let url = text(&url)?;
+    let details = text(&details)?;
+    if duration.is_none() {
+        Some(format!("{name} ({url}) is DOWN ({details})."))
+    } else {
+        let duration = text(&duration)?;
+        Some(format!(
+            "{name} ({url}) is back UP ({details}).\nIt was down for {duration}."
+        ))
+    }
+}
