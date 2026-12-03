@@ -123,3 +123,64 @@ pub(crate) fn render_prepared_grafana_current(
     body.push('\n');
     Some((format!("[{title}]"), body))
 }
+
+/// Preserve topic encounter order and firing-before-resolved within each topic.
+#[pyfunction]
+pub(crate) fn render_prepared_alertmanager_groups(
+    alerts: &Bound<'_, PyList>,
+) -> Option<Vec<(String, String)>> {
+    struct Topic {
+        name: String,
+        firing: Vec<String>,
+        resolved: Vec<String>,
+    }
+    let mut positions = std::collections::HashMap::<String, usize>::new();
+    let mut topics = Vec::<Topic>::new();
+    for row in alerts.iter() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 3 {
+            return None;
+        }
+        let name = row.get_item(0).ok()?;
+        let status = row.get_item(1).ok()?;
+        let message = row.get_item(2).ok()?;
+        let name = text(&name)?;
+        let status = text(&status)?;
+        let message = text(&message)?.to_owned();
+        let topic = *positions.entry(name.to_owned()).or_insert_with(|| {
+            let index = topics.len();
+            topics.push(Topic {
+                name: name.to_owned(),
+                firing: Vec::new(),
+                resolved: Vec::new(),
+            });
+            index
+        });
+        match status {
+            "firing" => topics[topic].firing.push(message),
+            "resolved" => topics[topic].resolved.push(message),
+            _ => return None,
+        }
+    }
+
+    let mut batches = Vec::new();
+    for topic in topics {
+        for (prefix, messages) in [
+            (":alert: **FIRING**", &topic.firing),
+            (":squared_ok: **Resolved**", &topic.resolved),
+        ] {
+            match messages.as_slice() {
+                [] => (),
+                [message] => batches.push((topic.name.clone(), format!("{prefix} {message}"))),
+                messages => {
+                    let mut body = prefix.to_owned();
+                    for message in messages {
+                        write!(body, "\n* {message}").ok()?;
+                    }
+                    batches.push((topic.name.clone(), body));
+                }
+            }
+        }
+    }
+    Some(batches)
+}
