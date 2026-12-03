@@ -539,6 +539,7 @@ mod _zulip_backend {
         module.add("BEEMINDER_DISPLAY_API", 1)?;
         module.add("BASECAMP_DISPLAY_API", 1)?;
         module.add("FRESHDESK_DISPLAY_API", 1)?;
+        module.add("GROOVE_DISPLAY_API", 1)?;
         module.add("GIT_DISPLAY_PEOPLE_API", 1)?;
         module.add("UPDOWN_DURATION_DISPLAY_API", 1)?;
         module.add("SONARQUBE_DISPLAY_API", 1)?;
@@ -1934,11 +1935,11 @@ mod _zulip_backend {
         render_prepared_dbt, render_prepared_freshdesk, render_prepared_freshping,
         render_prepared_freshstatus, render_prepared_freshstatus_services, render_prepared_gocd,
         render_prepared_gosquared_chat, render_prepared_gosquared_traffic,
-        render_prepared_grafana_current, render_prepared_grafana_legacy, render_prepared_heroku,
-        render_prepared_librato, render_prepared_opsgenie, render_prepared_pagerduty,
-        render_prepared_papertrail, render_prepared_pingdom_status, render_prepared_raygun,
-        render_prepared_rundeck, render_prepared_semaphore, render_prepared_sentry_issue,
-        render_prepared_sentry_traceback, render_prepared_splunk,
+        render_prepared_grafana_current, render_prepared_grafana_legacy, render_prepared_groove,
+        render_prepared_heroku, render_prepared_librato, render_prepared_opsgenie,
+        render_prepared_pagerduty, render_prepared_papertrail, render_prepared_pingdom_status,
+        render_prepared_raygun, render_prepared_rundeck, render_prepared_semaphore,
+        render_prepared_sentry_issue, render_prepared_sentry_traceback, render_prepared_splunk,
         render_prepared_statuspage_update, render_prepared_teamcity, render_prepared_travis,
         render_prepared_uptimerobot_transition, render_prepared_zabbix,
     };

@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -35,8 +36,29 @@ AGENT_REPLIED_TEMPLATE = """
 """.strip()
 
 
+_groove_display = load_native_contract("ZULIP_RUST_GROOVE_DISPLAY", "GROOVE_DISPLAY_API")
+_render_prepared_groove = getattr(_groove_display, "render_prepared_groove", None)
+
+_BODY_VARIANTS = {
+    TICKET_STARTED_TEMPLATE: "started",
+    TICKET_ASSIGNED_TEMPLATE: "assigned",
+    AGENT_REPLIED_TEMPLATE: "replied",
+}
+
+
+def _render_notice(template: str, **fields: str | int) -> str:
+    if callable(_render_prepared_groove):
+        variant = _BODY_VARIANTS.get(template)
+        if variant is not None:
+            rendered = _render_prepared_groove(variant, fields)
+            if isinstance(rendered, str):
+                return rendered
+    return template.format(**fields)
+
+
 def ticket_started_body(payload: WildValue) -> str:
-    return TICKET_STARTED_TEMPLATE.format(
+    return _render_notice(
+        TICKET_STARTED_TEMPLATE,
         customer_name=payload["customer_name"].tame(check_string),
         number=payload["number"].tame(check_int),
         title=payload["title"].tame(check_string),
@@ -47,7 +69,7 @@ def ticket_started_body(payload: WildValue) -> str:
 
 def ticket_assigned_body(payload: WildValue) -> str | None:
     state = payload["state"].tame(check_string)
-    kwargs = {
+    kwargs: dict[str, str | int] = {
         "state": "open" if state == "opened" else state,
         "number": payload["number"].tame(check_int),
         "title": payload["title"].tame(check_string),
@@ -65,7 +87,7 @@ def ticket_assigned_body(payload: WildValue) -> str | None:
         elif assigned_group:
             kwargs["assignee_info"] = f"{assigned_group}"
 
-        return TICKET_ASSIGNED_TEMPLATE.format(**kwargs)
+        return _render_notice(TICKET_ASSIGNED_TEMPLATE, **kwargs)
     else:
         return None
 
@@ -79,7 +101,8 @@ def replied_body(actor: str, action: str, payload: WildValue) -> str:
         .split("http://api.groovehq.com/v1/tickets/")[1]
     )
 
-    body = AGENT_REPLIED_TEMPLATE.format(
+    body = _render_notice(
+        AGENT_REPLIED_TEMPLATE,
         actor=actor,
         action=action,
         number=number,

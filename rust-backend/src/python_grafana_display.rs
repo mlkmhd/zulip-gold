@@ -1068,3 +1068,52 @@ pub(crate) fn render_prepared_freshdesk(
         _ => None,
     }
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_groove(
+    variant: &Bound<'_, PyAny>,
+    values: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let values = values.cast_exact::<pyo3::types::PyDict>().ok()?;
+    let field = |key| -> Option<String> {
+        let value = values.get_item(key).ok()??;
+        Some(text(&value)?.to_owned())
+    };
+    let number_field = values.get_item("number").ok()??;
+    let number = if let Some(value) = text(&number_field) {
+        value.to_owned()
+    } else {
+        number_field
+            .cast_exact::<pyo3::types::PyInt>()
+            .ok()?
+            .str()
+            .ok()?
+            .to_str()
+            .ok()?
+            .to_owned()
+    };
+    match text(variant)? {
+        "started" => Some(format!(
+            "{} submitted new ticket [#{number}: {}]({}):\n\n``` quote\n{}\n```",
+            field("customer_name")?,
+            field("title")?,
+            field("app_url")?,
+            field("summary")?,
+        )),
+        "assigned" => Some(format!(
+            "[#{number}: {}]({}) ({}) assigned to {}.",
+            field("title")?,
+            field("app_url")?,
+            field("state")?,
+            field("assignee_info")?,
+        )),
+        "replied" => Some(format!(
+            "{} {} [ticket #{number}]({}):\n\n``` quote\n{}\n```",
+            field("actor")?,
+            field("action")?,
+            field("app_ticket_url")?,
+            field("plain_text_body")?,
+        )),
+        _ => None,
+    }
+}
