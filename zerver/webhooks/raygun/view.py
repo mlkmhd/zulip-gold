@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -19,6 +20,27 @@ from zerver.lib.webhooks.common import check_send_webhook_message
 from zerver.models import UserProfile
 
 ALL_EVENT_TYPES = ["error_notification", "error_activity"]
+
+
+_raygun_display = load_native_contract("ZULIP_RUST_RAYGUN_DISPLAY", "RAYGUN_DISPLAY_API")
+_render_prepared_raygun = getattr(_raygun_display, "render_prepared_raygun", None)
+
+RAYGUN_CHUNK_TEMPLATE = {
+    "stats": "* {} users affected with {} total occurrences\n",
+    "time": "* **First occurred**: {}\n* **Last occurred**: {}\n",
+    "message": "* **Message**: {}\n",
+    "app": "* **Application details**: [{}]({})\n",
+}
+
+
+def _render_chunk(kind: str, *fields: str | int) -> str:
+    if callable(_render_prepared_raygun):
+        rendered = _render_prepared_raygun(kind, fields)
+        if isinstance(rendered, str):
+            return rendered
+    if kind == "message" and fields[0] == "":
+        return ""
+    return RAYGUN_CHUNK_TEMPLATE[kind].format(*fields)
 
 
 @webhook_view("Raygun", all_event_types=ALL_EVENT_TYPES)
@@ -69,7 +91,7 @@ def make_user_stats_chunk(error_dict: WildValue) -> str:
     total_occurrences = error_dict["totalOccurrences"].tame(check_int)
 
     # One line is subjectively better than two lines for this.
-    return f"* {users_affected} users affected with {total_occurrences} total occurrences\n"
+    return _render_chunk("stats", users_affected, total_occurrences)
 
 
 def make_time_chunk(error_dict: WildValue) -> str:
@@ -89,7 +111,7 @@ def make_time_chunk(error_dict: WildValue) -> str:
     time_last = parse_time(error_dict["lastOccurredOn"].tame(check_string))
 
     # Provide time information about this error,
-    return f"* **First occurred**: {time_first}\n* **Last occurred**: {time_last}\n"
+    return _render_chunk("time", time_first, time_last)
 
 
 def make_message_chunk(message: str) -> str:
@@ -103,7 +125,7 @@ def make_message_chunk(message: str) -> str:
     returns an empty string.
     """
     # "Message" shouldn't be included if there is none supplied.
-    return f"* **Message**: {message}\n" if message != "" else ""
+    return _render_chunk("message", message)
 
 
 def make_app_info_chunk(app_dict: WildValue) -> str:
@@ -115,7 +137,7 @@ def make_app_info_chunk(app_dict: WildValue) -> str:
     """
     app_name = app_dict["name"].tame(check_string)
     app_url = app_dict["url"].tame(check_string)
-    return f"* **Application details**: [{app_name}]({app_url})\n"
+    return _render_chunk("app", app_name, app_url)
 
 
 def notification_message_follow_up(payload: WildValue) -> str:

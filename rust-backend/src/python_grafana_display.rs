@@ -729,3 +729,42 @@ pub(crate) fn render_prepared_airbrake(fields: &Bound<'_, PyDict>) -> Option<Str
         get("error_message")?
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_raygun(
+    kind: &Bound<'_, PyAny>,
+    fields: &Bound<'_, PyTuple>,
+) -> Option<String> {
+    let get = |index| Some(text(&fields.get_item(index).ok()?)?.to_owned());
+    let integer = |index| {
+        let field = fields.get_item(index).ok()?;
+        let field = field.cast_exact::<PyInt>().ok()?.str().ok()?;
+        Some(field.to_str().ok()?.to_owned())
+    };
+    match (text(kind)?, fields.len()) {
+        ("stats", 2) => Some(format!(
+            "* {} users affected with {} total occurrences\n",
+            integer(0)?,
+            integer(1)?
+        )),
+        ("time", 2) => Some(format!(
+            "* **First occurred**: {}\n* **Last occurred**: {}\n",
+            get(0)?,
+            get(1)?
+        )),
+        ("message", 1) => {
+            let message = get(0)?;
+            if message.is_empty() {
+                Some(message)
+            } else {
+                Some(format!("* **Message**: {message}\n"))
+            }
+        }
+        ("app", 2) => Some(format!(
+            "* **Application details**: [{}]({})\n",
+            get(0)?,
+            get(1)?
+        )),
+        _ => None,
+    }
+}
