@@ -768,3 +768,22 @@ pub(crate) fn render_prepared_raygun(
         _ => None,
     }
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_crashlytics(
+    kind: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let kind = text(kind)?;
+    let value = text(value)?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let number = number.to_str().ok()?;
+    match kind {
+        "topic" => Some(format!("{number}: {value}")),
+        "body" => Some(format!(
+            "[Issue]({value}) impacts at least {number} device(s)."
+        )),
+        _ => None,
+    }
+}
