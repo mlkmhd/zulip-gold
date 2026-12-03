@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_string
@@ -90,6 +91,20 @@ GITHUB_URL_TEMPLATES = {
 ALL_EVENT_TYPES = ["build", "tag", "unknown", "branch", "deploy", "pull_request"]
 
 
+_semaphore_display = load_native_contract("ZULIP_RUST_SEMAPHORE_DISPLAY", "SEMAPHORE_DISPLAY_API")
+_render_prepared_semaphore = getattr(_semaphore_display, "render_prepared_semaphore", None)
+
+
+def _render_notice(kind: str, template: str, **fields: str | int) -> str:
+    if _render_prepared_semaphore is not None:
+        rendered = _render_prepared_semaphore(
+            kind, {name: str(value) for name, value in fields.items()}
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**fields)
+
+
 @webhook_view("Semaphore", all_event_types=ALL_EVENT_TYPES)
 @typed_endpoint
 def api_semaphore_webhook(
@@ -125,7 +140,9 @@ def semaphore_classic(payload: WildValue) -> tuple[str, str, str, str]:
     if event == "build":
         build_url = payload["build_url"].tame(check_string)
         build_number = payload["build_number"].tame(check_int)
-        content = BUILD_TEMPLATE.format(
+        content = _render_notice(
+            "build",
+            BUILD_TEMPLATE,
             build_number=build_number,
             build_url=build_url,
             status=result,
@@ -141,7 +158,9 @@ def semaphore_classic(payload: WildValue) -> tuple[str, str, str, str]:
         deploy_url = payload["html_url"].tame(check_string)
         deploy_number = payload["number"].tame(check_int)
         server_name = payload["server_name"].tame(check_string)
-        content = DEPLOY_TEMPLATE.format(
+        content = _render_notice(
+            "deploy",
+            DEPLOY_TEMPLATE,
             deploy_number=deploy_number,
             deploy_url=deploy_url,
             build_number=build_number,
@@ -187,8 +206,10 @@ def semaphore_2(payload: WildValue) -> tuple[str, str, str | None, str]:
                 repo_url=repo_url, commit_id=commit_id
             ),
         )
-        template = GH_PUSH_TEMPLATE if is_github_repo(repo_url) else PUSH_TEMPLATE
-        content = template.format(**context)
+        if is_github_repo(repo_url):
+            content = _render_notice("gh_push", GH_PUSH_TEMPLATE, **context)
+        else:
+            content = _render_notice("push", PUSH_TEMPLATE, **context)
     elif event == "pull_request":
         pull_request = payload["revision"]["pull_request"]
         branch_name = pull_request["branch_name"].tame(check_string)
@@ -203,8 +224,10 @@ def semaphore_2(payload: WildValue) -> tuple[str, str, str | None, str]:
             pull_request_url=pull_request_url,
             pull_request_number=pull_request_number,
         )
-        template = GH_PULL_REQUEST_TEMPLATE if is_github_repo(repo_url) else PULL_REQUEST_TEMPLATE
-        content = template.format(**context)
+        if is_github_repo(repo_url):
+            content = _render_notice("gh_pull_request", GH_PULL_REQUEST_TEMPLATE, **context)
+        else:
+            content = _render_notice("pull_request", PULL_REQUEST_TEMPLATE, **context)
     elif event == "tag":
         branch_name = ""
         tag_name = payload["revision"]["tag"]["name"].tame(check_string)
@@ -213,12 +236,14 @@ def semaphore_2(payload: WildValue) -> tuple[str, str, str | None, str]:
             tag_name=tag_name,
             tag_url=tag_url,
         )
-        template = GH_TAG_TEMPLATE if is_github_repo(repo_url) else TAG_TEMPLATE
-        content = template.format(**context)
+        if is_github_repo(repo_url):
+            content = _render_notice("gh_tag", GH_TAG_TEMPLATE, **context)
+        else:
+            content = _render_notice("tag", TAG_TEMPLATE, **context)
     else:  # should never get here: unknown event
         branch_name = ""
         context.update(event_name=event)
-        content = DEFAULT_TEMPLATE.format(**context)
+        content = _render_notice("default", DEFAULT_TEMPLATE, **context)
     return content, project_name, branch_name, event
 
 

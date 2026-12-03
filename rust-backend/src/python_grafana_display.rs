@@ -407,3 +407,87 @@ pub(crate) fn render_prepared_travis(fields: &Bound<'_, PyTuple>) -> Option<Stri
     body.push('.');
     Some(body)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_semaphore(
+    kind: &Bound<'_, PyString>,
+    fields: &Bound<'_, PyDict>,
+) -> Option<String> {
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    let kind = kind.to_str().ok()?;
+    if matches!(kind, "build" | "deploy") {
+        let build_number = get("build_number")?;
+        let build_url = get("build_url")?;
+        let status = get("status")?;
+        let mut body = if kind == "build" {
+            format!("[Build {build_number}]({build_url}) {status}:")
+        } else {
+            format!(
+                "[Deploy {}]({}) of [build {build_number}]({build_url}) {status}:",
+                get("deploy_number")?,
+                get("deploy_url")?
+            )
+        };
+        write!(
+            body,
+            "\n* **Commit**: [{}: {}]({})\n* **Author**: {}",
+            get("commit_hash")?,
+            get("commit_message")?,
+            get("commit_url")?,
+            get("email")?
+        )
+        .ok()?;
+        if kind == "deploy" {
+            write!(body, "\n* **Server**: {}", get("server_name")?).ok()?;
+        }
+        return Some(body);
+    }
+
+    let mut body = format!(
+        "[{}]({}) pipeline **{}**",
+        get("pipeline_name")?,
+        get("workflow_url")?,
+        get("pipeline_result")?
+    );
+    let detail = match kind {
+        "gh_push" => format!(
+            "**Commit**: [({})]({}) {}",
+            get("commit_hash")?,
+            get("commit_url")?,
+            get("commit_message")?
+        ),
+        "push" => format!(
+            "**Commit**: ({}) {}",
+            get("commit_hash")?,
+            get("commit_message")?
+        ),
+        "gh_pull_request" => format!(
+            "**Pull request**: [{}]({})",
+            get("pull_request_title")?,
+            get("pull_request_url")?
+        ),
+        "pull_request" => format!(
+            "**Pull request**: {} (#{})",
+            get("pull_request_title")?,
+            get("pull_request_number")?
+        ),
+        "gh_tag" => format!("**Tag**: [{}]({})", get("tag_name")?, get("tag_url")?),
+        "tag" => format!("**Tag**: {}", get("tag_name")?),
+        "default" => {
+            write!(body, " for {} event", get("event_name")?).ok()?;
+            return Some(body);
+        }
+        _ => return None,
+    };
+    write!(body, ":\n* {detail}").ok()?;
+    if !matches!(kind, "tag" | "gh_tag") {
+        write!(body, "\n* **Branch**: {}", get("branch_name")?).ok()?;
+    }
+    let author = get("author_name")?;
+    if kind.starts_with("gh_") {
+        write!(body, "\n* **Author**: [{author}]({})", get("author_url")?).ok()?;
+    } else {
+        write!(body, "\n* **Author**: {author}").ok()?;
+    }
+    Some(body)
+}
