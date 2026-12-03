@@ -7,6 +7,14 @@
 
 هدف این است که کل کد پایتون این فورک، شامل سرور، workerها، ابزارهای نصب و مدیریت، مهاجرت‌های پایگاه داده و تست‌ها، با Rust جایگزین شود. API و رفتار قابل مشاهدهٔ برنامه باید در طول مهاجرت سازگار بمانند. در توسعه، مسیر سازگاری موبایل و عملیات منتقل‌شدهٔ واژه‌های هشدار، متن‌های ذخیره‌شده، پیش‌نویس‌ها، فضای ذخیره‌سازی ربات، لینک‌سازها، دامنه‌های مجاز، تعاریف پروفایل، نماهای ناوبری، فایل‌های آپلودشده، ایموجی‌های سفارشی، پوشه‌های کانال، پیام‌های زمان‌بندی‌شده و یادآوری‌ها در سرویس HTTP مستقل Rust اجرا می‌شوند. بخش‌هایی از اعتبارسنجی، آماده‌سازی پیام و عملیات پایگاه داده از داخل Django به Rust واگذار شده‌اند. Django مبنای مقایسه و مسیر پیش‌فرض استقرار است.
 
+## انتخاب منبع آیکن سازمان
+
+Rust selects existing uploaded, Gravatar, configured default or static
+default icon presentation, preserving precedence and short-circuiting.
+Django still supplies the settings, hash and storage adapters and
+performs the current HTTP redirect. This does not change independent
+HTTP coverage.
+
 ## دادهٔ اعلان خوانده شدن مرحلهٔ راهنما
 
 After marking a tutorial step read, Django now uses the same

@@ -33,7 +33,23 @@ def realm_icon_url(realm: Realm) -> str:
     return get_realm_icon_url(realm)
 
 
+_source_backend = load_native_contract("ZULIP_RUST_REALM_ICON_SOURCE", "REALM_ICON_SOURCE_API")
+_select_realm_icon_source = getattr(_source_backend, "select_realm_icon_source", None)
+
+
 def get_realm_icon_url(realm: Realm) -> str:
+    if callable(_select_realm_icon_source) and type(realm) is Realm:
+        kind, configured = _select_realm_icon_source(realm.icon_source, settings)
+        if kind == "uploaded":
+            return get_uploaded_realm_icon_url(realm.id, realm.icon_version)
+        if kind == "gravatar":
+            hash_key = gravatar_hash(realm.string_id)
+            return f"https://secure.gravatar.com/avatar/{hash_key}?d=identicon"
+        if kind == "configured":
+            return cast(str, configured)
+        assert kind == "static"
+        return staticfiles_storage.url("images/default-avatar.png") + "?version=0"
+
     if realm.icon_source == "U":
         return get_uploaded_realm_icon_url(realm.id, realm.icon_version)
     elif settings.ENABLE_GRAVATAR:

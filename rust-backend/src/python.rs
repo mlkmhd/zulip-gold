@@ -899,6 +899,7 @@ mod _zulip_backend {
         )?)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("REALM_LOGO_SOURCE_API", 1)?;
+        module.add("REALM_ICON_SOURCE_API", 1)?;
         module.add("REALM_ASSET_PATH_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
@@ -6600,6 +6601,24 @@ mod _zulip_backend {
             "icon" | "logo" | "night_logo" => Some(format!("{realm_id}/realm/{asset}.png")),
             _ => None,
         }
+    }
+
+    #[pyfunction]
+    fn select_realm_icon_source<'py>(
+        source: &Bound<'py, PyAny>,
+        settings: &Bound<'py, PyAny>,
+    ) -> PyResult<(&'static str, Option<Bound<'py, PyAny>>)> {
+        if source.eq("U")? {
+            return Ok(("uploaded", None));
+        }
+        if settings.getattr("ENABLE_GRAVATAR")?.is_truthy()? {
+            return Ok(("gravatar", None));
+        }
+        let configured = settings.getattr("DEFAULT_AVATAR_URI")?;
+        if configured.is_none() {
+            return Ok(("static", None));
+        }
+        Ok(("configured", Some(configured)))
     }
 
     #[pyfunction]
