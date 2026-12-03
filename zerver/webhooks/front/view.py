@@ -5,6 +5,7 @@ from django.utils.translation import gettext as _
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -75,29 +76,40 @@ def get_conversation_assigned_body(payload: WildValue) -> str:
     return f"**{source_name}** assigned **{target_name}**."
 
 
+_front_lifecycle_display = load_native_contract(
+    "ZULIP_RUST_FRONT_LIFECYCLE_DISPLAY", "FRONT_LIFECYCLE_DISPLAY_API"
+)
+_render_prepared_front_lifecycle = getattr(
+    _front_lifecycle_display, "render_prepared_front_lifecycle", None
+)
+
+
+def _render_sender_action(action: str, name: str) -> str:
+    if _render_prepared_front_lifecycle is not None:
+        rendered = _render_prepared_front_lifecycle(action, name)
+        if isinstance(rendered, str):
+            return rendered
+    return f"{action} by **{name}**."
+
+
 def get_conversation_unassigned_body(payload: WildValue) -> str:
-    name = get_source_name(payload)
-    return f"Unassigned by **{name}**."
+    return _render_sender_action("Unassigned", get_source_name(payload))
 
 
 def get_conversation_archived_body(payload: WildValue) -> str:
-    name = get_source_name(payload)
-    return f"Archived by **{name}**."
+    return _render_sender_action("Archived", get_source_name(payload))
 
 
 def get_conversation_reopened_body(payload: WildValue) -> str:
-    name = get_source_name(payload)
-    return f"Reopened by **{name}**."
+    return _render_sender_action("Reopened", get_source_name(payload))
 
 
 def get_conversation_deleted_body(payload: WildValue) -> str:
-    name = get_source_name(payload)
-    return f"Deleted by **{name}**."
+    return _render_sender_action("Deleted", get_source_name(payload))
 
 
 def get_conversation_restored_body(payload: WildValue) -> str:
-    name = get_source_name(payload)
-    return f"Restored by **{name}**."
+    return _render_sender_action("Restored", get_source_name(payload))
 
 
 def get_conversation_tagged_body(payload: WildValue) -> str:

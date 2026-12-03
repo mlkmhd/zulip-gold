@@ -702,6 +702,20 @@ pub(crate) fn render_prepared_dbt(
 }
 
 #[pyfunction]
+pub(crate) fn render_prepared_front_lifecycle(
+    action: &Bound<'_, PyAny>,
+    name: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let action = text(action)?;
+    match action {
+        "Unassigned" | "Archived" | "Reopened" | "Deleted" | "Restored" => {
+            Some(format!("{action} by **{}**.", text(name)?))
+        }
+        _ => None,
+    }
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_delighted(
     email: &Bound<'_, PyAny>,
     score: &Bound<'_, PyAny>,
