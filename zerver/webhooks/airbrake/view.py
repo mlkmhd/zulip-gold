@@ -2,6 +2,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -10,6 +11,18 @@ from zerver.models import UserProfile
 
 AIRBRAKE_TOPIC_TEMPLATE = "{project_name}"
 AIRBRAKE_MESSAGE_TEMPLATE = '[{error_class}]({error_url}): "{error_message}" occurred.'
+
+
+_airbrake_display = load_native_contract("ZULIP_RUST_AIRBRAKE_DISPLAY", "AIRBRAKE_DISPLAY_API")
+_render_prepared_airbrake = getattr(_airbrake_display, "render_prepared_airbrake", None)
+
+
+def _render_notice(data: dict[str, str]) -> str:
+    if callable(_render_prepared_airbrake):
+        rendered = _render_prepared_airbrake(data)
+        if isinstance(rendered, str):
+            return rendered
+    return AIRBRAKE_MESSAGE_TEMPLATE.format(**data)
 
 
 @webhook_view("Airbrake")
@@ -38,4 +51,4 @@ def get_body(payload: WildValue) -> str:
         "error_class": payload["error"]["error_class"].tame(check_string),
         "error_message": payload["error"]["error_message"].tame(check_string),
     }
-    return AIRBRAKE_MESSAGE_TEMPLATE.format(**data)
+    return _render_notice(data)

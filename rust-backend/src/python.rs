@@ -525,6 +525,7 @@ mod _zulip_backend {
         module.add("ANSIBLE_TOWER_DISPLAY_API", 1)?;
         module.add("DBT_DISPLAY_API", 1)?;
         module.add("FRESHPING_DISPLAY_API", 1)?;
+        module.add("AIRBRAKE_DISPLAY_API", 1)?;
         module.add("GIT_DISPLAY_PEOPLE_API", 1)?;
         module.add("UPDOWN_DURATION_DISPLAY_API", 1)?;
         module.add("SONARQUBE_DISPLAY_API", 1)?;
@@ -1913,7 +1914,7 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_grafana_display::{
-        group_prepared_gocd_jobs, render_prepared_alertmanager_groups,
+        group_prepared_gocd_jobs, render_prepared_airbrake, render_prepared_alertmanager_groups,
         render_prepared_ansible_hosts, render_prepared_ansible_tower, render_prepared_appveyor,
         render_prepared_buildbot, render_prepared_circleci_result, render_prepared_codeship,
         render_prepared_dbt, render_prepared_freshping, render_prepared_freshstatus,

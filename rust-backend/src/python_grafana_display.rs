@@ -718,3 +718,14 @@ pub(crate) fn render_prepared_freshping(
         "{request_url} has just become unreachable.\nError code: {code}."
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_airbrake(fields: &Bound<'_, PyDict>) -> Option<String> {
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    Some(format!(
+        "[{}]({}): \"{}\" occurred.",
+        get("error_class")?,
+        get("error_url")?,
+        get("error_message")?
+    ))
+}
