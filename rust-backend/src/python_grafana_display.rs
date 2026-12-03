@@ -184,3 +184,21 @@ pub(crate) fn render_prepared_alertmanager_groups(
     }
     Some(batches)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_pingdom_status(fields: &Bound<'_, PyTuple>) -> Option<String> {
+    let [service, check_type, previous, current, detail] =
+        fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let service = text(&service)?;
+    let check_type = text(&check_type)?;
+    let previous = text(&previous)?;
+    let current = text(&current)?;
+    let mut body =
+        format!("Service {service} changed its {check_type} status from {previous} to {current}");
+    if detail.is_none() {
+        body.push('.');
+    } else {
+        write!(body, ":\n\n``` quote\n{}\n```", text(&detail)?).ok()?;
+    }
+    Some(body)
+}
