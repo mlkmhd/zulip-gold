@@ -5,6 +5,7 @@ from django.utils.translation import gettext as _
 from zerver.actions.message_send import send_rate_limited_pm_notification_to_bot_owner
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.send_email import FromAddress
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -27,6 +28,22 @@ ZABBIX_MESSAGE_TEMPLATE = """
 * {trigger}
 * {item}
 """.strip()
+
+
+_zabbix_display = load_native_contract("ZULIP_RUST_ZABBIX_DISPLAY", "ZABBIX_DISPLAY_API")
+_render_prepared_zabbix = getattr(_zabbix_display, "render_prepared_zabbix", None)
+
+
+def _render_alert(
+    hostname: str, severity: str, status: str, item: str, trigger: str, link: str
+) -> str:
+    if callable(_render_prepared_zabbix):
+        rendered = _render_prepared_zabbix(hostname, severity, status, item, trigger, link)
+        if isinstance(rendered, str):
+            return rendered
+    return ZABBIX_MESSAGE_TEMPLATE.format(
+        hostname=hostname, severity=severity, status=status, item=item, trigger=trigger, link=link
+    )
 
 
 @webhook_view("Zabbix")
@@ -65,12 +82,4 @@ def get_body_for_http_request(payload: WildValue) -> str:
     trigger = payload["trigger"].tame(check_string)
     link = payload["link"].tame(check_string)
 
-    data = {
-        "hostname": hostname,
-        "severity": severity,
-        "status": status,
-        "item": item,
-        "trigger": trigger,
-        "link": link,
-    }
-    return ZABBIX_MESSAGE_TEMPLATE.format(**data)
+    return _render_alert(hostname, severity, status, item, trigger, link)

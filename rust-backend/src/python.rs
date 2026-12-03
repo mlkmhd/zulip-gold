@@ -528,6 +528,8 @@ mod _zulip_backend {
         module.add("AIRBRAKE_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
+        module.add("ZABBIX_DISPLAY_API", 1)?;
+        module.add("GOSQUARED_DISPLAY_API", 1)?;
         module.add("GIT_DISPLAY_PEOPLE_API", 1)?;
         module.add("UPDOWN_DURATION_DISPLAY_API", 1)?;
         module.add("SONARQUBE_DISPLAY_API", 1)?;
@@ -1921,11 +1923,12 @@ mod _zulip_backend {
         render_prepared_buildbot, render_prepared_circleci_result, render_prepared_codeship,
         render_prepared_crashlytics, render_prepared_dbt, render_prepared_freshping,
         render_prepared_freshstatus, render_prepared_freshstatus_services, render_prepared_gocd,
+        render_prepared_gosquared_chat, render_prepared_gosquared_traffic,
         render_prepared_grafana_current, render_prepared_grafana_legacy,
         render_prepared_pingdom_status, render_prepared_raygun, render_prepared_rundeck,
         render_prepared_semaphore, render_prepared_sentry_issue, render_prepared_sentry_traceback,
         render_prepared_statuspage_update, render_prepared_teamcity, render_prepared_travis,
-        render_prepared_uptimerobot_transition,
+        render_prepared_uptimerobot_transition, render_prepared_zabbix,
     };
 
     #[pymodule_export]

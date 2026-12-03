@@ -787,3 +787,50 @@ pub(crate) fn render_prepared_crashlytics(
         _ => None,
     }
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_zabbix(
+    hostname: &Bound<'_, PyAny>,
+    severity: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+    item: &Bound<'_, PyAny>,
+    trigger: &Bound<'_, PyAny>,
+    link: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (hostname, severity, status, item, trigger, link) = (
+        text(hostname)?,
+        text(severity)?,
+        text(status)?,
+        text(item)?,
+        text(trigger)?,
+        text(link)?,
+    );
+    Some(format!(
+        "{status} ({severity}) alert on [{hostname}]({link}):\n* {trigger}\n* {item}"
+    ))
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_gosquared_traffic(
+    domain: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    visitors: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (domain, url) = (text(domain)?, text(url)?);
+    let visitors = visitors.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let visitors = visitors.to_str().ok()?;
+    Some(format!("[{domain}]({url}) has {visitors} visitors online."))
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_gosquared_chat(
+    status: &Bound<'_, PyAny>,
+    name: &Bound<'_, PyAny>,
+    content: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (status, name, content) = (text(status)?, text(name)?, text(content)?);
+    Some(format!(
+        "The {status} **{name}** messaged:\n\n{fence} quote\n{content}\n{fence}",
+        fence = "\x60\x60\x60"
+    ))
+}
