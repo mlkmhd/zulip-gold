@@ -1,6 +1,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_string
@@ -9,6 +10,9 @@ from zerver.models import UserProfile
 
 RUNDECK_MESSAGE_TEMPLATE = "[{job_name}]({job_link}) execution [#{execution_id}]({execution_link}) for {project_name} {status}. :{emoji}:"
 RUNDECK_TOPIC_TEMPLATE = "{job_name}"
+
+_rundeck_display = load_native_contract("ZULIP_RUST_RUNDECK_DISPLAY", "RUNDECK_DISPLAY_API")
+_render_prepared_rundeck = getattr(_rundeck_display, "render_prepared_rundeck", None)
 
 
 @webhook_view("Rundeck")
@@ -42,7 +46,15 @@ def get_body(payload: WildValue) -> str:
         "status": payload["execution"]["status"].tame(check_string),
     }
     status = payload["execution"]["status"].tame(check_string)
+    running_long = status == "running" and payload["trigger"].tame(check_string) == "avgduration"
+    return _render_execution(message_data, status, running_long)
 
+
+def _render_execution(message_data: dict[str, int | str], status: str, running_long: bool) -> str:
+    if _render_prepared_rundeck is not None:
+        rendered = _render_prepared_rundeck(message_data, status, running_long)
+        if isinstance(rendered, str):
+            return rendered
     if status == "failed":
         message_data["status"] = "has failed"
         message_data["emoji"] = "cross_mark"
@@ -52,7 +64,7 @@ def get_body(payload: WildValue) -> str:
         message_data["emoji"] = "check"
 
     if status == "running":
-        if payload["trigger"].tame(check_string) == "avgduration":
+        if running_long:
             message_data["status"] = "is running long"
             message_data["emoji"] = "time_ticking"
         else:

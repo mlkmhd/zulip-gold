@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
 
 use crate::draft_text::is_python_whitespace;
 
@@ -611,4 +611,30 @@ pub(crate) fn render_prepared_sentry_issue(
         )),
         _ => None,
     }
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_rundeck(
+    fields: &Bound<'_, PyDict>,
+    status: &Bound<'_, PyAny>,
+    running_long: bool,
+) -> Option<String> {
+    let (label, emoji) = match text(status)? {
+        "failed" => ("has failed", "cross_mark"),
+        "succeeded" => ("has succeeded", "check"),
+        "running" if running_long => ("is running long", "time_ticking"),
+        "running" | "scheduled" => ("has started", "running"),
+        _ => return None,
+    };
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    let execution_id = fields.get_item("execution_id").ok()??;
+    let execution_id = execution_id.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let execution_id = execution_id.to_str().ok()?;
+    Some(format!(
+        "[{}]({}) execution [#{execution_id}]({}) for {} {label}. :{emoji}:",
+        get("job_name")?,
+        get("job_link")?,
+        get("execution_link")?,
+        get("project_name")?
+    ))
 }
