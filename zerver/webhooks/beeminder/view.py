@@ -4,6 +4,7 @@ import time
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_float, check_int, check_string, check_union
@@ -15,6 +16,24 @@ MESSAGE_TEMPLATE = (
     "You need **{limsum}** to avoid derailing.\n"
     "* Pledge: **${pledge}** {expression}\n"
 )
+
+
+_beeminder_display = load_native_contract("ZULIP_RUST_BEEMINDER_DISPLAY", "BEEMINDER_DISPLAY_API")
+_render_prepared_beeminder = getattr(_beeminder_display, "render_prepared_beeminder", None)
+
+
+def _render_notice(
+    goal_name: str, time_remain: float, limsum: str, pledge: float, expression: str
+) -> str:
+    if callable(_render_prepared_beeminder):
+        rendered = _render_prepared_beeminder(
+            goal_name, f"{time_remain:0.1f}", limsum, f"{pledge}", expression
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return MESSAGE_TEMPLATE.format(
+        goal_name=goal_name, time=time_remain, limsum=limsum, pledge=pledge, expression=expression
+    )
 
 
 def get_time(payload: WildValue) -> float:
@@ -42,12 +61,6 @@ def api_beeminder_webhook(
         expression = ":relieved:"
 
     topic_name = "beekeeper"
-    body = MESSAGE_TEMPLATE.format(
-        goal_name=goal_name,
-        time=time_remain,
-        limsum=limsum,
-        pledge=pledge,
-        expression=expression,
-    )
+    body = _render_notice(goal_name, time_remain, limsum, pledge, expression)
     check_send_webhook_message(request, user_profile, topic_name, body)
     return json_success(request)

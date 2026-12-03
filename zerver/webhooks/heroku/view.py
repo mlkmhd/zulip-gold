@@ -2,6 +2,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_int, check_none_or, check_string
@@ -35,6 +36,19 @@ STATUS_MAP = {
 }
 
 
+_heroku_display = load_native_contract("ZULIP_RUST_HEROKU_DISPLAY", "HEROKU_DISPLAY_API")
+_render_prepared_heroku = getattr(_heroku_display, "render_prepared_heroku", None)
+
+
+def _render_notice(action: str, entity: str, actor: str, status: str, status_emoji: str) -> str:
+    if callable(_render_prepared_heroku):
+        rendered = _render_prepared_heroku(action, entity, actor, status, status_emoji)
+        if isinstance(rendered, str):
+            return rendered
+    template = ENTITY_UPDATED_MESSAGE if action == "update" else ENTITY_CREATED_MESSAGE
+    return template.format(entity=entity, actor=actor, status=status, status_emoji=status_emoji)
+
+
 def get_body(payload: WildValue, entity: str) -> str:
     data = payload["data"]
     actor = payload["actor"]["email"].tame(check_string)
@@ -51,12 +65,7 @@ def get_body(payload: WildValue, entity: str) -> str:
     status = data["status"].tame(check_string)
     status_emoji = f"{STATUS_MAP[status]} " if status in STATUS_MAP else ""
 
-    template = ENTITY_UPDATED_MESSAGE if action == "update" else ENTITY_CREATED_MESSAGE
-    body = template.format(
-        entity=display_entity, actor=actor, status=status, status_emoji=status_emoji
-    )
-
-    return body
+    return _render_notice(action, display_entity, actor, status, status_emoji)
 
 
 def should_ignore_event(entity: str, event_type: str, payload: WildValue) -> bool:

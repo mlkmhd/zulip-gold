@@ -950,3 +950,47 @@ pub(crate) fn render_prepared_pagerduty(
     };
     Some(format!("Incident [{title}]({url}) {detail}."))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_heroku(
+    action: &Bound<'_, PyAny>,
+    entity: &Bound<'_, PyAny>,
+    actor: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+    status_emoji: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (action, entity, actor, status, status_emoji) = (
+        text(action)?,
+        text(entity)?,
+        text(actor)?,
+        text(status)?,
+        text(status_emoji)?,
+    );
+    if action == "update" {
+        Some(format!(
+            "{status_emoji}The {entity} triggered by {actor} **{status}**."
+        ))
+    } else {
+        Some(format!("{status_emoji}{actor} triggered a {entity}."))
+    }
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_beeminder(
+    goal_name: &Bound<'_, PyAny>,
+    time: &Bound<'_, PyAny>,
+    limsum: &Bound<'_, PyAny>,
+    pledge: &Bound<'_, PyAny>,
+    expression: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (goal_name, time, limsum, pledge, expression) = (
+        text(goal_name)?,
+        text(time)?,
+        text(limsum)?,
+        text(pledge)?,
+        text(expression)?,
+    );
+    Some(format!(
+        "You are going to derail from goal **{goal_name}** in **{time} hours**. You need **{limsum}** to avoid derailing.\n* Pledge: **\x24{pledge}** {expression}\n"
+    ))
+}
