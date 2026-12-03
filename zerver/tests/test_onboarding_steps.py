@@ -10,6 +10,7 @@ from typing_extensions import override
 from zerver.actions.create_user import do_create_user
 from zerver.actions.onboarding_steps import do_mark_onboarding_step_as_read
 from zerver.lib import onboarding_steps as onboarding_steps_module
+from zerver.lib.event_types import OnboardingStepsEvent
 from zerver.lib.onboarding_steps import (
     ALL_ONBOARDING_STEPS,
     APIOnboardingStep,
@@ -154,6 +155,39 @@ class TestOnboardingSteps(ZulipTestCase):
             ),
             ["intro_inbox_view_modal"],
         )
+
+    def test_mark_step_uses_existing_rendered_rows_and_keeps_event_contract(self) -> None:
+        user = self.example_user("hamlet")
+        seen = "intro_inbox_view_modal"
+        native = onboarding_steps_module._render_unseen_onboarding_step_rows
+        for enabled, video_url in (
+            (True, None),
+            (True, "https://video.example.test/intro"),
+            (False, None),
+        ):
+            with (
+                self.subTest(enabled=enabled, video_url=video_url),
+                self.settings(TUTORIAL_ENABLED=enabled, NAVIGATION_TOUR_VIDEO_URL=video_url),
+                patch.object(
+                    onboarding_steps_module,
+                    "_render_unseen_onboarding_step_rows",
+                    side_effect=native or (lambda *args: None),
+                ) as render,
+                patch("zerver.actions.onboarding_steps.send_event_on_commit") as send,
+            ):
+                do_mark_onboarding_step_as_read(user, seen)
+                expected = [asdict(step) for step in get_next_onboarding_steps(user)]
+                send.assert_called_once()
+                realm, event, audience = send.call_args.args
+                self.assertEqual(realm.id, user.realm_id)
+                self.assertEqual(audience, [user.id])
+                self.assertIsInstance(event, OnboardingStepsEvent)
+                self.assertEqual(event.type, "onboarding_steps")
+                self.assertEqual([step.model_dump() for step in event.onboarding_steps], expected)
+                self.assertNotIn(seen, [step.name for step in event.onboarding_steps])
+                self.assertEqual(render.call_count, int(enabled))
+
+        self.assertEqual(OnboardingStep.objects.filter(user=user, onboarding_step=seen).count(), 1)
 
     def test_onboarding_steps_url_endpoint(self) -> None:
         user = self.example_user("hamlet")

@@ -7,6 +7,14 @@
 
 هدف این است که کل کد پایتون این فورک، شامل سرور، workerها، ابزارهای نصب و مدیریت، مهاجرت‌های پایگاه داده و تست‌ها، با Rust جایگزین شود. API و رفتار قابل مشاهدهٔ برنامه باید در طول مهاجرت سازگار بمانند. در توسعه، مسیر سازگاری موبایل و عملیات منتقل‌شدهٔ واژه‌های هشدار، متن‌های ذخیره‌شده، پیش‌نویس‌ها، فضای ذخیره‌سازی ربات، لینک‌سازها، دامنه‌های مجاز، تعاریف پروفایل، نماهای ناوبری، فایل‌های آپلودشده، ایموجی‌های سفارشی، پوشه‌های کانال، پیام‌های زمان‌بندی‌شده و یادآوری‌ها در سرویس HTTP مستقل Rust اجرا می‌شوند. بخش‌هایی از اعتبارسنجی، آماده‌سازی پیام و عملیات پایگاه داده از داخل Django به Rust واگذار شده‌اند. Django مبنای مقایسه و مسیر پیش‌فرض استقرار است.
 
+## دادهٔ اعلان خوانده شدن مرحلهٔ راهنما
+
+After marking a tutorial step read, Django now uses the same
+Rust-backed row preparation as the initial onboarding projection instead
+of materializing separate Python step objects first. Persistence, query
+selection, scheduling, event schema, commit timing and recipients are
+unchanged. This does not change independent HTTP coverage.
+
 ## متن اعلان تعامل‌های Front
 
 Rust renders comments, mentions, self and other assignments, and tag
