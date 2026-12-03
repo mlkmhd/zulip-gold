@@ -16,6 +16,7 @@ from typing_extensions import override
 
 from zerver.lib.mime_types import INLINE_MIME_TYPES, bare_content_type
 from zerver.lib.partial import partial
+from zerver.lib.realm_asset_path import realm_asset_path
 from zerver.lib.thumbnail import resize_logo, resize_realm_icon
 from zerver.lib.upload.base import StreamingSourceWithSize, ZulipUploadBackend
 from zerver.models import Realm, RealmEmoji, UserProfile
@@ -394,7 +395,7 @@ class S3UploadBackend(ZulipUploadBackend):
 
     @override
     def get_realm_icon_url(self, realm_id: int, version: int) -> str:
-        public_url = self.get_public_upload_url(f"{realm_id}/realm/icon.png")
+        public_url = self.get_public_upload_url(realm_asset_path(realm_id, "icon"))
         return public_url + f"?version={version}"
 
     @override
@@ -425,11 +426,8 @@ class S3UploadBackend(ZulipUploadBackend):
 
     @override
     def get_realm_logo_url(self, realm_id: int, version: int, night: bool) -> str:
-        if not night:
-            file_name = "logo.png"
-        else:
-            file_name = "night_logo.png"
-        public_url = self.get_public_upload_url(f"{realm_id}/realm/{file_name}")
+        path = realm_asset_path(realm_id, "night_logo" if night else "logo")
+        public_url = self.get_public_upload_url(path)
         return public_url + f"?version={version}"
 
     @override

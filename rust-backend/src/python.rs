@@ -895,6 +895,7 @@ mod _zulip_backend {
         )?)?;
         module.add("PREPARED_REALM_LOGO_EVENT_API", 1)?;
         module.add("REALM_LOGO_SOURCE_API", 1)?;
+        module.add("REALM_ASSET_PATH_API", 1)?;
         module.add("PREPARED_REALM_ICON_PRESENTATION_API", 1)?;
         module.add("PREPARED_REALM_DOMAIN_ROWS_API", 1)?;
         module.add_function(wrap_pyfunction!(render_prepared_realm_domain_row, module)?)?;
@@ -6584,6 +6585,15 @@ mod _zulip_backend {
         fields.set_item("icon_source", source)?;
         fields.set_item("icon_url", url)?;
         event_data.call((), Some(&fields))
+    }
+
+    #[pyfunction]
+    fn render_realm_asset_path(realm_id: &Bound<'_, PyAny>, asset: &str) -> Option<String> {
+        let realm_id = realm_id.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
+        match asset {
+            "icon" | "logo" | "night_logo" => Some(format!("{realm_id}/realm/{asset}.png")),
+            _ => None,
+        }
     }
 
     #[pyfunction]

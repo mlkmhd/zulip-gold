@@ -11,6 +11,7 @@ from django.conf import settings
 from typing_extensions import override
 
 from zerver.lib.mime_types import guess_type
+from zerver.lib.realm_asset_path import realm_asset_path
 from zerver.lib.thumbnail import resize_logo, resize_realm_icon
 from zerver.lib.timestamp import timestamp_to_datetime
 from zerver.lib.upload.base import StreamingSourceWithSize, ZulipUploadBackend
@@ -186,7 +187,8 @@ class LocalUploadBackend(ZulipUploadBackend):
 
     @override
     def get_realm_icon_url(self, realm_id: int, version: int) -> str:
-        return f"/user_avatars/{realm_id}/realm/icon.png?version={version}"
+        path = realm_asset_path(realm_id, "icon")
+        return f"/user_avatars/{path}?version={version}"
 
     @override
     def store_realm_icon_image(
@@ -201,11 +203,8 @@ class LocalUploadBackend(ZulipUploadBackend):
 
     @override
     def get_realm_logo_url(self, realm_id: int, version: int, night: bool) -> str:
-        if night:
-            file_name = "night_logo.png"
-        else:
-            file_name = "logo.png"
-        return f"/user_avatars/{realm_id}/realm/{file_name}?version={version}"
+        path = realm_asset_path(realm_id, "night_logo" if night else "logo")
+        return f"/user_avatars/{path}?version={version}"
 
     @override
     def store_realm_logo_image(
