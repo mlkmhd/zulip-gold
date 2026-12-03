@@ -491,3 +491,49 @@ pub(crate) fn render_prepared_semaphore(
     }
     Some(body)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_gocd(fields: &Bound<'_, PyDict>, completed: bool) -> Option<String> {
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    let status = get("status")?;
+    let pipeline = get("pipeline")?;
+    let stage = get("stage")?;
+    let commit = get("commit_details")?;
+    let start = get("start_time")?;
+    if completed {
+        Some(format!(
+            "\n{} **Build {status}**: {pipeline} / {stage}\n- **Commit**: {commit}\n\
+             - **Started**: <time:{start}>\n- **Finished**: <time:{}>\n",
+            get("emoji")?,
+            get("end_time")?
+        ))
+    } else {
+        Some(format!(
+            "\n**Pipeline {status}**: {pipeline} / {stage}\n- **Commit**: {commit}\n\
+             - **Started**: <time:{start}>\n"
+        ))
+    }
+}
+
+#[pyfunction]
+pub(crate) fn group_prepared_gocd_jobs(jobs: &Bound<'_, PyList>) -> Option<String> {
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut indices = std::collections::HashMap::new();
+    for row in jobs.iter() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        let [result, name] = row.iter().collect::<Vec<_>>().try_into().ok()?;
+        let result = text(&result)?;
+        let name = text(&name)?;
+        let index = *indices.entry(result.to_owned()).or_insert_with(|| {
+            let i = groups.len();
+            groups.push((result.to_owned(), Vec::new()));
+            i
+        });
+        groups[index].1.push(format!("\x60{name}\x60"));
+    }
+    let mut body = String::new();
+    for (result, names) in groups {
+        writeln!(body, "- **{result}**: {}", names.join(", ")).ok()?;
+    }
+    Some(body)
+}

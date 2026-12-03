@@ -5,6 +5,7 @@ from collections import defaultdict
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -27,6 +28,34 @@ COMPLETED_BODY_TEMPLATE = """
 - **Started**: <time:{start_time}>
 - **Finished**: <time:{end_time}>
 """
+
+
+_gocd_display = load_native_contract("ZULIP_RUST_GOCD_DISPLAY", "GOCD_DISPLAY_API")
+_render_prepared_gocd = getattr(_gocd_display, "render_prepared_gocd", None)
+_group_prepared_gocd_jobs = getattr(_gocd_display, "group_prepared_gocd_jobs", None)
+
+
+def _render_pipeline(body_details: dict[str, str], completed: bool) -> str:
+    if _render_prepared_gocd is not None:
+        rendered = _render_prepared_gocd(body_details, completed)
+        if isinstance(rendered, str):
+            return rendered
+    template = COMPLETED_BODY_TEMPLATE if completed else SCHEDULED_BODY_TEMPLATE
+    return template.format(**body_details)
+
+
+def _format_jobs(jobs: list[tuple[str, str]]) -> str:
+    if _group_prepared_gocd_jobs is not None:
+        rendered = _group_prepared_gocd_jobs(jobs)
+        if isinstance(rendered, str):
+            return rendered
+
+    formatted_job_dict = defaultdict(list)
+    for job_result, job_name in jobs:
+        formatted_job_dict[job_result].append(f"`{job_name}`")
+    return "".join(
+        f"- **{result}**: {', '.join(names)}\n" for result, names in formatted_job_dict.items()
+    )
 
 
 @webhook_view("Gocd")
@@ -68,20 +97,12 @@ def get_commit_details(payload: WildValue) -> str:
 
 
 def get_jobs_details(pipeline_data: WildValue) -> str:
-    job_dict_list = pipeline_data["stage"]["jobs"]
-    formatted_job_dict = defaultdict(list)
-    job_details_template = ""
-
-    for job in job_dict_list:
+    jobs = []
+    for job in pipeline_data["stage"]["jobs"]:
         job_name = job["name"].tame(check_string)
         job_result = job["result"].tame(check_string)
-        formatted_job_dict[job_result].append(f"`{job_name}`")
-
-    for key in formatted_job_dict:
-        formatted_job_list = ", ".join(formatted_job_dict[key])
-        job_details_template += f"- **{key}**: {formatted_job_list}\n"
-
-    return job_details_template
+        jobs.append((job_result, job_name))
+    return _format_jobs(jobs)
 
 
 def get_body(payload: WildValue) -> str:
@@ -95,7 +116,7 @@ def get_body(payload: WildValue) -> str:
     }
 
     if body_details["status"] == "building":
-        return SCHEDULED_BODY_TEMPLATE.format(**body_details)
+        return _render_pipeline(body_details, completed=False)
 
     result = pipeline_data["stage"]["result"].tame(check_string)
     body_details.update(
@@ -105,7 +126,7 @@ def get_body(payload: WildValue) -> str:
             "end_time": pipeline_data["stage"]["last-transition-time"].tame(check_string),
         }
     )
-    body = COMPLETED_BODY_TEMPLATE.format(**body_details)
+    body = _render_pipeline(body_details, completed=True)
 
     body += get_jobs_details(pipeline_data)
     return body
