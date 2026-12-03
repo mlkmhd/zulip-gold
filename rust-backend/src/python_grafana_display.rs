@@ -385,3 +385,25 @@ pub(crate) fn render_prepared_appveyor(fields: &Bound<'_, PyDict>) -> Option<Str
         field("finished")?
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_travis(fields: &Bound<'_, PyTuple>) -> Option<String> {
+    let [number, url, status, emoji, message, compare, author, event] =
+        fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let number = text(&number)?;
+    let url = text(&url)?;
+    let status = text(&status)?;
+    let emoji = text(&emoji)?;
+    let message = text(&message)?;
+    let compare = text(&compare)?;
+    let author = text(&author)?;
+    let event = text(&event)?;
+    let mut body = format!(
+        "{emoji} Build [#{number}]({url}) **{status}** for commit [{message}]({compare}) by {author}"
+    );
+    if matches!(event, "api" | "cron") {
+        write!(body, " (triggered by {event})").ok()?;
+    }
+    body.push('.');
+    Some(body)
+}

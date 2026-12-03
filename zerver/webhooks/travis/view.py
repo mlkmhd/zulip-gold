@@ -7,6 +7,7 @@ from pydantic import BaseModel, Json
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import ApiParamConfig, typed_endpoint
 from zerver.lib.webhooks.common import check_send_webhook_message
@@ -55,26 +56,57 @@ class TravisPayload(BaseModel):
     pull_request_title: str | None = None
 
 
+_travis_display = load_native_contract("ZULIP_RUST_TRAVIS_DISPLAY", "TRAVIS_DISPLAY_API")
+_render_prepared_travis = getattr(_travis_display, "render_prepared_travis", None)
+
+
+def _render_build(
+    build_number: str,
+    build_url: str,
+    status: str,
+    emoji: str,
+    commit_message: str,
+    compare_url: str,
+    author: str,
+    event: str,
+) -> str:
+    if _render_prepared_travis is not None:
+        rendered = _render_prepared_travis(
+            (build_number, build_url, status, emoji, commit_message, compare_url, author, event)
+        )
+        if isinstance(rendered, str):
+            return rendered
+
+    trigger = f" (triggered by {event})" if event in ("api", "cron") else ""
+    return MESSAGE_TEMPLATE.format(
+        build_number=build_number,
+        build_url=build_url,
+        status=status,
+        commit_message=commit_message,
+        author=author,
+        emoji=emoji,
+        compare_url=compare_url,
+        trigger=trigger,
+    )
+
+
 def get_message_body(payload: TravisPayload, event: str) -> str:
     # Extract only the first line of the commit message
     # for multi-line commit messages.
     commit_message = (
         payload.message.strip().splitlines()[0] if payload.message else "(no commit message)"
     )
-    trigger = f" (triggered by {event})" if event in ("api", "cron") else ""
     status_message, emoji = STATUS_MAP[payload.status_message]
-    body = MESSAGE_TEMPLATE.format(
-        build_number=payload.number,
-        build_url=payload.build_url,
-        status=status_message,
-        commit_message=commit_message,
-        author=payload.author_name,
-        emoji=emoji,
-        compare_url=payload.compare_url,
-        trigger=trigger,
+    return _render_build(
+        payload.number,
+        payload.build_url,
+        status_message,
+        emoji,
+        commit_message,
+        payload.compare_url,
+        payload.author_name,
+        event,
     )
-
-    return body
 
 
 def get_topic(payload: TravisPayload, event: str) -> str:
