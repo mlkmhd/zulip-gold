@@ -1933,7 +1933,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_newrelic_display_list::join_newrelic_display_list;
+    use crate::python_newrelic_display_list::{
+        join_newrelic_display_list, render_prepared_newrelic_notice,
+    };
 
     #[pymodule_export]
     use crate::python_documentation_display_title::{

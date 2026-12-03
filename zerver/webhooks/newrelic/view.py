@@ -87,6 +87,24 @@ _rust_join_newrelic_display_list = getattr(
     _rust_newrelic_display_list, "join_newrelic_display_list", None
 )
 
+_rust_render_newrelic_notice = getattr(
+    _rust_newrelic_display_list, "render_prepared_newrelic_notice", None
+)
+
+NOTICE_TEMPLATES = {
+    "missing": MISSING_FIELDS_NOTIFICATION,
+    "details": NOTIFICATION_DETAILS,
+    "incident": NOTIFICATION_TEMPLATE,
+}
+
+
+def _render_notice(kind: str, fields: dict[str, str]) -> str:
+    if callable(_rust_render_newrelic_notice):
+        rendered = _rust_render_newrelic_notice(kind, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return NOTICE_TEMPLATES[kind].format(**fields)
+
 
 def _join_newrelic_display_list(values: list[str]) -> str:
     if type(values) is list and callable(_rust_join_newrelic_display_list):
@@ -186,18 +204,18 @@ def api_newrelic_webhook(
     missing_fields = check_for_expected_fields(payload)
     if missing_fields:
         formatted_missing_fields = ", ".join([f"`{fields}`" for fields in missing_fields])
-        content = MISSING_FIELDS_NOTIFICATION.format(
-            url=DEFAULT_NEWRELIC_URL,
-            formatted_missing_fields=formatted_missing_fields,
+        content = _render_notice(
+            "missing",
+            {"url": DEFAULT_NEWRELIC_URL, "formatted_missing_fields": formatted_missing_fields},
         )
         topic = "New Relic incident alerts"
         check_send_webhook_message(request, user_profile, topic, content, complete_event_type=None)
         return json_success(request)
 
     message_context = parse_payload(payload)
-    incident_details = NOTIFICATION_DETAILS.format(**message_context)
+    incident_details = _render_notice("details", message_context)
     incident_details += format_zulip_custom_fields(payload)
-    content = NOTIFICATION_TEMPLATE.format(details=incident_details, **message_context)
+    content = _render_notice("incident", dict(message_context, details=incident_details))
     topic = message_context["title"]
     check_send_webhook_message(request, user_profile, topic, content, message_context["state"])
     return json_success(request)
