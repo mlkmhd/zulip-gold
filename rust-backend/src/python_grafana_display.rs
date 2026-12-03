@@ -702,6 +702,26 @@ pub(crate) fn render_prepared_dbt(
 }
 
 #[pyfunction]
+pub(crate) fn render_prepared_delighted(
+    email: &Bound<'_, PyAny>,
+    score: &Bound<'_, PyAny>,
+    comment: &Bound<'_, PyAny>,
+    promoter: bool,
+) -> Option<String> {
+    let prefix = if promoter {
+        "Kudos! You have a new promoter."
+    } else {
+        "Great! You have new feedback."
+    };
+    Some(format!(
+        "{prefix} Score of {}/10 from {}:\n\n``` quote\n{}\n```",
+        text(score)?,
+        text(email)?,
+        text(comment)?,
+    ))
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_freshping(
     request_url: &Bound<'_, PyAny>,
     http_status_code: &Bound<'_, PyAny>,
