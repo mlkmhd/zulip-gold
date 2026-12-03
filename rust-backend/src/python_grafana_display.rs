@@ -678,3 +678,25 @@ pub(crate) fn render_prepared_ansible_hosts(rows: &Bound<'_, PyList>) -> Option<
     }
     Some(body)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_dbt(
+    fields: &Bound<'_, PyDict>,
+    emoji: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+    run_text: &Bound<'_, PyAny>,
+    job_text: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    Some(format!(
+        "\n{} {} {} {} in **{}**.\n\n{} was {} at <time:{}>.\n",
+        text(emoji)?,
+        get("job_name")?,
+        text(run_text)?,
+        text(status)?,
+        get("environment")?,
+        text(job_text)?,
+        get("run_reason")?,
+        get("start_time")?
+    ))
+}

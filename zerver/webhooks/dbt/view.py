@@ -3,6 +3,7 @@ from urllib.parse import urljoin
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_string
@@ -29,6 +30,9 @@ EVENT_TYPE_MAPPER = {
 }
 
 ALL_EVENT_TYPES = list(EVENT_TYPE_MAPPER.keys())
+
+_dbt_display = load_native_contract("ZULIP_RUST_DBT_DISPLAY", "DBT_DISPLAY_API")
+_render_prepared_dbt = getattr(_dbt_display, "render_prepared_dbt", None)
 
 
 def extract_data_from_payload(payload: JsonBodyPayload[WildValue]) -> dict[str, str]:
@@ -69,14 +73,28 @@ def get_job_run_body(data: dict[str, str], access_url: str | None) -> str:
     )
     run_text = f"[deployment]({project_url}/runs/{data['run_id']})" if project_url else "deployment"
 
-    body = NOTIFICATION_TEMPLATE.format(
+    return _render_job_run(data, emoji, status, run_text, job_text)
+
+
+def _render_job_run(
+    data: dict[str, str], emoji: str, status: str, run_text: str, job_text: str
+) -> str:
+    if _render_prepared_dbt is not None and not data.keys() & {
+        "emoji",
+        "status",
+        "run_text",
+        "job_text",
+    }:
+        rendered = _render_prepared_dbt(data, emoji, status, run_text, job_text)
+        if isinstance(rendered, str):
+            return rendered
+    return NOTIFICATION_TEMPLATE.format(
         emoji=emoji,
         status=status,
         run_text=run_text,
         job_text=job_text,
         **data,
     )
-    return body
 
 
 @webhook_view("DBT", all_event_types=ALL_EVENT_TYPES)
