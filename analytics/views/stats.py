@@ -2,7 +2,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any, Optional, TypeAlias, TypeVar
+from typing import Annotated, Any, Literal, Optional, TypeAlias, TypeVar, cast
 
 from django.conf import settings
 from django.db.models import QuerySet
@@ -116,6 +116,51 @@ _chart_payload_backend = load_native_contract(
 _finish_prepared_analytics_chart_payload = getattr(
     _chart_payload_backend, "finish_prepared_analytics_chart_payload", None
 )
+
+
+_chart_definition_backend = load_native_contract(
+    "ZULIP_RUST_ANALYTICS_CHART_DEFINITION", "ANALYTICS_CHART_DEFINITION_API"
+)
+_describe_analytics_chart = getattr(_chart_definition_backend, "describe_analytics_chart", None)
+
+
+ChartDefinition: TypeAlias = tuple[
+    Literal["aggregate", "user", "stream"],
+    Literal["none", "localized_totals", "clients"],
+    bool,
+    list[tuple[str, list[tuple[str | None, str]]]],
+]
+
+
+def _chart_definition(chart_name: str) -> ChartDefinition | None:
+    if _describe_analytics_chart is not None:
+        native = cast("ChartDefinition | None", _describe_analytics_chart(chart_name))
+        if native is not None:
+            return native
+
+    is_bot: list[tuple[str | None, str]] = [("false", "human"), ("true", "bot")]
+    if chart_name == "number_of_humans":
+        return (
+            "aggregate",
+            "none",
+            True,
+            [
+                ("1day_actives::day", [(None, "_1day")]),
+                ("realm_active_humans::day", [(None, "_15day")]),
+                ("active_users_audit:is_bot:day", [("false", "all_time")]),
+            ],
+        )
+    if chart_name == "messages_sent_over_time":
+        return "user", "none", True, [("messages_sent:is_bot:hour", is_bot)]
+    if chart_name == "messages_sent_by_message_type":
+        return "user", "localized_totals", True, [("messages_sent:message_type:day", [])]
+    if chart_name == "messages_sent_by_client":
+        return "user", "clients", False, [("messages_sent:client:day", [])]
+    if chart_name == "messages_read_over_time":
+        return "user", "none", True, [("messages_read::hour", [(None, "read")])]
+    if chart_name == "messages_sent_by_stream":
+        return "stream", "none", True, [("messages_in_stream:is_bot:day", is_bot)]
+    return None
 
 
 def _fill_chart_payload(
@@ -502,66 +547,40 @@ def do_get_chart_data(
         tuple[TableType] | tuple[TableType, type[UserCount]] | tuple[TableType, type[StreamCount]]
     )
 
-    if chart_name == "number_of_humans":
-        stats = [
-            COUNT_STATS["1day_actives::day"],
-            COUNT_STATS["realm_active_humans::day"],
-            COUNT_STATS["active_users_audit:is_bot:day"],
-        ]
-        tables = (aggregate_table,)
-        subgroup_to_label: dict[CountStat, dict[str | None, str]] = {
-            stats[0]: {None: "_1day"},
-            stats[1]: {None: "_15day"},
-            stats[2]: {"false": "all_time"},
-        }
-        labels_sort_function = None
-        include_empty_subgroups = True
-    elif chart_name == "messages_sent_over_time":
-        stats = [COUNT_STATS["messages_sent:is_bot:hour"]]
-        tables = (aggregate_table, UserCount)
-        subgroup_to_label = {stats[0]: {"false": "human", "true": "bot"}}
-        labels_sort_function = None
-        include_empty_subgroups = True
-    elif chart_name == "messages_sent_by_message_type":
-        stats = [COUNT_STATS["messages_sent:message_type:day"]]
-        tables = (aggregate_table, UserCount)
-        subgroup_to_label = {
-            stats[0]: {
-                "public_stream": _("Public channels"),
-                "private_stream": _("Private channels"),
-                "private_message": _("Direct messages"),
-                "huddle_message": _("Group direct messages"),
-            }
-        }
-        labels_sort_function = lambda data: sort_by_totals(data["everyone"])
-        include_empty_subgroups = True
-    elif chart_name == "messages_sent_by_client":
-        stats = [COUNT_STATS["messages_sent:client:day"]]
-        tables = (aggregate_table, UserCount)
-        # Note that the labels are further re-written by client_label_map
-        subgroup_to_label = {
-            stats[0]: {str(id): name for id, name in Client.objects.values_list("id", "name")}
-        }
-        labels_sort_function = sort_client_labels
-        include_empty_subgroups = False
-    elif chart_name == "messages_read_over_time":
-        stats = [COUNT_STATS["messages_read::hour"]]
-        tables = (aggregate_table, UserCount)
-        subgroup_to_label = {stats[0]: {None: "read"}}
-        labels_sort_function = None
-        include_empty_subgroups = True
-    elif chart_name == "messages_sent_by_stream":
+    definition = _chart_definition(chart_name)
+    if definition is None:
+        raise JsonableError(_("Unknown chart name: {chart_name}").format(chart_name=chart_name))
+    family, label_order, include_empty_subgroups, series = definition
+    if family == "stream":
         if stream is None:
             raise JsonableError(
                 _("Missing channel for chart: {chart_name}").format(chart_name=chart_name)
             )
-        stats = [COUNT_STATS["messages_in_stream:is_bot:day"]]
         tables = (aggregate_table, StreamCount)
-        subgroup_to_label = {stats[0]: {"false": "human", "true": "bot"}}
-        labels_sort_function = None
-        include_empty_subgroups = True
+    elif family == "user":
+        tables = (aggregate_table, UserCount)
     else:
-        raise JsonableError(_("Unknown chart name: {chart_name}").format(chart_name=chart_name))
+        tables = (aggregate_table,)
+
+    stats = [COUNT_STATS[key] for key, _labels in series]
+    subgroup_to_label = {
+        stat: dict(labels) for stat, (_key, labels) in zip(stats, series, strict=True)
+    }
+    labels_sort_function: Callable[[dict[str, Any]], list[str]] | None = None
+    if label_order == "localized_totals":
+        subgroup_to_label[stats[0]] = {
+            "public_stream": _("Public channels"),
+            "private_stream": _("Private channels"),
+            "private_message": _("Direct messages"),
+            "huddle_message": _("Group direct messages"),
+        }
+        labels_sort_function = lambda data: sort_by_totals(data["everyone"])
+    elif label_order == "clients":
+        # These labels are further rewritten by client_label_map.
+        subgroup_to_label[stats[0]] = {
+            str(id): name for id, name in Client.objects.values_list("id", "name")
+        }
+        labels_sort_function = sort_client_labels
 
     # Most likely someone using our API endpoint. The /stats page does not
     # pass a start or end in its requests.

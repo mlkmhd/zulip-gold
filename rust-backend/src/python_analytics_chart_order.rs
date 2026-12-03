@@ -88,3 +88,75 @@ pub(crate) fn finish_prepared_analytics_chart_payload(
     };
     data.set_item(pyo3::intern!(py, "display_order"), order)
 }
+
+type ChartSubgroups = &'static [(Option<&'static str>, &'static str)];
+type ChartSeries = (&'static str, ChartSubgroups);
+type ChartDefinition = (&'static str, &'static str, bool, &'static [ChartSeries]);
+type PythonChartDefinition = (
+    &'static str,
+    &'static str,
+    bool,
+    Vec<(&'static str, Vec<(Option<&'static str>, &'static str)>)>,
+);
+
+/// Describe only chart layout. Database access and translation stay with the view.
+#[pyfunction]
+pub(crate) fn describe_analytics_chart(name: &Bound<'_, PyAny>) -> Option<PythonChartDefinition> {
+    const IS_BOT: ChartSubgroups = &[(Some("false"), "human"), (Some("true"), "bot")];
+    let name = name.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    let (family, sort, include_empty, series): ChartDefinition = match name {
+        "number_of_humans" => (
+            "aggregate",
+            "none",
+            true,
+            &[
+                ("1day_actives::day", &[(None, "_1day")]),
+                ("realm_active_humans::day", &[(None, "_15day")]),
+                (
+                    "active_users_audit:is_bot:day",
+                    &[(Some("false"), "all_time")],
+                ),
+            ],
+        ),
+        "messages_sent_over_time" => (
+            "user",
+            "none",
+            true,
+            &[("messages_sent:is_bot:hour", IS_BOT)],
+        ),
+        "messages_sent_by_message_type" => (
+            "user",
+            "localized_totals",
+            true,
+            &[("messages_sent:message_type:day", &[])],
+        ),
+        "messages_sent_by_client" => (
+            "user",
+            "clients",
+            false,
+            &[("messages_sent:client:day", &[])],
+        ),
+        "messages_read_over_time" => (
+            "user",
+            "none",
+            true,
+            &[("messages_read::hour", &[(None, "read")])],
+        ),
+        "messages_sent_by_stream" => (
+            "stream",
+            "none",
+            true,
+            &[("messages_in_stream:is_bot:day", IS_BOT)],
+        ),
+        _ => return None,
+    };
+    Some((
+        family,
+        sort,
+        include_empty,
+        series
+            .iter()
+            .map(|(key, labels)| (*key, labels.to_vec()))
+            .collect(),
+    ))
+}
