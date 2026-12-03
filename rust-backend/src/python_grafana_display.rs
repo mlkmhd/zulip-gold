@@ -702,6 +702,29 @@ pub(crate) fn render_prepared_dbt(
 }
 
 #[pyfunction]
+pub(crate) fn render_prepared_front_message(
+    label: &Bound<'_, PyAny>,
+    link: &Bound<'_, PyAny>,
+    sender: &Bound<'_, PyAny>,
+    recipient: &Bound<'_, PyAny>,
+    subject: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let label = text(label)?;
+    let link = text(link)?;
+    let sender = text(sender)?;
+    let recipient = text(recipient)?;
+    let line = format!("[{label}]({link}) from **{sender}** to **{recipient}**");
+    match label {
+        "Outbound reply" if subject.is_none() => Some(format!("{line}.")),
+        "Inbound message" | "Outbound message" => Some(format!(
+            "{line}:\n```quote\n*Subject*: {}\n```",
+            text(subject)?
+        )),
+        _ => None,
+    }
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_front_lifecycle(
     action: &Bound<'_, PyAny>,
     name: &Bound<'_, PyAny>,

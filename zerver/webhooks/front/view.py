@@ -39,25 +39,40 @@ def get_target_name(payload: WildValue) -> str:
     return f"{first_name} {last_name}"
 
 
+_front_message_display = load_native_contract(
+    "ZULIP_RUST_FRONT_MESSAGE_DISPLAY", "FRONT_MESSAGE_DISPLAY_API"
+)
+_render_prepared_front_message = getattr(
+    _front_message_display, "render_prepared_front_message", None
+)
+
+
+def _render_message_notice(
+    label: str, link: str, sender: str, recipient: str, subject: str | None
+) -> str:
+    if _render_prepared_front_message is not None:
+        rendered = _render_prepared_front_message(label, link, sender, recipient, subject)
+        if isinstance(rendered, str):
+            return rendered
+    line = f"[{label}]({link}) from **{sender}** to **{recipient}**"
+    if subject is None:
+        return line + "."
+    return f"{line}:\n```quote\n*Subject*: {subject}\n```"
+
+
 def get_inbound_message_body(payload: WildValue) -> str:
     link, outbox, inbox, subject = get_message_data(payload)
-    return (
-        f"[Inbound message]({link}) from **{outbox}** to **{inbox}**:\n"
-        f"```quote\n*Subject*: {subject}\n```"
-    )
+    return _render_message_notice("Inbound message", link, outbox, inbox, subject)
 
 
 def get_outbound_message_body(payload: WildValue) -> str:
     link, outbox, inbox, subject = get_message_data(payload)
-    return (
-        f"[Outbound message]({link}) from **{inbox}** to **{outbox}**:\n"
-        f"```quote\n*Subject*: {subject}\n```"
-    )
+    return _render_message_notice("Outbound message", link, inbox, outbox, subject)
 
 
 def get_outbound_reply_body(payload: WildValue) -> str:
     link, outbox, inbox, _subject = get_message_data(payload)
-    return f"[Outbound reply]({link}) from **{inbox}** to **{outbox}**."
+    return _render_message_notice("Outbound reply", link, inbox, outbox, None)
 
 
 def get_comment_body(payload: WildValue) -> str:
