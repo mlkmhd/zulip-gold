@@ -298,3 +298,28 @@ pub(crate) fn render_prepared_freshstatus(
     };
     Some(body)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_circleci_result(fields: &Bound<'_, PyTuple>) -> Option<String> {
+    let [name, url, number, outcome, details] =
+        fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let name = text(&name)?;
+    let number = text(&number)?;
+    let details = text(&details)?;
+    let outcome = match text(&outcome)? {
+        "success" => "has succeeded",
+        "failed" => "has failed",
+        "canceled" => "was canceled",
+        "unauthorized" => "was unauthorized",
+        "error" => "had an error",
+        _ => "None",
+    };
+    let label = if url.is_none() {
+        format!("Job \x60{name}\x60")
+    } else {
+        format!("Workflow [\x60{name}\x60]({})", text(&url)?)
+    };
+    Some(format!(
+        "\n{label} within Pipeline #{number} {outcome}.\n{details}\n"
+    ))
+}

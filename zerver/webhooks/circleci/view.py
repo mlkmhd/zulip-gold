@@ -3,6 +3,7 @@ from django.utils.translation import gettext as _
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import (
@@ -54,6 +55,39 @@ Job `{job_name}` within Pipeline #{pipeline_number} {formatted_status}.
 """
 
 ALL_EVENT_TYPES = ["ping", "job-completed", "workflow-completed"]
+
+
+_circleci_display = load_native_contract("ZULIP_RUST_CIRCLECI_DISPLAY", "CIRCLECI_DISPLAY_API")
+_render_prepared_circleci_result = getattr(
+    _circleci_display, "render_prepared_circleci_result", None
+)
+
+
+def _render_pipeline_result(
+    name: str, url: str | None, pipeline_number: int, status: str, commit_details: str
+) -> str:
+    if _render_prepared_circleci_result is not None:
+        rendered = _render_prepared_circleci_result(
+            (name, url, str(pipeline_number), status, commit_details)
+        )
+        if isinstance(rendered, str):
+            return rendered
+
+    formatted_status = outcome_to_formatted_status_map.get(status)
+    if url is None:
+        return JOB_BODY_TEMPLATE.format(
+            job_name=name,
+            pipeline_number=pipeline_number,
+            formatted_status=formatted_status,
+            commit_details=commit_details,
+        )
+    return WORKFLOW_BODY_TEMPLATE.format(
+        workflow_name=name,
+        workflow_url=url,
+        pipeline_number=pipeline_number,
+        formatted_status=formatted_status,
+        commit_details=commit_details,
+    )
 
 
 @webhook_view("CircleCI", all_event_types=ALL_EVENT_TYPES)
@@ -174,23 +208,11 @@ def get_body(payload: WildValue) -> str:
     if payload_type == "job-completed":
         job_name = payload["job"]["name"].tame(check_string)
         status = payload["job"]["status"].tame(check_string)
-        formatted_status = outcome_to_formatted_status_map.get(status)
-        return JOB_BODY_TEMPLATE.format(
-            job_name=job_name,
-            pipeline_number=pipeline_number,
-            formatted_status=formatted_status,
-            commit_details=commit_details,
-        )
-
+        return _render_pipeline_result(job_name, None, pipeline_number, status, commit_details)
     else:
         workflow_name = payload["workflow"]["name"].tame(check_string)
         workflow_url = payload["workflow"]["url"].tame(check_url)
         status = payload["workflow"]["status"].tame(check_string)
-        formatted_status = outcome_to_formatted_status_map.get(status)
-        return WORKFLOW_BODY_TEMPLATE.format(
-            workflow_name=workflow_name,
-            workflow_url=workflow_url,
-            pipeline_number=pipeline_number,
-            formatted_status=formatted_status,
-            commit_details=commit_details,
+        return _render_pipeline_result(
+            workflow_name, workflow_url, pipeline_number, status, commit_details
         )
