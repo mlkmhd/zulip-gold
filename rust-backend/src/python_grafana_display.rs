@@ -834,3 +834,44 @@ pub(crate) fn render_prepared_gosquared_chat(
         fence = "\x60\x60\x60"
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_splunk(
+    search: &Bound<'_, PyAny>,
+    link: &Bound<'_, PyAny>,
+    host: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
+    raw: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (search, link, host, source, raw) = (
+        text(search)?,
+        text(link)?,
+        text(host)?,
+        text(source)?,
+        text(raw)?,
+    );
+    Some(format!(
+        "Splunk alert from saved search:\n* **Search**: [{search}]({link})\n* **Host**: {host}\n* **Source**: {tick}{source}{tick}\n* **Raw**: {tick}{raw}{tick}",
+        tick = '\x60'
+    ))
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_opsgenie(
+    integration_name: &Bound<'_, PyAny>,
+    url_region: &Bound<'_, PyAny>,
+    alert_id: &Bound<'_, PyAny>,
+    alert_type: &Bound<'_, PyAny>,
+    additional_info: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (integration_name, url_region, alert_id, alert_type, additional_info) = (
+        text(integration_name)?,
+        text(url_region)?,
+        text(alert_id)?,
+        text(alert_type)?,
+        text(additional_info)?,
+    );
+    Some(format!(
+        "[Opsgenie alert for {integration_name}](https://app.{url_region}opsgenie.com/alert/V2#/show/{alert_id}):\n* **Type**: {alert_type}\n{additional_info}"
+    ))
+}

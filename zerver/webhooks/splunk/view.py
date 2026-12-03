@@ -2,6 +2,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -16,6 +17,18 @@ Splunk alert from saved search:
 * **Source**: `{source}`
 * **Raw**: `{raw}`
 """.strip()
+
+
+_splunk_display = load_native_contract("ZULIP_RUST_SPLUNK_DISPLAY", "SPLUNK_DISPLAY_API")
+_render_prepared_splunk = getattr(_splunk_display, "render_prepared_splunk", None)
+
+
+def _render_notice(search: str, link: str, host: str, source: str, raw: str) -> str:
+    if callable(_render_prepared_splunk):
+        rendered = _render_prepared_splunk(search, link, host, source, raw)
+        if isinstance(rendered, str):
+            return rendered
+    return MESSAGE_TEMPLATE.format(search=search, link=link, host=host, source=source, raw=raw)
 
 
 @webhook_view("Splunk")
@@ -40,13 +53,7 @@ def api_splunk_webhook(
         topic_name = search_name
 
     # construct the message body
-    body = MESSAGE_TEMPLATE.format(
-        search=search_name,
-        link=results_link,
-        host=host,
-        source=source,
-        raw=raw,
-    )
+    body = _render_notice(search_name, results_link, host, source, raw)
 
     # send the message
     check_send_webhook_message(request, user_profile, topic_name, body)

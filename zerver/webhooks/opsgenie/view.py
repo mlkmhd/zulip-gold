@@ -2,6 +2,7 @@ from django.http import HttpRequest, HttpResponse
 from pydantic import Json
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -24,6 +25,38 @@ ALL_EVENT_TYPES = [
     "Create",
     "AssignOwnership",
 ]
+
+
+BODY_TEMPLATE = """
+[Opsgenie alert for {integration_name}](https://app.{url_region}opsgenie.com/alert/V2#/show/{alert_id}):
+* **Type**: {alert_type}
+{additional_info}
+""".strip()
+
+_opsgenie_display = load_native_contract("ZULIP_RUST_OPSGENIE_DISPLAY", "OPSGENIE_DISPLAY_API")
+_render_prepared_opsgenie = getattr(_opsgenie_display, "render_prepared_opsgenie", None)
+
+
+def _render_notice(
+    integration_name: str,
+    url_region: str,
+    alert_id: str,
+    alert_type: str,
+    additional_info: str,
+) -> str:
+    if callable(_render_prepared_opsgenie):
+        rendered = _render_prepared_opsgenie(
+            integration_name, url_region, alert_id, alert_type, additional_info
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return BODY_TEMPLATE.format(
+        integration_name=integration_name,
+        url_region=url_region,
+        alert_id=alert_id,
+        alert_type=alert_type,
+        additional_info=additional_info,
+    )
 
 
 @webhook_view("Opsgenie", all_event_types=ALL_EVENT_TYPES)
@@ -73,13 +106,13 @@ def api_opsgenie_webhook(
             continue
         info["additional_info"] += bullet_template.format(key=display_name, value=value)
 
-    body_template = """
-[Opsgenie alert for {integration_name}](https://app.{url_region}opsgenie.com/alert/V2#/show/{alert_id}):
-* **Type**: {alert_type}
-{additional_info}
-""".strip()
-
-    body = body_template.format(**info)
+    body = _render_notice(
+        info["integration_name"],
+        info["url_region"],
+        info["alert_id"],
+        info["alert_type"],
+        info["additional_info"],
+    )
     check_send_webhook_message(request, user_profile, topic_name, body, info["alert_type"])
 
     return json_success(request)
