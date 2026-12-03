@@ -378,6 +378,8 @@ mod python_navigation_view_display;
 mod python_draft_display;
 
 #[cfg(feature = "python")]
+mod python_airbyte_display;
+#[cfg(feature = "python")]
 mod python_gong_display;
 #[cfg(feature = "python")]
 mod python_grafana_display;

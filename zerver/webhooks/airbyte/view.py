@@ -3,6 +3,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_int, check_string
@@ -21,6 +22,10 @@ AIRBYTE_MESSAGE_TEMPLATE = """\
 * **Bytes:** {bytes_emitted} emitted, {bytes_committed} committed
 * **Duration:** {duration}
 """
+
+
+_airbyte_display = load_native_contract("ZULIP_RUST_AIRBYTE_DISPLAY", "AIRBYTE_DISPLAY_API")
+_render_prepared_airbyte_sync = getattr(_airbyte_display, "render_prepared_airbyte_sync", None)
 
 
 def extract_data_from_payload(payload_data: WildValue) -> dict[str, str | int | bool]:
@@ -77,6 +82,34 @@ def create_topic_from_data(data: dict[str, str | int | bool]) -> str:
     )
 
 
+def _render_sync(data: dict[str, str | int | bool]) -> tuple[str, str]:
+    if _render_prepared_airbyte_sync is not None:
+        # Keep the existing Python formatting for unbounded record counts.
+        rendered = _render_prepared_airbyte_sync(
+            (
+                data["workspace_name"],
+                data["connection_name"],
+                data["connection_url"],
+                data["source_name"],
+                data["source_url"],
+                data["destination_name"],
+                data["destination_url"],
+                str(data["records_emitted"]),
+                str(data["records_committed"]),
+                data["bytes_emitted_formatted"],
+                data["bytes_committed_formatted"],
+                data["duration_formatted"],
+                None if data["successful_sync"] else data["error_message"],
+            )
+        )
+        if rendered is not None:
+            topic, content = rendered
+            return topic, content
+
+    content = format_message_from_data(data)
+    return create_topic_from_data(data), content
+
+
 @webhook_view("Airbyte")
 @typed_endpoint
 def api_airbyte_webhook(
@@ -87,8 +120,7 @@ def api_airbyte_webhook(
 ) -> HttpResponse:
     if "data" in payload:
         data = extract_data_from_payload(payload["data"])
-        content = format_message_from_data(data)
-        topic = create_topic_from_data(data)
+        topic, content = _render_sync(data)
     else:
         # Test Airbyte notification payloads only contain this field.
         content = payload["text"].tame(check_string)

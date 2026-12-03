@@ -509,6 +509,7 @@ mod _zulip_backend {
         module.add("ALERTMANAGER_DISPLAY_API", 1)?;
         module.add("PINGDOM_DISPLAY_API", 1)?;
         module.add("STATUSPAGE_DISPLAY_API", 1)?;
+        module.add("AIRBYTE_DISPLAY_API", 1)?;
         module.add("GIT_DISPLAY_PEOPLE_API", 1)?;
         module.add("UPDOWN_DURATION_DISPLAY_API", 1)?;
         module.add("SONARQUBE_DISPLAY_API", 1)?;
@@ -1887,6 +1888,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_mattermost_display_name::plan_mattermost_display_name;
+
+    #[pymodule_export]
+    use crate::python_airbyte_display::render_prepared_airbyte_sync;
 
     #[pymodule_export]
     use crate::python_grafana_display::{
