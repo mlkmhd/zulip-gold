@@ -921,3 +921,32 @@ pub(crate) fn render_prepared_librato(
         _ => None,
     }
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_pagerduty(
+    variant: &Bound<'_, PyAny>,
+    values: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let values = values.cast_exact::<pyo3::types::PyDict>().ok()?;
+    let field = |key| -> Option<String> {
+        let value = values.get_item(key).ok()??;
+        Some(text(&value)?.to_owned())
+    };
+    let title = field("incident_num_title")?;
+    let url = field("incident_url")?;
+    let detail = match text(variant)? {
+        "service" => format!(
+            "{} by [{}]({}) (assigned to {})",
+            field("action")?,
+            field("service_name")?,
+            field("service_url")?,
+            field("assignee_info")?
+        ),
+        "resolved_agent" => format!("resolved by {}", field("agent_info")?),
+        "resolved" => "resolved".to_owned(),
+        "assigned" => format!("{} to {}", field("action")?, field("assignee_info")?),
+        "assignee" => format!("{} by {}", field("action")?, field("assignee_info")?),
+        _ => return None,
+    };
+    Some(format!("Incident [{title}]({url}) {detail}."))
+}

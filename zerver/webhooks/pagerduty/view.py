@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_none_or, check_string
@@ -60,6 +61,26 @@ Incident [{incident_num_title}]({incident_url}) resolved by {agent_info}.
 INCIDENT_RESOLVED = """
 Incident [{incident_num_title}]({incident_url}) resolved.
 """.strip()
+
+
+_pagerduty_display = load_native_contract("ZULIP_RUST_PAGERDUTY_DISPLAY", "PAGERDUTY_DISPLAY_API")
+_render_prepared_pagerduty = getattr(_pagerduty_display, "render_prepared_pagerduty", None)
+
+_BODY_VARIANTS = {
+    INCIDENT_WITH_SERVICE_AND_ASSIGNEE: "service",
+    INCIDENT_RESOLVED_WITH_AGENT: "resolved_agent",
+    INCIDENT_RESOLVED: "resolved",
+    INCIDENT_ASSIGNED: "assigned",
+    INCIDENT_WITH_ASSIGNEE: "assignee",
+}
+
+
+def _render_incident_body(template: str, values: FormatDictType) -> str:
+    if callable(_render_prepared_pagerduty):
+        rendered = _render_prepared_pagerduty(_BODY_VARIANTS[template], values)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**values)
 
 
 def build_pagerduty_formatdict_v2(message: WildValue) -> FormatDictType:
@@ -153,7 +174,7 @@ def send_formatted_pagerduty(
         template = INCIDENT_WITH_ASSIGNEE
 
     topic_name = "Incident {incident_num_title}".format(**format_dict)
-    body = template.format(**format_dict)
+    body = _render_incident_body(template, format_dict)
     assert isinstance(format_dict["action"], str)
     check_send_webhook_message(request, user_profile, topic_name, body, format_dict["action"])
 

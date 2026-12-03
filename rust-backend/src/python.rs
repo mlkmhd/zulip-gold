@@ -534,6 +534,7 @@ mod _zulip_backend {
         module.add("OPSGENIE_DISPLAY_API", 1)?;
         module.add("PAPERTRAIL_DISPLAY_API", 1)?;
         module.add("LIBRATO_DISPLAY_API", 1)?;
+        module.add("PAGERDUTY_DISPLAY_API", 1)?;
         module.add("GIT_DISPLAY_PEOPLE_API", 1)?;
         module.add("UPDOWN_DURATION_DISPLAY_API", 1)?;
         module.add("SONARQUBE_DISPLAY_API", 1)?;
@@ -1929,11 +1930,11 @@ mod _zulip_backend {
         render_prepared_freshstatus, render_prepared_freshstatus_services, render_prepared_gocd,
         render_prepared_gosquared_chat, render_prepared_gosquared_traffic,
         render_prepared_grafana_current, render_prepared_grafana_legacy, render_prepared_librato,
-        render_prepared_opsgenie, render_prepared_papertrail, render_prepared_pingdom_status,
-        render_prepared_raygun, render_prepared_rundeck, render_prepared_semaphore,
-        render_prepared_sentry_issue, render_prepared_sentry_traceback, render_prepared_splunk,
-        render_prepared_statuspage_update, render_prepared_teamcity, render_prepared_travis,
-        render_prepared_uptimerobot_transition, render_prepared_zabbix,
+        render_prepared_opsgenie, render_prepared_pagerduty, render_prepared_papertrail,
+        render_prepared_pingdom_status, render_prepared_raygun, render_prepared_rundeck,
+        render_prepared_semaphore, render_prepared_sentry_issue, render_prepared_sentry_traceback,
+        render_prepared_splunk, render_prepared_statuspage_update, render_prepared_teamcity,
+        render_prepared_travis, render_prepared_uptimerobot_transition, render_prepared_zabbix,
     };
 
     #[pymodule_export]
