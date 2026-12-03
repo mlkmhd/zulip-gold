@@ -323,3 +323,19 @@ pub(crate) fn render_prepared_circleci_result(fields: &Bound<'_, PyTuple>) -> Op
         "\n{label} within Pipeline #{number} {outcome}.\n{details}\n"
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_buildbot(fields: &Bound<'_, PyTuple>) -> Option<String> {
+    let [id, name, url, status] = fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let id = text(&id)?;
+    let name = text(&name)?;
+    let url = text(&url)?;
+    if status.is_none() {
+        Some(format!("Build [#{id}]({url}) for **{name}** started."))
+    } else {
+        let status = text(&status)?;
+        Some(format!(
+            "Build [#{id}]({url}) (result: {status}) for **{name}** finished."
+        ))
+    }
+}
