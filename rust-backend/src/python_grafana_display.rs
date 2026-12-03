@@ -202,3 +202,21 @@ pub(crate) fn render_prepared_pingdom_status(fields: &Bound<'_, PyTuple>) -> Opt
     }
     Some(body)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_statuspage_update(
+    fields: &Bound<'_, PyTuple>,
+) -> Option<(String, String)> {
+    let [event, name, description, status, detail] =
+        fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let name = text(&name)?;
+    let description = text(&description)?;
+    let status = text(&status)?;
+    let detail = text(&detail)?;
+    let body = match text(&event)? {
+        "incident" => format!("**{name}**:\n* State: **{status}**\n* Description: {detail}"),
+        "component" => format!("**{name}** has changed status from **{status}** to **{detail}**."),
+        _ => return None,
+    };
+    Some((format!("{name}: {description}"), body))
+}
