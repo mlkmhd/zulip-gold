@@ -8,6 +8,7 @@ from pydantic import Json
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import format_utc_global_time_from_timestamp
 from zerver.lib.typed_endpoint import typed_endpoint
@@ -17,6 +18,26 @@ from zerver.models import UserProfile
 ALERT_CLEAR = "clear"
 ALERT_VIOLATION = "violations"
 SNAPSHOT = "image_url"
+
+
+_librato_display = load_native_contract("ZULIP_RUST_LIBRATO_DISPLAY", "LIBRATO_DISPLAY_API")
+_render_prepared_librato = getattr(_librato_display, "render_prepared_librato", None)
+
+
+def _render_clear(alert_url: str, trigger_time: str) -> str:
+    if callable(_render_prepared_librato):
+        rendered = _render_prepared_librato("clear", alert_url, trigger_time, "")
+        if isinstance(rendered, str):
+            return rendered
+    return f"Alert [alert_name]({alert_url}) has cleared at {trigger_time}!"
+
+
+def _render_snapshot(author_name: str, image_url: str, title: str) -> str:
+    if callable(_render_prepared_librato):
+        rendered = _render_prepared_librato("snapshot", author_name, image_url, title)
+        if isinstance(rendered, str):
+            return rendered
+    return f"**{author_name}** sent a [snapshot]({image_url}) of [metric]({title})."
 
 
 class LibratoWebhookParser:
@@ -95,13 +116,9 @@ class LibratoWebhookHandler(LibratoWebhookParser):
         return topic_template.format(alert_name=alert_name)
 
     def handle_alert_clear_message(self) -> str:
-        alert_clear_template = "Alert [alert_name]({alert_url}) has cleared at {trigger_time}!"
         trigger_time = format_utc_global_time_from_timestamp(self.payload["trigger_time"])
-        _alert_id, alert_name, alert_url, _alert_runbook_url = self.parse_alert()
-        content = alert_clear_template.format(
-            alert_name=alert_name, alert_url=alert_url, trigger_time=trigger_time
-        )
-        return content
+        _alert_id, _alert_name, alert_url, _alert_runbook_url = self.parse_alert()
+        return _render_clear(alert_url, trigger_time)
 
     def handle_snapshots(self) -> str:
         content = ""
@@ -110,12 +127,8 @@ class LibratoWebhookHandler(LibratoWebhookParser):
         return content
 
     def handle_snapshot(self, snapshot: dict[str, Any]) -> str:
-        snapshot_template = "**{author_name}** sent a [snapshot]({image_url}) of [metric]({title})."
         author_name, image_url, title = self.parse_snapshot(snapshot)
-        content = snapshot_template.format(
-            author_name=author_name, image_url=image_url, title=title
-        )
-        return content
+        return _render_snapshot(author_name, image_url, title)
 
     def handle_alert_violation_message(self) -> str:
         alert_violation_template = "Alert [alert_name]({alert_url}) has triggered! "

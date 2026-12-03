@@ -875,3 +875,49 @@ pub(crate) fn render_prepared_opsgenie(
         "[Opsgenie alert for {integration_name}](https://app.{url_region}opsgenie.com/alert/V2#/show/{alert_id}):\n* **Type**: {alert_type}\n{additional_info}"
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_papertrail(
+    kind: &Bound<'_, PyAny>,
+    first: &Bound<'_, PyAny>,
+    second: &Bound<'_, PyAny>,
+    third: &Bound<'_, PyAny>,
+    fourth: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (kind, first, second, third, fourth) = (
+        text(kind)?,
+        text(first)?,
+        text(second)?,
+        text(third)?,
+        text(fourth)?,
+    );
+    match kind {
+        "matches" => Some(format!(
+            "[Search for \"{first}\"]({second}) found **{third}** matches:\n"
+        )),
+        "event" => Some(format!(
+            "{first} - {second} - {third}:\n{fence} quote\n{fourth}\n{fence}",
+            fence = "\x60\x60\x60"
+        )),
+        _ => None,
+    }
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_librato(
+    kind: &Bound<'_, PyAny>,
+    first: &Bound<'_, PyAny>,
+    second: &Bound<'_, PyAny>,
+    third: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let (kind, first, second, third) = (text(kind)?, text(first)?, text(second)?, text(third)?);
+    match kind {
+        "clear" => Some(format!(
+            "Alert [alert_name]({first}) has cleared at {second}!"
+        )),
+        "snapshot" => Some(format!(
+            "**{first}** sent a [snapshot]({second}) of [metric]({third})."
+        )),
+        _ => None,
+    }
+}
