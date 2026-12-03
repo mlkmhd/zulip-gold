@@ -7,6 +7,15 @@
 
 هدف این است که کل کد پایتون این فورک، شامل سرور، workerها، ابزارهای نصب و مدیریت، مهاجرت‌های پایگاه داده و تست‌ها، با Rust جایگزین شود. API و رفتار قابل مشاهدهٔ برنامه باید در طول مهاجرت سازگار بمانند. در توسعه، مسیر سازگاری موبایل و عملیات منتقل‌شدهٔ واژه‌های هشدار، متن‌های ذخیره‌شده، پیش‌نویس‌ها، فضای ذخیره‌سازی ربات، لینک‌سازها، دامنه‌های مجاز، تعاریف پروفایل، نماهای ناوبری، فایل‌های آپلودشده، ایموجی‌های سفارشی، پوشه‌های کانال، پیام‌های زمان‌بندی‌شده و یادآوری‌ها در سرویس HTTP مستقل Rust اجرا می‌شوند. بخش‌هایی از اعتبارسنجی، آماده‌سازی پیام و عملیات پایگاه داده از داخل Django به Rust واگذار شده‌اند. Django مبنای مقایسه و مسیر پیش‌فرض استقرار است.
 
+## متن اعلان تعامل‌های Front
+
+Rust renders comments, mentions, self and other assignments, and tag
+additions/removals from the validated actor and target display values.
+Together with the lifecycle and message bindings, this completes the
+port of the prepared Front notification bodies. Django still validates,
+selects the event and topic, and dispatches notifications. This does
+not change independent HTTP coverage.
+
 ## متن اعلان پیام‌های Front
 
 Rust renders inbound messages, outbound messages and outbound replies.

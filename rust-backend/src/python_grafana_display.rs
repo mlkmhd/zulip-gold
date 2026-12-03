@@ -702,6 +702,26 @@ pub(crate) fn render_prepared_dbt(
 }
 
 #[pyfunction]
+pub(crate) fn render_prepared_front_interaction(
+    variant: &Bound<'_, PyAny>,
+    actor: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let actor = text(actor)?;
+    let value = text(value)?;
+    match text(variant)? {
+        "comment" => Some(format!(
+            "**{actor}** left a comment:\n```quote\n{value}\n```"
+        )),
+        "assign" if actor == value => Some(format!("**{actor}** assigned themselves.")),
+        "assign" => Some(format!("**{actor}** assigned **{value}**.")),
+        "tag" => Some(format!("**{actor}** added tag **{value}**.")),
+        "untag" => Some(format!("**{actor}** removed tag **{value}**.")),
+        _ => None,
+    }
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_front_message(
     label: &Bound<'_, PyAny>,
     link: &Bound<'_, PyAny>,

@@ -75,20 +75,41 @@ def get_outbound_reply_body(payload: WildValue) -> str:
     return _render_message_notice("Outbound reply", link, inbox, outbox, None)
 
 
+_front_interaction_display = load_native_contract(
+    "ZULIP_RUST_FRONT_INTERACTION_DISPLAY", "FRONT_INTERACTION_DISPLAY_API"
+)
+_render_prepared_front_interaction = getattr(
+    _front_interaction_display, "render_prepared_front_interaction", None
+)
+
+
+def _render_interaction(variant: str, actor: str, value: str) -> str:
+    if _render_prepared_front_interaction is not None:
+        rendered = _render_prepared_front_interaction(variant, actor, value)
+        if isinstance(rendered, str):
+            return rendered
+    if variant == "comment":
+        return f"**{actor}** left a comment:\n```quote\n{value}\n```"
+    if variant == "assign":
+        if actor == value:
+            return f"**{actor}** assigned themselves."
+        return f"**{actor}** assigned **{value}**."
+    if variant == "tag":
+        return f"**{actor}** added tag **{value}**."
+    assert variant == "untag"
+    return f"**{actor}** removed tag **{value}**."
+
+
 def get_comment_body(payload: WildValue) -> str:
     name = get_source_name(payload)
     comment = payload["target"]["data"]["body"].tame(check_string)
-    return f"**{name}** left a comment:\n```quote\n{comment}\n```"
+    return _render_interaction("comment", name, comment)
 
 
 def get_conversation_assigned_body(payload: WildValue) -> str:
     source_name = get_source_name(payload)
     target_name = get_target_name(payload)
-
-    if source_name == target_name:
-        return f"**{source_name}** assigned themselves."
-
-    return f"**{source_name}** assigned **{target_name}**."
+    return _render_interaction("assign", source_name, target_name)
 
 
 _front_lifecycle_display = load_native_contract(
@@ -130,13 +151,13 @@ def get_conversation_restored_body(payload: WildValue) -> str:
 def get_conversation_tagged_body(payload: WildValue) -> str:
     name = get_source_name(payload)
     tag = payload["target"]["data"]["name"].tame(check_string)
-    return f"**{name}** added tag **{tag}**."
+    return _render_interaction("tag", name, tag)
 
 
 def get_conversation_untagged_body(payload: WildValue) -> str:
     name = get_source_name(payload)
     tag = payload["target"]["data"]["name"].tame(check_string)
-    return f"**{name}** removed tag **{tag}**."
+    return _render_interaction("untag", name, tag)
 
 
 EVENT_FUNCTION_MAPPER = {
