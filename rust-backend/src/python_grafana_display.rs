@@ -700,3 +700,21 @@ pub(crate) fn render_prepared_dbt(
         get("start_time")?
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_freshping(
+    request_url: &Bound<'_, PyAny>,
+    http_status_code: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let request_url = text(request_url)?;
+    if http_status_code.is_none() {
+        return Some(format!(
+            "{request_url} is back up and no longer unreachable."
+        ));
+    }
+    let code = http_status_code.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let code = code.to_str().ok()?;
+    Some(format!(
+        "{request_url} has just become unreachable.\nError code: {code}."
+    ))
+}
