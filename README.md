@@ -4,7 +4,7 @@
 
 A fork of [Zulip](https://github.com/zulip/zulip) with a redesigned web interface, more control over regional display settings, and new options for channel pictures and reaction notifications.
 
-**Rust backend migration is in progress.** Standalone Rust HTTP is verified for **29.2% of the OpenAPI inventory** and **25.8% of the explicit web operation inventory**. Django remains the default. [See how we measure progress](https://github.com/mlkmhd/zulip-gold/blob/main/README.md#backend-migration-python-and-rust).
+**Rust backend migration is in progress.** Standalone Rust HTTP is verified for **29.8% of the OpenAPI inventory** and **25.8% of the explicit web operation inventory**. Django remains the default. [See how we measure progress](https://github.com/mlkmhd/zulip-gold/blob/main/README.md#backend-migration-python-and-rust).
 
 [![The modern Zulip web interface in dark mode, with a custom channel picture, incoming and outgoing message bubbles, and emoji reactions](https://raw.githubusercontent.com/mlkmhd/zulip-gold/main/docs/_static/zulip-fork-dark.png)](https://github.com/mlkmhd/zulip-gold/blob/main/docs/_static/zulip-fork-dark.png)
 
@@ -29,7 +29,7 @@ These figures reflect isolated verification on the current main branch, not the 
 
 | Verified standalone Rust HTTP coverage |        Operations |
 | -------------------------------------- | ----------------: |
-| OpenAPI inventory                      | 50 of 171 (29.2%) |
+| OpenAPI inventory                      | 51 of 171 (29.8%) |
 | Explicit web operation inventory       | 49 of 190 (25.8%) |
 
 These inventories overlap, so the counts should not be added. They exclude Rust code called from Django and do not measure how much of the whole backend has migrated.

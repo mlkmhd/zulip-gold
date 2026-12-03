@@ -12549,6 +12549,17 @@ and branding from the authenticated account's realm, as Django does.
 Unverified, inactive, duplicate or unhandled cookie state still goes to
 Django, as does stale realm Markdown. This does not change login itself.
 
+The current branch's isolated TLS recheck compared 12 anonymous GET/HEAD
+cases in each root landing mode and 12 supported signed browser
+responses with Django, including locale and response headers. Stale
+descriptions, requests with Authorization and unsupported host or
+session states still use Django. Removing the staging selector and
+policy restored Django and left no native route for these requests.
+This verifies one opt-in OpenAPI operation, not a production default
+or an explicit web alias. With the invitation list below, current
+coverage is 51/171 OpenAPI operations (29.8%) and 49/190 explicit web
+operations (25.8%).
+
 ### Authenticated invitation list: current realm projection
 
 A read-only SQL statement applies live viewer role, organization and
