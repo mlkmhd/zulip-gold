@@ -638,3 +638,43 @@ pub(crate) fn render_prepared_rundeck(
         get("project_name")?
     ))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_ansible_tower(
+    fields: &Bound<'_, PyDict>,
+    is_job: bool,
+) -> Option<String> {
+    let get = |key| Some(text(&fields.get_item(key).ok()??)?.to_owned());
+    let id = fields.get_item("id").ok()??;
+    let id = id.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let id = id.to_str().ok()?;
+    let mut body = format!(
+        "{}: [#{id} {}]({}) {}",
+        get("friendly_name")?,
+        get("name")?,
+        get("url")?,
+        get("status")?
+    );
+    if is_job {
+        write!(body, ":\n{}", get("hosts_final_data")?).ok()?;
+    } else {
+        body.push('.');
+    }
+    Some(body)
+}
+
+#[pyfunction]
+pub(crate) fn render_prepared_ansible_hosts(rows: &Bound<'_, PyList>) -> Option<String> {
+    let mut hosts = Vec::new();
+    for row in rows.iter() {
+        let row = row.cast_exact::<PyDict>().ok()?;
+        let get = |key| Some(text(&row.get_item(key).ok()??)?.to_owned());
+        hosts.push((get("hostname")?, get("status")?));
+    }
+    hosts.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut body = String::new();
+    for (hostname, status) in hosts {
+        writeln!(body, "* {hostname}: {status}").ok()?;
+    }
+    Some(body)
+}

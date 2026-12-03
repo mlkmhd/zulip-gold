@@ -3,6 +3,7 @@ import operator
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_int, check_string
@@ -18,6 +19,24 @@ ANSIBLETOWER_JOB_MESSAGE_TEMPLATE = """
 """.strip()
 
 ANSIBLETOWER_JOB_HOST_ROW_TEMPLATE = "* {hostname}: {status}\n"
+
+
+_ansible_display = load_native_contract(
+    "ZULIP_RUST_ANSIBLE_TOWER_DISPLAY", "ANSIBLE_TOWER_DISPLAY_API"
+)
+_render_prepared_ansible_tower = getattr(_ansible_display, "render_prepared_ansible_tower", None)
+_render_prepared_ansible_hosts = getattr(_ansible_display, "render_prepared_ansible_hosts", None)
+
+
+def _render_notice(data: dict[str, int | str], is_job: bool) -> str:
+    if _render_prepared_ansible_tower is not None:
+        rendered = _render_prepared_ansible_tower(data, is_job)
+        if isinstance(rendered, str):
+            return rendered
+    template = (
+        ANSIBLETOWER_JOB_MESSAGE_TEMPLATE if is_job else ANSIBLETOWER_DEFAULT_MESSAGE_TEMPLATE
+    )
+    return template.format(**data)
 
 
 @webhook_view("AnsibleTower")
@@ -67,13 +86,16 @@ def get_body(payload: WildValue) -> str:
         else:
             status = "failed"
 
-        return ANSIBLETOWER_JOB_MESSAGE_TEMPLATE.format(
-            name=payload["name"].tame(check_string),
-            friendly_name=friendly_name,
-            id=payload["id"].tame(check_int),
-            url=payload["url"].tame(check_string),
-            status=status,
-            hosts_final_data=get_hosts_content(hosts_data),
+        return _render_notice(
+            {
+                "name": payload["name"].tame(check_string),
+                "friendly_name": friendly_name,
+                "id": payload["id"].tame(check_int),
+                "url": payload["url"].tame(check_string),
+                "status": status,
+                "hosts_final_data": get_hosts_content(hosts_data),
+            },
+            is_job=True,
         )
 
     else:
@@ -82,7 +104,7 @@ def get_body(payload: WildValue) -> str:
         else:
             status = "failed"
 
-        data = {
+        data: dict[str, int | str] = {
             "name": payload["name"].tame(check_string),
             "friendly_name": friendly_name,
             "id": payload["id"].tame(check_int),
@@ -90,10 +112,14 @@ def get_body(payload: WildValue) -> str:
             "status": status,
         }
 
-        return ANSIBLETOWER_DEFAULT_MESSAGE_TEMPLATE.format(**data)
+        return _render_notice(data, is_job=False)
 
 
 def get_hosts_content(hosts_data: list[dict[str, str]]) -> str:
+    if _render_prepared_ansible_hosts is not None:
+        rendered = _render_prepared_ansible_hosts(hosts_data)
+        if isinstance(rendered, str):
+            return rendered
     hosts_data = sorted(hosts_data, key=operator.itemgetter("hostname"))
     hosts_content = ""
     for host in hosts_data:
