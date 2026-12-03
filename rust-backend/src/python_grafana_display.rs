@@ -339,3 +339,29 @@ pub(crate) fn render_prepared_buildbot(fields: &Bound<'_, PyTuple>) -> Option<St
         ))
     }
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_teamcity(fields: &Bound<'_, PyTuple>) -> Option<String> {
+    let [name, url, changes_url, number, result, delta, status] =
+        fields.iter().collect::<Vec<_>>().try_into().ok()?;
+    let name = text(&name)?;
+    let url = text(&url)?;
+    let changes_url = text(&changes_url)?;
+    let number = text(&number)?;
+    let result = text(&result)?;
+    let delta = text(&delta)?;
+    let status = match (result, delta) {
+        ("success", "fixed") => "has been fixed! :thumbs_up:".to_owned(),
+        ("success", _) => "was successful! :thumbs_up:".to_owned(),
+        ("failure", "broken") => format!("is broken with status {}! :thumbs_down:", text(&status)?),
+        ("failure", _) => format!(
+            "is still broken with status {}! :thumbs_down:",
+            text(&status)?
+        ),
+        ("running", _) => "has started.".to_owned(),
+        _ => return None,
+    };
+    Some(format!(
+        "{name} build {number} {status} See [changes]({changes_url}) and [build log]({url})."
+    ))
+}

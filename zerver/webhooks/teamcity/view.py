@@ -10,6 +10,7 @@ from zerver.actions.message_send import (
 )
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
 from zerver.lib.send_email import FromAddress
@@ -50,6 +51,63 @@ def get_teamcity_property_value(property_list: WildValue, name: str) -> str | No
     return None
 
 
+_teamcity_display = load_native_contract("ZULIP_RUST_TEAMCITY_DISPLAY", "TEAMCITY_DISPLAY_API")
+_render_prepared_teamcity = getattr(_teamcity_display, "render_prepared_teamcity", None)
+
+
+def _render_build(
+    build_name: str,
+    build_url: str,
+    changes_url: str,
+    build_number: str,
+    build_result: str,
+    build_result_delta: str,
+    build_status: str,
+) -> str:
+    if _render_prepared_teamcity is not None:
+        rendered = _render_prepared_teamcity(
+            (
+                build_name,
+                build_url,
+                changes_url,
+                build_number,
+                build_result,
+                build_result_delta,
+                build_status,
+            )
+        )
+        if isinstance(rendered, str):
+            return rendered
+
+    if build_result == "success":
+        if build_result_delta == "fixed":
+            status = "has been fixed! :thumbs_up:"
+        else:
+            status = "was successful! :thumbs_up:"
+    elif build_result == "failure":
+        if build_result_delta == "broken":
+            status = f"is broken with status {build_status}! :thumbs_down:"
+        else:
+            status = f"is still broken with status {build_status}! :thumbs_down:"
+    elif build_result == "running":
+        status = "has started."
+    else:
+        raise UnsupportedWebhookEventTypeError(build_result)
+
+    template = """
+{build_name} build {build_id} {status} See [changes]\
+({changes_url}) and [build log]({log_url}).
+""".strip()
+
+    return template.format(
+        build_name=build_name,
+        build_id=build_number,
+        status=status,
+        changes_url=changes_url,
+        log_url=build_url,
+    )
+
+
 @webhook_view("TeamCity")
 @typed_endpoint
 def api_teamcity_webhook(
@@ -80,32 +138,14 @@ def api_teamcity_webhook(
     build_result_delta = message["buildResultDelta"].tame(check_string)
     build_status = message["buildStatus"].tame(check_string)
 
-    if build_result == "success":
-        if build_result_delta == "fixed":
-            status = "has been fixed! :thumbs_up:"
-        else:
-            status = "was successful! :thumbs_up:"
-    elif build_result == "failure":
-        if build_result_delta == "broken":
-            status = f"is broken with status {build_status}! :thumbs_down:"
-        else:
-            status = f"is still broken with status {build_status}! :thumbs_down:"
-    elif build_result == "running":
-        status = "has started."
-    else:
-        raise UnsupportedWebhookEventTypeError(build_result)
-
-    template = """
-{build_name} build {build_id} {status} See [changes]\
-({changes_url}) and [build log]({log_url}).
-""".strip()
-
-    body = template.format(
-        build_name=build_name,
-        build_id=build_number,
-        status=status,
-        changes_url=changes_url,
-        log_url=build_url,
+    body = _render_build(
+        build_name,
+        build_url,
+        changes_url,
+        build_number,
+        build_result,
+        build_result_delta,
+        build_status,
     )
 
     if "branchDisplayName" in message:
