@@ -13,20 +13,21 @@ class FrontMessageDisplayRustTest(TestCase):
             ("Outbound message", ""),
             ("Outbound reply", None),
         )
-        for label, subject in cases:
-            with self.subTest(label=label, subject=subject):
+        for label, header_text in cases:
+            with self.subTest(label=label, header_text=header_text):
                 first_line = f"[{label}]({link}) from **{sender}** to **{recipient}**"
-                if subject is None:
+                if header_text is None:
                     expected = f"{first_line}."
                 else:
-                    expected = f"{first_line}:\n```quote\n*Subject*: {subject}\n```"
+                    expected = f"{first_line}:\n```quote\n*Subject*: {header_text}\n```"
                 self.assertEqual(
-                    view._render_message_notice(label, link, sender, recipient, subject), expected
+                    view._render_message_notice(label, link, sender, recipient, header_text),
+                    expected,
                 )
                 if view._render_prepared_front_message is not None:
                     self.assertEqual(
                         view._render_prepared_front_message(
-                            label, link, sender, recipient, subject
+                            label, link, sender, recipient, header_text
                         ),
                         expected,
                     )
