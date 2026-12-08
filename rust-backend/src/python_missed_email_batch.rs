@@ -198,10 +198,10 @@ pub(crate) fn collect_prepared_missed_email_senders<'py>(
     let py = rows.py();
     let senders = pyo3::types::PySet::empty(py)?;
     for row in rows.iter() {
-        if let Some(triggers) = mention_triggers {
-            if !triggers.contains(row.get_item("trigger")?)? {
-                continue;
-            }
+        if let Some(triggers) = mention_triggers
+            && !triggers.contains(row.get_item("trigger")?)?
+        {
+            continue;
         }
         // Keep Python model equality, identity and the existing set iteration order.
         senders.add(row.get_item("message")?.getattr("sender")?)?;
