@@ -13133,3 +13133,11 @@ Rust formats the existing team-description and rename displays.
 Django still establishes which field changed, looks up the sender,
 chooses a safe quote fence and dispatches notifications. This changes
 neither team settings nor independent HTTP coverage.
+
+
+### Prepared GitHub team visibility and repository addition notices
+
+Rust formats the existing team visibility and repository-added notices.
+Django still validates inputs, selects supported events, retains the
+unknown-field fallback and dispatches messages. No visibility, membership,
+repository or independent HTTP operation changes.

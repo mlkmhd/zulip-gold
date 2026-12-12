@@ -839,3 +839,45 @@ pub(crate) fn render_github_team_name<'py>(
     .concat();
     python_string_from_bytes(old_name.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_team_visibility<'py>(
+    visibility: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let visibility = visibility.cast_exact::<PyString>().ok()?;
+    let fields = [python_string_bytes(visibility)?];
+    let [data_visibility] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"Team visibility changed to `".as_slice(),
+        data_visibility,
+        b"`",
+    ]
+    .concat();
+    python_string_from_bytes(visibility.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_github_team_repository<'py>(
+    repo: &Bound<'py, PyAny>,
+    url: &Bound<'_, PyAny>,
+    team: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let repo = repo.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(repo)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(team.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [data_repo, data_url, data_team] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"The repository [".as_slice(),
+        data_repo,
+        b"](",
+        data_url,
+        b") was added to team ",
+        data_team,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(repo.py(), &output)
+}

@@ -83,6 +83,14 @@ _rust_render_github_team_description = getattr(
 
 _rust_render_github_team_name = getattr(_rust_github_build_status, "render_github_team_name", None)
 
+_rust_render_github_team_visibility = getattr(
+    _rust_github_build_status, "render_github_team_visibility", None
+)
+
+_rust_render_github_team_repository = getattr(
+    _rust_github_build_status, "render_github_team_repository", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -666,9 +674,25 @@ def _format_team_name_notice(old_name: str, new_name: str) -> str:
     return f"Team `{old_name}` was renamed to `{new_name}`."
 
 
+def _format_team_visibility_notice(visibility: str) -> str:
+    if _rust_render_github_team_visibility is not None:
+        rendered = _rust_render_github_team_visibility(visibility)
+        if isinstance(rendered, str):
+            return rendered
+    return f"Team visibility changed to `{visibility}`"
+
+
+def _format_team_repository_notice(repo: str, url: str, team: str) -> str:
+    if _rust_render_github_team_repository is not None:
+        rendered = _rust_render_github_team_repository(repo, url, team)
+        if isinstance(rendered, str):
+            return rendered
+    return f"The repository [{repo}]({url}) was added to team {team}."
+
+
 def get_add_team_body(helper: Helper) -> str:
     payload = helper.payload
-    return "The repository [{}]({}) was added to team {}.".format(
+    return _format_team_repository_notice(
         get_repository_full_name(payload),
         payload["repository"]["html_url"].tame(check_string),
         payload["team"]["name"].tame(check_string),
@@ -689,7 +713,7 @@ def get_team_body(helper: Helper) -> str:
         return _format_team_name_notice(original_name, new_name)
     if "privacy" in changes:
         new_visibility = payload["team"]["privacy"].tame(check_string)
-        return f"Team visibility changed to `{new_visibility}`"
+        return _format_team_visibility_notice(new_visibility)
 
     missing_keys = "/".join(sorted(changes.keys()))
     helper.log_unsupported(f"team/edited (changes: {missing_keys})")
