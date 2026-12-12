@@ -13274,3 +13274,11 @@ Rust renders answered and unanswered announcements. Django still
 selects the old or current answer, validates fields and computes quote
 fences in their original lookup order. Unanswered notices never read
 the body. Routing and independent HTTP coverage are unchanged.
+
+
+### Prepared GitHub discussion creation and edit notices
+
+Rust renders the full creation, title edit and detailed body edit
+announcements. Django retains the original event selection, concise
+edit behavior, validation, title configuration, fence generation and
+lookup order. No discussion or independent HTTP behavior changes.

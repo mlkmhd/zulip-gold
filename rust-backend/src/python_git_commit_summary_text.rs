@@ -1575,3 +1575,86 @@ pub(crate) fn render_github_discussion_answer<'py>(
         .collect();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_discussion_content<'py>(
+    action: &str,
+    fields: &Bound<'py, PyDict>,
+) -> Option<Bound<'py, PyString>> {
+    let py = fields.py();
+    let get = |key| {
+        python_string_bytes(fields.get_item(key).ok()??.cast_exact::<PyString>().ok()?)
+            .map(std::borrow::Cow::into_owned)
+    };
+    let number = fields.get_item("discussion_number").ok()??;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let number = python_string_bytes(&number)?;
+    let sender = get("sender")?;
+    let url = get("url")?;
+    let text = match action {
+        "created" => {
+            let category = get("category")?;
+            let opening = get("body_fence")?;
+            let title = get("title")?;
+            let body = get("body")?;
+            let closing = get("closing_fence")?;
+            [
+                sender.as_slice(),
+                b" created [discussion #",
+                number.as_ref(),
+                b"](",
+                url.as_ref(),
+                b") in ",
+                category.as_ref(),
+                b":\n\n",
+                opening.as_ref(),
+                b" quote\n### ",
+                title.as_ref(),
+                b"\n",
+                body.as_ref(),
+                b"\n",
+                closing.as_ref(),
+            ]
+            .concat()
+        }
+        "edited_title" => {
+            let configured_title = get("configured_title")?;
+            let title = get("title")?;
+            [
+                sender.as_slice(),
+                b" edited the title of [discussion #",
+                number.as_ref(),
+                configured_title.as_ref(),
+                b"](",
+                url.as_ref(),
+                b"):\n\n``` quote\n### ",
+                title.as_ref(),
+                b"\n```",
+            ]
+            .concat()
+        }
+        "edited_body" => {
+            let configured_title = get("configured_title")?;
+            let opening = get("body_fence")?;
+            let body = get("body")?;
+            let closing = get("closing_fence")?;
+            [
+                sender.as_slice(),
+                b" edited [discussion #",
+                number.as_ref(),
+                configured_title.as_ref(),
+                b"](",
+                url.as_ref(),
+                b"):\n\n",
+                opening.as_ref(),
+                b" quote\n",
+                body.as_ref(),
+                b"\n",
+                closing.as_ref(),
+            ]
+            .concat()
+        }
+        _ => return None,
+    };
+    python_string_from_bytes(py, &text)
+}

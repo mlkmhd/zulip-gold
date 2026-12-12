@@ -154,6 +154,10 @@ _rust_render_github_discussion_answer = getattr(
     _rust_github_build_status, "render_github_discussion_answer", None
 )
 
+_rust_render_github_discussion_content = getattr(
+    _rust_github_build_status, "render_github_discussion_content", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -191,6 +195,15 @@ _python_discussion_transfer_template = DISCUSSION_TEMPLATES["transferred"]
 
 _python_discussion_answer_templates = {
     key: DISCUSSION_TEMPLATES[key] for key in ("answered", "unanswered")
+}
+
+_discussion_content_fields = {
+    "created": ("sender", "discussion_number", "url", "category", "body_fence", "title", "body"),
+    "edited_title": ("sender", "discussion_number", "configured_title", "url", "title"),
+    "edited_body": ("sender", "discussion_number", "configured_title", "url", "body_fence", "body"),
+}
+_python_discussion_content_templates = {
+    key: DISCUSSION_TEMPLATES[key] for key in _discussion_content_fields
 }
 
 CHECK_RUN_CONCLUSION_EMOJI = {
@@ -764,6 +777,23 @@ def get_discussion_body(helper: Helper) -> str:
                 f"{opening_fence} quote\n{body}\n{closing_fence}"
             )
         return f"{sender} marked [comment #{comment_id}]({url}) as not the answer."
+    if (
+        _rust_render_github_discussion_content is not None
+        and action in _python_discussion_content_templates
+        and DISCUSSION_TEMPLATE is _python_discussion_content_templates[action]
+    ):
+        fields = {}
+        for key in _discussion_content_fields[action]:
+            fields[key] = context[key]
+        if action in ("created", "edited_body"):
+            fields["closing_fence"] = context["body_fence"]
+        rendered = _rust_render_github_discussion_content(action, fields)
+        if isinstance(rendered, str):
+            return rendered
+        if "closing_fence" in fields:
+            start, _, end = DISCUSSION_TEMPLATE.rpartition("{body_fence}")
+            return (start + "{closing_fence}" + end).format_map(fields)
+        return DISCUSSION_TEMPLATE.format_map(fields)
     return DISCUSSION_TEMPLATE.format_map(context)
 
 
