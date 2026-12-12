@@ -410,6 +410,8 @@ mod python_lidarr_display;
 #[cfg(feature = "python")]
 mod python_mention_display;
 #[cfg(feature = "python")]
+mod python_netlify_display;
+#[cfg(feature = "python")]
 mod python_opencollective_display;
 #[cfg(feature = "python")]
 mod python_openproject_notice;

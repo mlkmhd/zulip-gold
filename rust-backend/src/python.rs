@@ -550,6 +550,7 @@ mod _zulip_backend {
         module.add("CANARYTOKEN_DISPLAY_API", 1)?;
         module.add("HARBOR_DISPLAY_API", 1)?;
         module.add("SHORTCUT_DISPLAY_API", 1)?;
+        module.add("NETLIFY_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -2026,6 +2027,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_shortcut_display::render_prepared_shortcut_deletion_notice;
+
+    #[pymodule_export]
+    use crate::python_netlify_display::render_prepared_netlify_lock_notice;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

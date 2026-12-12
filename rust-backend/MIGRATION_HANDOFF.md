@@ -13012,3 +13012,12 @@ validates the entity type and name. The existing event dispatcher still
 chooses the notice, topic, and destination. The formatter only produces text:
 it cannot perform a deletion. Markdown, Unicode, whitespace, and Python-only
 code points are preserved. Independent HTTP coverage is unchanged.
+
+
+### Prepared Netlify deploy lock and unlock notices
+
+Rust renders the two fixed lock/unlock notice bodies from the same
+validated build name, URL, and branch. Django still reads and validates
+the state, chooses the event and topic, and dispatches notifications.
+Other deploy messages retain their existing dynamic Python templates.
+Independent HTTP coverage is unchanged.
