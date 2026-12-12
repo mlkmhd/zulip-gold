@@ -67,18 +67,18 @@ function make_image({img_src, parent_href, parent_aria_label, img_attrs = {}}) {
     return {$img, $parent, media: make_media_element($img, img_src)};
 }
 
-run_test("parse_media_data server-rendered image uses parent href", () => {
+run_test("parse_media_data uploaded image uses the original file", () => {
     const {media} = make_image({
-        img_src: "https://example.com/thumbnail.jpg",
-        parent_href: "https://example.com/original.jpg",
+        img_src: "https://zulip.example.test/user_uploads/fixture/thumbnail.jpg",
+        parent_href: "/user_uploads/fixture/original.jpg",
         parent_aria_label: "Image title",
     });
     const result = lightbox.parse_media_data(media);
 
     assert.equal(result.type, "image");
-    assert.equal(result.url, "https://example.com/original.jpg");
-    assert.equal(result.source, "https://example.com/original.jpg");
-    assert.equal(result.preview, "https://example.com/thumbnail.jpg");
+    assert.equal(result.url, "/user_uploads/fixture/original.jpg");
+    assert.equal(result.source, "/user_uploads/fixture/original.jpg");
+    assert.equal(result.preview, "https://zulip.example.test/user_uploads/fixture/thumbnail.jpg");
     assert.equal(result.title, "Image title");
     assert.equal(result.user, "Test User");
 });
