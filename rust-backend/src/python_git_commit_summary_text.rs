@@ -1479,3 +1479,47 @@ pub(crate) fn render_github_discussion_simple<'py>(
     };
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_github_discussion_transfer<'py>(
+    sender: &Bound<'py, PyAny>,
+    verb: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    old_repo: &Bound<'_, PyAny>,
+    new_repo: &Bound<'_, PyAny>,
+    new_number: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = python_string_bytes(sender.cast_exact::<PyString>().ok()?)?;
+    let verb = python_string_bytes(verb.cast_exact::<PyString>().ok()?)?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let number = python_string_bytes(&number)?;
+    let title = python_string_bytes(title.cast_exact::<PyString>().ok()?)?;
+    let old_repo = python_string_bytes(old_repo.cast_exact::<PyString>().ok()?)?;
+    let new_repo = python_string_bytes(new_repo.cast_exact::<PyString>().ok()?)?;
+    let new_number = new_number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let new_number = python_string_bytes(&new_number)?;
+    let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+    let text = [
+        sender.as_ref(),
+        b" ",
+        verb.as_ref(),
+        b" discussion #",
+        number.as_ref(),
+        title.as_ref(),
+        b" from ",
+        old_repo.as_ref(),
+        b" to ",
+        new_repo.as_ref(),
+        b" as [discussion #",
+        new_number.as_ref(),
+        b"](",
+        url.as_ref(),
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}

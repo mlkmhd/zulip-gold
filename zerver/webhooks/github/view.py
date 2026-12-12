@@ -146,6 +146,10 @@ _rust_render_github_discussion_simple = getattr(
     _rust_github_build_status, "render_github_discussion_simple", None
 )
 
+_rust_render_github_discussion_transfer = getattr(
+    _rust_github_build_status, "render_github_discussion_transfer", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -178,6 +182,8 @@ _python_discussion_state_templates = {
 _python_discussion_simple_templates = {
     key: DISCUSSION_TEMPLATES[key] for key in ("generic_action", "deleted")
 }
+
+_python_discussion_transfer_template = DISCUSSION_TEMPLATES["transferred"]
 
 CHECK_RUN_CONCLUSION_EMOJI = {
     "success": ":check:",
@@ -700,6 +706,28 @@ def get_discussion_body(helper: Helper) -> str:
             fields["configured_title"],
             fields.get("url"),
         )
+        if isinstance(rendered, str):
+            return rendered
+        return DISCUSSION_TEMPLATE.format_map(fields)
+    if (
+        _rust_render_github_discussion_transfer is not None
+        and action == "transferred"
+        and DISCUSSION_TEMPLATE is _python_discussion_transfer_template
+    ):
+        fields = {
+            key: context[key]
+            for key in (
+                "sender",
+                "action",
+                "discussion_number",
+                "configured_title",
+                "repository_name",
+                "new_repository_name",
+                "new_discussion_number",
+                "url",
+            )
+        }
+        rendered = _rust_render_github_discussion_transfer(*fields.values())
         if isinstance(rendered, str):
             return rendered
         return DISCUSSION_TEMPLATE.format_map(fields)

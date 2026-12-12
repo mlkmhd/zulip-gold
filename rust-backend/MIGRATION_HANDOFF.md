@@ -13258,3 +13258,11 @@ Rust renders the linked generic notice and the unlinked deleted
 notice. Django still selects the event and retrieves the same fields
 in template order; deleted notices never read a URL. Discussion state,
 authorization, routing and independent HTTP coverage are unchanged.
+
+
+### Prepared GitHub discussion transfer notices
+
+Rust renders the transfer notice using the original repository names,
+discussion numbers, optional title and link. Django retains field
+validation and lazy lookup order, event selection, configuration and
+delivery. No transfer or independent HTTP behavior changes.
