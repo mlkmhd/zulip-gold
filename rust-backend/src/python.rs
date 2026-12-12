@@ -548,6 +548,7 @@ mod _zulip_backend {
         module.add("REVIEWBOARD_NOTICE_API", 1)?;
         module.add("TAIGA_NOTICE_API", 1)?;
         module.add("CANARYTOKEN_DISPLAY_API", 1)?;
+        module.add("HARBOR_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -2018,6 +2019,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_canarytoken_display::render_prepared_canarytoken;
+
+    #[pymodule_export]
+    use crate::python_harbor_display::render_prepared_harbor_push;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

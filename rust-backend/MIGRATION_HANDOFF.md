@@ -155,6 +155,12 @@ Rust formats validated timestamp text, memo and management link text.
 Django still parses the timestamp and owns the topic
 and notification dispatch. This does not change independent HTTP coverage.
 
+## متن اعلان پوش ایمیج در Harbor
+
+Rust formats the optional operator label and prepared image identifier.
+Django still selects the actor and event, handles scan notices separately,
+and dispatches the same message. Independent HTTP coverage is unchanged.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

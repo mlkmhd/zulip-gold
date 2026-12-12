@@ -400,6 +400,8 @@ mod python_grafana_display;
 #[cfg(feature = "python")]
 mod python_greenhouse_display;
 #[cfg(feature = "python")]
+mod python_harbor_display;
+#[cfg(feature = "python")]
 mod python_intercom_display;
 #[cfg(feature = "python")]
 mod python_librato_display;

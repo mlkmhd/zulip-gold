@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_string
@@ -49,13 +50,22 @@ IMAGE_PUSHED_TEMPLATE_WITH_OPERATOR = "{operator} pushed image `{image_id}`."
 IMAGE_PUSHED_TEMPLATE = "Image `{image_id}` was pushed."
 
 
+_harbor_display = load_native_contract("ZULIP_RUST_HARBOR_DISPLAY", "HARBOR_DISPLAY_API")
+_render_prepared_harbor_push = getattr(_harbor_display, "render_prepared_harbor_push", None)
+
+
+def render_push_notice(image: str, operator: str | None) -> str:
+    if callable(_render_prepared_harbor_push):
+        rendered = _render_prepared_harbor_push(image, operator)
+        if isinstance(rendered, str):
+            return rendered
+    if operator:
+        return IMAGE_PUSHED_TEMPLATE_WITH_OPERATOR.format(operator=operator, image_id=image)
+    return IMAGE_PUSHED_TEMPLATE.format(image_id=image)
+
+
 def handle_push_image_event(payload: WildValue, operator_username: str | None = None) -> str:
-    if operator_username:
-        return IMAGE_PUSHED_TEMPLATE_WITH_OPERATOR.format(
-            operator=operator_username,
-            image_id=image_id(payload),
-        )
-    return IMAGE_PUSHED_TEMPLATE.format(image_id=image_id(payload))  # nocoverage
+    return render_push_notice(image_id(payload), operator_username)
 
 
 SCANNING_COMPLETED_TEMPLATE = """

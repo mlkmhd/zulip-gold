@@ -1,6 +1,9 @@
 from unittest.mock import MagicMock, patch
 
+from django.test import SimpleTestCase
+
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.webhooks.harbor.view import render_push_notice
 
 
 class HarborHookTests(WebhookTestCase):
@@ -53,3 +56,19 @@ Image scan completed for `test/alpine/helm@sha256:b50334049354ed01330403212605dc
         """.strip()
 
         self.check_webhook("scanning_completed_no_tag", expected_topic_name, expected_message)
+
+
+class HarborPushDisplayTests(SimpleTestCase):
+    def test_push_notice_keeps_operator_and_image_text(self) -> None:
+        self.assertEqual(
+            render_push_notice("repo/{雪}@sha256:abc", "**مدیر**"),
+            "**مدیر** pushed image `repo/{雪}@sha256:abc`.",
+        )
+
+    def test_push_notice_omits_empty_operator_and_keeps_code_points(self) -> None:
+        image = "repo/\ud800"
+        for operator in (None, ""):
+            with self.subTest(operator=operator):
+                self.assertEqual(
+                    render_push_notice(image, operator), f"Image `{image}` was pushed."
+                )
