@@ -1,6 +1,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -9,6 +10,23 @@ from zerver.models import UserProfile
 
 MEMBER_NAME_TEMPLATE = "{name}"
 AMOUNT_TEMPLATE = "{amount}"
+
+_opencollective_display = load_native_contract(
+    "ZULIP_RUST_OPENCOLLECTIVE_DISPLAY", "OPENCOLLECTIVE_DISPLAY_API"
+)
+_render_prepared_opencollective = getattr(
+    _opencollective_display, "render_prepared_opencollective", None
+)
+
+
+def render_donation(name: str, amount: str) -> str:
+    if callable(_render_prepared_opencollective):
+        body = _render_prepared_opencollective(name, amount)
+        if isinstance(body, str):
+            return body
+    if name == "Incognito":
+        return f"An **Incognito** member donated **{amount}**! :tada:"
+    return f"@_**{name}** donated **{amount}**! :tada:"
 
 
 @webhook_view("OpenCollective")
@@ -22,13 +40,7 @@ def api_opencollective_webhook(
     name = get_name(payload)
     amount = get_amount(payload)
 
-    # construct the body of the message
-    body = ""
-
-    if name == "Incognito":  # Incognito donation
-        body = f"An **Incognito** member donated **{amount}**! :tada:"
-    else:  # non-Incognito donation
-        body = f"@_**{name}** donated **{amount}**! :tada:"
+    body = render_donation(name, amount)
 
     topic_name = "New Member"
 

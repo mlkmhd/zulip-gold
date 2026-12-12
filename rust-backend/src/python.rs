@@ -538,6 +538,7 @@ mod _zulip_backend {
         module.add("LIDARR_DISPLAY_API", 1)?;
         module.add("RADARR_DISPLAY_API", 1)?;
         module.add("SONARR_DISPLAY_API", 1)?;
+        module.add("OPENCOLLECTIVE_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1971,6 +1972,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_sonarr_display::render_prepared_sonarr;
+
+    #[pymodule_export]
+    use crate::python_opencollective_display::render_prepared_opencollective;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

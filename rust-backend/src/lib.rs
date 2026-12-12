@@ -398,6 +398,8 @@ mod python_intercom_display;
 #[cfg(feature = "python")]
 mod python_lidarr_display;
 #[cfg(feature = "python")]
+mod python_opencollective_display;
+#[cfg(feature = "python")]
 mod python_patreon_display;
 #[cfg(feature = "python")]
 mod python_radarr_display;

@@ -75,6 +75,13 @@ format of Python-sized season and episode numbers. Django still validates,
 chooses topics and event types, and dispatches notifications. This does
 not change independent HTTP coverage.
 
+## متن اعلان کمک مالی OpenCollective
+
+Rust renders named and incognito donation notices from validated names and
+formatted amounts. Django still validates the payload and sends the message;
+wheels without the native contract retain the previous behavior. This does
+not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
