@@ -13117,3 +13117,11 @@ Rust formats existing watch and repository lifecycle notifications from
 the prepared sender, action, repository name and link. Django retains
 payload validation, action selection, routing and notification delivery.
 No watch, repository or independent HTTP operation changes.
+
+
+### Prepared GitHub repository visibility notices
+
+Rust formats the existing public-repository announcement from three
+prepared strings. Django still reads the sender and repository fields,
+validates the payload, selects the topic and dispatches the message.
+This cannot change visibility and does not add independent HTTP coverage.

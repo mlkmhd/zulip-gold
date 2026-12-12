@@ -766,3 +766,28 @@ pub(crate) fn render_github_repository_event<'py>(
     .concat();
     python_string_from_bytes(sender.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_public<'py>(
+    sender: &Bound<'py, PyAny>,
+    repo: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(sender)?,
+        python_string_bytes(repo.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [sender_bytes, repo, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        sender_bytes,
+        b" made the repository [",
+        repo,
+        b"](",
+        url,
+        b") public.",
+    ]
+    .concat();
+    python_string_from_bytes(sender.py(), &output)
+}

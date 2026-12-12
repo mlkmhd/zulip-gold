@@ -75,6 +75,8 @@ _rust_render_github_repository_event = getattr(
     _rust_github_build_status, "render_github_repository_event", None
 )
 
+_rust_render_github_public = getattr(_rust_github_build_status, "render_github_public", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -561,9 +563,17 @@ def get_comment_action(payload: WildValue) -> str:
     return action
 
 
+def _format_public_notice(sender: str, repo: str, url: str) -> str:
+    if _rust_render_github_public is not None:
+        rendered = _rust_render_github_public(sender, repo, url)
+        if isinstance(rendered, str):
+            return rendered
+    return f"{sender} made the repository [{repo}]({url}) public."
+
+
 def get_public_body(helper: Helper) -> str:
     payload = helper.payload
-    return "{} made the repository [{}]({}) public.".format(
+    return _format_public_notice(
         get_sender_name(helper),
         get_repository_full_name(payload),
         payload["repository"]["html_url"].tame(check_string),
