@@ -52,6 +52,10 @@ _rust_build_prepared_pr_event_body = getattr(
     _rust_git_commit_summary, "build_prepared_pr_event_body", None
 )
 
+_rust_render_prepared_pr_event_header = getattr(
+    _rust_git_commit_summary, "render_prepared_pr_event_header", None
+)
+
 _rust_render_prepared_issue_taxonomy = getattr(
     _rust_git_commit_summary, "render_prepared_issue_taxonomy", None
 )
@@ -133,6 +137,8 @@ ISSUE_MILESTONED_OR_DEMILESTONED_MESSAGE_TEMPLATE_WITH_TITLE = "[{user_name}]({u
 
 PULL_REQUEST_OR_ISSUE_MESSAGE_TEMPLATE = "{user_name} {action}{assignee} [{type}{id}{title}]({url})"
 PULL_REQUEST_OR_ISSUE_MESSAGE_TEMPLATE_WITHOUT_REFERENCE = "{user_name} {action}"
+_python_pr_event_reference_template = PULL_REQUEST_OR_ISSUE_MESSAGE_TEMPLATE
+_python_pr_event_plain_template = PULL_REQUEST_OR_ISSUE_MESSAGE_TEMPLATE_WITHOUT_REFERENCE
 PULL_REQUEST_OR_ISSUE_ASSIGNEE_INFO_TEMPLATE = "(assigned to {assignee})"
 PULL_REQUEST_REVIEWER_INFO_TEMPLATE = "(assigned reviewers: {reviewer})"
 PULL_REQUEST_BRANCH_INFO_TEMPLATE = "from `{target}` to `{base}`"
@@ -366,7 +372,23 @@ def get_pull_request_event_message(
         if include_topic_reference
         else PULL_REQUEST_OR_ISSUE_MESSAGE_TEMPLATE_WITHOUT_REFERENCE
     )
-    main_message = message_template.format(**kwargs)
+    native_template = (
+        _python_pr_event_reference_template
+        if include_topic_reference
+        else _python_pr_event_plain_template
+    )
+    rendered_header = None
+    if _rust_render_prepared_pr_event_header is not None and message_template is native_template:
+        rendered_header = _rust_render_prepared_pr_event_header(
+            kwargs["user_name"],
+            kwargs["action"],
+            (kwargs["assignee"], kwargs["type"], kwargs["id"], kwargs["title"], kwargs["url"])
+            if include_topic_reference
+            else None,
+        )
+    main_message = (
+        rendered_header if isinstance(rendered_header, str) else message_template.format(**kwargs)
+    )
     if _rust_build_prepared_pr_event_body is not None and builtins.type(main_message) is str:
         plain_options = (
             target_branch,

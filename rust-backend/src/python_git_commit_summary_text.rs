@@ -1658,3 +1658,44 @@ pub(crate) fn render_github_discussion_content<'py>(
     };
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_pr_event_header<'py>(
+    sender: &Bound<'py, PyAny>,
+    verb: &Bound<'_, PyAny>,
+    reference: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = python_string_bytes(sender.cast_exact::<PyString>().ok()?)?;
+    let verb = python_string_bytes(verb.cast_exact::<PyString>().ok()?)?;
+    let mut text = [sender.as_ref(), b" ", verb.as_ref()].concat();
+    if !reference.is_none() {
+        let reference = reference.cast_exact::<PyTuple>().ok()?;
+        if reference.len() != 5 {
+            return None;
+        }
+        let assignee = reference.get_item(0).ok()?;
+        let kind = reference.get_item(1).ok()?;
+        let number = reference.get_item(2).ok()?;
+        let title = reference.get_item(3).ok()?;
+        let url = reference.get_item(4).ok()?;
+        let assignee = python_string_bytes(assignee.cast_exact::<PyString>().ok()?)?;
+        let kind = python_string_bytes(kind.cast_exact::<PyString>().ok()?)?;
+        let number = python_string_bytes(number.cast_exact::<PyString>().ok()?)?;
+        let title = python_string_bytes(title.cast_exact::<PyString>().ok()?)?;
+        let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+        for part in [
+            assignee.as_ref(),
+            b" [",
+            kind.as_ref(),
+            number.as_ref(),
+            title.as_ref(),
+            b"](",
+            url.as_ref(),
+            b")",
+        ] {
+            text.extend_from_slice(part);
+        }
+    }
+    python_string_from_bytes(py, &text)
+}

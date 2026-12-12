@@ -13282,3 +13282,11 @@ Rust renders the full creation, title edit and detailed body edit
 announcements. Django retains the original event selection, concise
 edit behavior, validation, title configuration, fence generation and
 lookup order. No discussion or independent HTTP behavior changes.
+
+
+### Prepared shared Git webhook pull request, issue and discussion headers
+
+Rust renders the standard linked and plain headers. Python still
+prepares action aliases, assignee text and optional labels, and custom
+templates retain their existing formatting. Message body handling,
+event routing and independent HTTP coverage are unchanged.

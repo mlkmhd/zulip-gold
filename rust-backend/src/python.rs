@@ -1883,7 +1883,7 @@ mod _zulip_backend {
         render_gitlab_job, render_gitlab_pipeline_build, render_gitlab_wiki_notice,
         render_prepared_git_branch_notice, render_prepared_git_commit_rows,
         render_prepared_git_release_notice, render_prepared_gitlab_release_notice,
-        render_prepared_issue_taxonomy,
+        render_prepared_issue_taxonomy, render_prepared_pr_event_header,
     };
 
     #[pymodule_export]
