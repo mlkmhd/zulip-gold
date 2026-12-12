@@ -2013,6 +2013,7 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_redmine_display::{
         format_redmine_display_issue_label, join_redmine_display_name,
+        render_prepared_redmine_notice,
     };
 
     #[pymodule_export]

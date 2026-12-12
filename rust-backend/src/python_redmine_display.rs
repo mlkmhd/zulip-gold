@@ -30,3 +30,33 @@ pub(crate) fn join_redmine_display_name<'py>(
     output.extend_from_slice(&last);
     python_string_from_bytes(first_name.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_redmine_notice<'py>(
+    event: &str,
+    author: &Bound<'py, PyString>,
+    link: &Bound<'_, PyString>,
+    assignee: &Bound<'_, PyString>,
+    content: &Bound<'_, PyString>,
+) -> Option<Bound<'py, PyString>> {
+    let action: &[u8] = match event {
+        "opened" => b"** opened ",
+        "updated" => b"** updated ",
+        _ => return None,
+    };
+    let mut output = b"**".to_vec();
+    output.extend_from_slice(&python_string_bytes(author)?);
+    output.extend_from_slice(action);
+    output.extend_from_slice(&python_string_bytes(link)?);
+    if event == "opened" {
+        output.extend_from_slice(&python_string_bytes(assignee)?);
+    }
+    output.push(b'.');
+    let body = python_string_bytes(content)?;
+    if !body.is_empty() {
+        output.extend_from_slice(b"\n\n~~~ quote\n");
+        output.extend_from_slice(&body);
+        output.extend_from_slice(b"\n~~~");
+    }
+    python_string_from_bytes(author.py(), &output)
+}

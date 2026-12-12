@@ -29,6 +29,24 @@ _rust_format_redmine_display_issue_label = getattr(
     _rust_redmine_display, "format_redmine_display_issue_label", None
 )
 _rust_join_redmine_display_name = getattr(_rust_redmine_display, "join_redmine_display_name", None)
+_render_prepared_redmine_notice = getattr(
+    _rust_redmine_display, "render_prepared_redmine_notice", None
+)
+
+
+def render_notice(event: str, author: str, link: str, assignee: str, content: str) -> str:
+    if callable(_render_prepared_redmine_notice):
+        rendered = _render_prepared_redmine_notice(event, author, link, assignee, content)
+        if isinstance(rendered, str):
+            return rendered
+    quoted = CONTENT_MESSAGE_TEMPLATE.format(message=content) if content else ""
+    if event == "opened":
+        return ISSUE_OPENED_MESSAGE_TEMPLATE.format(
+            author_name=author, issue_link=link, assignee_info=assignee, issue_description=quoted
+        )
+    return ISSUE_UPDATED_MESSAGE_TEMPLATE.format(
+        author_name=author, issue_link=link, journal_notes=quoted
+    )
 
 
 def _extract_issue_label(issue: WildValue) -> str:
@@ -86,14 +104,9 @@ def handle_issue_opened(payload: WildValue) -> str:
     if issue.get("description") and (
         description := issue["description"].tame(check_string).strip()
     ):
-        issue_description = CONTENT_MESSAGE_TEMPLATE.format(message=description)
+        issue_description = description
 
-    return ISSUE_OPENED_MESSAGE_TEMPLATE.format(
-        author_name=author_name,
-        issue_link=issue_link,
-        assignee_info=assignee_info,
-        issue_description=issue_description,
-    )
+    return render_notice("opened", author_name, issue_link, assignee_info, issue_description)
 
 
 def handle_issue_updated(payload: WildValue) -> str:
@@ -106,13 +119,9 @@ def handle_issue_updated(payload: WildValue) -> str:
         and (notes := journal.get("notes"))
         and (tamed_notes := notes.tame(check_string).strip())
     ):
-        journal_notes = CONTENT_MESSAGE_TEMPLATE.format(message=tamed_notes)
+        journal_notes = tamed_notes
 
-    return ISSUE_UPDATED_MESSAGE_TEMPLATE.format(
-        author_name=author_name,
-        issue_link=issue_link,
-        journal_notes=journal_notes,
-    )
+    return render_notice("updated", author_name, issue_link, "", journal_notes)
 
 
 REDMINE_EVENT_FUNCTION_MAPPER = {

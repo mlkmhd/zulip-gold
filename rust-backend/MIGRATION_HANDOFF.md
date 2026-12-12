@@ -102,6 +102,13 @@ payload checks. Git message rendering, branch filtering, event selection
 and dispatch use the existing paths. This does not change independent HTTP
 coverage.
 
+## متن اعلان باز و به‌روز شدن تیکت در Redmine
+
+Rust renders opened and updated bodies with the existing optional assignee
+and quoted note or description. Django still selects, validates and trims
+payload fields and dispatches the same events. This does not change
+independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
