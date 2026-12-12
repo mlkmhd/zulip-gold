@@ -415,6 +415,8 @@ mod python_sonarr_display;
 mod python_transifex_display;
 #[cfg(feature = "python")]
 mod python_wekan_display;
+#[cfg(feature = "python")]
+mod python_zendesk_display;
 
 #[cfg(feature = "python")]
 mod python_channel_folder_display;

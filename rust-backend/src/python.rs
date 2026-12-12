@@ -543,6 +543,7 @@ mod _zulip_backend {
         module.add("BEANSTALK_DISPLAY_API", 1)?;
         module.add("AZUREDEVOPS_DISPLAY_API", 1)?;
         module.add("MENTION_DISPLAY_API", 1)?;
+        module.add("ZENDESK_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1993,6 +1994,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_mention_display::render_prepared_mention_notice;
+
+    #[pymodule_export]
+    use crate::python_zendesk_display::prepare_zendesk_ticket_topic;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

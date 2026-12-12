@@ -115,6 +115,13 @@ Rust renders the linked heading and quoted description from validated
 fields. Django still validates the payload and dispatches to the same
 topic. This does not change independent HTTP coverage.
 
+## عنوان تیکت در اعلان Zendesk
+
+Rust builds and trims the ticket topic to the existing 60 Python Unicode
+code-point limit. Django still validates arguments, keeps the configured
+message unchanged and dispatches it. This does not change independent
+HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
