@@ -1,6 +1,8 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+from typing_extensions import override
+
 from zerver.lib.webhooks import git
 
 
@@ -34,6 +36,7 @@ class GitPrEventHeaderRustTest(TestCase):
         class Sender(str):
             __slots__ = ()
 
+            @override
             def __format__(self, _spec: str) -> str:
                 return "Custom sender"
 

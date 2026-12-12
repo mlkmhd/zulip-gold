@@ -760,6 +760,9 @@ def get_discussion_body(helper: Helper) -> str:
         sender = context["sender"]
         comment_id = context["comment_id"]
         url = context["answer_url"]
+        opening_fence: str | int | None
+        body: str | int | None
+        closing_fence: str | int | None
         if action == "answered":
             opening_fence = context["answer_body_fence"]
             body = context["answer_body"]

@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from importlib import import_module
 
 from django.http import HttpRequest, HttpResponse
 
@@ -19,7 +20,9 @@ COMMENT_CREATE_OR_UPDATE_TEMPLATE = "{user} [{action}]({url}) on issue **{issue_
 COMMENT_REMOVE_TEMPLATE = "{user} has removed a comment."
 
 try:
-    from _zulip_backend import render_prepared_linear_comment as _render_prepared_linear_comment
+    _render_prepared_linear_comment = getattr(
+        import_module("_zulip_backend"), "render_prepared_linear_comment", None
+    )
 except ImportError:
     _render_prepared_linear_comment = None
 

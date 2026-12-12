@@ -109,7 +109,7 @@ def get_body_for_series_deleted_event(payload: WildValue) -> str:
 
 
 def get_body_for_episode_imported_upgrade_event(payload: WildValue) -> str:
-    data = {
+    data: dict[str, str | int] = {
         "series_title": payload["series"]["title"].tame(check_string),
         "series_number": payload["episodes"][0]["seasonNumber"].tame(check_int),
         "episode_number": payload["episodes"][0]["episodeNumber"].tame(check_int),
@@ -122,7 +122,7 @@ def get_body_for_episode_imported_upgrade_event(payload: WildValue) -> str:
 
 
 def get_body_for_episode_imported_event(payload: WildValue) -> str:
-    data = {
+    data: dict[str, str | int] = {
         "series_title": payload["series"]["title"].tame(check_string),
         "series_number": payload["episodes"][0]["seasonNumber"].tame(check_int),
         "episode_number": payload["episodes"][0]["episodeNumber"].tame(check_int),
@@ -133,7 +133,7 @@ def get_body_for_episode_imported_event(payload: WildValue) -> str:
 
 
 def get_body_for_episode_grabbed_event(payload: WildValue) -> str:
-    data = {
+    data: dict[str, str | int] = {
         "series_title": payload["series"]["title"].tame(check_string),
         "series_number": payload["episodes"][0]["seasonNumber"].tame(check_int),
         "episode_number": payload["episodes"][0]["episodeNumber"].tame(check_int),
@@ -144,7 +144,7 @@ def get_body_for_episode_grabbed_event(payload: WildValue) -> str:
 
 
 def get_body_for_episode_deleted_upgrade_event(payload: WildValue) -> str:
-    data = {
+    data: dict[str, str | int] = {
         "series_title": payload["series"]["title"].tame(check_string),
         "series_number": payload["episodes"][0]["seasonNumber"].tame(check_int),
         "episode_number": payload["episodes"][0]["episodeNumber"].tame(check_int),
@@ -155,7 +155,7 @@ def get_body_for_episode_deleted_upgrade_event(payload: WildValue) -> str:
 
 
 def get_body_for_episode_deleted_event(payload: WildValue) -> str:
-    data = {
+    data: dict[str, str | int] = {
         "series_title": payload["series"]["title"].tame(check_string),
         "series_number": payload["episodes"][0]["seasonNumber"].tame(check_int),
         "episode_number": payload["episodes"][0]["episodeNumber"].tame(check_int),
