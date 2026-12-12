@@ -13109,3 +13109,11 @@ Rust formats both starring and unstarring messages using the same five
 prepared strings. Django still selects the action, resolves the sender,
 validates repository fields, chooses the topic and dispatches the notice.
 This does not change any star, repository or independent HTTP operation.
+
+
+### Prepared GitHub repository lifecycle and watch notices
+
+Rust formats existing watch and repository lifecycle notifications from
+the prepared sender, action, repository name and link. Django retains
+payload validation, action selection, routing and notification delivery.
+No watch, repository or independent HTTP operation changes.

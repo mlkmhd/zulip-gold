@@ -737,3 +737,32 @@ pub(crate) fn render_github_star<'py>(
     .concat();
     python_string_from_bytes(user.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_repository_event<'py>(
+    sender: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    repo: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(sender)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(repo.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [sender_bytes, action, repo, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        sender_bytes,
+        b" ",
+        action,
+        b" the repository [",
+        repo,
+        b"](",
+        url,
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(sender.py(), &output)
+}

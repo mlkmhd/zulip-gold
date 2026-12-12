@@ -71,6 +71,10 @@ _rust_render_github_check_run = getattr(_rust_github_build_status, "render_githu
 
 _rust_render_github_star = getattr(_rust_github_build_status, "render_github_star", None)
 
+_rust_render_github_repository_event = getattr(
+    _rust_github_build_status, "render_github_repository_event", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -578,10 +582,19 @@ def get_wiki_pages_body(helper: Helper) -> str:
     return f"{get_sender_name(helper)}:\n{wiki_info.rstrip()}"
 
 
+def _format_repository_event_notice(sender: str, action: str, repo: str, url: str) -> str:
+    if _rust_render_github_repository_event is not None:
+        rendered = _rust_render_github_repository_event(sender, action, repo, url)
+        if isinstance(rendered, str):
+            return rendered
+    return f"{sender} {action} the repository [{repo}]({url})."
+
+
 def get_watch_body(helper: Helper) -> str:
     payload = helper.payload
-    return "{} starred the repository [{}]({}).".format(
+    return _format_repository_event_notice(
         get_sender_name(helper),
+        "starred",
         get_repository_full_name(payload),
         payload["repository"]["html_url"].tame(check_string),
     )
@@ -613,7 +626,7 @@ def get_repository_advisory_body(helper: Helper) -> str:
 
 def get_repository_body(helper: Helper) -> str:
     payload = helper.payload
-    return "{} {} the repository [{}]({}).".format(
+    return _format_repository_event_notice(
         get_sender_name(helper),
         payload["action"].tame(check_string),
         get_repository_full_name(payload),
