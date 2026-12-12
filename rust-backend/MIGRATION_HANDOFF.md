@@ -13198,3 +13198,11 @@ Rust formats added and removed label announcements. Django still
 validates each event, applies the existing event-selection and label
 deletion rules, and dispatches the notice. It does not change labels,
 permissions or independent HTTP coverage.
+
+
+### Prepared GitHub team membership notices
+
+Rust formats announcements of team membership changes. Django still
+validates each event, reads the actor, member and team, and dispatches
+the notification. No membership, access settings or independent HTTP
+coverage changes.

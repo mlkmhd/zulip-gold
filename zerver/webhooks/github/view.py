@@ -114,6 +114,10 @@ _rust_render_github_pr_review_request = getattr(
 
 _rust_render_github_pr_label = getattr(_rust_github_build_status, "render_github_pr_label", None)
 
+_rust_render_github_team_membership = getattr(
+    _rust_github_build_status, "render_github_team_membership", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -255,19 +259,31 @@ def get_closed_pull_request_body(helper: Helper) -> str:
     )
 
 
+def _format_team_membership_notice(
+    sender: str, action: str, username: str, html_url: str, team_name: str
+) -> str:
+    if _rust_render_github_team_membership is not None:
+        rendered = _rust_render_github_team_membership(
+            sender, action, username, html_url, team_name
+        )
+        if isinstance(rendered, str):
+            return rendered
+    preposition = "from" if action == "removed" else "to"
+    return f"{sender} {action} [{username}]({html_url}) {preposition} the {team_name} team."
+
+
 def get_membership_body(helper: Helper) -> str:
     payload = helper.payload
     action = payload["action"].tame(check_string)
     member = payload["member"]
     team_name = payload["team"]["name"].tame(check_string)
 
-    return "{sender} {action} [{username}]({html_url}) {preposition} the {team_name} team.".format(
-        sender=get_sender_name(helper),
-        action=action,
-        username=member["login"].tame(check_string),
-        html_url=member["html_url"].tame(check_string),
-        preposition="from" if action == "removed" else "to",
-        team_name=team_name,
+    return _format_team_membership_notice(
+        get_sender_name(helper),
+        action,
+        member["login"].tame(check_string),
+        member["html_url"].tame(check_string),
+        team_name,
     )
 
 

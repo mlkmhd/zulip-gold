@@ -1197,3 +1197,44 @@ pub(crate) fn render_github_pr_label<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_team_membership<'py>(
+    sender: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    user: &Bound<'_, PyAny>,
+    user_url: &Bound<'_, PyAny>,
+    team: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let action = action.cast_exact::<PyString>().ok()?;
+    let user = user.cast_exact::<PyString>().ok()?;
+    let user_url = user_url.cast_exact::<PyString>().ok()?;
+    let team = team.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let action = python_string_bytes(action)?;
+    let user = python_string_bytes(user)?;
+    let user_url = python_string_bytes(user_url)?;
+    let team = python_string_bytes(team)?;
+    let preposition: &[u8] = if action.as_ref() == b"removed" {
+        b" from the "
+    } else {
+        b" to the "
+    };
+    let text = [
+        sender.as_ref(),
+        b" ",
+        action.as_ref(),
+        b" [",
+        user.as_ref(),
+        b"](",
+        user_url.as_ref(),
+        b")",
+        preposition,
+        team.as_ref(),
+        b" team.",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}
