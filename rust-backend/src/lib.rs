@@ -402,6 +402,8 @@ mod python_intercom_display;
 #[cfg(feature = "python")]
 mod python_lidarr_display;
 #[cfg(feature = "python")]
+mod python_mention_display;
+#[cfg(feature = "python")]
 mod python_opencollective_display;
 #[cfg(feature = "python")]
 mod python_patreon_display;

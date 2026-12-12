@@ -542,6 +542,7 @@ mod _zulip_backend {
         module.add("TRANSIFEX_DISPLAY_API", 1)?;
         module.add("BEANSTALK_DISPLAY_API", 1)?;
         module.add("AZUREDEVOPS_DISPLAY_API", 1)?;
+        module.add("MENTION_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1989,6 +1990,9 @@ mod _zulip_backend {
     use crate::python_azuredevops_display::{
         build_azuredevops_commit_url, build_azuredevops_compare_url, normalize_azuredevops_branch,
     };
+
+    #[pymodule_export]
+    use crate::python_mention_display::render_prepared_mention_notice;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

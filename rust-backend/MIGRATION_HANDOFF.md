@@ -109,6 +109,12 @@ and quoted note or description. Django still selects, validates and trims
 payload fields and dispatches the same events. This does not change
 independent HTTP coverage.
 
+## متن اعلان Mention
+
+Rust renders the linked heading and quoted description from validated
+fields. Django still validates the payload and dispatches to the same
+topic. This does not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
