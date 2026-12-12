@@ -129,7 +129,12 @@ pub fn sanitize(url: &str, policy: &Policy) -> Result<Option<String>, Unsupporte
         && (parts.path.starts_with('/')
             || (parts.path.is_empty() && parts.query.is_empty() && !parts.fragment.is_empty()))
     {
-        return Ok(Some(unsplit(&parts, policy)));
+        let relative = unsplit(&parts, policy);
+        // Keep domain-relative links on the current origin.
+        if relative.starts_with("//") || relative.starts_with("/\\") {
+            return Ok(None);
+        }
+        return Ok(Some(relative));
     }
     if parts.scheme.is_empty() {
         // The reference reparses the original input, including stripped controls.

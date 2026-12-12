@@ -123,7 +123,15 @@ pub fn is_static_url(
     if (parts.netloc == static_parts.netloc && url.starts_with(&policy.static_url))
         || (Some(parts.netloc) == realm_host
             && format!("{}://", parts.scheme) == policy.external_uri_scheme)
-        || (parts.netloc.is_empty() && parts.scheme.is_empty())
+    {
+        return Ok(true);
+    }
+    // Match the reference's local absolute-path and rewritten upload forms.
+    if url.starts_with("user_uploads/")
+        || matches!(
+            url.as_bytes(),
+            [b'/', next, ..] if !matches!(next, b'/' | b'\\' | b'\t' | b'\n' | b'\r')
+        )
     {
         return Ok(true);
     }
