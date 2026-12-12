@@ -386,6 +386,8 @@ mod python_gong_display;
 #[cfg(feature = "python")]
 mod python_grafana_display;
 #[cfg(feature = "python")]
+mod python_greenhouse_display;
+#[cfg(feature = "python")]
 mod python_wekan_display;
 
 #[cfg(feature = "python")]

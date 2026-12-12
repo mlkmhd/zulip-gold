@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.webhooks.greenhouse.view import render_message_body
 
 
 class GreenhouseHookTests(WebhookTestCase):
@@ -66,6 +67,26 @@ New Prospect Application Trisha Troy (ID: 968190), applying for:
             expected_message,
             content_type=self.CONTENT_TYPE,
         )
+
+    def test_prepared_notification_text_preserves_values(self) -> None:
+        for first_name in ("☃", chr(0xD800)):
+            with self.subTest(first_name=first_name):
+                message = render_message_body(
+                    "Update Candidate",
+                    first_name,
+                    "",
+                    "19",
+                    "Design {Research}",
+                    "",
+                    "[CV](https://example.com/)",
+                )
+                self.assertEqual(
+                    message,
+                    f"Update Candidate {first_name}  (ID: 19), applying for:\n"
+                    "* **Role**: Design {Research}\n"
+                    "* **Emails**: \n"
+                    "* **Attachments**: [CV](https://example.com/)",
+                )
 
     @patch("zerver.webhooks.greenhouse.view.check_send_webhook_message")
     def test_ping_message_ignore(self, check_send_webhook_message_mock: MagicMock) -> None:

@@ -532,6 +532,7 @@ mod _zulip_backend {
         module.add("AIRBRAKE_DISPLAY_API", 1)?;
         module.add("WEKAN_DISPLAY_API", 1)?;
         module.add("DROPBOXSIGN_DISPLAY_API", 1)?;
+        module.add("GREENHOUSE_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1940,6 +1941,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_dropboxsign_display::render_prepared_dropboxsign;
+
+    #[pymodule_export]
+    use crate::python_greenhouse_display::render_prepared_greenhouse;
 
     #[pymodule_export]
     use crate::python_grafana_display::{
