@@ -13227,3 +13227,11 @@ delivery. Comments, visibility and independent HTTP coverage are unchanged.
 Rust formats existing optional title references. Django still validates
 the payload and controls title visibility, quoted content, emoji,
 and dispatch. Review state and independent HTTP coverage are unchanged.
+
+
+### Prepared GitHub discussion label notices
+
+Rust renders added and removed label announcements from the fields that
+the existing templates request, in their original lookup order.
+Other templates, event selection, label state, routing and independent
+HTTP coverage are unchanged.

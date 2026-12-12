@@ -130,6 +130,10 @@ _rust_render_github_review_title = getattr(
     _rust_github_build_status, "render_github_review_title", None
 )
 
+_rust_render_github_discussion_label = getattr(
+    _rust_github_build_status, "render_github_discussion_label", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -147,6 +151,10 @@ DISCUSSION_TEMPLATES = {
     "unanswered": "{sender} marked [comment #{comment_id}]({answer_url}) as not the answer.",
     "edited_title": "{sender} edited the title of [discussion #{discussion_number}{configured_title}]({url}):\n\n``` quote\n### {title}\n```",
     "edited_body": "{sender} edited [discussion #{discussion_number}{configured_title}]({url}):\n\n{body_fence} quote\n{body}\n{body_fence}",
+}
+
+_python_discussion_label_templates = {
+    key: DISCUSSION_TEMPLATES[key] for key in ("labeled", "unlabeled")
 }
 
 CHECK_RUN_CONCLUSION_EMOJI = {
@@ -597,6 +605,19 @@ def get_discussion_body(helper: Helper) -> str:
     action = get_discussion_action(payload, helper.concise_edit_format)
     DISCUSSION_TEMPLATE = DISCUSSION_TEMPLATES[action]
     context = LazyContext(helper)
+    if (
+        _rust_render_github_discussion_label is not None
+        and action in _python_discussion_label_templates
+        and DISCUSSION_TEMPLATE is _python_discussion_label_templates[action]
+    ):
+        fields = {
+            key: context[key]
+            for key in ("sender", "label", "discussion_number", "configured_title", "url")
+        }
+        rendered = _rust_render_github_discussion_label(*fields.values(), action == "labeled")
+        if isinstance(rendered, str):
+            return rendered
+        return DISCUSSION_TEMPLATE.format_map(fields)
     return DISCUSSION_TEMPLATE.format_map(context)
 
 

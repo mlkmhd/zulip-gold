@@ -1312,3 +1312,43 @@ pub(crate) fn render_github_review_title<'py>(
     let text = [prefix, number.as_ref(), b" ", title.as_ref()].concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_discussion_label<'py>(
+    sender: &Bound<'py, PyAny>,
+    label: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    added: bool,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let label = label.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let title = title.cast_exact::<PyString>().ok()?;
+    let url = url.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let label = python_string_bytes(label)?;
+    let number = python_string_bytes(&number)?;
+    let title = python_string_bytes(title)?;
+    let url = python_string_bytes(url)?;
+    let (verb, preposition): (&[u8], &[u8]) = if added {
+        (b" added the ", b" label to [discussion #")
+    } else {
+        (b" removed the ", b" label from [discussion #")
+    };
+    let text = [
+        sender.as_ref(),
+        verb,
+        label.as_ref(),
+        preposition,
+        number.as_ref(),
+        title.as_ref(),
+        b"](",
+        url.as_ref(),
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}
