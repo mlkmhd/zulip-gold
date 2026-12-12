@@ -791,3 +791,51 @@ pub(crate) fn render_github_public<'py>(
     .concat();
     python_string_from_bytes(sender.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_team_description<'py>(
+    actor: &Bound<'py, PyAny>,
+    fence: &Bound<'_, PyAny>,
+    description: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let actor = actor.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(actor)?,
+        python_string_bytes(fence.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(description.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [data_actor, data_fence, data_description] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        data_actor,
+        b" changed the team description to:\n\n",
+        data_fence,
+        b" quote\n",
+        data_description,
+        b"\n",
+        data_fence,
+    ]
+    .concat();
+    python_string_from_bytes(actor.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_github_team_name<'py>(
+    old_name: &Bound<'py, PyAny>,
+    new_name: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let old_name = old_name.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(old_name)?,
+        python_string_bytes(new_name.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [data_old_name, data_new_name] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"Team `".as_slice(),
+        data_old_name,
+        b"` was renamed to `",
+        data_new_name,
+        b"`.",
+    ]
+    .concat();
+    python_string_from_bytes(old_name.py(), &output)
+}

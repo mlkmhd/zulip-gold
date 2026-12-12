@@ -77,6 +77,12 @@ _rust_render_github_repository_event = getattr(
 
 _rust_render_github_public = getattr(_rust_github_build_status, "render_github_public", None)
 
+_rust_render_github_team_description = getattr(
+    _rust_github_build_status, "render_github_team_description", None
+)
+
+_rust_render_github_team_name = getattr(_rust_github_build_status, "render_github_team_name", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -644,6 +650,22 @@ def get_repository_body(helper: Helper) -> str:
     )
 
 
+def _format_team_description_notice(actor: str, fence: str, description: str) -> str:
+    if _rust_render_github_team_description is not None:
+        rendered = _rust_render_github_team_description(actor, fence, description)
+        if isinstance(rendered, str):
+            return rendered
+    return f"{actor} changed the team description to:\n\n{fence} quote\n{description}\n{fence}"
+
+
+def _format_team_name_notice(old_name: str, new_name: str) -> str:
+    if _rust_render_github_team_name is not None:
+        rendered = _rust_render_github_team_name(old_name, new_name)
+        if isinstance(rendered, str):
+            return rendered
+    return f"Team `{old_name}` was renamed to `{new_name}`."
+
+
 def get_add_team_body(helper: Helper) -> str:
     payload = helper.payload
     return "The repository [{}]({}) was added to team {}.".format(
@@ -660,13 +682,11 @@ def get_team_body(helper: Helper) -> str:
         actor = get_sender_name(helper)
         new_description = payload["team"]["description"].tame(check_string)
         fence = get_unused_fence(new_description)
-        return (
-            f"{actor} changed the team description to:\n\n{fence} quote\n{new_description}\n{fence}"
-        )
+        return _format_team_description_notice(actor, fence, new_description)
     if "name" in changes:
         original_name = changes["name"]["from"].tame(check_string)
         new_name = payload["team"]["name"].tame(check_string)
-        return f"Team `{original_name}` was renamed to `{new_name}`."
+        return _format_team_name_notice(original_name, new_name)
     if "privacy" in changes:
         new_visibility = payload["team"]["privacy"].tame(check_string)
         return f"Team visibility changed to `{new_visibility}`"

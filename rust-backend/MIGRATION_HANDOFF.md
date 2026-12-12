@@ -13125,3 +13125,11 @@ Rust formats the existing public-repository announcement from three
 prepared strings. Django still reads the sender and repository fields,
 validates the payload, selects the topic and dispatches the message.
 This cannot change visibility and does not add independent HTTP coverage.
+
+
+### Prepared GitHub team description and name notices
+
+Rust formats the existing team-description and rename displays.
+Django still establishes which field changed, looks up the sender,
+chooses a safe quote fence and dispatches notifications. This changes
+neither team settings nor independent HTTP coverage.
