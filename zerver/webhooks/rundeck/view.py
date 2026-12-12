@@ -37,7 +37,7 @@ def get_topic(payload: WildValue) -> str:
 
 
 def get_body(payload: WildValue) -> str:
-    message_data = {
+    message_data: dict[str, int | str] = {
         "job_name": payload["execution"]["job"]["name"].tame(check_string),
         "job_link": payload["execution"]["job"]["permalink"].tame(check_string),
         "execution_id": payload["execution"]["id"].tame(check_int),
