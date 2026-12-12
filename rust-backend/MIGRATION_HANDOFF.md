@@ -13004,7 +13004,6 @@ Python decoder and return behavior. Tests cover rows created through
 the message API, Unicode, duplicate keys and historical rows. This
 does not change persistence, access, or independent API coverage.
 
-
 ### Prepared Shortcut story and epic deletion notices
 
 Rust formats the notice for an existing Shortcut deletion event after Django
@@ -13013,7 +13012,6 @@ chooses the notice, topic, and destination. The formatter only produces text:
 it cannot perform a deletion. Markdown, Unicode, whitespace, and Python-only
 code points are preserved. Independent HTTP coverage is unchanged.
 
-
 ### Prepared Netlify deploy lock and unlock notices
 
 Rust renders the two fixed lock/unlock notice bodies from the same
@@ -13021,7 +13019,6 @@ validated build name, URL, and branch. Django still reads and validates
 the state, chooses the event and topic, and dispatches notifications.
 Other deploy messages retain their existing dynamic Python templates.
 Independent HTTP coverage is unchanged.
-
 
 ### Prepared Git branch creation and deletion notices
 
@@ -13032,14 +13029,12 @@ Custom templates and string subclasses retain Python formatting.
 Integration code still owns filtering, routing, and dispatch. No Git
 operation is performed and independent HTTP coverage is unchanged.
 
-
 ### Prepared Git release notices
 
 Rust renders the existing shared GitHub and Gogs release notice from the
 five prepared strings. Gitea uses the Gogs webhook dispatcher. Input
 selection, tag-as-name fallback, URLs, topics, dispatch and actual
 release operations do not change; neither does independent HTTP coverage.
-
 
 ### Prepared GitLab release notices
 
@@ -13049,7 +13044,6 @@ topic and optional quoted description; it does not inspect URL or
 description for delete events. No release operation, dispatch or
 independent HTTP coverage changes.
 
-
 ### Prepared GitLab job and pipeline notices
 
 Rust renders the job text, ordered build rows with optional artifact
@@ -13057,7 +13051,6 @@ links, and final pipeline message. Django keeps payload validation and
 field order, statuses, URL construction and dispatch. Empty build
 lists and the existing single trailing line-feed removal are preserved.
 No pipeline execution or independent HTTP coverage changes.
-
 
 ### Prepared GitHub Pages and commit status notices
 
@@ -13067,7 +13060,6 @@ links. The existing final Python whitespace trimming stays intact.
 This changes neither build execution, status updates, validation,
 dispatch nor independent HTTP coverage.
 
-
 ### Prepared GitHub deployment notices
 
 Rust renders the deployment created and deployment status messages.
@@ -13075,7 +13067,6 @@ Django still selects the sender, validates the state, maps indicators,
 builds the topic and dispatches the notice. Python's final status
 whitespace trimming remains in place. No actual deployment, state
 mutation or independent HTTP coverage changes.
-
 
 ### Prepared GitHub fork and generic reference notices
 
@@ -13085,14 +13076,12 @@ the existing final Python trimming. Django still validates and selects
 fields, filters events, chooses topics and dispatches messages. No actual
 fork or reference operation or independent HTTP coverage changes.
 
-
 ### Prepared GitHub and GitLab wiki notices
 
 Rust renders each prepared GitHub wiki row and the GitLab wiki notice.
 Ordering, Unicode and Python formatting compatibility, trailing whitespace
 handling, user lookup, topic selection and dispatch are preserved.
 No actual wiki edits, association or independent HTTP coverage changes.
-
 
 ### Prepared GitHub check-run notices
 
@@ -13102,14 +13091,12 @@ construction, emoji selection, final whitespace trimming and dispatch.
 Existing filtering is unchanged. This neither runs a check nor changes
 independent HTTP coverage.
 
-
 ### Prepared GitHub star notices
 
 Rust formats both starring and unstarring messages using the same five
 prepared strings. Django still selects the action, resolves the sender,
 validates repository fields, chooses the topic and dispatches the notice.
 This does not change any star, repository or independent HTTP operation.
-
 
 ### Prepared GitHub repository lifecycle and watch notices
 
@@ -13118,14 +13105,12 @@ the prepared sender, action, repository name and link. Django retains
 payload validation, action selection, routing and notification delivery.
 No watch, repository or independent HTTP operation changes.
 
-
 ### Prepared GitHub repository visibility notices
 
 Rust formats the existing public-repository announcement from three
 prepared strings. Django still reads the sender and repository fields,
 validates the payload, selects the topic and dispatches the message.
 This cannot change visibility and does not add independent HTTP coverage.
-
 
 ### Prepared GitHub team description and name notices
 
@@ -13134,14 +13119,12 @@ Django still establishes which field changed, looks up the sender,
 chooses a safe quote fence and dispatches notifications. This changes
 neither team settings nor independent HTTP coverage.
 
-
 ### Prepared GitHub team visibility and repository addition notices
 
 Rust formats the existing team visibility and repository-added notices.
 Django still validates inputs, selects supported events, retains the
 unknown-field fallback and dispatches messages. No visibility, membership,
 repository or independent HTTP operation changes.
-
 
 ### Prepared GitHub pull request lock notices
 
@@ -13151,14 +13134,12 @@ reasons, arbitrary-precision numbers and unused unlock reasons preserve
 the previous output. This does not change any discussion setting or
 independent HTTP coverage.
 
-
 ### Prepared GitHub pull request auto-merge and review readiness notices
 
 Rust formats the enable, disable and ready-for-review notifications
 using the same prepared fields. Django still validates the payload,
 chooses the message and dispatches it. Nothing changes in actual merges,
 review state or independent HTTP coverage.
-
 
 ### Prepared GitHub issue transfer-out notices
 
@@ -13167,14 +13148,12 @@ still validates the event, resolves fields, determines the destination
 and dispatches the notice. This changes neither issue state nor
 independent HTTP coverage.
 
-
 ### Prepared GitHub issue transfer-in notices
 
 Rust formats the existing prepared issue-transfer announcement. Django
 still validates the event, resolves fields, determines the destination
 and dispatches the notice. This changes neither issue state nor
 independent HTTP coverage.
-
 
 ### Prepared GitHub Sponsors notices
 
@@ -13183,14 +13162,12 @@ validates each event, reads the sender, tier or privacy fields, formats
 effective dates and handles routing and delivery. Subscription state,
 payments, privacy settings and independent HTTP coverage are unchanged.
 
-
 ### Prepared GitHub pull request review-request notices
 
 Rust formats review-request and review-removal announcements. Django
 still resolves team or user links, validates the incoming fields, picks
 whether to include the title and dispatches the notice. This changes
 neither review assignments nor independent HTTP coverage.
-
 
 ### Prepared GitHub pull request label notices
 
@@ -13199,7 +13176,6 @@ validates each event, applies the existing event-selection and label
 deletion rules, and dispatches the notice. It does not change labels,
 permissions or independent HTTP coverage.
 
-
 ### Prepared GitHub team membership notices
 
 Rust formats announcements of team membership changes. Django still
@@ -13207,13 +13183,11 @@ validates each event, reads the actor, member and team, and dispatches
 the notification. No membership, access settings or independent HTTP
 coverage changes.
 
-
 ### Prepared GitHub repository member notices
 
 Rust formats the existing repository collaborator announcement without
 changing its wording. Django retains input checking, event selection and
 delivery. Repository grants and independent HTTP coverage are unchanged.
-
 
 ### Prepared GitHub issue and discussion comment links
 
@@ -13221,13 +13195,11 @@ Rust formats the existing linked comment phrases. Django still reads
 and validates the comment, chooses concise or full messages and handles
 delivery. Comments, visibility and independent HTTP coverage are unchanged.
 
-
 ### Prepared GitHub review and review-comment title references
 
 Rust formats existing optional title references. Django still validates
 the payload and controls title visibility, quoted content, emoji,
 and dispatch. Review state and independent HTTP coverage are unchanged.
-
 
 ### Prepared GitHub discussion label notices
 
@@ -13236,13 +13208,11 @@ the existing templates request, in their original lookup order.
 Other templates, event selection, label state, routing and independent
 HTTP coverage are unchanged.
 
-
 ### Prepared GitHub discussion category notices
 
 Rust renders the existing category-change announcement. Django still
 validates each event and reads only the original fields in template
 order. It does not change categories, permissions or HTTP coverage.
-
 
 ### Prepared GitHub discussion state notices
 
@@ -13251,14 +13221,12 @@ still reads and validates the original fields in template order,
 including the optional lock reason. These changes do not affect
 discussion settings, access or independent HTTP coverage.
 
-
 ### Prepared GitHub generic and deleted discussion notices
 
 Rust renders the linked generic notice and the unlinked deleted
 notice. Django still selects the event and retrieves the same fields
 in template order; deleted notices never read a URL. Discussion state,
 authorization, routing and independent HTTP coverage are unchanged.
-
 
 ### Prepared GitHub discussion transfer notices
 
@@ -13267,7 +13235,6 @@ discussion numbers, optional title and link. Django retains field
 validation and lazy lookup order, event selection, configuration and
 delivery. No transfer or independent HTTP behavior changes.
 
-
 ### Prepared GitHub discussion answer notices
 
 Rust renders answered and unanswered announcements. Django still
@@ -13275,14 +13242,12 @@ selects the old or current answer, validates fields and computes quote
 fences in their original lookup order. Unanswered notices never read
 the body. Routing and independent HTTP coverage are unchanged.
 
-
 ### Prepared GitHub discussion creation and edit notices
 
 Rust renders the full creation, title edit and detailed body edit
 announcements. Django retains the original event selection, concise
 edit behavior, validation, title configuration, fence generation and
 lookup order. No discussion or independent HTTP behavior changes.
-
 
 ### Prepared shared Git webhook pull request, issue and discussion headers
 
