@@ -1391,3 +1391,45 @@ pub(crate) fn render_github_discussion_category<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_discussion_state<'py>(
+    sender: &Bound<'py, PyAny>,
+    verb: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    reason: &Bound<'_, PyAny>,
+    closed: bool,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let verb = verb.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let title = title.cast_exact::<PyString>().ok()?;
+    let url = url.cast_exact::<PyString>().ok()?;
+    let reason = reason.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let verb = python_string_bytes(verb)?;
+    let number = python_string_bytes(&number)?;
+    let title = python_string_bytes(title)?;
+    let url = python_string_bytes(url)?;
+    let reason = python_string_bytes(reason)?;
+    let separator: &[u8] = if closed { b" as " } else { b"" };
+    let text = [
+        sender.as_ref(),
+        b" ",
+        verb.as_ref(),
+        b" [discussion #",
+        number.as_ref(),
+        title.as_ref(),
+        b"](",
+        url.as_ref(),
+        b")",
+        separator,
+        reason.as_ref(),
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}

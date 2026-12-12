@@ -138,6 +138,10 @@ _rust_render_github_discussion_category = getattr(
     _rust_github_build_status, "render_github_discussion_category", None
 )
 
+_rust_render_github_discussion_state = getattr(
+    _rust_github_build_status, "render_github_discussion_state", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -162,6 +166,10 @@ _python_discussion_label_templates = {
 }
 
 _python_discussion_category_template = DISCUSSION_TEMPLATES["category_changed"]
+
+_python_discussion_state_templates = {
+    key: DISCUSSION_TEMPLATES[key] for key in ("closed", "locked")
+}
 
 CHECK_RUN_CONCLUSION_EMOJI = {
     "success": ":check:",
@@ -641,6 +649,28 @@ def get_discussion_body(helper: Helper) -> str:
             )
         }
         rendered = _rust_render_github_discussion_category(*fields.values())
+        if isinstance(rendered, str):
+            return rendered
+        return DISCUSSION_TEMPLATE.format_map(fields)
+    if (
+        _rust_render_github_discussion_state is not None
+        and action in _python_discussion_state_templates
+        and DISCUSSION_TEMPLATE is _python_discussion_state_templates[action]
+    ):
+        closed = action == "closed"
+        reason_key = "closed_reason" if closed else "locked_reason"
+        fields = {
+            key: context[key]
+            for key in (
+                "sender",
+                "action",
+                "discussion_number",
+                "configured_title",
+                "url",
+                reason_key,
+            )
+        }
+        rendered = _rust_render_github_discussion_state(*fields.values(), closed)
         if isinstance(rendered, str):
             return rendered
         return DISCUSSION_TEMPLATE.format_map(fields)

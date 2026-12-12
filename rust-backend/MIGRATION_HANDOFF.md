@@ -13242,3 +13242,11 @@ HTTP coverage are unchanged.
 Rust renders the existing category-change announcement. Django still
 validates each event and reads only the original fields in template
 order. It does not change categories, permissions or HTTP coverage.
+
+
+### Prepared GitHub discussion state notices
+
+Rust renders the existing closed and locked announcements. Django
+still reads and validates the original fields in template order,
+including the optional lock reason. These changes do not affect
+discussion settings, access or independent HTTP coverage.
