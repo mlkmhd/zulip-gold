@@ -13003,3 +13003,12 @@ empty strings. Unhandled JSON or non-string values retain the existing
 Python decoder and return behavior. Tests cover rows created through
 the message API, Unicode, duplicate keys and historical rows. This
 does not change persistence, access, or independent API coverage.
+
+
+### Prepared Shortcut story and epic deletion notices
+
+Rust formats the notice for an existing Shortcut deletion event after Django
+validates the entity type and name. The existing event dispatcher still
+chooses the notice, topic, and destination. The formatter only produces text:
+it cannot perform a deletion. Markdown, Unicode, whitespace, and Python-only
+code points are preserved. Independent HTTP coverage is unchanged.

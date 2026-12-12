@@ -1,7 +1,25 @@
 import json
 from unittest.mock import MagicMock, call, patch
 
+from django.test import SimpleTestCase
+
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.webhooks.shortcut.view import render_deletion_notice
+
+
+class ShortcutDeletionDisplayTest(SimpleTestCase):
+    def test_preserves_markdown_unicode_and_whitespace(self) -> None:
+        self.assertEqual(
+            render_deletion_notice("story", " گزارش {Q2} 🧪 "),
+            "The story ** گزارش {Q2} 🧪 ** was deleted.",
+        )
+
+    def test_preserves_empty_name_and_python_surrogate(self) -> None:
+        self.assertEqual(render_deletion_notice("epic", ""), "The epic **** was deleted.")
+        self.assertEqual(
+            render_deletion_notice("epic", "\ud800"),
+            "The epic **\ud800** was deleted.",
+        )
 
 
 class ShortcutWebhookTest(WebhookTestCase):

@@ -420,6 +420,8 @@ mod python_radarr_display;
 #[cfg(feature = "python")]
 mod python_reviewboard_notice;
 #[cfg(feature = "python")]
+mod python_shortcut_display;
+#[cfg(feature = "python")]
 mod python_sonarr_display;
 #[cfg(feature = "python")]
 mod python_taiga_notice;

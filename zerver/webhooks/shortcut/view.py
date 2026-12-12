@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import AnomalousWebhookPayloadError, UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -134,11 +135,24 @@ def get_topic_function_based_on_type(
     return EVENT_TOPIC_FUNCTION_MAPPER.get(entity_type)
 
 
+_shortcut_display = load_native_contract("ZULIP_RUST_SHORTCUT_DISPLAY", "SHORTCUT_DISPLAY_API")
+_render_prepared_shortcut_deletion_notice = getattr(
+    _shortcut_display, "render_prepared_shortcut_deletion_notice", None
+)
+
+
+def render_deletion_notice(entity_type: str, name: str) -> str:
+    if callable(_render_prepared_shortcut_deletion_notice):
+        rendered = _render_prepared_shortcut_deletion_notice(entity_type, name)
+        if isinstance(rendered, str):
+            return rendered
+    return DELETE_TEMPLATE.format(entity_type=entity_type, name=name)
+
+
 def get_delete_body(payload: WildValue, action: WildValue) -> str:
-    return DELETE_TEMPLATE.format(
-        entity_type=action["entity_type"].tame(check_string),
-        name=action["name"].tame(check_string),
-    )
+    entity_type = action["entity_type"].tame(check_string)
+    name = action["name"].tame(check_string)
+    return render_deletion_notice(entity_type, name)
 
 
 def get_story_create_body(payload: WildValue, action: WildValue) -> str:
