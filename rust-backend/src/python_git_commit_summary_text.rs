@@ -599,3 +599,58 @@ pub(crate) fn render_github_ref_event<'py>(
     .concat();
     python_string_from_bytes(sender.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_wiki_row<'py>(
+    action: &Bound<'py, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let action = action.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(action)?,
+        python_string_bytes(title.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [action_bytes, title, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"* ".as_slice(),
+        action_bytes,
+        b" [",
+        title,
+        b"](",
+        url,
+        b")\n",
+    ]
+    .concat();
+    python_string_from_bytes(action.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_gitlab_wiki_notice<'py>(
+    actor: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let actor = actor.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(actor)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(title.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [actor_bytes, action, title, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        actor_bytes,
+        b" ",
+        action,
+        br#" [wiki page ""#,
+        title,
+        br#""]("#,
+        url,
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(actor.py(), &output)
+}

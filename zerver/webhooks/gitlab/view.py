@@ -35,6 +35,7 @@ from zerver.lib.webhooks.git import (
     get_remove_branch_event_message,
     is_branch_name_notifiable,
     render_gitlab_release_notice,
+    render_gitlab_wiki_notice,
 )
 from zerver.models import Realm, UserProfile
 
@@ -367,7 +368,7 @@ def get_commented_snippet_event_body(payload: WildValue, include_title: bool, re
 def get_wiki_page_event_body(
     action: str, payload: WildValue, include_title: bool, realm: Realm
 ) -> str:
-    return '{} {} [wiki page "{}"]({}).'.format(
+    return render_gitlab_wiki_notice(
         get_user_name(payload, realm),
         action,
         payload["object_attributes"]["title"].tame(check_string),

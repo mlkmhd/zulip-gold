@@ -68,6 +68,11 @@ _rust_render_prepared_gitlab_release_notice = getattr(
     _rust_git_commit_summary, "render_prepared_gitlab_release_notice", None
 )
 
+_rust_render_github_wiki_row = getattr(_rust_git_commit_summary, "render_github_wiki_row", None)
+_rust_render_gitlab_wiki_notice = getattr(
+    _rust_git_commit_summary, "render_gitlab_wiki_notice", None
+)
+
 TOPIC_WITH_BRANCH_TEMPLATE = "{repo} / {branch}"
 TOPIC_WITH_PR_OR_ISSUE_INFO_TEMPLATE = "{repo} / {type} #{id} {title}"
 TOPIC_WITH_RELEASE_TEMPLATE = "{repo} / {tag} {title}"
@@ -696,6 +701,22 @@ def render_gitlab_release_notice(
     if url is None:
         return template.format(release_name=release_name, tagname=tagname, action=action)
     return template.format(release_name=release_name, url=url, tagname=tagname, action=action)
+
+
+def render_github_wiki_row(action: str, title: str, url: str) -> str:
+    if _rust_render_github_wiki_row is not None:
+        rendered = _rust_render_github_wiki_row(action, title, url)
+        if isinstance(rendered, str):
+            return rendered
+    return f"* {action} [{title}]({url})\n"
+
+
+def render_gitlab_wiki_notice(actor: str, action: str, title: str, url: str) -> str:
+    if _rust_render_gitlab_wiki_notice is not None:
+        rendered = _rust_render_gitlab_wiki_notice(actor, action, title, url)
+        if isinstance(rendered, str):
+            return rendered
+    return f'{actor} {action} [wiki page "{title}"]({url}).'
 
 
 def get_short_sha(sha: str) -> str:

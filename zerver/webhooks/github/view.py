@@ -39,6 +39,7 @@ from zerver.lib.webhooks.git import (
     get_short_sha,
     is_branch_name_notifiable,
     is_pull_request_comment_event,
+    render_github_wiki_row,
 )
 from zerver.models import UserProfile
 
@@ -563,10 +564,9 @@ def get_public_body(helper: Helper) -> str:
 
 def get_wiki_pages_body(helper: Helper) -> str:
     payload = helper.payload
-    wiki_page_info_template = "* {action} [{title}]({url})\n"
     wiki_info = ""
     for page in payload["pages"]:
-        wiki_info += wiki_page_info_template.format(
+        wiki_info += render_github_wiki_row(
             action=page["action"].tame(check_string),
             title=page["title"].tame(check_string),
             url=page["html_url"].tame(check_string),

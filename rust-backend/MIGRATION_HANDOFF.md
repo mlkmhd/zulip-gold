@@ -13084,3 +13084,11 @@ notices, preserving labels, links, string formatting compatibility and
 the existing final Python trimming. Django still validates and selects
 fields, filters events, chooses topics and dispatches messages. No actual
 fork or reference operation or independent HTTP coverage changes.
+
+
+### Prepared GitHub and GitLab wiki notices
+
+Rust renders each prepared GitHub wiki row and the GitLab wiki notice.
+Ordering, Unicode and Python formatting compatibility, trailing whitespace
+handling, user lookup, topic selection and dispatch are preserved.
+No actual wiki edits, association or independent HTTP coverage changes.
