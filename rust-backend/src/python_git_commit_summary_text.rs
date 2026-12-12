@@ -475,3 +475,54 @@ pub(crate) fn finish_gitlab_pipeline<'py>(
     .concat();
     python_string_from_bytes(number.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_pages_build<'py>(
+    pusher: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let pusher = pusher.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(pusher)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [pusher_bytes, action] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"GitHub Pages build, triggered by ".as_slice(),
+        pusher_bytes,
+        b", ",
+        action,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(pusher.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_github_commit_status<'py>(
+    emoji: &Bound<'py, PyAny>,
+    commit: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let emoji = emoji.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(emoji)?,
+        python_string_bytes(commit.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(status.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [emoji_bytes, commit, url, status] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        emoji_bytes,
+        b" [",
+        commit,
+        b"](",
+        url,
+        b") changed its status to ",
+        status,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(emoji.py(), &output)
+}

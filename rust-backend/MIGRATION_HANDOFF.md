@@ -13057,3 +13057,12 @@ links, and final pipeline message. Django keeps payload validation and
 field order, statuses, URL construction and dispatch. Empty build
 lists and the existing single trailing line-feed removal are preserved.
 No pipeline execution or independent HTTP coverage changes.
+
+
+### Prepared GitHub Pages and commit status notices
+
+Rust renders both messages after Django selects the Pages action or
+commit status, prepares error quotes, picks the emoji and constructs
+links. The existing final Python whitespace trimming stays intact.
+This changes neither build execution, status updates, validation,
+dispatch nor independent HTTP coverage.

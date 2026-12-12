@@ -11,6 +11,7 @@ from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
 from zerver.lib.external_accounts import DEFAULT_EXTERNAL_ACCOUNTS
 from zerver.lib.markdown.fenced_code import get_unused_fence
 from zerver.lib.mention import silent_mention_syntax_for_user
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -40,6 +41,20 @@ from zerver.lib.webhooks.git import (
     is_pull_request_comment_event,
 )
 from zerver.models import UserProfile
+
+try:
+    _rust_github_build_status = load_native_contract(
+        "ZULIP_RUST_GIT_COMMIT_SUMMARY_TEXT", "GIT_COMMIT_SUMMARY_API"
+    )
+except ImportError:
+    _rust_github_build_status = None
+
+_rust_render_github_pages_build = getattr(
+    _rust_github_build_status, "render_github_pages_build", None
+)
+_rust_render_github_commit_status = getattr(
+    _rust_github_build_status, "render_github_commit_status", None
+)
 
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
@@ -618,6 +633,14 @@ def get_release_body(helper: Helper) -> str:
     return get_release_event_message(**data)
 
 
+def _format_pages_build_notice(pusher: str, action: str) -> str:
+    if _rust_render_github_pages_build is not None:
+        rendered = _rust_render_github_pages_build(pusher, action)
+        if isinstance(rendered, str):
+            return rendered
+    return f"GitHub Pages build, triggered by {pusher}, {action}."
+
+
 def get_page_build_body(helper: Helper) -> str:
     payload = helper.payload
     build = payload["build"]
@@ -639,10 +662,17 @@ def get_page_build_body(helper: Helper) -> str:
             ),
         )
 
-    return "GitHub Pages build, triggered by {}, {}.".format(
-        payload["build"]["pusher"]["login"].tame(check_string),
-        action,
+    return _format_pages_build_notice(
+        payload["build"]["pusher"]["login"].tame(check_string), action
     )
+
+
+def _format_commit_status_notice(emoji: str, commit: str, url: str, status: str) -> str:
+    if _rust_render_github_commit_status is not None:
+        rendered = _rust_render_github_commit_status(emoji, commit, url, status)
+        if isinstance(rendered, str):
+            return rendered.strip()
+    return f"{emoji} [{commit}]({url}) changed its status to {status}.".strip()
 
 
 def get_status_body(helper: Helper) -> str:
@@ -655,14 +685,14 @@ def get_status_body(helper: Helper) -> str:
         )
     else:
         status = state
-    return "{emoji} [{commit}]({url}) changed its status to {status}.".format(
-        emoji=DEPLOYMENT_AND_COMMIT_STATUS_EMOJI.get(state, "")
+    return _format_commit_status_notice(
+        DEPLOYMENT_AND_COMMIT_STATUS_EMOJI.get(state, "")
         if helper.include_emoji_indicators
         else "",
-        commit=get_short_sha(payload["sha"].tame(check_string)),
-        url=payload["commit"]["html_url"].tame(check_string),
-        status=status,
-    ).strip()
+        get_short_sha(payload["sha"].tame(check_string)),
+        payload["commit"]["html_url"].tame(check_string),
+        status,
+    )
 
 
 def get_locked_or_unlocked_pull_request_body(helper: Helper) -> str:
