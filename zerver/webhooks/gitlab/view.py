@@ -50,6 +50,9 @@ _rust_render_gitlab_feature_flag = getattr(
     _rust_gitlab_pipeline, "render_gitlab_feature_flag", None
 )
 _rust_render_gitlab_emoji = getattr(_rust_gitlab_pipeline, "render_gitlab_emoji", None)
+_rust_render_gitlab_design_comment = getattr(
+    _rust_gitlab_pipeline, "render_gitlab_design_comment", None
+)
 _rust_render_gitlab_job = getattr(_rust_gitlab_pipeline, "render_gitlab_job", None)
 _rust_render_gitlab_pipeline_build = getattr(
     _rust_gitlab_pipeline, "render_gitlab_pipeline_build", None
@@ -69,6 +72,10 @@ ACCESS_TOKEN_EXPIRY_MESSAGE_TEMPLATE = "The access token [{name}]({url}) will ex
 EMOJI_MESSAGE_TEMPLATE = "{user_name} {action} the emoji :{emoji_text}:{suffix}."
 
 
+_DEFAULT_DESIGN_COMMENT_MESSAGE_TEMPLATE = DESIGN_COMMENT_MESSAGE_TEMPLATE
+_DEFAULT_DESIGN_COMMENT_MESSAGE_TEMPLATE_WITHOUT_REFERENCE = (
+    DESIGN_COMMENT_MESSAGE_TEMPLATE_WITHOUT_REFERENCE
+)
 _DEFAULT_FEATURE_FLAG_MESSAGE_TEMPLATE = FEATURE_FLAG_MESSAGE_TEMPLATE
 _DEFAULT_EMOJI_MESSAGE_TEMPLATE = EMOJI_MESSAGE_TEMPLATE
 
@@ -333,14 +340,40 @@ def get_commented_design_event_body(payload: WildValue, include_title: bool, rea
     content_message = CONTENT_MESSAGE_TEMPLATE.format(
         message=message, fence=get_unused_fence(message)
     )
-    message_template = (
-        DESIGN_COMMENT_MESSAGE_TEMPLATE
-        if include_title
-        else DESIGN_COMMENT_MESSAGE_TEMPLATE_WITHOUT_REFERENCE
+    return _format_design_comment_notice(
+        user_name=get_user_name(payload, realm),
+        include_title=include_title,
+        action=action,
+        design_name=design_name,
+        design_url=design_url,
+        content_message=content_message,
     )
 
-    return message_template.format(
-        user_name=get_user_name(payload, realm),
+
+def _format_design_comment_notice(
+    *,
+    user_name: str,
+    include_title: bool,
+    action: str,
+    design_name: str,
+    design_url: str,
+    content_message: str,
+) -> str:
+    if include_title:
+        template = DESIGN_COMMENT_MESSAGE_TEMPLATE
+        default_template = _DEFAULT_DESIGN_COMMENT_MESSAGE_TEMPLATE
+    else:
+        template = DESIGN_COMMENT_MESSAGE_TEMPLATE_WITHOUT_REFERENCE
+        default_template = _DEFAULT_DESIGN_COMMENT_MESSAGE_TEMPLATE_WITHOUT_REFERENCE
+
+    if _rust_render_gitlab_design_comment is not None and template is default_template:
+        rendered = _rust_render_gitlab_design_comment(
+            user_name, action, include_title, design_name, design_url, content_message
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(
+        user_name=user_name,
         action=action,
         design_name=design_name,
         design_url=design_url,

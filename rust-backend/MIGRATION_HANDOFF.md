@@ -13269,3 +13269,10 @@ Rust formats the final feature flag and emoji announcements from
 validated fields. Django still decides the action, target link,
 optional emoji context, topic and delivery. Custom templates retain
 their existing behavior. Independent HTTP coverage is unchanged.
+
+### Prepared GitLab design comment notices
+
+Rust assembles the final design comment notice with or without the design
+reference. Django still validates the payload, resolves the sender, derives
+the links, quotes the comment, selects the topic and sends the message.
+Custom templates and independent HTTP coverage are unchanged.

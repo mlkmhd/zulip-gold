@@ -34,3 +34,36 @@ class GitLabPreparedDisplayRustTest(TestCase):
         )
         with patch.object(view, "EMOJI_MESSAGE_TEMPLATE", "{emoji_text} by {user_name}"):
             self.assertEqual(view._format_emoji_notice("A", "added", "x", ""), "x by A")
+
+    def test_design_comment_preserves_reference_and_prepared_quote(self) -> None:
+        fields = dict(
+            user_name="A\ud800",
+            action="[commented](n)",
+            design_name="雪",
+            design_url="d",
+            content_message="\n~~~ quote\n```\n~~~",
+        )
+        self.assertEqual(
+            view._format_design_comment_notice(include_title=True, **fields),
+            "A\ud800 [commented](n) on design [雪](d):\n\n~~~ quote\n```\n~~~",
+        )
+        self.assertEqual(
+            view._format_design_comment_notice(include_title=False, **fields),
+            "A\ud800 [commented](n):\n\n~~~ quote\n```\n~~~",
+        )
+
+    def test_design_comment_preserves_custom_templates(self) -> None:
+        with patch.object(
+            view, "DESIGN_COMMENT_MESSAGE_TEMPLATE_WITHOUT_REFERENCE", "{design_name}: {action}"
+        ):
+            self.assertEqual(
+                view._format_design_comment_notice(
+                    user_name="A",
+                    include_title=False,
+                    action="commented",
+                    design_name="雪",
+                    design_url="d",
+                    content_message="",
+                ),
+                "雪: commented",
+            )

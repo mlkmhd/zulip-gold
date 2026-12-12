@@ -709,6 +709,37 @@ pub(crate) fn render_gitlab_emoji<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn render_gitlab_design_comment<'py>(
+    user: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    include_title: bool,
+    design_name: &Bound<'_, PyAny>,
+    design_url: &Bound<'_, PyAny>,
+    content_message: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = user.py();
+    let mut output = python_string_bytes(user.cast_exact::<PyString>().ok()?)?.into_owned();
+    output.extend_from_slice(b" ");
+    output.extend_from_slice(&python_string_bytes(action.cast_exact::<PyString>().ok()?)?);
+    if include_title {
+        output.extend_from_slice(b" on design [");
+        output.extend_from_slice(&python_string_bytes(
+            design_name.cast_exact::<PyString>().ok()?,
+        )?);
+        output.extend_from_slice(b"](");
+        output.extend_from_slice(&python_string_bytes(
+            design_url.cast_exact::<PyString>().ok()?,
+        )?);
+        output.extend_from_slice(b")");
+    }
+    output.extend_from_slice(b":\n");
+    output.extend_from_slice(&python_string_bytes(
+        content_message.cast_exact::<PyString>().ok()?,
+    )?);
+    python_string_from_bytes(py, &output)
+}
+
+#[pyfunction]
 pub(crate) fn render_gitlab_wiki_notice<'py>(
     actor: &Bound<'py, PyAny>,
     action: &Bound<'_, PyAny>,
