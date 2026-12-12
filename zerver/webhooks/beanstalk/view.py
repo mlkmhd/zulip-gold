@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse
 from pydantic import Json
 
 from zerver.decorator import authenticated_rest_api_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_string
@@ -15,6 +16,24 @@ from zerver.lib.webhooks.git import (
     is_branch_name_notifiable,
 )
 from zerver.models import UserProfile
+
+_beanstalk_display = load_native_contract("ZULIP_RUST_BEANSTALK_DISPLAY", "BEANSTALK_DISPLAY_API")
+_render_prepared_beanstalk_svn = getattr(_beanstalk_display, "render_prepared_beanstalk_svn", None)
+
+
+def render_svn_notice(author: str, url: str, revision: int, message: str) -> tuple[str, str]:
+    if callable(_render_prepared_beanstalk_svn):
+        try:
+            rendered = _render_prepared_beanstalk_svn(author, url, revision, message)
+        except UnicodeEncodeError:
+            rendered = None
+        if isinstance(rendered, tuple) and len(rendered) == 2:
+            return rendered
+    (short_commit_msg, _, _) = message.partition("\n")
+    return (
+        f"svn r{revision}",
+        f"{author} pushed [revision {revision}]({url}):\n\n> {short_commit_msg}",
+    )
 
 
 def build_message_from_gitlog(
@@ -88,10 +107,8 @@ def api_beanstalk_webhook(
         author = payload["author_full_name"].tame(check_string)
         url = payload["changeset_url"].tame(check_string)
         revision = payload["revision"].tame(check_int)
-        (short_commit_msg, _, _) = payload["message"].tame(check_string).partition("\n")
-
-        topic_name = f"svn r{revision}"
-        content = f"{author} pushed [revision {revision}]({url}):\n\n> {short_commit_msg}"
+        message = payload["message"].tame(check_string)
+        topic_name, content = render_svn_notice(author, url, revision, message)
 
     check_send_webhook_message(request, user_profile, topic_name, content)
     return json_success(request)

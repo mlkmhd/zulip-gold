@@ -386,6 +386,8 @@ mod python_draft_display;
 #[cfg(feature = "python")]
 mod python_airbyte_display;
 #[cfg(feature = "python")]
+mod python_beanstalk_display;
+#[cfg(feature = "python")]
 mod python_dropboxsign_display;
 #[cfg(feature = "python")]
 mod python_gong_display;

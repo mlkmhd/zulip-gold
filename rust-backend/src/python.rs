@@ -540,6 +540,7 @@ mod _zulip_backend {
         module.add("SONARR_DISPLAY_API", 1)?;
         module.add("OPENCOLLECTIVE_DISPLAY_API", 1)?;
         module.add("TRANSIFEX_DISPLAY_API", 1)?;
+        module.add("BEANSTALK_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1979,6 +1980,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_transifex_display::render_prepared_transifex;
+
+    #[pymodule_export]
+    use crate::python_beanstalk_display::render_prepared_beanstalk_svn;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

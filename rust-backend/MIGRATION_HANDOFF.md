@@ -88,6 +88,13 @@ Rust formats the topic and body of validated Transifex completion notices.
 Django still selects and filters events and dispatches messages. This does
 not change independent HTTP coverage.
 
+## متن اعلان بازبینی SVN در Beanstalk
+
+Rust formats the topic and message for validated SVN revisions, preserving
+arbitrary-size revision numbers and the existing first-line handling.
+The Git path, payload checks and dispatch are unchanged. This does not
+change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
