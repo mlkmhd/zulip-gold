@@ -292,6 +292,9 @@ mod python_text_bytes;
 mod python_linear_comment;
 
 #[cfg(feature = "python")]
+mod python_wordpress_notice;
+
+#[cfg(feature = "python")]
 mod python_widget_text;
 
 #[cfg(feature = "python")]

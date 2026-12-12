@@ -1,6 +1,19 @@
+from django.test import SimpleTestCase
 from typing_extensions import override
 
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.webhooks.wordpress.view import render_publication_notice
+
+
+class WordPressNoticeTests(SimpleTestCase):
+    def test_literal_values_are_preserved(self) -> None:
+        self.assertEqual(
+            render_publication_notice("صفحه", "{عنوان}雪", "https://example.test/مسیر\n"),
+            "New صفحه published:\n* [{عنوان}雪](https://example.test/مسیر\n)",
+        )
+
+    def test_empty_fields_are_preserved(self) -> None:
+        self.assertEqual(render_publication_notice("", "", ""), "New  published:\n* []()")
 
 
 class WordPressHookTests(WebhookTestCase):

@@ -542,6 +542,7 @@ mod _zulip_backend {
         module.add("OPSGENIE_DISPLAY_API", 1)?;
         module.add("PAPERTRAIL_DISPLAY_API", 1)?;
         module.add("LIBRATO_DISPLAY_API", 1)?;
+        module.add("WORDPRESS_NOTICE_API", 1)?;
         module.add("PAGERDUTY_DISPLAY_API", 1)?;
         module.add("HEROKU_DISPLAY_API", 1)?;
         module.add("BEEMINDER_DISPLAY_API", 1)?;
@@ -1725,6 +1726,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_linear_comment::render_prepared_linear_comment;
+
+    #[pymodule_export]
+    use crate::python_wordpress_notice::render_prepared_wordpress_notice;
 
     #[pymodule_export]
     use crate::python_widget_text::{

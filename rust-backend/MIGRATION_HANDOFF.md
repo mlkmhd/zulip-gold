@@ -42,6 +42,12 @@ Rust renders prepared created, updated, and removed comment notifications.
 Django retains event routing, topic selection, input validation, and delivery.
 Issue notification rendering and independent HTTP coverage are unchanged.
 
+## متن اعلان انتشار WordPress
+
+Rust renders the prepared publication notice for posts and pages.
+Django still decodes form fields, validates the action, selects the
+topic, and sends the message. Independent HTTP coverage is unchanged.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
