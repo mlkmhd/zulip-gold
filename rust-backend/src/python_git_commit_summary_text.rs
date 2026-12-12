@@ -1049,3 +1049,67 @@ pub(crate) fn render_github_issue_transfer_in<'py>(
     .concat();
     python_string_from_bytes(new_issue_number.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_sponsor_notice<'py>(
+    action: &str,
+    values: &Bound<'py, PyTuple>,
+) -> Option<Bound<'py, PyString>> {
+    if values.len() > 4 {
+        return None;
+    }
+    let fields = values
+        .iter()
+        .map(|value| {
+            let value = value.cast_exact::<PyString>().ok()?;
+            python_string_bytes(value).map(|bytes| bytes.into_owned())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let fields = fields.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let output = match (action, fields.as_slice()) {
+        ("cancelled", [user, tier]) => {
+            [*user, b" cancelled their ", *tier, b" subscription."].concat()
+        }
+        ("created", [user, tier]) => [*user, b" subscribed for ", *tier, b"."].concat(),
+        ("edited", [user, old, new]) => [
+            *user,
+            b" changed who can see their sponsorship from ",
+            *old,
+            b" to ",
+            *new,
+            b".",
+        ]
+        .concat(),
+        ("pending_cancellation", [user, tier, date]) => [
+            *user,
+            b"'s ",
+            *tier,
+            b" subscription will be cancelled on ",
+            *date,
+            b".",
+        ]
+        .concat(),
+        ("pending_tier_change", [user, old, new, date]) => [
+            *user,
+            b"'s subscription will change from ",
+            *old,
+            b" to ",
+            *new,
+            b" on ",
+            *date,
+            b".",
+        ]
+        .concat(),
+        ("tier_changed", [user, old, new]) => [
+            *user,
+            b" changed their subscription from ",
+            *old,
+            b" to ",
+            *new,
+            b".",
+        ]
+        .concat(),
+        _ => return None,
+    };
+    python_string_from_bytes(values.py(), trim_python_whitespace(&output))
+}

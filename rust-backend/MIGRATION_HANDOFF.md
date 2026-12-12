@@ -13174,3 +13174,11 @@ Rust formats the existing prepared issue-transfer announcement. Django
 still validates the event, resolves fields, determines the destination
 and dispatches the notice. This changes neither issue state nor
 independent HTTP coverage.
+
+
+### Prepared GitHub Sponsors notices
+
+Rust formats six prepared sponsorship announcements. Django still
+validates each event, reads the sender, tier or privacy fields, formats
+effective dates and handles routing and delivery. Subscription state,
+payments, privacy settings and independent HTTP coverage are unchanged.

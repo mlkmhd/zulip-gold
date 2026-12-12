@@ -104,6 +104,10 @@ _rust_render_github_issue_transfer_in = getattr(
     _rust_github_build_status, "render_github_issue_transfer_in", None
 )
 
+_rust_render_github_sponsor_notice = getattr(
+    _rust_github_build_status, "render_github_sponsor_notice", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -1086,63 +1090,77 @@ def get_ping_body(helper: Helper) -> str:
     return get_setup_webhook_message("GitHub", get_sender_name(helper))
 
 
+def _format_sponsor_notice(action: str, template: str, *fields: str) -> str:
+    if _rust_render_github_sponsor_notice is not None:
+        rendered = _rust_render_github_sponsor_notice(action, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(*fields).rstrip()
+
+
 def get_cancelled_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "{user_name} cancelled their {subscription} subscription."
-    return template.format(
-        user_name=get_sender_name(helper),
-        subscription=get_subscription(payload),
-    ).rstrip()
+    return _format_sponsor_notice(
+        "cancelled",
+        "{} cancelled their {} subscription.",
+        get_sender_name(helper),
+        get_subscription(payload),
+    )
 
 
 def get_created_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "{user_name} subscribed for {subscription}."
-    return template.format(
-        user_name=get_sender_name(helper),
-        subscription=get_subscription(payload),
-    ).rstrip()
+    return _format_sponsor_notice(
+        "created",
+        "{} subscribed for {}.",
+        get_sender_name(helper),
+        get_subscription(payload),
+    )
 
 
 def get_edited_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "{user_name} changed who can see their sponsorship from {prior_privacy_level} to {privacy_level}."
-    return template.format(
-        user_name=get_sender_name(helper),
-        prior_privacy_level=payload["changes"]["privacy_level"]["from"].tame(check_string),
-        privacy_level=payload["sponsorship"]["privacy_level"].tame(check_string),
-    ).rstrip()
+    return _format_sponsor_notice(
+        "edited",
+        "{} changed who can see their sponsorship from {} to {}.",
+        get_sender_name(helper),
+        payload["changes"]["privacy_level"]["from"].tame(check_string),
+        payload["sponsorship"]["privacy_level"].tame(check_string),
+    )
 
 
 def get_pending_cancellation_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "{user_name}'s {subscription} subscription will be cancelled on {effective_date}."
-    return template.format(
-        user_name=get_sender_name(helper),
-        subscription=get_subscription(payload),
-        effective_date=get_effective_date(payload),
-    ).rstrip()
+    return _format_sponsor_notice(
+        "pending_cancellation",
+        "{}'s {} subscription will be cancelled on {}.",
+        get_sender_name(helper),
+        get_subscription(payload),
+        get_effective_date(payload),
+    )
 
 
 def get_pending_tier_change_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "{user_name}'s subscription will change from {prior_subscription} to {subscription} on {effective_date}."
-    return template.format(
-        user_name=get_sender_name(helper),
-        prior_subscription=get_prior_subscription(payload),
-        subscription=get_subscription(payload),
-        effective_date=get_effective_date(payload),
-    ).rstrip()
+    return _format_sponsor_notice(
+        "pending_tier_change",
+        "{}'s subscription will change from {} to {} on {}.",
+        get_sender_name(helper),
+        get_prior_subscription(payload),
+        get_subscription(payload),
+        get_effective_date(payload),
+    )
 
 
 def get_tier_changed_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "{user_name} changed their subscription from {prior_subscription} to {subscription}."
-    return template.format(
-        user_name=get_sender_name(helper),
-        prior_subscription=get_prior_subscription(payload),
-        subscription=get_subscription(payload),
-    ).rstrip()
+    return _format_sponsor_notice(
+        "tier_changed",
+        "{} changed their subscription from {} to {}.",
+        get_sender_name(helper),
+        get_prior_subscription(payload),
+        get_subscription(payload),
+    )
 
 
 def _format_issue_transfer_out_notice(
