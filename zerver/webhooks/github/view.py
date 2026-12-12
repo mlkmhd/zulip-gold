@@ -118,6 +118,10 @@ _rust_render_github_team_membership = getattr(
     _rust_github_build_status, "render_github_team_membership", None
 )
 
+_rust_render_github_repository_member = getattr(
+    _rust_github_build_status, "render_github_repository_member", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -287,9 +291,21 @@ def get_membership_body(helper: Helper) -> str:
     )
 
 
+def _format_repository_member_notice(
+    sender: str, action: str, username: str, member_url: str, repo: str, repo_url: str
+) -> str:
+    if _rust_render_github_repository_member is not None:
+        rendered = _rust_render_github_repository_member(
+            sender, action, username, member_url, repo, repo_url
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return f"{sender} {action} [{username}]({member_url}) to [{repo}]({repo_url})."
+
+
 def get_member_body(helper: Helper) -> str:
     payload = helper.payload
-    return "{} {} [{}]({}) to [{}]({}).".format(
+    return _format_repository_member_notice(
         get_sender_name(helper),
         payload["action"].tame(check_string),
         payload["member"]["login"].tame(check_string),

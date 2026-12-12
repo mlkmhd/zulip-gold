@@ -1238,3 +1238,43 @@ pub(crate) fn render_github_team_membership<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_repository_member<'py>(
+    sender: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    user: &Bound<'_, PyAny>,
+    user_url: &Bound<'_, PyAny>,
+    repo: &Bound<'_, PyAny>,
+    repo_url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let action = action.cast_exact::<PyString>().ok()?;
+    let user = user.cast_exact::<PyString>().ok()?;
+    let user_url = user_url.cast_exact::<PyString>().ok()?;
+    let repo = repo.cast_exact::<PyString>().ok()?;
+    let repo_url = repo_url.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let action = python_string_bytes(action)?;
+    let user = python_string_bytes(user)?;
+    let user_url = python_string_bytes(user_url)?;
+    let repo = python_string_bytes(repo)?;
+    let repo_url = python_string_bytes(repo_url)?;
+    let text = [
+        sender.as_ref(),
+        b" ",
+        action.as_ref(),
+        b" [",
+        user.as_ref(),
+        b"](",
+        user_url.as_ref(),
+        b") to [",
+        repo.as_ref(),
+        b"](",
+        repo_url.as_ref(),
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}

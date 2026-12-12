@@ -13206,3 +13206,10 @@ Rust formats announcements of team membership changes. Django still
 validates each event, reads the actor, member and team, and dispatches
 the notification. No membership, access settings or independent HTTP
 coverage changes.
+
+
+### Prepared GitHub repository member notices
+
+Rust formats the existing repository collaborator announcement without
+changing its wording. Django retains input checking, event selection and
+delivery. Repository grants and independent HTTP coverage are unchanged.
