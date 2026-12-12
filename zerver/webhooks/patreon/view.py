@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_none_or, check_string
@@ -25,15 +26,36 @@ def get_custom_http_headers_from_filename(http_header_key: str) -> Callable[[str
 fixture_to_headers = get_custom_http_headers_from_filename("HTTP_X_PATREON_EVENT")
 
 
+_patreon_display = load_native_contract("ZULIP_RUST_PATREON_DISPLAY", "PATREON_DISPLAY_API")
+_render_prepared_patreon = getattr(_patreon_display, "render_prepared_patreon", None)
+
+
+def render_notice(
+    event: str,
+    template: str,
+    name: str,
+    *,
+    amount_or_status: str = "",
+    interval: str = "",
+    count: str = "",
+) -> str:
+    if callable(_render_prepared_patreon):
+        rendered = _render_prepared_patreon(event, name, amount_or_status, interval, count)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(
+        name=name, amount_or_status=amount_or_status, interval=interval, count=count
+    )
+
+
 def get_members_create_body(payload: WildValue) -> str | None:
     last_charge_status = get_last_charge_status(payload)
     patron_status = get_patron_status(payload)
     # null values indicate the member has never pledged
     if last_charge_status is None and patron_status is None:
-        template = "{user_name} has joined as a member!"
-        return template.format(
-            user_name=get_user_name(payload),
-        ).rstrip()
+        return render_notice(
+            "members:create", "{name} has joined as a member!", get_user_name(payload)
+        )
     return None
 
 
@@ -41,11 +63,12 @@ def get_members_update_body(payload: WildValue) -> str | None:
     last_charge_status = get_last_charge_status(payload)
     patron_status = get_patron_status(payload)
     if last_charge_status in ("Paid", None) and patron_status in ("active_patron", "former_patron"):
-        template = "{user_name}'s membership has been updated to {patron_status}."
-        return template.format(
-            user_name=get_user_name(payload),
-            patron_status=str(patron_status).replace("_", " "),
-        ).rstrip()
+        return render_notice(
+            "members:update",
+            "{name}'s membership has been updated to {amount_or_status}.",
+            get_user_name(payload),
+            amount_or_status=str(patron_status).replace("_", " "),
+        )
     return None
 
 
@@ -54,10 +77,9 @@ def get_members_delete_body(payload: WildValue) -> str | None:
     patron_status = get_patron_status(payload)
     # null value indicates the member has never pledged
     if last_charge_status in ("Paid", None) and patron_status != "declined_patron":
-        template = "{user_name}'s membership has ended."
-        return template.format(
-            user_name=get_user_name(payload),
-        ).rstrip()
+        return render_notice(
+            "members:delete", "{name}'s membership has ended.", get_user_name(payload)
+        )
     return None
 
 
@@ -66,13 +88,14 @@ def get_members_pledge_create_body(payload: WildValue) -> str | None:
     pledge_amount = get_pledge_amount(payload)
     # The only successful charge status is "Paid". null if not yet charged.
     if last_charge_status in ("Paid", None) and pledge_amount > 0:
-        template = "{user_name} has pledged ${pledge_amount:.2f} per {pay_per_name}. :tada:\nTotal number of patrons: {patron_count}"
-        return template.format(
-            user_name=get_user_name(payload),
-            pledge_amount=pledge_amount,
-            pay_per_name=get_pay_per_name(payload),
-            patron_count=get_patron_count(payload),
-        ).rstrip()
+        return render_notice(
+            "members:pledge:create",
+            "{name} has pledged ${amount_or_status} per {interval}. :tada:\nTotal number of patrons: {count}",
+            get_user_name(payload),
+            amount_or_status=f"{pledge_amount:.2f}",
+            interval=get_pay_per_name(payload),
+            count=str(get_patron_count(payload)),
+        )
     return None
 
 
@@ -81,23 +104,25 @@ def get_members_pledge_update_body(payload: WildValue) -> str | None:
     pledge_amount = get_pledge_amount(payload)
     # The only successful charge status is "Paid". null if not yet charged.
     if last_charge_status in ("Paid", None) and pledge_amount > 0:
-        template = "{user_name} has updated their pledge to ${pledge_amount:.2f} per {pay_per_name}. :gear:"
-        return template.format(
-            user_name=get_user_name(payload),
-            pledge_amount=pledge_amount,
-            pay_per_name=get_pay_per_name(payload),
-        ).rstrip()
+        return render_notice(
+            "members:pledge:update",
+            "{name} has updated their pledge to ${amount_or_status} per {interval}. :gear:",
+            get_user_name(payload),
+            amount_or_status=f"{pledge_amount:.2f}",
+            interval=get_pay_per_name(payload),
+        )
     return None
 
 
 def get_members_pledge_delete_body(payload: WildValue) -> str | None:
     last_charge_status = get_last_charge_status(payload)
     if last_charge_status in ("Paid", "Deleted", None):
-        template = "{user_name}'s pledge has been cancelled. :cross_mark:\nTotal number of patrons: {patron_count}"
-        return template.format(
-            user_name=get_user_name(payload),
-            patron_count=get_patron_count(payload),
-        ).rstrip()
+        return render_notice(
+            "members:pledge:delete",
+            "{name}'s pledge has been cancelled. :cross_mark:\nTotal number of patrons: {count}",
+            get_user_name(payload),
+            count=str(get_patron_count(payload)),
+        )
     return None
 
 

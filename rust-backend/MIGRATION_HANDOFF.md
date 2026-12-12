@@ -48,6 +48,13 @@ Rust renders the prepared publication notice for posts and pages.
 Django still decodes form fields, validates the action, selects the
 topic, and sends the message. Independent HTTP coverage is unchanged.
 
+## متن اعلان عضویت و حمایت Patreon
+
+Rust renders all six prepared membership and pledge notices.
+Django preserves suppression and validation, amount rounding,
+and conversion of the patron count and status. This does not change
+independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
