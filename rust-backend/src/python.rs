@@ -535,6 +535,7 @@ mod _zulip_backend {
         module.add("GREENHOUSE_DISPLAY_API", 1)?;
         module.add("INTERCOM_DISPLAY_API", 1)?;
         module.add("PATREON_DISPLAY_API", 1)?;
+        module.add("LIDARR_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1959,6 +1960,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_patreon_display::render_prepared_patreon;
+
+    #[pymodule_export]
+    use crate::python_lidarr_display::render_prepared_lidarr;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

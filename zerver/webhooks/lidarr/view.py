@@ -2,6 +2,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_string
@@ -36,6 +37,18 @@ LIDARR_TRACKS_OTHERS_ROW_TEMPLATE = "[and {tracks_number} more tracks(s)]"
 LIDARR_TRACKS_LIMIT = 20
 
 ALL_EVENT_TYPES = ["Test", "Grab", "Rename", "Retag", "Download"]
+
+
+_lidarr_display = load_native_contract("ZULIP_RUST_LIDARR_DISPLAY", "LIDARR_DISPLAY_API")
+_render_prepared_lidarr = getattr(_lidarr_display, "render_prepared_lidarr", None)
+
+
+def render_notice(event: str, template: str, artist: str, detail: str = "") -> str:
+    if callable(_render_prepared_lidarr):
+        rendered = _render_prepared_lidarr(event, artist, detail)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(artist_name=artist, album_name=detail, tracks_final_data=detail)
 
 
 def get_tracks_content(tracks_data: list[dict[str, str]]) -> str:
@@ -80,42 +93,48 @@ def get_topic_for_http_request(payload: WildValue) -> str:
 
 
 def get_body_for_album_grabbed_event(payload: WildValue) -> str:
-    return LIDARR_MESSAGE_TEMPLATE_ALBUM_GRABBED.format(
-        artist_name=payload["artist"]["name"].tame(check_string),
-        album_name=payload["albums"][0]["title"].tame(check_string),
+    return render_notice(
+        "Grab",
+        LIDARR_MESSAGE_TEMPLATE_ALBUM_GRABBED,
+        payload["artist"]["name"].tame(check_string),
+        payload["albums"][0]["title"].tame(check_string),
     )
 
 
 def get_body_for_tracks_renamed_event(payload: WildValue) -> str:
-    return LIDARR_MESSAGE_TEMPLATE_TRACKS_RENAMED.format(
-        artist_name=payload["artist"]["name"].tame(check_string)
+    return render_notice(
+        "Rename",
+        LIDARR_MESSAGE_TEMPLATE_TRACKS_RENAMED,
+        payload["artist"]["name"].tame(check_string),
     )
 
 
 def get_body_for_tracks_retagged_event(payload: WildValue) -> str:
-    return LIDARR_MESSAGE_TEMPLATE_TRACKS_RETAGGED.format(
-        artist_name=payload["artist"]["name"].tame(check_string)
+    return render_notice(
+        "Retag",
+        LIDARR_MESSAGE_TEMPLATE_TRACKS_RETAGGED,
+        payload["artist"]["name"].tame(check_string),
     )
 
 
 def get_body_for_tracks_imported_upgrade_event(payload: WildValue) -> str:
     tracks_data = [{"title": track["title"].tame(check_string)} for track in payload["tracks"]]
-    data = {
-        "artist_name": payload["artist"]["name"].tame(check_string),
-        "tracks_final_data": get_tracks_content(tracks_data),
-    }
-
-    return LIDARR_MESSAGE_TEMPLATE_TRACKS_IMPORTED_UPGRADE.format(**data)
+    return render_notice(
+        "Upgrade",
+        LIDARR_MESSAGE_TEMPLATE_TRACKS_IMPORTED_UPGRADE,
+        payload["artist"]["name"].tame(check_string),
+        get_tracks_content(tracks_data),
+    )
 
 
 def get_body_for_tracks_imported_event(payload: WildValue) -> str:
     tracks_data = [{"title": track["title"].tame(check_string)} for track in payload["tracks"]]
-    data = {
-        "artist_name": payload["artist"]["name"].tame(check_string),
-        "tracks_final_data": get_tracks_content(tracks_data),
-    }
-
-    return LIDARR_MESSAGE_TEMPLATE_TRACKS_IMPORTED.format(**data)
+    return render_notice(
+        "Download",
+        LIDARR_MESSAGE_TEMPLATE_TRACKS_IMPORTED,
+        payload["artist"]["name"].tame(check_string),
+        get_tracks_content(tracks_data),
+    )
 
 
 def get_body_for_http_request(payload: WildValue) -> str:

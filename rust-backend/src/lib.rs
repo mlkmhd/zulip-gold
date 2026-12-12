@@ -396,6 +396,8 @@ mod python_greenhouse_display;
 #[cfg(feature = "python")]
 mod python_intercom_display;
 #[cfg(feature = "python")]
+mod python_lidarr_display;
+#[cfg(feature = "python")]
 mod python_patreon_display;
 #[cfg(feature = "python")]
 mod python_wekan_display;

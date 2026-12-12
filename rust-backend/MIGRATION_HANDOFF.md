@@ -55,6 +55,13 @@ Django preserves suppression and validation, amount rounding,
 and conversion of the patron count and status. This does not change
 independent HTTP coverage.
 
+## متن اعلان تغییرات موسیقی Lidarr
+
+Rust renders prepared album-grab, rename, retag, import and upgrade notices.
+Django still validates inputs, prepares the capped track listing, chooses the
+topic and dispatches notifications. This does not change independent HTTP
+coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
