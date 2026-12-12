@@ -1867,10 +1867,10 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_git_commit_summary_text::{
         build_prepared_git_comment_message, build_prepared_pr_event_body,
-        finish_git_commit_summary_text, format_prepared_tag_event,
-        render_prepared_git_branch_notice, render_prepared_git_commit_rows,
-        render_prepared_git_release_notice, render_prepared_gitlab_release_notice,
-        render_prepared_issue_taxonomy,
+        finish_git_commit_summary_text, finish_gitlab_pipeline, format_prepared_tag_event,
+        render_gitlab_job, render_gitlab_pipeline_build, render_prepared_git_branch_notice,
+        render_prepared_git_commit_rows, render_prepared_git_release_notice,
+        render_prepared_gitlab_release_notice, render_prepared_issue_taxonomy,
     };
 
     #[pymodule_export]

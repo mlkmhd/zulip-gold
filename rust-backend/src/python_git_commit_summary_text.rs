@@ -373,3 +373,105 @@ pub(crate) fn render_prepared_gitlab_release_notice<'py>(
     output.extend_from_slice(b".");
     python_string_from_bytes(action.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_gitlab_job<'py>(
+    name: &Bound<'py, PyAny>,
+    stage: &Bound<'_, PyAny>,
+    action: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let name = name.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(name)?,
+        python_string_bytes(stage.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [name_bytes, stage, action] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"Build ".as_slice(),
+        name_bytes,
+        b" from ",
+        stage,
+        b" stage ",
+        action,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(name.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_gitlab_pipeline_build<'py>(
+    name: &Bound<'py, PyAny>,
+    url: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+    artifact_filename: Option<&Bound<'_, PyAny>>,
+) -> Option<Bound<'py, PyString>> {
+    let name = name.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(name)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(status.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [name_bytes, url, status] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let mut output = [
+        b"* [".as_slice(),
+        name_bytes,
+        b"](",
+        url,
+        b") - ",
+        status,
+        b"\n",
+    ]
+    .concat();
+    if let Some(filename) = artifact_filename {
+        let filename = python_string_bytes(filename.cast_exact::<PyString>().ok()?)?;
+        for part in [
+            b"  * built artifact: *".as_slice(),
+            filename.as_ref(),
+            b"* [[Browse](",
+            url,
+            b"/artifacts/browse)|[Download](",
+            url,
+            b"/artifacts/download)]\n",
+        ] {
+            output.extend_from_slice(part);
+        }
+    }
+    python_string_from_bytes(name.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn finish_gitlab_pipeline<'py>(
+    number: &Bound<'py, PyAny>,
+    url: &Bound<'_, PyAny>,
+    action: &Bound<'_, PyAny>,
+    builds: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let number = number.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(number)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(builds.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [number_bytes, url, action, builds] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let lines = if builds.is_empty() {
+        builds
+    } else {
+        builds.strip_suffix(b"\n")?
+    };
+    let output = [
+        b"[Pipeline (".as_slice(),
+        number_bytes,
+        b")](",
+        url,
+        b") ",
+        action,
+        b" with build(s):\n",
+        lines,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(number.py(), &output)
+}

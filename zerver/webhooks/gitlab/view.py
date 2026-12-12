@@ -10,6 +10,7 @@ from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
 from zerver.lib.external_accounts import DEFAULT_EXTERNAL_ACCOUNTS
 from zerver.lib.markdown.fenced_code import get_unused_fence
 from zerver.lib.mention import silent_mention_syntax_for_user
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -36,6 +37,19 @@ from zerver.lib.webhooks.git import (
     render_gitlab_release_notice,
 )
 from zerver.models import Realm, UserProfile
+
+try:
+    _rust_gitlab_pipeline = load_native_contract(
+        "ZULIP_RUST_GIT_COMMIT_SUMMARY_TEXT", "GIT_COMMIT_SUMMARY_API"
+    )
+except ImportError:
+    _rust_gitlab_pipeline = None
+
+_rust_render_gitlab_job = getattr(_rust_gitlab_pipeline, "render_gitlab_job", None)
+_rust_render_gitlab_pipeline_build = getattr(
+    _rust_gitlab_pipeline, "render_gitlab_pipeline_build", None
+)
+_rust_finish_gitlab_pipeline = getattr(_rust_gitlab_pipeline, "finish_gitlab_pipeline", None)
 
 TOPIC_WITH_DESIGN_INFO_TEMPLATE = "{repo} / {type} {design_name}"
 DESIGN_COMMENT_MESSAGE_TEMPLATE = (
@@ -371,15 +385,40 @@ def get_job_hook_event_body(
         action = "started"
     else:
         action = f"changed status to {build_status}"
-    return "Build {} from {} stage {}.".format(
-        payload["build_name"].tame(check_string),
-        payload["build_stage"].tame(check_string),
-        action,
-    )
+    build_name = payload["build_name"].tame(check_string)
+    stage = payload["build_stage"].tame(check_string)
+    if _rust_render_gitlab_job is not None:
+        rendered = _rust_render_gitlab_job(build_name, stage, action)
+        if isinstance(rendered, str):
+            return rendered
+    return f"Build {build_name} from {stage} stage {action}."
 
 
 def get_test_event_body(payload: WildValue, include_title: bool, realm: Realm | None = None) -> str:
     return f"Webhook for **{get_repo_name(payload)}** has been configured successfully! :tada:"
+
+
+def _format_pipeline_build(name: str, url: str, status: str, artifact_filename: str | None) -> str:
+    if _rust_render_gitlab_pipeline_build is not None:
+        rendered = _rust_render_gitlab_pipeline_build(name, url, status, artifact_filename)
+        if isinstance(rendered, str):
+            return rendered
+    artifact_text = ""
+    if artifact_filename is not None:
+        artifact_text = (
+            f"  * built artifact: *{artifact_filename}* "
+            f"[[Browse]({url}/artifacts/browse)|[Download]({url}/artifacts/download)]\n"
+        )
+    return f"* [{name}]({url}) - {status}\n{artifact_text}"
+
+
+def _finish_pipeline_text(pipeline_id: int, url: str, action: str, builds: str) -> str:
+    pipeline_number = format(pipeline_id)
+    if _rust_finish_gitlab_pipeline is not None:
+        rendered = _rust_finish_gitlab_pipeline(pipeline_number, url, action, builds)
+        if isinstance(rendered, str):
+            return rendered
+    return f"[Pipeline ({pipeline_number})]({url}) {action} with build(s):\n{builds[:-1]}."
 
 
 def get_pipeline_event_body(
@@ -399,30 +438,22 @@ def get_pipeline_event_body(
         payload["object_attributes"]["id"].tame(check_int),
     )
 
-    builds_status = ""
+    build_lines = []
     for build in payload["builds"]:
         build_url = "{}/-/jobs/{}".format(
             project_homepage,
             build["id"].tame(check_int),
         )
-        artifact_filename = build.get("artifacts_file", {}).get("filename", None)
-        if artifact_filename:
-            artifact_download_url = f"{build_url}/artifacts/download"
-            artifact_browse_url = f"{build_url}/artifacts/browse"
-            artifact_string = f"  * built artifact: *{artifact_filename.tame(check_string)}* [[Browse]({artifact_browse_url})|[Download]({artifact_download_url})]\n"
-        else:
-            artifact_string = ""
-        builds_status += "* [{}]({}) - {}\n{}".format(
-            build["name"].tame(check_string),
-            build_url,
-            build["status"].tame(check_string),
-            artifact_string,
-        )
-    return "[Pipeline ({})]({}) {} with build(s):\n{}.".format(
+        artifact = build.get("artifacts_file", {}).get("filename", None)
+        artifact_filename = format(artifact.tame(check_string)) if artifact else None
+        build_name = build["name"].tame(check_string)
+        status = build["status"].tame(check_string)
+        build_lines.append(_format_pipeline_build(build_name, build_url, status, artifact_filename))
+    return _finish_pipeline_text(
         payload["object_attributes"]["id"].tame(check_int),
         pipeline_url,
         action,
-        builds_status[:-1],
+        "".join(build_lines),
     )
 
 

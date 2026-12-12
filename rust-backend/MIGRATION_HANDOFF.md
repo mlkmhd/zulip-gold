@@ -13048,3 +13048,12 @@ body. Django still validates the payload and prepares action wording,
 topic and optional quoted description; it does not inspect URL or
 description for delete events. No release operation, dispatch or
 independent HTTP coverage changes.
+
+
+### Prepared GitLab job and pipeline notices
+
+Rust renders the job text, ordered build rows with optional artifact
+links, and final pipeline message. Django keeps payload validation and
+field order, statuses, URL construction and dispatch. Empty build
+lists and the existing single trailing line-feed removal are preserved.
+No pipeline execution or independent HTTP coverage changes.

@@ -467,6 +467,17 @@ A trivial change that should probably be ignored.
             expected_message,
         )
 
+    def test_pipeline_without_jobs_preserves_empty_body(self) -> None:
+        payload = orjson.loads(self.get_body("pipeline_hook"))
+        payload["object_attributes"]["status"] = "pending"
+        payload["builds"] = []
+        self.check_webhook(
+            "pipeline_hook",
+            "my-awesome-project / master",
+            "[Pipeline (4414206)](https://gitlab.com/TomaszKolek/my-awesome-project/-/pipelines/4414206) was created with build(s):\n.",
+            custom_payload=payload,
+        )
+
     def test_pipeline_event_messages(self) -> None:
         pipeline_link = "[Pipeline (4414206)](https://gitlab.com/TomaszKolek/my-awesome-project/-/pipelines/4414206)"
         job_link = "[job_name](https://gitlab.com/TomaszKolek/my-awesome-project/-/jobs/4541112)"
