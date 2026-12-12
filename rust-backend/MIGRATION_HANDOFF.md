@@ -95,6 +95,13 @@ arbitrary-size revision numbers and the existing first-line handling.
 The Git path, payload checks and dispatch are unchanged. This does not
 change independent HTTP coverage.
 
+## لینک‌ها و نام شاخه در اعلان Azure DevOps
+
+Rust prepares commit and compare links and branch labels after the existing
+payload checks. Git message rendering, branch filtering, event selection
+and dispatch use the existing paths. This does not change independent HTTP
+coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

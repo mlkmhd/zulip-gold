@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_string
@@ -16,6 +17,40 @@ from zerver.lib.webhooks.git import (
     is_branch_name_notifiable,
 )
 from zerver.models import UserProfile
+
+_azuredevops_display = load_native_contract(
+    "ZULIP_RUST_AZUREDEVOPS_DISPLAY", "AZUREDEVOPS_DISPLAY_API"
+)
+_build_commit_url = getattr(_azuredevops_display, "build_azuredevops_commit_url", None)
+_build_compare_url = getattr(_azuredevops_display, "build_azuredevops_compare_url", None)
+_normalize_branch = getattr(_azuredevops_display, "normalize_azuredevops_branch", None)
+
+
+def commit_url(repository: str, commit: str) -> str:
+    if callable(_build_commit_url):
+        try:
+            return _build_commit_url(repository, commit)
+        except UnicodeEncodeError:
+            pass
+    return f"{repository}/commit/{commit}"
+
+
+def compare_url(repository: str, before: str, after: str) -> str:
+    if callable(_build_compare_url):
+        try:
+            return _build_compare_url(repository, before, after)
+        except UnicodeEncodeError:
+            pass
+    return f"{repository}/branchCompare?baseVersion=GC{before}&targetVersion=GC{after}&_a=files"
+
+
+def branch_display_name(branch: str) -> str:
+    if callable(_normalize_branch):
+        try:
+            return _normalize_branch(branch)
+        except UnicodeEncodeError:
+            pass
+    return branch.replace("refs/heads/", "")
 
 
 def get_code_pull_request_updated_body(payload: WildValue) -> str:
@@ -35,12 +70,8 @@ def get_code_pull_request_merged_body(payload: WildValue) -> str:
         action="merged",
         url=get_code_pull_request_url(payload),
         number=get_code_pull_request_id(payload),
-        target_branch=payload["resource"]["sourceRefName"]
-        .tame(check_string)
-        .replace("refs/heads/", ""),
-        base_branch=payload["resource"]["targetRefName"]
-        .tame(check_string)
-        .replace("refs/heads/", ""),
+        target_branch=branch_display_name(payload["resource"]["sourceRefName"].tame(check_string)),
+        base_branch=branch_display_name(payload["resource"]["targetRefName"].tame(check_string)),
         title=get_code_pull_request_title(payload),
     )
 
@@ -55,19 +86,15 @@ def get_code_pull_request_opened_body(payload: WildValue) -> str:
         action="created",
         url=get_code_pull_request_url(payload),
         number=get_code_pull_request_id(payload),
-        target_branch=payload["resource"]["sourceRefName"]
-        .tame(check_string)
-        .replace("refs/heads/", ""),
-        base_branch=payload["resource"]["targetRefName"]
-        .tame(check_string)
-        .replace("refs/heads/", ""),
+        target_branch=branch_display_name(payload["resource"]["sourceRefName"].tame(check_string)),
+        base_branch=branch_display_name(payload["resource"]["targetRefName"].tame(check_string)),
         message=description,
         title=get_code_pull_request_title(payload),
     )
 
 
 def get_code_push_commits_body(payload: WildValue) -> str:
-    compare_url = "{}/branchCompare?baseVersion=GC{}&targetVersion=GC{}&_a=files".format(
+    url = compare_url(
         get_code_repository_url(payload),
         payload["resource"]["refUpdates"][0]["oldObjectId"].tame(check_string),
         payload["resource"]["refUpdates"][0]["newObjectId"].tame(check_string),
@@ -76,7 +103,7 @@ def get_code_push_commits_body(payload: WildValue) -> str:
         {
             "name": commit["author"]["name"].tame(check_string),
             "sha": commit["commitId"].tame(check_string),
-            "url": "{}/commit/{}".format(
+            "url": commit_url(
                 get_code_repository_url(payload), commit["commitId"].tame(check_string)
             ),
             "message": commit["comment"].tame(check_string),
@@ -85,7 +112,7 @@ def get_code_push_commits_body(payload: WildValue) -> str:
     ]
     return get_push_commits_event_message(
         get_code_push_user_name(payload),
-        compare_url,
+        url,
         get_code_push_branch_name(payload),
         commits_data,
     )
@@ -96,9 +123,7 @@ def get_code_push_user_name(payload: WildValue) -> str:
 
 
 def get_code_push_branch_name(payload: WildValue) -> str:
-    return (
-        payload["resource"]["refUpdates"][0]["name"].tame(check_string).replace("refs/heads/", "")
-    )
+    return branch_display_name(payload["resource"]["refUpdates"][0]["name"].tame(check_string))
 
 
 def get_code_repository_name(payload: WildValue) -> str:

@@ -541,6 +541,7 @@ mod _zulip_backend {
         module.add("OPENCOLLECTIVE_DISPLAY_API", 1)?;
         module.add("TRANSIFEX_DISPLAY_API", 1)?;
         module.add("BEANSTALK_DISPLAY_API", 1)?;
+        module.add("AZUREDEVOPS_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1983,6 +1984,11 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_beanstalk_display::render_prepared_beanstalk_svn;
+
+    #[pymodule_export]
+    use crate::python_azuredevops_display::{
+        build_azuredevops_commit_url, build_azuredevops_compare_url, normalize_azuredevops_branch,
+    };
 
     #[pymodule_export]
     use crate::python_grafana_display::{
