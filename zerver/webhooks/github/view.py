@@ -126,6 +126,10 @@ _rust_render_github_comment_action = getattr(
     _rust_github_build_status, "render_github_comment_action", None
 )
 
+_rust_render_github_review_title = getattr(
+    _rust_github_build_status, "render_github_review_title", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -939,12 +943,22 @@ def get_pull_request_ready_for_review_body(helper: Helper) -> str:
     )
 
 
+def _format_review_title(number: int, title: str, *, is_comment: bool) -> str:
+    if _rust_render_github_review_title is not None:
+        rendered = _rust_render_github_review_title(number, title, is_comment)
+        if isinstance(rendered, str):
+            return rendered
+    preposition = "on" if is_comment else "for"
+    return f"{preposition} #{number} {title}"
+
+
 def get_pull_request_review_body(helper: Helper) -> str:
     payload = helper.payload
     include_title = helper.include_title
-    title = "for #{} {}".format(
+    title = _format_review_title(
         payload["pull_request"]["number"].tame(check_int),
         payload["pull_request"]["title"].tame(check_string),
+        is_comment=False,
     )
     return get_pull_request_event_message(
         user_name=get_sender_name(helper),
@@ -1080,9 +1094,10 @@ def get_pull_request_review_comment_body(helper: Helper) -> str:
     if action == "created" or (action == "edited" and not helper.concise_edit_format):
         message = payload["comment"]["body"].tame(check_string)
 
-    title = "on #{} {}".format(
+    title = _format_review_title(
         payload["pull_request"]["number"].tame(check_int),
         payload["pull_request"]["title"].tame(check_string),
+        is_comment=True,
     )
 
     return get_pull_request_event_message(

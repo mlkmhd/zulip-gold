@@ -13220,3 +13220,10 @@ delivery. Repository grants and independent HTTP coverage are unchanged.
 Rust formats the existing linked comment phrases. Django still reads
 and validates the comment, chooses concise or full messages and handles
 delivery. Comments, visibility and independent HTTP coverage are unchanged.
+
+
+### Prepared GitHub review and review-comment title references
+
+Rust formats existing optional title references. Django still validates
+the payload and controls title visibility, quoted content, emoji,
+and dispatch. Review state and independent HTTP coverage are unchanged.

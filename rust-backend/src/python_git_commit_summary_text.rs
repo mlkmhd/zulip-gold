@@ -1296,3 +1296,19 @@ pub(crate) fn render_github_comment_action<'py>(
     };
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_review_title<'py>(
+    number: &Bound<'py, PyAny>,
+    title: &Bound<'_, PyAny>,
+    is_comment: bool,
+) -> Option<Bound<'py, PyString>> {
+    let py = number.py();
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let title = title.cast_exact::<PyString>().ok()?;
+    let number = python_string_bytes(&number)?;
+    let title = python_string_bytes(title)?;
+    let prefix: &[u8] = if is_comment { b"on #" } else { b"for #" };
+    let text = [prefix, number.as_ref(), b" ", title.as_ref()].concat();
+    python_string_from_bytes(py, &text)
+}
