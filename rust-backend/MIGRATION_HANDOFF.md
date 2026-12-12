@@ -7,6 +7,13 @@
 
 هدف این است که کل کد پایتون این فورک، شامل سرور، workerها، ابزارهای نصب و مدیریت، مهاجرت‌های پایگاه داده و تست‌ها، با Rust جایگزین شود. API و رفتار قابل مشاهدهٔ برنامه باید در طول مهاجرت سازگار بمانند. در توسعه، مسیر سازگاری موبایل و عملیات منتقل‌شدهٔ واژه‌های هشدار، متن‌های ذخیره‌شده، پیش‌نویس‌ها، فضای ذخیره‌سازی ربات، لینک‌سازها، دامنه‌های مجاز، تعاریف پروفایل، نماهای ناوبری، فایل‌های آپلودشده، ایموجی‌های سفارشی، پوشه‌های کانال، پیام‌های زمان‌بندی‌شده و یادآوری‌ها در سرویس HTTP مستقل Rust اجرا می‌شوند. بخش‌هایی از اعتبارسنجی، آماده‌سازی پیام و عملیات پایگاه داده از داخل Django به Rust واگذار شده‌اند. Django مبنای مقایسه و مسیر پیش‌فرض استقرار است.
 
+## متن اعلان Wekan
+
+Rust renders the full notification body after Django validates the text.
+The established last-line link, removal of repeated links and line feeds,
+and empty input behavior are unchanged. Django still handles webhook
+validation and delivery. Independent HTTP coverage does not change.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

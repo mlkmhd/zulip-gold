@@ -530,6 +530,7 @@ mod _zulip_backend {
         module.add("FRONT_MESSAGE_DISPLAY_API", 1)?;
         module.add("FRONT_INTERACTION_DISPLAY_API", 1)?;
         module.add("AIRBRAKE_DISPLAY_API", 1)?;
+        module.add("WEKAN_DISPLAY_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -1932,6 +1933,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_airbyte_display::render_prepared_airbyte_sync;
+
+    #[pymodule_export]
+    use crate::python_wekan_display::render_prepared_wekan;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

@@ -1,6 +1,7 @@
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -9,6 +10,9 @@ from zerver.models import UserProfile
 
 LINK_TEMPLATE = "[See in Wekan]({url})"
 MESSAGE_TEMPLATE = "{body}\n\n{footer}"
+
+_wekan_display = load_native_contract("ZULIP_RUST_WEKAN_DISPLAY", "WEKAN_DISPLAY_API")
+_render_prepared_wekan = getattr(_wekan_display, "render_prepared_wekan", None)
 
 
 def get_url(text: str) -> str:
@@ -26,7 +30,12 @@ def clean_payload_text(text: str) -> str:
 
 
 def get_message_body(payload: WildValue) -> str:
-    footer = get_hyperlinked_url(payload["text"].tame(check_string))
+    text = payload["text"].tame(check_string)
+    if callable(_render_prepared_wekan):
+        rendered = _render_prepared_wekan(text)
+        if isinstance(rendered, str):
+            return rendered
+    footer = get_hyperlinked_url(text)
     body = process_message_data(payload)
     return MESSAGE_TEMPLATE.format(body=body, footer=footer)
 

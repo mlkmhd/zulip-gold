@@ -383,6 +383,8 @@ mod python_airbyte_display;
 mod python_gong_display;
 #[cfg(feature = "python")]
 mod python_grafana_display;
+#[cfg(feature = "python")]
+mod python_wekan_display;
 
 #[cfg(feature = "python")]
 mod python_channel_folder_display;

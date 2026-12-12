@@ -1,6 +1,24 @@
+from django.test import SimpleTestCase
 from typing_extensions import override
 
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.lib.validator import wrap_wild_value
+from zerver.webhooks.wekan.view import get_message_body
+
+
+class WekanMessageTests(SimpleTestCase):
+    def test_prepared_notification_text_preserves_link_and_line_rules(self) -> None:
+        url = "https://wekan.example.test/board"
+        cases = [
+            ("", ".\n\n[See in Wekan]()"),
+            ("line\n", "line.\n\n[See in Wekan]()"),
+            (f"خبر {url}\n{url}", f"خبر .\n\n[See in Wekan]({url})"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    get_message_body(wrap_wild_value("request", {"text": text})), expected
+                )
 
 
 class WekanHookTests(WebhookTestCase):
