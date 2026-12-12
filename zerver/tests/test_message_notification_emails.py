@@ -131,12 +131,15 @@ class TestMessageNotificationEmails(ZulipTestCase):
                 (NotificationTriggers.STREAM_EMAIL, None),
                 (NotificationTriggers.FOLLOWED_TOPIC_EMAIL, None),
             ]
-            rows = [
-                dict(trigger=trigger, mentioned_user_group_id=group)
+            selected = [
+                (trigger, group)
                 for bit, (trigger, group) in enumerate(choices)
                 if bit == 0 or index & (1 << (bit - 1))
             ]
-            unique = {row["trigger"] for row in rows}
+            rows = [
+                dict(trigger=trigger, mentioned_user_group_id=group) for trigger, group in selected
+            ]
+            unique: set[str | None] = {trigger for trigger, _ in selected}
             expected = {
                 "mention": bool(index & 63),
                 "personal_mentioned": bool(index & 2),
@@ -163,7 +166,7 @@ class TestMessageNotificationEmails(ZulipTestCase):
         subscriber = UserProfile(id=17, full_name="subscriber")
         wildcard = UserProfile(id=25, full_name="wildcard")
         followed = UserProfile(id=33, full_name="followed")
-        rows = [
+        rows: list[dict[str, Message | str | None]] = [
             dict(message=Message(sender=first), trigger=NotificationTriggers.MENTION),
             dict(message=Message(sender=context), trigger=None),
             dict(message=Message(sender=subscriber), trigger=NotificationTriggers.STREAM_EMAIL),
