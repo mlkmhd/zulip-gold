@@ -243,6 +243,12 @@ def handle_upload_pre_terminate_hook(
 ) -> HttpResponse:
     path_id = data.id.partition("+")[0]
 
+    # Message uploads are stored under their realm's ID; anything
+    # else, such as another realm's uploads or data imports, is not
+    # this user's to terminate.
+    if not path_id.startswith(f"{user_profile.realm_id}/"):
+        return tusd_json_response({"RejectTermination": True})
+
     if (
         Attachment.objects.filter(path_id=path_id).exists()
         or ArchivedAttachment.objects.filter(path_id=path_id).exists()
@@ -343,6 +349,12 @@ def handle_tusd_hook(
             return handle_upload_pre_terminate_hook(request, maybe_user, payload.event.upload)
         else:
             return HttpResponseNotFound()
+
+    # Unauthenticated requests are only used to upload data exports
+    # during realm creation, which never terminates uploads.  tusd
+    # ignores RejectUpload for this hook, so we must reject explicitly.
+    if hook_name == "pre-terminate":
+        return tusd_json_response({"RejectTermination": True})
 
     # Check if unauthenticated requests are for realm creation
     key = payload.event.upload.meta_data.get("key")
