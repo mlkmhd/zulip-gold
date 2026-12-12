@@ -13092,3 +13092,12 @@ Rust renders each prepared GitHub wiki row and the GitLab wiki notice.
 Ordering, Unicode and Python formatting compatibility, trailing whitespace
 handling, user lookup, topic selection and dispatch are preserved.
 No actual wiki edits, association or independent HTTP coverage changes.
+
+
+### Prepared GitHub check-run notices
+
+Rust formats a check-run notification from the same seven prepared
+strings. Django still handles payload validation, short hashes, URL
+construction, emoji selection, final whitespace trimming and dispatch.
+Existing filtering is unchanged. This neither runs a check nor changes
+independent HTTP coverage.

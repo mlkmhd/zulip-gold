@@ -654,3 +654,52 @@ pub(crate) fn render_gitlab_wiki_notice<'py>(
     .concat();
     python_string_from_bytes(actor.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_check_run<'py>(
+    name: &Bound<'py, PyAny>,
+    html_url: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+    short_hash: &Bound<'_, PyAny>,
+    commit_url: &Bound<'_, PyAny>,
+    conclusion: &Bound<'_, PyAny>,
+    emoji: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let name = name.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(name)?,
+        python_string_bytes(html_url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(status.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(short_hash.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(commit_url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(conclusion.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(emoji.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [
+        name_bytes,
+        html_url,
+        status,
+        short_hash,
+        commit_url,
+        conclusion,
+        emoji,
+    ] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        emoji,
+        b" Check [",
+        name_bytes,
+        b"](",
+        html_url,
+        b") ",
+        status,
+        b" (",
+        conclusion,
+        b"). ([",
+        short_hash,
+        b"](",
+        commit_url,
+        b"))",
+    ]
+    .concat();
+    python_string_from_bytes(name.py(), &output)
+}

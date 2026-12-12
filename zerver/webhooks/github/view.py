@@ -67,6 +67,8 @@ _rust_render_github_deployment_status = getattr(
 _rust_render_github_fork = getattr(_rust_github_build_status, "render_github_fork", None)
 _rust_render_github_ref_event = getattr(_rust_github_build_status, "render_github_ref_event", None)
 
+_rust_render_github_check_run = getattr(_rust_github_build_status, "render_github_check_run", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -912,12 +914,29 @@ def get_pull_request_review_comment_body(helper: Helper) -> str:
     )
 
 
+def _format_check_run_notice(
+    name: str,
+    html_url: str,
+    status: str,
+    short_hash: str,
+    commit_url: str,
+    conclusion: str,
+    emoji: str,
+) -> str:
+    if _rust_render_github_check_run is not None:
+        rendered = _rust_render_github_check_run(
+            name, html_url, status, short_hash, commit_url, conclusion, emoji
+        )
+        if isinstance(rendered, str):
+            return rendered.strip()
+    return (
+        f"{emoji} Check [{name}]({html_url}) {status} ({conclusion}). "
+        f"([{short_hash}]({commit_url}))"
+    ).strip()
+
+
 def get_check_run_body(helper: Helper) -> str:
     payload = helper.payload
-    template = """
-{emoji} Check [{name}]({html_url}) {status} ({conclusion}). ([{short_hash}]({commit_url}))
-"""
-
     kwargs = {
         "name": payload["check_run"]["name"].tame(check_string),
         "html_url": payload["check_run"]["html_url"].tame(check_string),
@@ -935,7 +954,7 @@ def get_check_run_body(helper: Helper) -> str:
         else "",
     }
 
-    return template.format(**kwargs).strip()
+    return _format_check_run_notice(**kwargs)
 
 
 def get_star_body(helper: Helper) -> str:
