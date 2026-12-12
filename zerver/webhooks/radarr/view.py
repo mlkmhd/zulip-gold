@@ -2,6 +2,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_string, check_string_in
@@ -44,6 +45,18 @@ ALL_EVENT_TYPES = [
 ]
 
 
+_radarr_display = load_native_contract("ZULIP_RUST_RADARR_DISPLAY", "RADARR_DISPLAY_API")
+_render_prepared_radarr = getattr(_radarr_display, "render_prepared_radarr", None)
+
+
+def render_notice(event: str, template: str, **fields: str) -> str:
+    if callable(_render_prepared_radarr):
+        rendered = _render_prepared_radarr(event, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**fields)
+
+
 @webhook_view("Radarr", all_event_types=ALL_EVENT_TYPES)
 @typed_endpoint
 def api_radarr_webhook(
@@ -76,21 +89,27 @@ def get_topic_for_http_request(payload: WildValue) -> str:
 
 
 def get_body_for_health_check_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_HEALTH_CHECK.format(
-        message=payload["message"].tame(check_string)
+    return render_notice(
+        "health",
+        RADARR_MESSAGE_TEMPLATE_HEALTH_CHECK,
+        message=payload["message"].tame(check_string),
     )
 
 
 def get_body_for_application_update_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_APPLICATION_UPDATE.format(
+    return render_notice(
+        "update",
+        RADARR_MESSAGE_TEMPLATE_APPLICATION_UPDATE,
         previous_version=payload["previousVersion"].tame(check_string),
         new_version=payload["newVersion"].tame(check_string),
     )
 
 
 def get_body_for_movie_renamed_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_RENAMED.format(
-        movie_title=payload["movie"]["title"].tame(check_string)
+    return render_notice(
+        "rename",
+        RADARR_MESSAGE_TEMPLATE_MOVIE_RENAMED,
+        movie_title=payload["movie"]["title"].tame(check_string),
     )
 
 
@@ -101,23 +120,29 @@ def get_body_for_movie_imported_upgrade_event(payload: WildValue) -> str:
         "old_quality": payload["deletedFiles"][0]["quality"].tame(check_string),
     }
 
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_IMPORTED_UPGRADE.format(**data)
+    return render_notice("upgrade", RADARR_MESSAGE_TEMPLATE_MOVIE_IMPORTED_UPGRADE, **data)
 
 
 def get_body_for_movie_imported_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_IMPORTED.format(
-        movie_title=payload["movie"]["title"].tame(check_string)
+    return render_notice(
+        "import",
+        RADARR_MESSAGE_TEMPLATE_MOVIE_IMPORTED,
+        movie_title=payload["movie"]["title"].tame(check_string),
     )
 
 
 def get_body_for_movie_grabbed_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_GRABBED.format(
-        movie_title=payload["movie"]["title"].tame(check_string)
+    return render_notice(
+        "grab",
+        RADARR_MESSAGE_TEMPLATE_MOVIE_GRABBED,
+        movie_title=payload["movie"]["title"].tame(check_string),
     )
 
 
 def get_body_for_movie_deleted_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_DELETED.format(
+    return render_notice(
+        "delete",
+        RADARR_MESSAGE_TEMPLATE_MOVIE_DELETED,
         movie_title=payload["movie"]["title"].tame(check_string),
         deleted_files="also" if payload["deletedFiles"].tame(check_bool) else "not",
     )
@@ -131,7 +156,9 @@ def get_body_for_movie_file_deleted_event(payload: WildValue) -> str:
         "noLinkedEpisodes": "because it has no linked episodes",
         "manualOverride": "via manual override",
     }
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_FILE_DELETED.format(
+    return render_notice(
+        "file-delete",
+        RADARR_MESSAGE_TEMPLATE_MOVIE_FILE_DELETED,
         movie_title=payload["movie"]["title"].tame(check_string),
         quality=payload["movieFile"]["quality"].tame(check_string),
         reason=reasons[payload["deleteReason"].tame(check_string_in(reasons.keys()))],
@@ -139,8 +166,10 @@ def get_body_for_movie_file_deleted_event(payload: WildValue) -> str:
 
 
 def get_body_for_movie_added_event(payload: WildValue) -> str:
-    return RADARR_MESSAGE_TEMPLATE_MOVIE_ADDED.format(
-        movie_title=payload["movie"]["title"].tame(check_string)
+    return render_notice(
+        "add",
+        RADARR_MESSAGE_TEMPLATE_MOVIE_ADDED,
+        movie_title=payload["movie"]["title"].tame(check_string),
     )
 
 

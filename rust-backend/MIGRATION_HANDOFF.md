@@ -62,6 +62,12 @@ Django still validates inputs, prepares the capped track listing, chooses the
 topic and dispatches notifications. This does not change independent HTTP
 coverage.
 
+## متن اعلان‌های Radarr
+
+Rust renders nine existing prepared Radarr messages. Django still validates
+events, selects topics and reasons, and dispatches notifications. This does
+not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

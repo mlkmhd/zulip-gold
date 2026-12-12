@@ -400,6 +400,8 @@ mod python_lidarr_display;
 #[cfg(feature = "python")]
 mod python_patreon_display;
 #[cfg(feature = "python")]
+mod python_radarr_display;
+#[cfg(feature = "python")]
 mod python_wekan_display;
 
 #[cfg(feature = "python")]
