@@ -1113,3 +1113,51 @@ pub(crate) fn render_github_sponsor_notice<'py>(
     };
     python_string_from_bytes(values.py(), trim_python_whitespace(&output))
 }
+
+#[pyfunction]
+pub(crate) fn render_github_pr_review_request<'py>(
+    sender: &Bound<'py, PyAny>,
+    reviewer: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    requested: bool,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let reviewer = reviewer.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let url = url.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let reviewer = python_string_bytes(reviewer)?;
+    let number = python_string_bytes(&number)?;
+    let url = python_string_bytes(url)?;
+    let title = if title.is_none() {
+        None
+    } else {
+        Some(python_string_bytes(title.cast_exact::<PyString>().ok()?)?)
+    };
+    let (before_reviewer, after_reviewer): (&[u8], &[u8]) = if requested {
+        (b" requested ", b" for a review on [PR #")
+    } else {
+        (b" removed the review request for ", b" from [PR #")
+    };
+    let (title_separator, title) = match title.as_deref() {
+        Some(title) => (b" ".as_slice(), title),
+        None => (b"".as_slice(), b"".as_slice()),
+    };
+    let text = [
+        sender.as_ref(),
+        before_reviewer,
+        reviewer.as_ref(),
+        after_reviewer,
+        number.as_ref(),
+        title_separator,
+        title,
+        b"](",
+        url.as_ref(),
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}

@@ -108,6 +108,10 @@ _rust_render_github_sponsor_notice = getattr(
     _rust_github_build_status, "render_github_sponsor_notice", None
 )
 
+_rust_render_github_pr_review_request = getattr(
+    _rust_github_build_status, "render_github_pr_review_request", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -925,6 +929,24 @@ def get_requested_reviewer_link(payload: WildValue) -> str:
     return f"[{reviewer_name}]({reviewer['html_url'].tame(check_string)})"
 
 
+def _format_pr_review_request_notice(
+    sender: str, reviewer_link: str, number: int, title: str | None, url: str, requested: bool
+) -> str:
+    if _rust_render_github_pr_review_request is not None:
+        rendered = _rust_render_github_pr_review_request(
+            sender, reviewer_link, number, title, url, requested
+        )
+        if isinstance(rendered, str):
+            return rendered
+    reference = f"PR #{number} {title}" if title is not None else f"PR #{number}"
+    change = (
+        f"requested {reviewer_link} for a review on"
+        if requested
+        else f"removed the review request for {reviewer_link} from"
+    )
+    return f"{sender} {change} [{reference}]({url})."
+
+
 def get_pull_request_review_requested_or_removed_body(helper: Helper) -> str:
     payload = helper.payload
     sender = get_sender_name(helper)
@@ -932,14 +954,14 @@ def get_pull_request_review_requested_or_removed_body(helper: Helper) -> str:
     pr_number = payload["pull_request"]["number"].tame(check_int)
     pr_title = payload["pull_request"]["title"].tame(check_string)
     pr_url = payload["pull_request"]["html_url"].tame(check_string)
-    pr_reference = f"PR #{pr_number} {pr_title}" if helper.include_title else f"PR #{pr_number}"
-    review_request_change = (
-        f"requested {reviewer_link} for a review on"
-        if payload["action"].tame(check_string) == "review_requested"
-        else f"removed the review request for {reviewer_link} from"
+    return _format_pr_review_request_notice(
+        sender,
+        reviewer_link,
+        pr_number,
+        pr_title if helper.include_title else None,
+        pr_url,
+        payload["action"].tame(check_string) == "review_requested",
     )
-
-    return f"{sender} {review_request_change} [{pr_reference}]({pr_url})."
 
 
 def get_pull_request_converted_to_draft_body(helper: Helper) -> str:

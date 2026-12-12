@@ -13182,3 +13182,11 @@ Rust formats six prepared sponsorship announcements. Django still
 validates each event, reads the sender, tier or privacy fields, formats
 effective dates and handles routing and delivery. Subscription state,
 payments, privacy settings and independent HTTP coverage are unchanged.
+
+
+### Prepared GitHub pull request review-request notices
+
+Rust formats review-request and review-removal announcements. Django
+still resolves team or user links, validates the incoming fields, picks
+whether to include the title and dispatches the notice. This changes
+neither review assignments nor independent HTTP coverage.
