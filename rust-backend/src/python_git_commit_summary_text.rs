@@ -999,3 +999,53 @@ pub(crate) fn render_github_issue_transfer_out<'py>(
     .concat();
     python_string_from_bytes(sender.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_issue_transfer_in<'py>(
+    new_issue_number: &Bound<'py, PyAny>,
+    new_issue_url: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    old_repo_full_name: &Bound<'_, PyAny>,
+    old_issue_number: &Bound<'_, PyAny>,
+    old_issue_url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let value_new_issue_number = new_issue_number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let value_new_issue_url = new_issue_url.cast_exact::<PyString>().ok()?;
+    let value_title = title.cast_exact::<PyString>().ok()?;
+    let value_old_repo_full_name = old_repo_full_name.cast_exact::<PyString>().ok()?;
+    let value_old_issue_number = old_issue_number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let value_old_issue_url = old_issue_url.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(&value_new_issue_number)?,
+        python_string_bytes(value_new_issue_url)?,
+        python_string_bytes(value_title)?,
+        python_string_bytes(value_old_repo_full_name)?,
+        python_string_bytes(&value_old_issue_number)?,
+        python_string_bytes(value_old_issue_url)?,
+    ];
+    let [
+        data_new_issue_number,
+        data_new_issue_url,
+        data_title,
+        data_old_repo_full_name,
+        data_old_issue_number,
+        data_old_issue_url,
+    ] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        b"[Issue #".as_slice(),
+        data_new_issue_number,
+        b" ",
+        data_title,
+        b"](",
+        data_new_issue_url,
+        b") was transferred from [",
+        data_old_repo_full_name,
+        b"#",
+        data_old_issue_number,
+        b"](",
+        data_old_issue_url,
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(new_issue_number.py(), &output)
+}

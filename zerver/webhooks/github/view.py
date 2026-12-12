@@ -100,6 +100,10 @@ _rust_render_github_issue_transfer_out = getattr(
     _rust_github_build_status, "render_github_issue_transfer_out", None
 )
 
+_rust_render_github_issue_transfer_in = getattr(
+    _rust_github_build_status, "render_github_issue_transfer_in", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -1187,10 +1191,39 @@ def get_issue_transferred_body(helper: Helper) -> str:
     )
 
 
-def get_issue_opened_via_transfer_body(helper: Helper) -> str:
-    payload = helper.payload
+def _format_issue_transfer_in_notice(
+    new_issue_number: int,
+    new_issue_url: str,
+    title: str,
+    old_repo_full_name: str,
+    old_issue_number: int,
+    old_issue_url: str,
+) -> str:
+    if _rust_render_github_issue_transfer_in is not None:
+        rendered = _rust_render_github_issue_transfer_in(
+            new_issue_number,
+            new_issue_url,
+            title,
+            old_repo_full_name,
+            old_issue_number,
+            old_issue_url,
+        )
+        if isinstance(rendered, str):
+            return rendered
     template = "[Issue #{new_issue_number} {title}]({new_issue_url}) was transferred from [{old_repo_full_name}#{old_issue_number}]({old_issue_url})."
     return template.format(
+        new_issue_number=new_issue_number,
+        new_issue_url=new_issue_url,
+        title=title,
+        old_repo_full_name=old_repo_full_name,
+        old_issue_number=old_issue_number,
+        old_issue_url=old_issue_url,
+    )
+
+
+def get_issue_opened_via_transfer_body(helper: Helper) -> str:
+    payload = helper.payload
+    return _format_issue_transfer_in_notice(
         new_issue_number=payload["issue"]["number"].tame(check_int),
         new_issue_url=payload["issue"]["html_url"].tame(check_string),
         title=payload["issue"]["title"].tame(check_string),

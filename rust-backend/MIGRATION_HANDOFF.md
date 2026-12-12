@@ -13166,3 +13166,11 @@ Rust formats the existing prepared issue-transfer announcement. Django
 still validates the event, resolves fields, determines the destination
 and dispatches the notice. This changes neither issue state nor
 independent HTTP coverage.
+
+
+### Prepared GitHub issue transfer-in notices
+
+Rust formats the existing prepared issue-transfer announcement. Django
+still validates the event, resolves fields, determines the destination
+and dispatches the notice. This changes neither issue state nor
+independent HTTP coverage.
