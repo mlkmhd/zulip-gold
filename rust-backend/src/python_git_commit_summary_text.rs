@@ -1433,3 +1433,49 @@ pub(crate) fn render_github_discussion_state<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_discussion_simple<'py>(
+    sender: &Bound<'py, PyAny>,
+    verb: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let verb = verb.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let title = title.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let verb = python_string_bytes(verb)?;
+    let number = python_string_bytes(&number)?;
+    let title = python_string_bytes(title)?;
+    let text = if url.is_none() {
+        [
+            sender.as_ref(),
+            b" ",
+            verb.as_ref(),
+            b" discussion #",
+            number.as_ref(),
+            title.as_ref(),
+            b".",
+        ]
+        .concat()
+    } else {
+        let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+        [
+            sender.as_ref(),
+            b" ",
+            verb.as_ref(),
+            b" [discussion #",
+            number.as_ref(),
+            title.as_ref(),
+            b"](",
+            url.as_ref(),
+            b").",
+        ]
+        .concat()
+    };
+    python_string_from_bytes(py, &text)
+}

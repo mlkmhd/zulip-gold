@@ -13250,3 +13250,11 @@ Rust renders the existing closed and locked announcements. Django
 still reads and validates the original fields in template order,
 including the optional lock reason. These changes do not affect
 discussion settings, access or independent HTTP coverage.
+
+
+### Prepared GitHub generic and deleted discussion notices
+
+Rust renders the linked generic notice and the unlinked deleted
+notice. Django still selects the event and retrieves the same fields
+in template order; deleted notices never read a URL. Discussion state,
+authorization, routing and independent HTTP coverage are unchanged.
