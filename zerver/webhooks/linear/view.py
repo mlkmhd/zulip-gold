@@ -18,6 +18,11 @@ ISSUE_REMOVE_TEMPLATE = "This issue has been removed from team {team_name}."
 COMMENT_CREATE_OR_UPDATE_TEMPLATE = "{user} [{action}]({url}) on issue **{issue_title}**:"
 COMMENT_REMOVE_TEMPLATE = "{user} has removed a comment."
 
+try:
+    from _zulip_backend import render_prepared_linear_comment as _render_prepared_linear_comment
+except ImportError:
+    _render_prepared_linear_comment = None
+
 
 def get_issue_created_or_updated_message(event: str, payload: WildValue, action: str) -> str:
     message = ISSUE_CREATE_OR_UPDATE_TEMPLATE.format(
@@ -63,18 +68,26 @@ def get_issue_remove_body(payload: WildValue, event: str) -> str:
 
 
 def get_comment_create_or_update_body(payload: WildValue, event: str, action: str) -> str:
-    message = COMMENT_CREATE_OR_UPDATE_TEMPLATE.format(
-        user=payload["data"]["user"]["name"].tame(check_string),
-        action=action,
-        url=payload["url"].tame(check_string),
-        issue_title=payload["data"]["issue"]["title"].tame(check_string),
-    )
-    message += CONTENT_MESSAGE_TEMPLATE.format(message=payload["data"]["body"].tame(check_string))
-    return message
+    user = payload["data"]["user"]["name"].tame(check_string)
+    url = payload["url"].tame(check_string)
+    title = payload["data"]["issue"]["title"].tame(check_string)
+    body = payload["data"]["body"].tame(check_string)
+    if _render_prepared_linear_comment is not None:
+        rendered = _render_prepared_linear_comment(user, action, url, title, body)
+        if rendered is not None:
+            return rendered
+    return COMMENT_CREATE_OR_UPDATE_TEMPLATE.format(
+        user=user, action=action, url=url, issue_title=title
+    ) + CONTENT_MESSAGE_TEMPLATE.format(message=body)
 
 
 def get_comment_remove_body(payload: WildValue, event: str) -> str:
-    return COMMENT_REMOVE_TEMPLATE.format(user=payload["data"]["user"]["name"].tame(check_string))
+    user = payload["data"]["user"]["name"].tame(check_string)
+    if _render_prepared_linear_comment is not None:
+        rendered = _render_prepared_linear_comment(user)
+        if rendered is not None:
+            return rendered
+    return COMMENT_REMOVE_TEMPLATE.format(user=user)
 
 
 def get_issue_or_sub_issue_message(payload: WildValue, event: str) -> str:

@@ -36,6 +36,12 @@ The established last-line link, removal of repeated links and line feeds,
 and empty input behavior are unchanged. Django still handles webhook
 validation and delivery. Independent HTTP coverage does not change.
 
+## Linear comment notices
+
+Rust renders prepared created, updated, and removed comment notifications.
+Django retains event routing, topic selection, input validation, and delivery.
+Issue notification rendering and independent HTTP coverage are unchanged.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

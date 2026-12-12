@@ -289,6 +289,9 @@ mod python_display_mentions;
 mod python_text_bytes;
 
 #[cfg(feature = "python")]
+mod python_linear_comment;
+
+#[cfg(feature = "python")]
 mod python_widget_text;
 
 #[cfg(feature = "python")]
