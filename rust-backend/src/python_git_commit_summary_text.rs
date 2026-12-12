@@ -344,3 +344,32 @@ pub(crate) fn render_prepared_git_release_notice<'py>(
     .concat();
     python_string_from_bytes(author.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_gitlab_release_notice<'py>(
+    action: &Bound<'py, PyAny>,
+    tag: &Bound<'_, PyAny>,
+    name: &Bound<'_, PyAny>,
+    url: Option<&Bound<'_, PyAny>>,
+) -> Option<Bound<'py, PyString>> {
+    let action = action.cast_exact::<PyString>().ok()?;
+    let tag = python_string_bytes(tag.cast_exact::<PyString>().ok()?)?;
+    let name = python_string_bytes(name.cast_exact::<PyString>().ok()?)?;
+    let mut output = b"Release ".to_vec();
+    if let Some(url) = url {
+        let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+        output.extend_from_slice(b"[");
+        output.extend_from_slice(&name);
+        output.extend_from_slice(b"](");
+        output.extend_from_slice(&url);
+        output.extend_from_slice(b")");
+    } else {
+        output.extend_from_slice(&name);
+    }
+    output.extend_from_slice(b" for tag ");
+    output.extend_from_slice(&tag);
+    output.extend_from_slice(b" was ");
+    output.extend_from_slice(&python_string_bytes(action)?);
+    output.extend_from_slice(b".");
+    python_string_from_bytes(action.py(), &output)
+}

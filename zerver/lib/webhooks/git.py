@@ -64,6 +64,10 @@ _rust_render_prepared_git_release_notice = getattr(
     _rust_git_commit_summary, "render_prepared_git_release_notice", None
 )
 
+_rust_render_prepared_gitlab_release_notice = getattr(
+    _rust_git_commit_summary, "render_prepared_gitlab_release_notice", None
+)
+
 TOPIC_WITH_BRANCH_TEMPLATE = "{repo} / {branch}"
 TOPIC_WITH_PR_OR_ISSUE_INFO_TEMPLATE = "{repo} / {type} #{id} {title}"
 TOPIC_WITH_RELEASE_TEMPLATE = "{repo} / {tag} {title}"
@@ -151,6 +155,9 @@ RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME = (
 RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME_WITHOUT_URL = (
     "Release {release_name} for tag {tagname} was {action}."
 )
+
+_python_gitlab_release_link_template = RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME
+_python_gitlab_release_plain_template = RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME_WITHOUT_URL
 
 
 def get_assignee_string(assignees: list[dict[str, Any]]) -> str:
@@ -667,6 +674,28 @@ def get_release_event_message(
         release_name=release_name,
         url=url,
     )
+
+
+def render_gitlab_release_notice(
+    action: str,
+    tagname: str,
+    release_name: str,
+    template: str,
+    *,
+    url: str | None = None,
+) -> str:
+    uses_default_template = template is (
+        _python_gitlab_release_plain_template
+        if url is None
+        else _python_gitlab_release_link_template
+    )
+    if uses_default_template and _rust_render_prepared_gitlab_release_notice is not None:
+        rendered = _rust_render_prepared_gitlab_release_notice(action, tagname, release_name, url)
+        if isinstance(rendered, str):
+            return rendered
+    if url is None:
+        return template.format(release_name=release_name, tagname=tagname, action=action)
+    return template.format(release_name=release_name, url=url, tagname=tagname, action=action)
 
 
 def get_short_sha(sha: str) -> str:

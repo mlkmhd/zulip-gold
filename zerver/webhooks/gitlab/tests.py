@@ -669,6 +669,16 @@ A trivial change that should probably be ignored.
                     "release_hook", expected_topic_name, expected_message, custom_payload=payload
                 )
 
+    def test_release_delete_ignores_url_and_description(self) -> None:
+        payload = orjson.loads(self.get_body("release_hook"))
+        payload.update(action="delete", url=17, description={"ignored": True})
+        self.check_webhook(
+            "release_hook",
+            "release-webhook-example",
+            "Release v1.1 for tag v1.1 was deleted.",
+            custom_payload=payload,
+        )
+
     def test_release_created_event_message_custom_topic_in_url(self) -> None:
         self.url = self.build_webhook_url("topic=Specific%20topic")
         expected_topic_name = "Specific topic"

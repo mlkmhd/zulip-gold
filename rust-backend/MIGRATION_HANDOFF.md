@@ -13039,3 +13039,12 @@ Rust renders the existing shared GitHub and Gogs release notice from the
 five prepared strings. Gitea uses the Gogs webhook dispatcher. Input
 selection, tag-as-name fallback, URLs, topics, dispatch and actual
 release operations do not change; neither does independent HTTP coverage.
+
+
+### Prepared GitLab release notices
+
+Rust renders the linked create/update body and the no-link deletion
+body. Django still validates the payload and prepares action wording,
+topic and optional quoted description; it does not inspect URL or
+description for delete events. No release operation, dispatch or
+independent HTTP coverage changes.

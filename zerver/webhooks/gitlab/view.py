@@ -33,6 +33,7 @@ from zerver.lib.webhooks.git import (
     get_push_tag_event_message,
     get_remove_branch_event_message,
     is_branch_name_notifiable,
+    render_gitlab_release_notice,
 )
 from zerver.models import Realm, UserProfile
 
@@ -434,13 +435,13 @@ def get_release_event_body(
     message_action = f"{action}d"
 
     if action == "delete":
-        body = RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME_WITHOUT_URL.format(
-            release_name=name, tagname=tag, action=message_action
+        body = render_gitlab_release_notice(
+            message_action, tag, name, RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME_WITHOUT_URL
         )
     else:
         url = payload["url"].tame(check_string)
-        body = RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME.format(
-            release_name=name, url=url, tagname=tag, action=message_action
+        body = render_gitlab_release_notice(
+            message_action, tag, name, RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME, url=url
         )
 
         if "description" in payload:
