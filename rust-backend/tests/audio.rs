@@ -233,7 +233,8 @@ fn static_exemptions_compare_netloc_scheme_and_public_upload_prefix() {
         ("http://chat.example/a.mp3", false),
         ("https://CHAT.example/a.mp3", false),
         ("/user_uploads/a.mp3", true),
-        ("relative/a.mp3", true),
+        // A generic relative media link is not a trusted static URL.
+        ("relative/a.mp3", false),
         ("//chat.example/a.mp3", false),
         ("https://uploads.example/base/a.mp3", true),
         ("https://uploads.example/base.evil/a.mp3", false),
