@@ -134,6 +134,10 @@ _rust_render_github_discussion_label = getattr(
     _rust_github_build_status, "render_github_discussion_label", None
 )
 
+_rust_render_github_discussion_category = getattr(
+    _rust_github_build_status, "render_github_discussion_category", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -156,6 +160,8 @@ DISCUSSION_TEMPLATES = {
 _python_discussion_label_templates = {
     key: DISCUSSION_TEMPLATES[key] for key in ("labeled", "unlabeled")
 }
+
+_python_discussion_category_template = DISCUSSION_TEMPLATES["category_changed"]
 
 CHECK_RUN_CONCLUSION_EMOJI = {
     "success": ":check:",
@@ -615,6 +621,26 @@ def get_discussion_body(helper: Helper) -> str:
             for key in ("sender", "label", "discussion_number", "configured_title", "url")
         }
         rendered = _rust_render_github_discussion_label(*fields.values(), action == "labeled")
+        if isinstance(rendered, str):
+            return rendered
+        return DISCUSSION_TEMPLATE.format_map(fields)
+    if (
+        _rust_render_github_discussion_category is not None
+        and action == "category_changed"
+        and DISCUSSION_TEMPLATE is _python_discussion_category_template
+    ):
+        fields = {
+            key: context[key]
+            for key in (
+                "sender",
+                "discussion_number",
+                "configured_title",
+                "url",
+                "old_category",
+                "category",
+            )
+        }
+        rendered = _rust_render_github_discussion_category(*fields.values())
         if isinstance(rendered, str):
             return rendered
         return DISCUSSION_TEMPLATE.format_map(fields)

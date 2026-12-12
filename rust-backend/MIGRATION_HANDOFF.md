@@ -13235,3 +13235,10 @@ Rust renders added and removed label announcements from the fields that
 the existing templates request, in their original lookup order.
 Other templates, event selection, label state, routing and independent
 HTTP coverage are unchanged.
+
+
+### Prepared GitHub discussion category notices
+
+Rust renders the existing category-change announcement. Django still
+validates each event and reads only the original fields in template
+order. It does not change categories, permissions or HTTP coverage.

@@ -1352,3 +1352,42 @@ pub(crate) fn render_github_discussion_label<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_discussion_category<'py>(
+    sender: &Bound<'py, PyAny>,
+    number: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    old_category: &Bound<'_, PyAny>,
+    new_category: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let title = title.cast_exact::<PyString>().ok()?;
+    let url = url.cast_exact::<PyString>().ok()?;
+    let old_category = old_category.cast_exact::<PyString>().ok()?;
+    let new_category = new_category.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let number = python_string_bytes(&number)?;
+    let title = python_string_bytes(title)?;
+    let url = python_string_bytes(url)?;
+    let old_category = python_string_bytes(old_category)?;
+    let new_category = python_string_bytes(new_category)?;
+    let text = [
+        sender.as_ref(),
+        b" changed the category of [discussion #",
+        number.as_ref(),
+        title.as_ref(),
+        b"](",
+        url.as_ref(),
+        b") from ",
+        old_category.as_ref(),
+        b" to ",
+        new_category.as_ref(),
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}
