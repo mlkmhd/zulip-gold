@@ -56,6 +56,10 @@ _rust_render_prepared_issue_taxonomy = getattr(
     _rust_git_commit_summary, "render_prepared_issue_taxonomy", None
 )
 
+_rust_render_prepared_git_branch_notice = getattr(
+    _rust_git_commit_summary, "render_prepared_git_branch_notice", None
+)
+
 TOPIC_WITH_BRANCH_TEMPLATE = "{repo} / {branch}"
 TOPIC_WITH_PR_OR_ISSUE_INFO_TEMPLATE = "{repo} / {type} #{id} {title}"
 TOPIC_WITH_RELEASE_TEMPLATE = "{repo} / {tag} {title}"
@@ -102,6 +106,9 @@ FORCE_PUSH_COMMITS_MESSAGE_TEMPLATE = (
 CREATE_BRANCH_MESSAGE_TEMPLATE = "{user_name} created [{branch_name}]({url}) branch."
 CREATE_BRANCH_WITHOUT_URL_MESSAGE_TEMPLATE = "{user_name} created {branch_name} branch."
 REMOVE_BRANCH_MESSAGE_TEMPLATE = "{user_name} deleted branch {branch_name}."
+_python_create_branch_message_template = CREATE_BRANCH_MESSAGE_TEMPLATE
+_python_create_branch_without_url_message_template = CREATE_BRANCH_WITHOUT_URL_MESSAGE_TEMPLATE
+_python_remove_branch_message_template = REMOVE_BRANCH_MESSAGE_TEMPLATE
 
 ISSUE_LABELED_OR_UNLABELED_MESSAGE_TEMPLATE = (
     "[{user_name}]({user_url}) {action} the {label_name} label {preposition} [Issue #{id}]({url})."
@@ -260,6 +267,16 @@ def get_force_push_commits_event_message(
 
 
 def get_create_branch_event_message(user_name: str, url: str | None, branch_name: str) -> str:
+    uses_default_template = (
+        CREATE_BRANCH_WITHOUT_URL_MESSAGE_TEMPLATE
+        is _python_create_branch_without_url_message_template
+        if url is None
+        else CREATE_BRANCH_MESSAGE_TEMPLATE is _python_create_branch_message_template
+    )
+    if uses_default_template and _rust_render_prepared_git_branch_notice is not None:
+        rendered = _rust_render_prepared_git_branch_notice(user_name, branch_name, url, True)
+        if isinstance(rendered, str):
+            return rendered
     if url is None:
         return CREATE_BRANCH_WITHOUT_URL_MESSAGE_TEMPLATE.format(
             user_name=user_name,
@@ -273,6 +290,13 @@ def get_create_branch_event_message(user_name: str, url: str | None, branch_name
 
 
 def get_remove_branch_event_message(user_name: str, branch_name: str) -> str:
+    if (
+        REMOVE_BRANCH_MESSAGE_TEMPLATE is _python_remove_branch_message_template
+        and _rust_render_prepared_git_branch_notice is not None
+    ):
+        rendered = _rust_render_prepared_git_branch_notice(user_name, branch_name, None, False)
+        if isinstance(rendered, str):
+            return rendered
     return REMOVE_BRANCH_MESSAGE_TEMPLATE.format(
         user_name=user_name,
         branch_name=branch_name,

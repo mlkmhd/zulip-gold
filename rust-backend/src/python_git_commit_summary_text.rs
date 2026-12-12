@@ -278,3 +278,36 @@ pub(crate) fn render_prepared_issue_taxonomy<'py>(
     let template = if title.is_none() { plain } else { titled };
     template.call_method("format", (), Some(&fields))
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_git_branch_notice<'py>(
+    author: &Bound<'py, PyAny>,
+    branch: &Bound<'_, PyAny>,
+    url: Option<&Bound<'_, PyAny>>,
+    created: bool,
+) -> Option<Bound<'py, PyString>> {
+    let author = author.cast_exact::<PyString>().ok()?;
+    let branch = python_string_bytes(branch.cast_exact::<PyString>().ok()?)?;
+    let mut output = python_string_bytes(author)?.into_owned();
+    if created {
+        output.extend_from_slice(b" created ");
+        if let Some(url) = url {
+            output.extend_from_slice(b"[");
+            output.extend_from_slice(&branch);
+            output.extend_from_slice(b"](");
+            output.extend_from_slice(&python_string_bytes(url.cast_exact::<PyString>().ok()?)?);
+            output.extend_from_slice(b")");
+        } else {
+            output.extend_from_slice(&branch);
+        }
+        output.extend_from_slice(b" branch.");
+    } else {
+        if url.is_some() {
+            return None;
+        }
+        output.extend_from_slice(b" deleted branch ");
+        output.extend_from_slice(&branch);
+        output.extend_from_slice(b".");
+    }
+    python_string_from_bytes(author.py(), &output)
+}

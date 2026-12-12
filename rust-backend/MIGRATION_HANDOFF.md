@@ -13021,3 +13021,13 @@ validated build name, URL, and branch. Django still reads and validates
 the state, chooses the event and topic, and dispatches notifications.
 Other deploy messages retain their existing dynamic Python templates.
 Independent HTTP coverage is unchanged.
+
+
+### Prepared Git branch creation and deletion notices
+
+The shared helper renders the three prepared branch notice forms in Rust:
+creation with a link, creation without a link, and deletion. An empty URL
+still produces a link; Unicode and Python-only code points are preserved.
+Custom templates and string subclasses retain Python formatting.
+Integration code still owns filtering, routing, and dispatch. No Git
+operation is performed and independent HTTP coverage is unchanged.
