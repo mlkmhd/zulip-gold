@@ -13158,3 +13158,11 @@ Rust formats the enable, disable and ready-for-review notifications
 using the same prepared fields. Django still validates the payload,
 chooses the message and dispatches it. Nothing changes in actual merges,
 review state or independent HTTP coverage.
+
+
+### Prepared GitHub issue transfer-out notices
+
+Rust formats the existing prepared issue-transfer announcement. Django
+still validates the event, resolves fields, determines the destination
+and dispatches the notice. This changes neither issue state nor
+independent HTTP coverage.
