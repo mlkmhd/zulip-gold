@@ -69,6 +69,8 @@ _rust_render_github_ref_event = getattr(_rust_github_build_status, "render_githu
 
 _rust_render_github_check_run = getattr(_rust_github_build_status, "render_github_check_run", None)
 
+_rust_render_github_star = getattr(_rust_github_build_status, "render_github_star", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -957,10 +959,17 @@ def get_check_run_body(helper: Helper) -> str:
     return _format_check_run_notice(**kwargs)
 
 
+def _format_star_notice(user: str, user_url: str, action: str, repo: str, url: str) -> str:
+    if _rust_render_github_star is not None:
+        rendered = _rust_render_github_star(user, user_url, action, repo, url)
+        if isinstance(rendered, str):
+            return rendered
+    return f"[{user}]({user_url}) {action} the repository [{repo}]({url})."
+
+
 def get_star_body(helper: Helper) -> str:
     payload = helper.payload
-    template = "[{user}]({user_url}) {action} the repository [{repo}]({url})."
-    return template.format(
+    return _format_star_notice(
         user=get_sender_name(helper),
         user_url=get_sender_url(payload),
         action="starred" if payload["action"].tame(check_string) == "created" else "unstarred",

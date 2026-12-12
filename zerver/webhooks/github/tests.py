@@ -31,6 +31,24 @@ class GitHubWebhookTest(WebhookTestCase):
         expected_topic_name = "Hello-World"
         self.check_webhook("star", expected_topic_name, expected_message)
 
+    def test_unstar_event(self) -> None:
+        self.check_webhook(
+            "star",
+            "repo",
+            "[fixture](https://example.test/fixture) unstarred the repository "
+            "[fixture/repo](https://example.test/fixture/repo).",
+            custom_payload={
+                "action": "deleted",
+                "sender": {"login": "fixture", "html_url": "https://example.test/fixture"},
+                "repository": {
+                    "name": "repo",
+                    "full_name": "fixture/repo",
+                    "private": False,
+                    "html_url": "https://example.test/fixture/repo",
+                },
+            },
+        )
+
     def test_ping_organization_event(self) -> None:
         expected_message = "GitHub webhook has been successfully configured by eeshangarg."
         self.check_webhook("ping__organization", "zulip-test-org", expected_message)

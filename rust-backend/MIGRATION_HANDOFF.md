@@ -13101,3 +13101,11 @@ strings. Django still handles payload validation, short hashes, URL
 construction, emoji selection, final whitespace trimming and dispatch.
 Existing filtering is unchanged. This neither runs a check nor changes
 independent HTTP coverage.
+
+
+### Prepared GitHub star notices
+
+Rust formats both starring and unstarring messages using the same five
+prepared strings. Django still selects the action, resolves the sender,
+validates repository fields, chooses the topic and dispatches the notice.
+This does not change any star, repository or independent HTTP operation.
