@@ -13075,3 +13075,12 @@ Django still selects the sender, validates the state, maps indicators,
 builds the topic and dispatches the notice. Python's final status
 whitespace trimming remains in place. No actual deployment, state
 mutation or independent HTTP coverage changes.
+
+
+### Prepared GitHub fork and generic reference notices
+
+Rust renders fork messages and GitHub generic create/delete reference
+notices, preserving labels, links, string formatting compatibility and
+the existing final Python trimming. Django still validates and selects
+fields, filters events, chooses topics and dispatches messages. No actual
+fork or reference operation or independent HTTP coverage changes.

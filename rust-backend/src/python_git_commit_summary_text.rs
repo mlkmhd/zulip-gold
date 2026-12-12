@@ -553,3 +553,49 @@ pub(crate) fn render_github_deployment_status<'py>(
     .concat();
     python_string_from_bytes(emoji.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_fork<'py>(
+    sender: &Bound<'py, PyAny>,
+    repository: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(sender)?,
+        python_string_bytes(repository.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [sender_bytes, repository, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [sender_bytes, b" forked [", repository, b"](", url, b")."].concat();
+    python_string_from_bytes(sender.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_github_ref_event<'py>(
+    sender: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    ref_type: &Bound<'_, PyAny>,
+    reference: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(sender)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(ref_type.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(reference.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [sender_bytes, action, ref_type, reference] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        sender_bytes,
+        b" ",
+        action,
+        b" ",
+        ref_type,
+        b" ",
+        reference,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(sender.py(), &output)
+}

@@ -63,6 +63,9 @@ _rust_render_github_deployment_status = getattr(
     _rust_github_build_status, "render_github_deployment_status", None
 )
 
+_rust_render_github_fork = getattr(_rust_github_build_status, "render_github_fork", None)
+_rust_render_github_ref_event = getattr(_rust_github_build_status, "render_github_ref_event", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -313,10 +316,18 @@ def get_issue_milestoned_or_demilestoned_body(helper: Helper) -> str:
     )
 
 
+def _format_fork_notice(sender: str, repository: str, url: str) -> str:
+    if _rust_render_github_fork is not None:
+        rendered = _rust_render_github_fork(sender, repository, url)
+        if isinstance(rendered, str):
+            return rendered
+    return f"{sender} forked [{repository}]({url})."
+
+
 def get_fork_body(helper: Helper) -> str:
     payload = helper.payload
     forkee = payload["forkee"]
-    return "{} forked [{}]({}).".format(
+    return _format_fork_notice(
         get_sender_name(helper),
         forkee["name"].tame(check_string),
         forkee["html_url"].tame(check_string),
@@ -352,15 +363,20 @@ def _format_deployment_status_notice(emoji: str, state: str) -> str:
     return f"{emoji} Deployment changed status to {state}.".strip()
 
 
+def _format_ref_notice(sender: str, action: str, ref_type: str, ref: str) -> str:
+    if _rust_render_github_ref_event is not None:
+        rendered = _rust_render_github_ref_event(sender, action, ref_type, ref)
+        if isinstance(rendered, str):
+            return rendered.rstrip()
+    return f"{sender} {action} {ref_type} {ref}.".rstrip()
+
+
 def get_create_or_delete_body(action: str, helper: Helper) -> str:
     payload = helper.payload
     ref_type = payload["ref_type"].tame(check_string)
-    return "{} {} {} {}.".format(
-        get_sender_name(helper),
-        action,
-        ref_type,
-        payload["ref"].tame(check_string),
-    ).rstrip()
+    return _format_ref_notice(
+        get_sender_name(helper), action, ref_type, payload["ref"].tame(check_string)
+    )
 
 
 def get_commit_comment_body(helper: Helper) -> str:
