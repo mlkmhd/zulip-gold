@@ -2,6 +2,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_int, check_string
@@ -38,6 +39,18 @@ ALL_EVENT_TYPES = [
 ]
 
 
+_sonarr_display = load_native_contract("ZULIP_RUST_SONARR_DISPLAY", "SONARR_DISPLAY_API")
+_render_prepared_sonarr = getattr(_sonarr_display, "render_prepared_sonarr", None)
+
+
+def render_notice(event: str, template: str, **fields: str | int) -> str:
+    if callable(_render_prepared_sonarr):
+        rendered = _render_prepared_sonarr(event, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**fields)
+
+
 @webhook_view("Sonarr", all_event_types=ALL_EVENT_TYPES)
 @typed_endpoint
 def api_sonarr_webhook(
@@ -72,20 +85,26 @@ def get_topic_for_http_request(payload: WildValue) -> str:
 
 
 def get_body_for_health_check_event(payload: WildValue) -> str:
-    return SONARR_MESSAGE_TEMPLATE_HEALTH_CHECK.format(
-        message=payload["message"].tame(check_string)
+    return render_notice(
+        "health",
+        SONARR_MESSAGE_TEMPLATE_HEALTH_CHECK,
+        message=payload["message"].tame(check_string),
     )
 
 
 def get_body_for_episodes_renamed_event(payload: WildValue) -> str:
-    return SONARR_MESSAGE_TEMPLATE_EPISODES_RENAMED.format(
-        series_title=payload["series"]["title"].tame(check_string)
+    return render_notice(
+        "rename",
+        SONARR_MESSAGE_TEMPLATE_EPISODES_RENAMED,
+        series_title=payload["series"]["title"].tame(check_string),
     )
 
 
 def get_body_for_series_deleted_event(payload: WildValue) -> str:
-    return SONARR_MESSAGE_TEMPLATE_SERIES_DELETED.format(
-        series_title=payload["series"]["title"].tame(check_string)
+    return render_notice(
+        "series-delete",
+        SONARR_MESSAGE_TEMPLATE_SERIES_DELETED,
+        series_title=payload["series"]["title"].tame(check_string),
     )
 
 
@@ -99,7 +118,7 @@ def get_body_for_episode_imported_upgrade_event(payload: WildValue) -> str:
         "old_quality": payload["deletedFiles"][0]["quality"].tame(check_string),
     }
 
-    return SONARR_MESSAGE_TEMPLATE_EPISODE_IMPORTED_UPGRADE.format(**data)
+    return render_notice("upgrade", SONARR_MESSAGE_TEMPLATE_EPISODE_IMPORTED_UPGRADE, **data)
 
 
 def get_body_for_episode_imported_event(payload: WildValue) -> str:
@@ -110,7 +129,7 @@ def get_body_for_episode_imported_event(payload: WildValue) -> str:
         "episode_name": payload["episodes"][0]["title"].tame(check_string),
     }
 
-    return SONARR_MESSAGE_TEMPLATE_EPISODE_IMPORTED.format(**data)
+    return render_notice("import", SONARR_MESSAGE_TEMPLATE_EPISODE_IMPORTED, **data)
 
 
 def get_body_for_episode_grabbed_event(payload: WildValue) -> str:
@@ -121,7 +140,7 @@ def get_body_for_episode_grabbed_event(payload: WildValue) -> str:
         "episode_name": payload["episodes"][0]["title"].tame(check_string),
     }
 
-    return SONARR_MESSAGE_TEMPLATE_EPISODE_GRABBED.format(**data)
+    return render_notice("grab", SONARR_MESSAGE_TEMPLATE_EPISODE_GRABBED, **data)
 
 
 def get_body_for_episode_deleted_upgrade_event(payload: WildValue) -> str:
@@ -132,7 +151,7 @@ def get_body_for_episode_deleted_upgrade_event(payload: WildValue) -> str:
         "episode_name": payload["episodes"][0]["title"].tame(check_string),
     }
 
-    return SONARR_MESSAGE_TEMPLATE_EPISODE_DELETED_UPGRADE.format(**data)
+    return render_notice("delete-upgrade", SONARR_MESSAGE_TEMPLATE_EPISODE_DELETED_UPGRADE, **data)
 
 
 def get_body_for_episode_deleted_event(payload: WildValue) -> str:
@@ -143,7 +162,7 @@ def get_body_for_episode_deleted_event(payload: WildValue) -> str:
         "episode_name": payload["episodes"][0]["title"].tame(check_string),
     }
 
-    return SONARR_MESSAGE_TEMPLATE_EPISODE_DELETED.format(**data)
+    return render_notice("delete", SONARR_MESSAGE_TEMPLATE_EPISODE_DELETED, **data)
 
 
 def get_body_for_http_request(payload: WildValue) -> str:

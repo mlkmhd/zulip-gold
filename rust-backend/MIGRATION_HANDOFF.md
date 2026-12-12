@@ -68,6 +68,13 @@ Rust renders nine existing prepared Radarr messages. Django still validates
 events, selects topics and reasons, and dispatches notifications. This does
 not change independent HTTP coverage.
 
+## متن اعلان‌های Sonarr
+
+Rust renders eight prepared notification bodies, preserving the decimal
+format of Python-sized season and episode numbers. Django still validates,
+chooses topics and event types, and dispatches notifications. This does
+not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
