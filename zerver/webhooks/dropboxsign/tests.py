@@ -1,6 +1,8 @@
 from typing_extensions import override
 
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.lib.validator import wrap_wild_value
+from zerver.webhooks.dropboxsign.view import get_message_body
 
 
 class DropboxSignHookTests(WebhookTestCase):
@@ -70,6 +72,29 @@ class DropboxSignHookTests(WebhookTestCase):
         self.check_webhook(
             "callback_test", expected_topic_name, expected_message, content_type=None
         )
+
+    def test_prepared_signature_groups(self) -> None:
+        title = "Contract {draft} ☃"
+        signatures = [
+            {"status_code": "signed", "signer_name": "A"},
+            {"status_code": "ignored", "signer_name": "Not displayed"},
+            {"status_code": "awaiting_signature", "signer_name": "B"},
+            {"status_code": "signed", "signer_name": "C"},
+            {"status_code": "awaiting_signature", "signer_name": "B"},
+        ]
+        for signers, expected in (
+            (signatures, "is awaiting the signature of B, and B, and was just signed by A, and C"),
+            (signatures[1:2], ""),
+            (
+                [{"status_code": "signed", "signer_name": chr(0xD800)}],
+                "was just signed by " + chr(0xD800),
+            ),
+        ):
+            with self.subTest(signers=signers):
+                payload = wrap_wild_value(
+                    "request", {"signature_request": {"title": title, "signatures": signers}}
+                )
+                self.assertEqual(get_message_body(payload), f"The `{title}` document {expected}.")
 
     @override
     def get_payload(self, fixture_name: str) -> dict[str, str]:

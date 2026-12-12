@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 from pydantic import Json
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import ApiParamConfig, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
@@ -15,6 +16,12 @@ WAS_JUST_SIGNED_BY = "was just signed by {signed_recipients}"
 BODY = "The `{contract_title}` document {actions}."
 
 
+_dropboxsign_display = load_native_contract(
+    "ZULIP_RUST_DROPBOXSIGN_DISPLAY", "DROPBOXSIGN_DISPLAY_API"
+)
+_render_prepared_dropboxsign = getattr(_dropboxsign_display, "render_prepared_dropboxsign", None)
+
+
 def get_message_body(payload: WildValue) -> str:
     contract_title = payload["signature_request"]["title"].tame(check_string)
     recipients: dict[str, list[str]] = {}
@@ -24,6 +31,15 @@ def get_message_body(payload: WildValue) -> str:
         status_code = signature["status_code"].tame(check_string)
         recipients.setdefault(status_code, [])
         recipients[status_code].append(signature["signer_name"].tame(check_string))
+
+    if callable(_render_prepared_dropboxsign):
+        rendered = _render_prepared_dropboxsign(
+            contract_title,
+            recipients.get("awaiting_signature", []),
+            recipients.get("signed", []),
+        )
+        if isinstance(rendered, str):
+            return rendered
 
     recipients_text = ""
     if recipients.get("awaiting_signature"):
