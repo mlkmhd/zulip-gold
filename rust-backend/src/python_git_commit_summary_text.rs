@@ -1523,3 +1523,55 @@ pub(crate) fn render_github_discussion_transfer<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_discussion_answer<'py>(
+    sender: &Bound<'py, PyAny>,
+    number: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    opening_fence: &Bound<'_, PyAny>,
+    body: &Bound<'_, PyAny>,
+    closing_fence: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = python_string_bytes(sender.cast_exact::<PyString>().ok()?)?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let number = python_string_bytes(&number)?;
+    let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+    let prefix = [
+        sender.as_ref(),
+        b" marked [comment #",
+        number.as_ref(),
+        b"](",
+        url.as_ref(),
+        b")",
+    ];
+    if opening_fence.is_none() && body.is_none() && closing_fence.is_none() {
+        let suffix: &[&[u8]] = &[b" as not the answer."];
+        let text: Vec<u8> = prefix
+            .into_iter()
+            .chain(suffix.iter().copied())
+            .flatten()
+            .copied()
+            .collect();
+        return python_string_from_bytes(py, &text);
+    }
+    let opening_fence = python_string_bytes(opening_fence.cast_exact::<PyString>().ok()?)?;
+    let closing_fence = python_string_bytes(closing_fence.cast_exact::<PyString>().ok()?)?;
+    let body = python_string_bytes(body.cast_exact::<PyString>().ok()?)?;
+    let suffix: &[&[u8]] = &[
+        b" as the answer:\n\n",
+        opening_fence.as_ref(),
+        b" quote\n",
+        body.as_ref(),
+        b"\n",
+        closing_fence.as_ref(),
+    ];
+    let text: Vec<u8> = prefix
+        .into_iter()
+        .chain(suffix.iter().copied())
+        .flatten()
+        .copied()
+        .collect();
+    python_string_from_bytes(py, &text)
+}

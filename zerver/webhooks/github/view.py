@@ -150,6 +150,10 @@ _rust_render_github_discussion_transfer = getattr(
     _rust_github_build_status, "render_github_discussion_transfer", None
 )
 
+_rust_render_github_discussion_answer = getattr(
+    _rust_github_build_status, "render_github_discussion_answer", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -184,6 +188,10 @@ _python_discussion_simple_templates = {
 }
 
 _python_discussion_transfer_template = DISCUSSION_TEMPLATES["transferred"]
+
+_python_discussion_answer_templates = {
+    key: DISCUSSION_TEMPLATES[key] for key in ("answered", "unanswered")
+}
 
 CHECK_RUN_CONCLUSION_EMOJI = {
     "success": ":check:",
@@ -731,6 +739,31 @@ def get_discussion_body(helper: Helper) -> str:
         if isinstance(rendered, str):
             return rendered
         return DISCUSSION_TEMPLATE.format_map(fields)
+    if (
+        _rust_render_github_discussion_answer is not None
+        and action in _python_discussion_answer_templates
+        and DISCUSSION_TEMPLATE is _python_discussion_answer_templates[action]
+    ):
+        sender = context["sender"]
+        comment_id = context["comment_id"]
+        url = context["answer_url"]
+        if action == "answered":
+            opening_fence = context["answer_body_fence"]
+            body = context["answer_body"]
+            closing_fence = context["answer_body_fence"]
+        else:
+            opening_fence = body = closing_fence = None
+        rendered = _rust_render_github_discussion_answer(
+            sender, comment_id, url, opening_fence, body, closing_fence
+        )
+        if isinstance(rendered, str):
+            return rendered
+        if action == "answered":
+            return (
+                f"{sender} marked [comment #{comment_id}]({url}) as the answer:\n\n"
+                f"{opening_fence} quote\n{body}\n{closing_fence}"
+            )
+        return f"{sender} marked [comment #{comment_id}]({url}) as not the answer."
     return DISCUSSION_TEMPLATE.format_map(context)
 
 

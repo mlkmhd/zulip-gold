@@ -13266,3 +13266,11 @@ Rust renders the transfer notice using the original repository names,
 discussion numbers, optional title and link. Django retains field
 validation and lazy lookup order, event selection, configuration and
 delivery. No transfer or independent HTTP behavior changes.
+
+
+### Prepared GitHub discussion answer notices
+
+Rust renders answered and unanswered announcements. Django still
+selects the old or current answer, validates fields and computes quote
+fences in their original lookup order. Unanswered notices never read
+the body. Routing and independent HTTP coverage are unchanged.

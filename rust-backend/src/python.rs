@@ -1869,7 +1869,7 @@ mod _zulip_backend {
         build_prepared_git_comment_message, build_prepared_pr_event_body,
         finish_git_commit_summary_text, finish_gitlab_pipeline, format_prepared_tag_event,
         render_github_check_run, render_github_comment_action, render_github_commit_status,
-        render_github_deployment, render_github_deployment_status,
+        render_github_deployment, render_github_deployment_status, render_github_discussion_answer,
         render_github_discussion_category, render_github_discussion_label,
         render_github_discussion_simple, render_github_discussion_state,
         render_github_discussion_transfer, render_github_fork, render_github_issue_transfer_in,
