@@ -36,9 +36,22 @@ class IntercomWebHookTests(WebhookTestCase):
             custom_payload=payload,
         )
 
+    def test_admin_away_mode_trims_one_trailing_period(self) -> None:
+        payload = orjson.loads(self.get_body("admin_away_mode_updated"))
+        for reason, expected in ((".", "away."), ("Vacation..", "away (Vacation.).")):
+            with self.subTest(reason=reason):
+                payload["data"]["item"]["away_status_reason"] = reason
+                self.check_webhook(
+                    "admin_away_mode_updated",
+                    f"Admin: {BO_NAME}",
+                    f"{BO_NAME} is {expected}",
+                    custom_payload=payload,
+                )
+
     def test_admin_away_mode_disabled(self) -> None:
         payload = orjson.loads(self.get_body("admin_away_mode_updated"))
         payload["data"]["item"]["away_mode_enabled"] = False
+        del payload["data"]["item"]["away_status_reason"]
         self.check_webhook(
             "admin_away_mode_updated",
             f"Admin: {BO_NAME}",

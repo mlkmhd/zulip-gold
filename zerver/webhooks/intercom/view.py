@@ -4,6 +4,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import return_success_on_head_request, webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -16,6 +17,17 @@ ADMIN_ROLE_UPDATED_TEMPLATE = "{name} is {phrase} an admin."
 ADMIN_AWAY_MODE_UPDATED_TEMPLATE = "{name} is {away_status}{reason}."
 
 ADMIN_LOGIN_LOGOUT_TEMPLATE = "{name} {phrase}."
+
+_intercom_display = load_native_contract("ZULIP_RUST_INTERCOM_DISPLAY", "INTERCOM_DISPLAY_API")
+_render_prepared_intercom = getattr(_intercom_display, "render_prepared_intercom", None)
+
+
+def render_admin_body(kind: str, name: str, detail: str = "") -> str | None:
+    if callable(_render_prepared_intercom):
+        rendered = _render_prepared_intercom(kind, name, detail)
+        if isinstance(rendered, str):
+            return rendered
+    return None
 
 
 def get_admin_name(payload: WildValue) -> str:
@@ -43,11 +55,19 @@ def get_admin_activity_log_event_created_message(payload: WildValue) -> str:
 
 
 def get_admin_role_updated_message(phrase: str, payload: WildValue) -> str:
-    return ADMIN_ROLE_UPDATED_TEMPLATE.format(name=get_admin_name(payload), phrase=phrase)
+    name = get_admin_name(payload)
+    rendered = render_admin_body("role", name, phrase)
+    if rendered is not None:
+        return rendered
+    return ADMIN_ROLE_UPDATED_TEMPLATE.format(name=name, phrase=phrase)
 
 
 def get_admin_login_logout_message(phrase: str, payload: WildValue) -> str:
-    return ADMIN_LOGIN_LOGOUT_TEMPLATE.format(name=get_admin_name(payload), phrase=phrase)
+    name = get_admin_name(payload)
+    rendered = render_admin_body("session", name, phrase)
+    if rendered is not None:
+        return rendered
+    return ADMIN_LOGIN_LOGOUT_TEMPLATE.format(name=name, phrase=phrase)
 
 
 def get_admin_away_mode_updated_message(payload: WildValue) -> str:
@@ -57,12 +77,18 @@ def get_admin_away_mode_updated_message(payload: WildValue) -> str:
     if away_mode_enabled:
         away_status = "away"
         reason_value = payload["data"]["item"]["away_status_reason"].tame(check_string)
+        rendered = render_admin_body("away", admin_name, reason_value)
+        if rendered is not None:
+            return rendered
 
         # Strip trailing period if exists,
         # since reason will be wrapped inside parentheses.
         reason_value = reason_value.removesuffix(".")
         reason = f" ({reason_value})" if reason_value else ""
     else:
+        rendered = render_admin_body("available", admin_name)
+        if rendered is not None:
+            return rendered
         away_status = "now available"
         reason = ""
 
