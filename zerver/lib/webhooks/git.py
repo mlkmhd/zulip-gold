@@ -60,6 +60,10 @@ _rust_render_prepared_git_branch_notice = getattr(
     _rust_git_commit_summary, "render_prepared_git_branch_notice", None
 )
 
+_rust_render_prepared_git_release_notice = getattr(
+    _rust_git_commit_summary, "render_prepared_git_release_notice", None
+)
+
 TOPIC_WITH_BRANCH_TEMPLATE = "{repo} / {branch}"
 TOPIC_WITH_PR_OR_ISSUE_INFO_TEMPLATE = "{repo} / {type} #{id} {title}"
 TOPIC_WITH_RELEASE_TEMPLATE = "{repo} / {tag} {title}"
@@ -140,6 +144,7 @@ _rust_format_prepared_tag_event = getattr(
 )
 
 RELEASE_MESSAGE_TEMPLATE = "{user_name} {action} release [{release_name}]({url}) for tag {tagname}."
+_python_release_message_template = RELEASE_MESSAGE_TEMPLATE
 RELEASE_MESSAGE_TEMPLATE_WITHOUT_USER_NAME = (
     "Release [{release_name}]({url}) for tag {tagname} was {action}."
 )
@@ -646,15 +651,22 @@ def get_commits_content(commits_data: list[dict[str, Any]], is_truncated: bool =
 def get_release_event_message(
     user_name: str, action: str, tagname: str, release_name: str, url: str
 ) -> str:
-    content = RELEASE_MESSAGE_TEMPLATE.format(
+    if (
+        RELEASE_MESSAGE_TEMPLATE is _python_release_message_template
+        and _rust_render_prepared_git_release_notice is not None
+    ):
+        rendered = _rust_render_prepared_git_release_notice(
+            user_name, action, tagname, release_name, url
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return RELEASE_MESSAGE_TEMPLATE.format(
         user_name=user_name,
         action=action,
         tagname=tagname,
         release_name=release_name,
         url=url,
     )
-
-    return content
 
 
 def get_short_sha(sha: str) -> str:

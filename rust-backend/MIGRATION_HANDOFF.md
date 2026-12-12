@@ -13031,3 +13031,11 @@ still produces a link; Unicode and Python-only code points are preserved.
 Custom templates and string subclasses retain Python formatting.
 Integration code still owns filtering, routing, and dispatch. No Git
 operation is performed and independent HTTP coverage is unchanged.
+
+
+### Prepared Git release notices
+
+Rust renders the existing shared GitHub and Gogs release notice from the
+five prepared strings. Gitea uses the Gogs webhook dispatcher. Input
+selection, tag-as-name fallback, URLs, topics, dispatch and actual
+release operations do not change; neither does independent HTTP coverage.

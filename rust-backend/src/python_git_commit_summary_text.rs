@@ -311,3 +311,36 @@ pub(crate) fn render_prepared_git_branch_notice<'py>(
     }
     python_string_from_bytes(author.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_prepared_git_release_notice<'py>(
+    author: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    tag: &Bound<'_, PyAny>,
+    name: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let author = author.cast_exact::<PyString>().ok()?;
+    let fields = [
+        python_string_bytes(author)?,
+        python_string_bytes(action.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(name.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+        python_string_bytes(tag.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [author_bytes, action, name, url, tag] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let output = [
+        author_bytes,
+        b" ",
+        action,
+        b" release [",
+        name,
+        b"](",
+        url,
+        b") for tag ",
+        tag,
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(author.py(), &output)
+}
