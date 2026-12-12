@@ -128,6 +128,13 @@ Rust formats the violation heading, optional reaction link and prepared
 metric rows. Django still selects, pairs and prepares the original fields
 and timestamps. This does not change independent HTTP coverage.
 
+## متن اعلان OpenProject
+
+Rust renders project, work-package, attachment and time-entry notices
+using the existing validated text. Django still selects events and topics,
+parses durations, and dispatches notifications. This does not
+change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

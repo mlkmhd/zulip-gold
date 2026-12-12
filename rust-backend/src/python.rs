@@ -544,6 +544,7 @@ mod _zulip_backend {
         module.add("AZUREDEVOPS_DISPLAY_API", 1)?;
         module.add("MENTION_DISPLAY_API", 1)?;
         module.add("ZENDESK_DISPLAY_API", 1)?;
+        module.add("OPENPROJECT_NOTICE_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -2002,6 +2003,9 @@ mod _zulip_backend {
     use crate::python_librato_display::{
         render_prepared_librato_violation_header, render_prepared_librato_violation_row,
     };
+
+    #[pymodule_export]
+    use crate::python_openproject_notice::render_prepared_openproject_notice;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

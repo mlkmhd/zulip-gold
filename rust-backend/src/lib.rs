@@ -408,6 +408,8 @@ mod python_mention_display;
 #[cfg(feature = "python")]
 mod python_opencollective_display;
 #[cfg(feature = "python")]
+mod python_openproject_notice;
+#[cfg(feature = "python")]
 mod python_patreon_display;
 #[cfg(feature = "python")]
 mod python_radarr_display;

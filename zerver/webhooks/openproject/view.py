@@ -45,6 +45,22 @@ _rust_join_openproject_duration_parts = getattr(
 )
 
 
+_openproject_notice = load_native_contract(
+    "ZULIP_RUST_OPENPROJECT_NOTICE", "OPENPROJECT_NOTICE_API"
+)
+_render_prepared_openproject_notice = getattr(
+    _openproject_notice, "render_prepared_openproject_notice", None
+)
+
+
+def render_notice(variant: str, template: str, **fields: str) -> str:
+    if callable(_render_prepared_openproject_notice):
+        rendered = _render_prepared_openproject_notice(variant, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**fields)
+
+
 def _format_openproject_duration_part(amount: int, label: str) -> str:
     if callable(_rust_format_openproject_duration_part):
         rendered = _rust_format_openproject_duration_part(amount, label)
@@ -98,14 +114,18 @@ def api_openproject_webhook(
         )
         if parent_project and action == "created":
             parent_project_message = f" as a sub-project of **{parent_project}**"
-        message = PROJECT_MESSAGE_TEMPLATE.format(
+        message = render_notice(
+            "project",
+            PROJECT_MESSAGE_TEMPLATE,
             name=action_data["name"].tame(check_string),
             action=action,
             parent_project_message=parent_project_message,
         )
         topic = action_data["name"].tame(check_string)
     elif item == "work_package":
-        message = WORK_PACKAGE_MESSAGE_TEMPLATE.format(
+        message = render_notice(
+            "work_package",
+            WORK_PACKAGE_MESSAGE_TEMPLATE,
             subject=action_data["subject"].tame(check_string),
             type=action_data["_embedded"]["type"]["name"].tame(check_string),
             action=action,
@@ -113,7 +133,9 @@ def api_openproject_webhook(
         )
         topic = action_data["_embedded"]["project"]["name"].tame(check_string)
     elif item == "attachment":
-        message = ATTACHMENT_MESSAGE_TEMPLATE.format(
+        message = render_notice(
+            "attachment",
+            ATTACHMENT_MESSAGE_TEMPLATE,
             filename=action_data["fileName"].tame(check_string),
             author=action_data["_embedded"]["author"]["name"].tame(check_string),
             container_name=action_data["_embedded"]["container"]["subject"].tame(check_string),
@@ -140,7 +162,9 @@ def api_openproject_webhook(
         except ValueError:
             duration_message = "a time entry"
 
-        message = TIME_ENTRY_MESSAGE_TEMPLATE.format(
+        message = render_notice(
+            "time_entry",
+            TIME_ENTRY_MESSAGE_TEMPLATE,
             duration_message=duration_message,
             user=action_data["_embedded"]["user"]["name"].tame(check_string),
             parent_message=parent_message,
