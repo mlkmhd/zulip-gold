@@ -1278,3 +1278,21 @@ pub(crate) fn render_github_repository_member<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_comment_action<'py>(
+    action: &Bound<'py, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = action.py();
+    let action = action.cast_exact::<PyString>().ok()?;
+    let url = url.cast_exact::<PyString>().ok()?;
+    let action = python_string_bytes(action)?;
+    let url = python_string_bytes(url)?;
+    let text = if action.as_ref() == b"created" {
+        [b"[commented](".as_slice(), url.as_ref(), b") on"].concat()
+    } else {
+        [action.as_ref(), b" a [comment](", url.as_ref(), b") on"].concat()
+    };
+    python_string_from_bytes(py, &text)
+}

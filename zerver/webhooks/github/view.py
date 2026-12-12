@@ -122,6 +122,10 @@ _rust_render_github_repository_member = getattr(
     _rust_github_build_status, "render_github_repository_member", None
 )
 
+_rust_render_github_comment_action = getattr(
+    _rust_github_build_status, "render_github_comment_action", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -622,14 +626,19 @@ def get_discussion_comment_body(helper: Helper) -> str:
     )
 
 
+def _format_comment_action(action: str, url: str) -> str:
+    if _rust_render_github_comment_action is not None:
+        rendered = _rust_render_github_comment_action(action, url)
+        if isinstance(rendered, str):
+            return rendered
+    label = "[commented]" if action == "created" else f"{action} a [comment]"
+    return f"{label}({url}) on"
+
+
 def get_comment_action(payload: WildValue) -> str:
-    action = payload["action"].tame(check_string)
-    if action == "created":
-        action = "[commented]"
-    else:
-        action = f"{action} a [comment]"
-    action += "({}) on".format(payload["comment"]["html_url"].tame(check_string))
-    return action
+    return _format_comment_action(
+        payload["action"].tame(check_string), payload["comment"]["html_url"].tame(check_string)
+    )
 
 
 def _format_public_notice(sender: str, repo: str, url: str) -> str:

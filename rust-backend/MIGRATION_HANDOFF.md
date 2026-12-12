@@ -13213,3 +13213,10 @@ coverage changes.
 Rust formats the existing repository collaborator announcement without
 changing its wording. Django retains input checking, event selection and
 delivery. Repository grants and independent HTTP coverage are unchanged.
+
+
+### Prepared GitHub issue and discussion comment links
+
+Rust formats the existing linked comment phrases. Django still reads
+and validates the comment, chooses concise or full messages and handles
+delivery. Comments, visibility and independent HTTP coverage are unchanged.
