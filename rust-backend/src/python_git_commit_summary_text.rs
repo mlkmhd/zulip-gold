@@ -919,3 +919,28 @@ pub(crate) fn render_github_pr_lock<'py>(
     }
     python_string_from_bytes(sender.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_pr_state<'py>(
+    sender: &Bound<'py, PyAny>,
+    number: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    state: &str,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let fields = [
+        python_string_bytes(sender)?,
+        python_string_bytes(&number)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [sender_bytes, number, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let (middle, ending): (&[u8], &[u8]) = match state {
+        "enabled" => (b" has enabled auto merge for [PR #", b")."),
+        "disabled" => (b" has disabled auto merge for [PR #", b")."),
+        "ready" => (b" has marked [PR #", b") as ready for review."),
+        _ => return None,
+    };
+    let output = [sender_bytes, middle, number, b"](", url, ending].concat();
+    python_string_from_bytes(sender.py(), &output)
+}

@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal
 
 from django.http import HttpRequest, HttpResponse
 from pydantic import Json
@@ -92,6 +93,8 @@ _rust_render_github_team_repository = getattr(
 )
 
 _rust_render_github_pr_lock = getattr(_rust_github_build_status, "render_github_pr_lock", None)
+
+_rust_render_github_pr_state = getattr(_rust_github_build_status, "render_github_pr_state", None)
 
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
@@ -841,29 +844,39 @@ def get_locked_or_unlocked_pull_request_body(helper: Helper) -> str:
     )
 
 
+def _format_pr_state_notice(
+    sender: str, pr_number: int, pr_url: str, state: Literal["enabled", "disabled", "ready"]
+) -> str:
+    if _rust_render_github_pr_state is not None:
+        rendered = _rust_render_github_pr_state(sender, pr_number, pr_url, state)
+        if isinstance(rendered, str):
+            return rendered
+    if state == "ready":
+        return f"{sender} has marked [PR #{pr_number}]({pr_url}) as ready for review."
+    return f"{sender} has {state} auto merge for [PR #{pr_number}]({pr_url})."
+
+
 def get_pull_request_auto_merge_body(helper: Helper) -> str:
     payload = helper.payload
 
     action = payload["action"].tame(check_string)
 
-    message = "{sender} has enabled auto merge for [PR #{pr_number}]({pr_url})."
-    if action == "auto_merge_disabled":
-        message = "{sender} has disabled auto merge for [PR #{pr_number}]({pr_url})."
-    return message.format(
-        sender=get_sender_name(helper),
-        pr_number=payload["pull_request"]["number"].tame(check_int),
-        pr_url=payload["pull_request"]["html_url"].tame(check_string),
+    return _format_pr_state_notice(
+        get_sender_name(helper),
+        payload["pull_request"]["number"].tame(check_int),
+        payload["pull_request"]["html_url"].tame(check_string),
+        "disabled" if action == "auto_merge_disabled" else "enabled",
     )
 
 
 def get_pull_request_ready_for_review_body(helper: Helper) -> str:
     payload = helper.payload
 
-    message = "{sender} has marked [PR #{pr_number}]({pr_url}) as ready for review."
-    return message.format(
-        sender=get_sender_name(helper),
-        pr_number=payload["pull_request"]["number"].tame(check_int),
-        pr_url=payload["pull_request"]["html_url"].tame(check_string),
+    return _format_pr_state_notice(
+        get_sender_name(helper),
+        payload["pull_request"]["number"].tame(check_int),
+        payload["pull_request"]["html_url"].tame(check_string),
+        "ready",
     )
 
 

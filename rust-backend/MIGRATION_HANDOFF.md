@@ -13150,3 +13150,11 @@ validated the payload and selected whether it is an unlock. Missing lock
 reasons, arbitrary-precision numbers and unused unlock reasons preserve
 the previous output. This does not change any discussion setting or
 independent HTTP coverage.
+
+
+### Prepared GitHub pull request auto-merge and review readiness notices
+
+Rust formats the enable, disable and ready-for-review notifications
+using the same prepared fields. Django still validates the payload,
+chooses the message and dispatches it. Nothing changes in actual merges,
+review state or independent HTTP coverage.
