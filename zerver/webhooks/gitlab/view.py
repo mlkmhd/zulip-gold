@@ -46,6 +46,10 @@ try:
 except ImportError:
     _rust_gitlab_pipeline = None
 
+_rust_render_gitlab_feature_flag = getattr(
+    _rust_gitlab_pipeline, "render_gitlab_feature_flag", None
+)
+_rust_render_gitlab_emoji = getattr(_rust_gitlab_pipeline, "render_gitlab_emoji", None)
 _rust_render_gitlab_job = getattr(_rust_gitlab_pipeline, "render_gitlab_job", None)
 _rust_render_gitlab_pipeline_build = getattr(
     _rust_gitlab_pipeline, "render_gitlab_pipeline_build", None
@@ -63,6 +67,10 @@ FEATURE_FLAG_MESSAGE_TEMPLATE = "{user} {action} the feature flag [{name}]({url}
 ACCESS_TOKEN_EXPIRY_MESSAGE_TEMPLATE = "The access token [{name}]({url}) will expire on {date}."
 
 EMOJI_MESSAGE_TEMPLATE = "{user_name} {action} the emoji :{emoji_text}:{suffix}."
+
+
+_DEFAULT_FEATURE_FLAG_MESSAGE_TEMPLATE = FEATURE_FLAG_MESSAGE_TEMPLATE
+_DEFAULT_EMOJI_MESSAGE_TEMPLATE = EMOJI_MESSAGE_TEMPLATE
 
 
 def fixture_to_headers(fixture_name: str) -> dict[str, str]:
@@ -485,6 +493,30 @@ def get_release_event_body(
     return body
 
 
+def _format_feature_flag_notice(user: str, action: str, name: str, url: str) -> str:
+    if (
+        _rust_render_gitlab_feature_flag is not None
+        and FEATURE_FLAG_MESSAGE_TEMPLATE is _DEFAULT_FEATURE_FLAG_MESSAGE_TEMPLATE
+    ):
+        rendered = _rust_render_gitlab_feature_flag(user, action, name, url)
+        if isinstance(rendered, str):
+            return rendered
+    return FEATURE_FLAG_MESSAGE_TEMPLATE.format(user=user, action=action, name=name, url=url)
+
+
+def _format_emoji_notice(user_name: str, action: str, emoji_text: str, suffix: str) -> str:
+    if (
+        _rust_render_gitlab_emoji is not None
+        and EMOJI_MESSAGE_TEMPLATE is _DEFAULT_EMOJI_MESSAGE_TEMPLATE
+    ):
+        rendered = _rust_render_gitlab_emoji(user_name, action, emoji_text, suffix)
+        if isinstance(rendered, str):
+            return rendered
+    return EMOJI_MESSAGE_TEMPLATE.format(
+        user_name=user_name, action=action, emoji_text=emoji_text, suffix=suffix
+    )
+
+
 def get_feature_flag_event_body(
     payload: WildValue,
     include_title: bool,
@@ -494,7 +526,7 @@ def get_feature_flag_event_body(
     feature_flag = payload["object_attributes"]
     action = "activated" if feature_flag["active"] else "deactivated"
 
-    return FEATURE_FLAG_MESSAGE_TEMPLATE.format(
+    return _format_feature_flag_notice(
         user=get_user_name(payload, realm),
         action=action,
         name=feature_flag["name"].tame(check_string),
@@ -648,7 +680,7 @@ def get_emoji_event_body(action: str, payload: WildValue, include_title: bool, r
         target = "" if awardable_type == "Note" else f"{transformed_type} {number_sign}{id}"
         suffix = f" {preposition} [{subtype}{target}]({url})"
 
-    return EMOJI_MESSAGE_TEMPLATE.format(
+    return _format_emoji_notice(
         user_name=get_user_name(payload, realm),
         action=transformed_action,
         emoji_text=emoji["name"].tame(check_string),

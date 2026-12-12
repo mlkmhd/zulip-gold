@@ -664,6 +664,50 @@ pub(crate) fn render_github_wiki_notice<'py>(
     python_string_from_bytes(py, &output)
 }
 
+fn render_gitlab_display_parts<'py>(
+    first: &Bound<'py, PyAny>,
+    remaining: [&Bound<'_, PyAny>; 3],
+    after_fields: [&[u8]; 4],
+) -> Option<Bound<'py, PyString>> {
+    let py = first.py();
+    let mut output = python_string_bytes(first.cast_exact::<PyString>().ok()?)?.into_owned();
+    output.extend_from_slice(after_fields[0]);
+    for (field, after) in remaining.into_iter().zip(after_fields.into_iter().skip(1)) {
+        let field = python_string_bytes(field.cast_exact::<PyString>().ok()?)?;
+        output.extend_from_slice(&field);
+        output.extend_from_slice(after);
+    }
+    python_string_from_bytes(py, &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_gitlab_feature_flag<'py>(
+    user: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    name: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    render_gitlab_display_parts(
+        user,
+        [action, name, url],
+        [b" ", b" the feature flag [", b"](", b")."],
+    )
+}
+
+#[pyfunction]
+pub(crate) fn render_gitlab_emoji<'py>(
+    user: &Bound<'py, PyAny>,
+    action: &Bound<'_, PyAny>,
+    emoji: &Bound<'_, PyAny>,
+    suffix: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    render_gitlab_display_parts(
+        user,
+        [action, emoji, suffix],
+        [b" ", b" the emoji :", b":", b"."],
+    )
+}
+
 #[pyfunction]
 pub(crate) fn render_gitlab_wiki_notice<'py>(
     actor: &Bound<'py, PyAny>,

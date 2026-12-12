@@ -13262,3 +13262,10 @@ Rust assembles the full prepared wiki announcement, keeping empty
 lists, duplicates and page order intact. Django validates page fields
 before resolving the sender, and still controls topics and delivery.
 This does not change independent HTTP coverage.
+
+### Prepared GitLab feature flag and emoji announcements
+
+Rust formats the final feature flag and emoji announcements from
+validated fields. Django still decides the action, target link,
+optional emoji context, topic and delivery. Custom templates retain
+their existing behavior. Independent HTTP coverage is unchanged.
