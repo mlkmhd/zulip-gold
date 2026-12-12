@@ -406,6 +406,8 @@ mod python_radarr_display;
 #[cfg(feature = "python")]
 mod python_sonarr_display;
 #[cfg(feature = "python")]
+mod python_transifex_display;
+#[cfg(feature = "python")]
 mod python_wekan_display;
 
 #[cfg(feature = "python")]

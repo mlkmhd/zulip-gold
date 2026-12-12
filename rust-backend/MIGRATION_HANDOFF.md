@@ -82,6 +82,12 @@ formatted amounts. Django still validates the payload and sends the message;
 wheels without the native contract retain the previous behavior. This does
 not change independent HTTP coverage.
 
+## متن اعلان تکمیل ترجمه و بازبینی Transifex
+
+Rust formats the topic and body of validated Transifex completion notices.
+Django still selects and filters events and dispatches messages. This does
+not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
