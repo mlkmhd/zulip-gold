@@ -2,6 +2,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_int, check_none_or, check_string
@@ -53,6 +54,22 @@ REPLY_PUBLISHED = """
 
 BRANCH_TEMPLATE = "**Branch**: {branch_name}"
 
+_reviewboard_notice = load_native_contract(
+    "ZULIP_RUST_REVIEWBOARD_NOTICE", "REVIEWBOARD_NOTICE_API"
+)
+_render_prepared_reviewboard_notice = getattr(
+    _reviewboard_notice, "render_prepared_reviewboard_notice", None
+)
+
+
+def render_notice(variant: str, template: str, fields: dict[str, str | int]) -> str:
+    if callable(_render_prepared_reviewboard_notice):
+        rendered = _render_prepared_reviewboard_notice(variant, fields)
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**fields).strip()
+
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_REVIEWBOARD_EVENT")
 
 
@@ -81,7 +98,7 @@ def get_targets_string(payload: WildValue) -> str:
 
 
 def get_review_published_body(payload: WildValue) -> str:
-    kwargs = {
+    kwargs: dict[str, str | int] = {
         "review_url": payload["review"]["absolute_url"].tame(check_string),
         "id": payload["review_request"]["id"].tame(check_int),
         "review_request_title": payload["review_request"]["summary"].tame(check_string),
@@ -90,11 +107,11 @@ def get_review_published_body(payload: WildValue) -> str:
         "review_body_top": payload["review"]["body_top"].tame(check_string),
     }
 
-    return REVIEW_PUBLISHED.format(**kwargs).strip()
+    return render_notice("review", REVIEW_PUBLISHED, kwargs)
 
 
 def get_reply_published_body(payload: WildValue) -> str:
-    kwargs = {
+    kwargs: dict[str, str | int] = {
         "reply_url": payload["reply"]["links"]["self"]["href"].tame(check_string),
         "id": payload["review_request"]["id"].tame(check_int),
         "review_request_title": payload["review_request"]["summary"].tame(check_string),
@@ -104,11 +121,11 @@ def get_reply_published_body(payload: WildValue) -> str:
         "reply_body_top": payload["reply"]["body_top"].tame(check_string),
     }
 
-    return REPLY_PUBLISHED.format(**kwargs).strip()
+    return render_notice("reply", REPLY_PUBLISHED, kwargs)
 
 
 def get_review_request_published_body(payload: WildValue) -> str:
-    kwargs = {
+    kwargs: dict[str, str | int] = {
         "id": payload["review_request"]["id"].tame(check_int),
         "review_request_title": payload["review_request"]["summary"].tame(check_string),
         "review_request_url": payload["review_request"]["absolute_url"].tame(check_string),
@@ -125,11 +142,11 @@ def get_review_request_published_body(payload: WildValue) -> str:
         branch_info = BRANCH_TEMPLATE.format(branch_name=branch)
         kwargs["extra_info"] = branch_info
 
-    return message.format(**kwargs).strip()
+    return render_notice("opened", message, kwargs)
 
 
 def get_review_request_reopened_body(payload: WildValue) -> str:
-    kwargs = {
+    kwargs: dict[str, str | int] = {
         "id": payload["review_request"]["id"].tame(check_int),
         "review_request_title": payload["review_request"]["summary"].tame(check_string),
         "review_request_url": payload["review_request"]["absolute_url"].tame(check_string),
@@ -146,11 +163,11 @@ def get_review_request_reopened_body(payload: WildValue) -> str:
         branch_info = BRANCH_TEMPLATE.format(branch_name=branch)
         kwargs["extra_info"] = branch_info
 
-    return message.format(**kwargs).strip()
+    return render_notice("reopened", message, kwargs)
 
 
 def get_review_request_closed_body(payload: WildValue) -> str:
-    kwargs = {
+    kwargs: dict[str, str | int] = {
         "id": payload["review_request"]["id"].tame(check_int),
         "review_request_title": payload["review_request"]["summary"].tame(check_string),
         "review_request_url": payload["review_request"]["absolute_url"].tame(check_string),
@@ -167,7 +184,7 @@ def get_review_request_closed_body(payload: WildValue) -> str:
         branch_info = BRANCH_TEMPLATE.format(branch_name=branch)
         kwargs["extra_info"] = "{}\n{}".format(kwargs["extra_info"], branch_info)
 
-    return message.format(**kwargs).strip()
+    return render_notice("closed", message, kwargs)
 
 
 def get_review_request_repo_title(payload: WildValue) -> str:

@@ -545,6 +545,7 @@ mod _zulip_backend {
         module.add("MENTION_DISPLAY_API", 1)?;
         module.add("ZENDESK_DISPLAY_API", 1)?;
         module.add("OPENPROJECT_NOTICE_API", 1)?;
+        module.add("REVIEWBOARD_NOTICE_API", 1)?;
         module.add("RAYGUN_DISPLAY_API", 1)?;
         module.add("CRASHLYTICS_DISPLAY_API", 1)?;
         module.add("ZABBIX_DISPLAY_API", 1)?;
@@ -2006,6 +2007,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_openproject_notice::render_prepared_openproject_notice;
+
+    #[pymodule_export]
+    use crate::python_reviewboard_notice::render_prepared_reviewboard_notice;
 
     #[pymodule_export]
     use crate::python_grafana_display::{

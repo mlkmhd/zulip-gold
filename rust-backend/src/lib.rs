@@ -414,6 +414,8 @@ mod python_patreon_display;
 #[cfg(feature = "python")]
 mod python_radarr_display;
 #[cfg(feature = "python")]
+mod python_reviewboard_notice;
+#[cfg(feature = "python")]
 mod python_sonarr_display;
 #[cfg(feature = "python")]
 mod python_transifex_display;

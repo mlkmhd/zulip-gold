@@ -135,6 +135,13 @@ using the existing validated text. Django still selects events and topics,
 parses durations, and dispatches notifications. This does not
 change independent HTTP coverage.
 
+## متن اعلان Review Board
+
+Rust formats opened, reopened and closed requests and publishes review and
+reply messages from already validated fields. Python still builds target
+and branch details, selects events, and dispatches notifications. This
+does not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
