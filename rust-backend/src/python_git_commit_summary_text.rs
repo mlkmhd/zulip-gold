@@ -1161,3 +1161,39 @@ pub(crate) fn render_github_pr_review_request<'py>(
     .concat();
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_pr_label<'py>(
+    sender: &Bound<'py, PyAny>,
+    label: &Bound<'_, PyAny>,
+    number: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    added: bool,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let label = label.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let url = url.cast_exact::<PyString>().ok()?;
+    let sender = python_string_bytes(sender)?;
+    let label = python_string_bytes(label)?;
+    let number = python_string_bytes(&number)?;
+    let url = python_string_bytes(url)?;
+    let (before_label, after_label): (&[u8], &[u8]) = if added {
+        (b" added the label `", b"` on [PR #")
+    } else {
+        (b" removed the label `", b"` from [PR #")
+    };
+    let text = [
+        sender.as_ref(),
+        before_label,
+        label.as_ref(),
+        after_label,
+        number.as_ref(),
+        b"](",
+        url.as_ref(),
+        b").",
+    ]
+    .concat();
+    python_string_from_bytes(py, &text)
+}

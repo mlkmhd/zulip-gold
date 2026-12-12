@@ -13190,3 +13190,11 @@ Rust formats review-request and review-removal announcements. Django
 still resolves team or user links, validates the incoming fields, picks
 whether to include the title and dispatches the notice. This changes
 neither review assignments nor independent HTTP coverage.
+
+
+### Prepared GitHub pull request label notices
+
+Rust formats added and removed label announcements. Django still
+validates each event, applies the existing event-selection and label
+deletion rules, and dispatches the notice. It does not change labels,
+permissions or independent HTTP coverage.

@@ -112,6 +112,8 @@ _rust_render_github_pr_review_request = getattr(
     _rust_github_build_status, "render_github_pr_review_request", None
 )
 
+_rust_render_github_pr_label = getattr(_rust_github_build_status, "render_github_pr_label", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -976,6 +978,16 @@ def get_pull_request_converted_to_draft_body(helper: Helper) -> str:
     )
 
 
+def _format_pr_label_notice(sender: str, label: str, number: int, url: str, added: bool) -> str:
+    if _rust_render_github_pr_label is not None:
+        rendered = _rust_render_github_pr_label(sender, label, number, url, added)
+        if isinstance(rendered, str):
+            return rendered
+    preposition = "on" if added else "from"
+    action_word = "added" if added else "removed"
+    return f"{sender} {action_word} the label `{label}` {preposition} [PR #{number}]({url})."
+
+
 def get_pull_request_labeled_or_unlabeled_body(helper: Helper) -> str:
     payload = helper.payload
     label_name = payload["label"]["name"].tame(check_string)
@@ -983,10 +995,7 @@ def get_pull_request_labeled_or_unlabeled_body(helper: Helper) -> str:
     sender = get_sender_name(helper)
     pr_number = payload["pull_request"]["number"].tame(check_int)
     pr_url = payload["pull_request"]["html_url"].tame(check_string)
-    preposition = "on" if action == "labeled" else "from"
-    action_word = "added" if action == "labeled" else "removed"
-
-    return f"{sender} {action_word} the label `{label_name}` {preposition} [PR #{pr_number}]({pr_url})."
+    return _format_pr_label_notice(sender, label_name, pr_number, pr_url, action == "labeled")
 
 
 def get_pull_request_milestoned_or_demilestoned_body(helper: Helper) -> str:
