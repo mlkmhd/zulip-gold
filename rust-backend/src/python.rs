@@ -1999,6 +1999,11 @@ mod _zulip_backend {
     use crate::python_zendesk_display::prepare_zendesk_ticket_topic;
 
     #[pymodule_export]
+    use crate::python_librato_display::{
+        render_prepared_librato_violation_header, render_prepared_librato_violation_row,
+    };
+
+    #[pymodule_export]
     use crate::python_grafana_display::{
         group_prepared_gocd_jobs, render_prepared_airbrake, render_prepared_alertmanager_groups,
         render_prepared_ansible_hosts, render_prepared_ansible_tower, render_prepared_appveyor,

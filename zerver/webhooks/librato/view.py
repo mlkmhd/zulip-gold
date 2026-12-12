@@ -22,6 +22,34 @@ SNAPSHOT = "image_url"
 
 _librato_display = load_native_contract("ZULIP_RUST_LIBRATO_DISPLAY", "LIBRATO_DISPLAY_API")
 _render_prepared_librato = getattr(_librato_display, "render_prepared_librato", None)
+_render_violation_header = getattr(
+    _librato_display, "render_prepared_librato_violation_header", None
+)
+_render_violation_row = getattr(_librato_display, "render_prepared_librato_violation_row", None)
+
+
+def render_violation_header(alert_url: str, runbook: str | None) -> str:
+    if callable(_render_violation_header):
+        rendered = _render_violation_header(alert_url, runbook)
+        if isinstance(rendered, str):
+            return rendered
+    content = f"Alert [alert_name]({alert_url}) has triggered! "
+    if runbook is not None:
+        content += f"[Reaction steps]({runbook}):"
+    return content
+
+
+def render_violation_row(
+    metric: str, summary: str, condition: str, threshold: str, recorded: str, duration: str | None
+) -> str:
+    if callable(_render_violation_row):
+        rendered = _render_violation_row(metric, summary, condition, threshold, recorded, duration)
+        if isinstance(rendered, str):
+            return rendered
+    content = f"\n * Metric `{metric}`, {summary} was {condition} {threshold}"
+    if duration is not None:
+        content += f" by {duration}s"
+    return content + f", recorded at {recorded}."
 
 
 def _render_clear(alert_url: str, trigger_time: str) -> str:
@@ -131,14 +159,11 @@ class LibratoWebhookHandler(LibratoWebhookParser):
         return _render_snapshot(author_name, image_url, title)
 
     def handle_alert_violation_message(self) -> str:
-        alert_violation_template = "Alert [alert_name]({alert_url}) has triggered! "
-        _alert_id, alert_name, alert_url, alert_runbook_url = self.parse_alert()
-        content = alert_violation_template.format(alert_name=alert_name, alert_url=alert_url)
-        if alert_runbook_url:
-            alert_runbook_template = "[Reaction steps]({alert_runbook_url}):"
-            content += alert_runbook_template.format(alert_runbook_url=alert_runbook_url)
-        content += self.generate_conditions_and_violations()
-        return content
+        _alert_id, _alert_name, alert_url, alert_runbook_url = self.parse_alert()
+        content = render_violation_header(
+            alert_url, f"{alert_runbook_url}" if alert_runbook_url else None
+        )
+        return content + self.generate_conditions_and_violations()
 
     def generate_conditions_and_violations(self) -> str:
         conditions = self.parse_conditions()
@@ -153,19 +178,14 @@ class LibratoWebhookHandler(LibratoWebhookParser):
     ) -> str:
         summary_function, threshold, condition_type, duration = self.parse_condition(condition)
         metric_name, recorded_at = self.parse_violation(violation)
-        metric_condition_template = (
-            "\n * Metric `{metric_name}`, {summary_function} was {condition_type} {threshold}"
+        return render_violation_row(
+            f"{metric_name}",
+            f"{summary_function}",
+            f"{condition_type}",
+            f"{threshold}",
+            recorded_at,
+            f"{duration}" if duration else None,
         )
-        content = metric_condition_template.format(
-            metric_name=metric_name,
-            summary_function=summary_function,
-            condition_type=condition_type,
-            threshold=threshold,
-        )
-        if duration:
-            content += f" by {duration}s"
-        content += f", recorded at {recorded_at}."
-        return content
 
 
 @webhook_view("Librato")

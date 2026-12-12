@@ -122,6 +122,12 @@ code-point limit. Django still validates arguments, keeps the configured
 message unchanged and dispatches it. This does not change independent
 HTTP coverage.
 
+## متن هشدار عبور از آستانهٔ Librato
+
+Rust formats the violation heading, optional reaction link and prepared
+metric rows. Django still selects, pairs and prepares the original fields
+and timestamps. This does not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static
