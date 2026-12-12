@@ -20,13 +20,14 @@ class AirbyteDisplayRustTest(TestCase):
             "bytes_emitted_formatted": "281 kB",
             "bytes_committed_formatted": "0 B",
         }
-        for options in (
+        cases: tuple[dict[str, str | int | bool], ...] = (
             {"successful_sync": True},
             {"successful_sync": False, "error_message": ""},
             {"successful_sync": False, "error_message": "test\nخط دوم"},
             {"successful_sync": True, "records_emitted": False, "records_committed": True},
             {"successful_sync": True, "workspace_name": "surrogate\ud800"},
-        ):
+        )
+        for options in cases:
             with self.subTest(options=options):
                 data = common | options
                 with patch.object(view, "_render_prepared_airbyte_sync", None):

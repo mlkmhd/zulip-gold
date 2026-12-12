@@ -6,14 +6,15 @@ from zerver.webhooks.freshstatus import view
 
 class FreshstatusDisplayRustTest(TestCase):
     def test_prepared_service_list_and_trim_match_python(self) -> None:
-        for names in (
+        cases: tuple[list[dict[str, str]], ...] = (
             [],
             [{"service_name": "وب\u001c\u2003"}],
             [{"service_name": ""}],
             [{}],
             [{"service_name": "surrogate\ud800"}],
             [{"service_name": "وب\n"}] * 6,
-        ):
+        )
+        for names in cases:
             with self.subTest(names=names):
                 with patch.object(view, "_render_prepared_freshstatus_services", None):
                     reference = view.get_services_content(names)
