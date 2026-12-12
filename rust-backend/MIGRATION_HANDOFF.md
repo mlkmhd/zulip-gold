@@ -13141,3 +13141,12 @@ Rust formats the existing team visibility and repository-added notices.
 Django still validates inputs, selects supported events, retains the
 unknown-field fallback and dispatches messages. No visibility, membership,
 repository or independent HTTP operation changes.
+
+
+### Prepared GitHub pull request lock notices
+
+Rust formats the existing lock and unlock messages after Django has
+validated the payload and selected whether it is an unlock. Missing lock
+reasons, arbitrary-precision numbers and unused unlock reasons preserve
+the previous output. This does not change any discussion setting or
+independent HTTP coverage.

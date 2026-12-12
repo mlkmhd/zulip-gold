@@ -91,6 +91,8 @@ _rust_render_github_team_repository = getattr(
     _rust_github_build_status, "render_github_team_repository", None
 )
 
+_rust_render_github_pr_lock = getattr(_rust_github_build_status, "render_github_pr_lock", None)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -805,23 +807,37 @@ def get_status_body(helper: Helper) -> str:
     )
 
 
+def _format_pr_lock_notice(
+    sender: str, pr_number: int, pr_url: str, reason: str | None, unlocked: bool
+) -> str:
+    if _rust_render_github_pr_lock is not None:
+        rendered = _rust_render_github_pr_lock(sender, pr_number, pr_url, reason, unlocked)
+        if isinstance(rendered, str):
+            return rendered
+    if unlocked:
+        return f"{sender} has unlocked [PR #{pr_number}]({pr_url})."
+    return (
+        f"{sender} has locked [PR #{pr_number}]({pr_url}) as {reason} "
+        "and limited conversation to collaborators."
+    )
+
+
 def get_locked_or_unlocked_pull_request_body(helper: Helper) -> str:
     payload = helper.payload
 
     action = payload["action"].tame(check_string)
 
-    message = "{sender} has locked [PR #{pr_number}]({pr_url}) as {reason} and limited conversation to collaborators."
-    if action == "unlocked":
-        message = "{sender} has unlocked [PR #{pr_number}]({pr_url})."
+    unlocked = action == "unlocked"
     if payload["pull_request"]["active_lock_reason"]:
         active_lock_reason = payload["pull_request"]["active_lock_reason"].tame(check_string)
     else:
         active_lock_reason = None
-    return message.format(
-        sender=get_sender_name(helper),
-        pr_number=payload["pull_request"]["number"].tame(check_int),
-        pr_url=payload["pull_request"]["html_url"].tame(check_string),
-        reason=active_lock_reason,
+    return _format_pr_lock_notice(
+        get_sender_name(helper),
+        payload["pull_request"]["number"].tame(check_int),
+        payload["pull_request"]["html_url"].tame(check_string),
+        active_lock_reason,
+        unlocked,
     )
 
 

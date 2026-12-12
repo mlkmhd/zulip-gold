@@ -881,3 +881,41 @@ pub(crate) fn render_github_team_repository<'py>(
     .concat();
     python_string_from_bytes(repo.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_pr_lock<'py>(
+    sender: &Bound<'py, PyAny>,
+    number: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    reason: &Bound<'_, PyAny>,
+    unlocked: bool,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let fields = [
+        python_string_bytes(sender)?,
+        python_string_bytes(&number)?,
+        python_string_bytes(url.cast_exact::<PyString>().ok()?)?,
+    ];
+    let [sender_bytes, number, url] = fields.each_ref().map(|bytes| bytes.as_ref());
+    let action: &[u8] = if unlocked {
+        b" has unlocked [PR #"
+    } else {
+        b" has locked [PR #"
+    };
+    let mut output = [sender_bytes, action, number, b"](", url, b")"].concat();
+    if unlocked {
+        output.extend_from_slice(b".");
+    } else {
+        output.extend_from_slice(b" as ");
+        if reason.is_none() {
+            output.extend_from_slice(b"None");
+        } else {
+            output.extend_from_slice(
+                python_string_bytes(reason.cast_exact::<PyString>().ok()?)?.as_ref(),
+            );
+        }
+        output.extend_from_slice(b" and limited conversation to collaborators.");
+    }
+    python_string_from_bytes(sender.py(), &output)
+}
