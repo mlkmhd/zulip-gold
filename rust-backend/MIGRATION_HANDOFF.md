@@ -142,6 +142,13 @@ reply messages from already validated fields. Python still builds target
 and branch details, selects events, and dispatches notifications. This
 does not change independent HTTP coverage.
 
+## متن اعلان Taiga
+
+Rust fills the checked-in Taiga notification templates after Django
+selects and validates their primitive display fields. Django still
+chooses events, sorts output and dispatches notifications. This does
+not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

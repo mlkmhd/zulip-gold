@@ -12,6 +12,7 @@ from typing import TypedDict
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_none_or, check_string
@@ -264,10 +265,17 @@ def parse_message(
     return events
 
 
+_taiga_notice = load_native_contract("ZULIP_RUST_TAIGA_NOTICE", "TAIGA_NOTICE_API")
+_render_prepared_taiga_notice = getattr(_taiga_notice, "render_prepared_taiga_notice", None)
+
+
 def generate_content(data: EventType) -> str:
     template = TEMPLATES[data["type"]][data["event"]]
-    content = template.format(**data["values"])
-    return content
+    if callable(_render_prepared_taiga_notice):
+        rendered = _render_prepared_taiga_notice(template, data["values"])
+        if isinstance(rendered, str):
+            return rendered
+    return template.format(**data["values"])
 
 
 def get_display_user(message: WildValue) -> str:
