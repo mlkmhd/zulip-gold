@@ -5,12 +5,30 @@ from datetime import datetime
 from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.timestamp import datetime_to_global_time
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_string
 from zerver.lib.webhooks.common import OptionalUserSpecifiedTopicStr, check_send_webhook_message
 from zerver.models import UserProfile
+
+_canarytoken_display = load_native_contract(
+    "ZULIP_RUST_CANARYTOKEN_DISPLAY", "CANARYTOKEN_DISPLAY_API"
+)
+_render_prepared_canarytoken = getattr(_canarytoken_display, "render_prepared_canarytoken", None)
+
+
+def render_notice(formatted_time: str, memo: str, manage_url: str) -> str:
+    if callable(_render_prepared_canarytoken):
+        rendered = _render_prepared_canarytoken(formatted_time, memo, manage_url)
+        if isinstance(rendered, str):
+            return rendered
+    return (
+        f"**:alert: Canarytoken has been triggered on {formatted_time}!**\n\n"
+        f"{memo} \n\n"
+        f"[Manage this canarytoken]({manage_url})"
+    )
 
 
 @webhook_view("Canarytokens")
@@ -35,10 +53,10 @@ def api_canarytoken_webhook(
     formatted_time = datetime_to_global_time(
         datetime.fromisoformat(time.replace("(UTC)", "").strip() + "+00:00")
     )
-    body = (
-        f"**:alert: Canarytoken has been triggered on {formatted_time}!**\n\n"
-        f"{message['memo'].tame(check_string)} \n\n"
-        f"[Manage this canarytoken]({message['manage_url'].tame(check_string)})"
+    body = render_notice(
+        formatted_time,
+        message["memo"].tame(check_string),
+        message["manage_url"].tame(check_string),
     )
 
     if user_specified_topic is not None:

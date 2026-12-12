@@ -390,6 +390,8 @@ mod python_azuredevops_display;
 #[cfg(feature = "python")]
 mod python_beanstalk_display;
 #[cfg(feature = "python")]
+mod python_canarytoken_display;
+#[cfg(feature = "python")]
 mod python_dropboxsign_display;
 #[cfg(feature = "python")]
 mod python_gong_display;

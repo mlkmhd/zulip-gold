@@ -149,6 +149,12 @@ selects and validates their primitive display fields. Django still
 chooses events, sorts output and dispatches notifications. This does
 not change independent HTTP coverage.
 
+## متن اعلان Canarytokens
+
+Rust formats validated timestamp text, memo and management link text.
+Django still parses the timestamp and owns the topic
+and notification dispatch. This does not change independent HTTP coverage.
+
 ## انتخاب منبع آیکن سازمان
 
 Rust selects existing uploaded, Gravatar, configured default or static

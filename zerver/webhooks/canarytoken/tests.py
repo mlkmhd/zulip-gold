@@ -1,4 +1,7 @@
+from django.test import SimpleTestCase
+
 from zerver.lib.test_classes import WebhookTestCase
+from zerver.webhooks.canarytoken.view import render_notice
 
 
 class CanarytokensHookTests(WebhookTestCase):
@@ -45,4 +48,20 @@ class CanarytokensHookTests(WebhookTestCase):
             "foo",
             expected_message,
             content_type="application/x-www-form-urlencoded",
+        )
+
+
+class CanarytokenDisplayTests(SimpleTestCase):
+    def test_notice_keeps_memo_spacing_and_link_text(self) -> None:
+        self.assertEqual(
+            render_notice("<time:fixture>", "雪 {note}\n ", "https://example.test/مدیریت?a=1&b=2"),
+            "**:alert: Canarytoken has been triggered on <time:fixture>!**\n\n"
+            "雪 {note}\n  \n\n[Manage this canarytoken](https://example.test/مدیریت?a=1&b=2)",
+        )
+
+    def test_notice_keeps_python_only_code_points(self) -> None:
+        self.assertEqual(
+            render_notice("", "\ud800", ""),
+            "**:alert: Canarytoken has been triggered on !**\n\n"
+            "\ud800 \n\n[Manage this canarytoken]()",
         )
