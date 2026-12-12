@@ -1879,11 +1879,12 @@ mod _zulip_backend {
         render_github_ref_event, render_github_repository_event, render_github_repository_member,
         render_github_review_title, render_github_sponsor_notice, render_github_star,
         render_github_team_description, render_github_team_membership, render_github_team_name,
-        render_github_team_repository, render_github_team_visibility, render_github_wiki_row,
-        render_gitlab_job, render_gitlab_pipeline_build, render_gitlab_wiki_notice,
-        render_prepared_git_branch_notice, render_prepared_git_commit_rows,
-        render_prepared_git_release_notice, render_prepared_gitlab_release_notice,
-        render_prepared_issue_taxonomy, render_prepared_pr_event_header,
+        render_github_team_repository, render_github_team_visibility, render_github_wiki_notice,
+        render_github_wiki_row, render_gitlab_job, render_gitlab_pipeline_build,
+        render_gitlab_wiki_notice, render_prepared_git_branch_notice,
+        render_prepared_git_commit_rows, render_prepared_git_release_notice,
+        render_prepared_gitlab_release_notice, render_prepared_issue_taxonomy,
+        render_prepared_pr_event_header,
     };
 
     #[pymodule_export]

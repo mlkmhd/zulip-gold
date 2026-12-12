@@ -40,7 +40,7 @@ from zerver.lib.webhooks.git import (
     get_short_sha,
     is_branch_name_notifiable,
     is_pull_request_comment_event,
-    render_github_wiki_row,
+    render_github_wiki_notice,
 )
 from zerver.models import UserProfile
 
@@ -864,14 +864,18 @@ def get_public_body(helper: Helper) -> str:
 
 def get_wiki_pages_body(helper: Helper) -> str:
     payload = helper.payload
-    wiki_info = ""
+    rows: list[tuple[str, str, str]] = []
     for page in payload["pages"]:
-        wiki_info += render_github_wiki_row(
-            action=page["action"].tame(check_string),
-            title=page["title"].tame(check_string),
-            url=page["html_url"].tame(check_string),
-        )
-    return f"{get_sender_name(helper)}:\n{wiki_info.rstrip()}"
+        action = page["action"].tame(check_string)
+        title = page["title"].tame(check_string)
+        url = page["html_url"].tame(check_string)
+        # Match the original timing of formatting non-JSON string subclasses.
+        if type(action) is not str or type(title) is not str or type(url) is not str:
+            action = "".join((f"{action}", ""))
+            title = "".join((f"{title}", ""))
+            url = "".join((f"{url}", ""))
+        rows.append((action, title, url))
+    return render_github_wiki_notice(get_sender_name(helper), rows)
 
 
 def _format_repository_event_notice(sender: str, action: str, repo: str, url: str) -> str:

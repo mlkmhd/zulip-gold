@@ -1,7 +1,7 @@
 //! Finish prepared display text without inspecting its rows.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PySlice, PyString, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyList, PySlice, PyString, PyTuple};
 
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 
@@ -624,6 +624,44 @@ pub(crate) fn render_github_wiki_row<'py>(
     ]
     .concat();
     python_string_from_bytes(action.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_github_wiki_notice<'py>(
+    sender: &Bound<'py, PyAny>,
+    rows: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = sender.py();
+    let sender = python_string_bytes(sender.cast_exact::<PyString>().ok()?)?;
+    let rows = rows.cast_exact::<PyList>().ok()?;
+    let mut output = [sender.as_ref(), b":\n"].concat();
+    for (index, row) in rows.iter().enumerate() {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 3 {
+            return None;
+        }
+        let action = row.get_item(0).ok()?;
+        let title = row.get_item(1).ok()?;
+        let url = row.get_item(2).ok()?;
+        let action = python_string_bytes(action.cast_exact::<PyString>().ok()?)?;
+        let title = python_string_bytes(title.cast_exact::<PyString>().ok()?)?;
+        let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+        if index != 0 {
+            output.push(b'\n');
+        }
+        for part in [
+            b"* ".as_slice(),
+            action.as_ref(),
+            b" [",
+            title.as_ref(),
+            b"](",
+            url.as_ref(),
+            b")",
+        ] {
+            output.extend_from_slice(part);
+        }
+    }
+    python_string_from_bytes(py, &output)
 }
 
 #[pyfunction]

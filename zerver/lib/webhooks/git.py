@@ -72,6 +72,9 @@ _rust_render_prepared_gitlab_release_notice = getattr(
     _rust_git_commit_summary, "render_prepared_gitlab_release_notice", None
 )
 
+_rust_render_github_wiki_notice = getattr(
+    _rust_git_commit_summary, "render_github_wiki_notice", None
+)
 _rust_render_github_wiki_row = getattr(_rust_git_commit_summary, "render_github_wiki_row", None)
 _rust_render_gitlab_wiki_notice = getattr(
     _rust_git_commit_summary, "render_gitlab_wiki_notice", None
@@ -731,6 +734,15 @@ def render_github_wiki_row(action: str, title: str, url: str) -> str:
         if isinstance(rendered, str):
             return rendered
     return f"* {action} [{title}]({url})\n"
+
+
+def render_github_wiki_notice(sender: str, rows: list[tuple[str, str, str]]) -> str:
+    if _rust_render_github_wiki_notice is not None:
+        rendered = _rust_render_github_wiki_notice(sender, rows)
+        if isinstance(rendered, str):
+            return rendered
+    wiki_info = "".join(render_github_wiki_row(action, title, url) for action, title, url in rows)
+    return f"{sender}:\n{wiki_info.rstrip()}"
 
 
 def render_gitlab_wiki_notice(actor: str, action: str, title: str, url: str) -> str:

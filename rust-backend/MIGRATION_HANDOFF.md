@@ -13255,3 +13255,10 @@ Rust renders the standard linked and plain headers. Python still
 prepares action aliases, assignee text and optional labels, and custom
 templates retain their existing formatting. Message body handling,
 event routing and independent HTTP coverage are unchanged.
+
+### Prepared GitHub multi-page wiki announcements
+
+Rust assembles the full prepared wiki announcement, keeping empty
+lists, duplicates and page order intact. Django validates page fields
+before resolving the sender, and still controls topics and delivery.
+This does not change independent HTTP coverage.
