@@ -56,6 +56,13 @@ _rust_render_github_commit_status = getattr(
     _rust_github_build_status, "render_github_commit_status", None
 )
 
+_rust_render_github_deployment = getattr(
+    _rust_github_build_status, "render_github_deployment", None
+)
+_rust_render_github_deployment_status = getattr(
+    _rust_github_build_status, "render_github_deployment_status", None
+)
+
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GITHUB_EVENT")
 
 TOPIC_FOR_DISCUSSION = "{repo} discussion #{number}: {title}"
@@ -316,8 +323,16 @@ def get_fork_body(helper: Helper) -> str:
     )
 
 
+def _format_deployment_notice(sender: str) -> str:
+    if _rust_render_github_deployment is not None:
+        rendered = _rust_render_github_deployment(sender)
+        if isinstance(rendered, str):
+            return rendered
+    return f"{sender} created new deployment."
+
+
 def get_deployment_body(helper: Helper) -> str:
-    return f"{get_sender_name(helper)} created new deployment."
+    return _format_deployment_notice(get_sender_name(helper))
 
 
 def get_change_deployment_status_body(helper: Helper) -> str:
@@ -326,6 +341,14 @@ def get_change_deployment_status_body(helper: Helper) -> str:
     emoji = (
         DEPLOYMENT_AND_COMMIT_STATUS_EMOJI.get(state, "") if helper.include_emoji_indicators else ""
     )
+    return _format_deployment_status_notice(emoji, state)
+
+
+def _format_deployment_status_notice(emoji: str, state: str) -> str:
+    if _rust_render_github_deployment_status is not None:
+        rendered = _rust_render_github_deployment_status(emoji, state)
+        if isinstance(rendered, str):
+            return rendered.strip()
     return f"{emoji} Deployment changed status to {state}.".strip()
 
 

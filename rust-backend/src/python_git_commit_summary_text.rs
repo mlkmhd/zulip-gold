@@ -526,3 +526,30 @@ pub(crate) fn render_github_commit_status<'py>(
     .concat();
     python_string_from_bytes(emoji.py(), &output)
 }
+
+#[pyfunction]
+pub(crate) fn render_github_deployment<'py>(
+    sender: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let sender = sender.cast_exact::<PyString>().ok()?;
+    let text = python_string_bytes(sender)?;
+    let output = [text.as_ref(), b" created new deployment."].concat();
+    python_string_from_bytes(sender.py(), &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_github_deployment_status<'py>(
+    emoji: &Bound<'py, PyAny>,
+    state: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let emoji = emoji.cast_exact::<PyString>().ok()?;
+    let state = python_string_bytes(state.cast_exact::<PyString>().ok()?)?;
+    let output = [
+        python_string_bytes(emoji)?.as_ref(),
+        b" Deployment changed status to ",
+        state.as_ref(),
+        b".",
+    ]
+    .concat();
+    python_string_from_bytes(emoji.py(), &output)
+}

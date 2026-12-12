@@ -13066,3 +13066,12 @@ commit status, prepares error quotes, picks the emoji and constructs
 links. The existing final Python whitespace trimming stays intact.
 This changes neither build execution, status updates, validation,
 dispatch nor independent HTTP coverage.
+
+
+### Prepared GitHub deployment notices
+
+Rust renders the deployment created and deployment status messages.
+Django still selects the sender, validates the state, maps indicators,
+builds the topic and dispatches the notice. Python's final status
+whitespace trimming remains in place. No actual deployment, state
+mutation or independent HTTP coverage changes.
