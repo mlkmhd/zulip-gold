@@ -1995,3 +1995,50 @@ pub(crate) fn render_datacenter_pr_review<'py>(
     result.extend_from_slice(&punctuation);
     python_string_from_bytes(py, &result)
 }
+
+#[pyfunction]
+pub(crate) fn render_datacenter_fork<'py>(
+    display: &Bound<'py, PyAny>,
+    username: &Bound<'_, PyAny>,
+    fork_name: &Bound<'_, PyAny>,
+    fork_url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = display.py();
+    let display = python_string_bytes(display.cast_exact::<PyString>().ok()?)?;
+    let username = python_string_bytes(username.cast_exact::<PyString>().ok()?)?;
+    let fork_name = python_string_bytes(fork_name.cast_exact::<PyString>().ok()?)?;
+    let url = python_string_bytes(fork_url.cast_exact::<PyString>().ok()?)?;
+    let parts: [&[u8]; 9] = [
+        b"User ",
+        &display,
+        b"(login: ",
+        &username,
+        b") forked the repository into [",
+        &fork_name,
+        b"](",
+        &url,
+        b").",
+    ];
+    python_string_from_bytes(py, &parts.concat())
+}
+
+#[pyfunction]
+pub(crate) fn render_datacenter_branch_update<'py>(
+    user: &Bound<'py, PyAny>,
+    branch: &Bound<'_, PyAny>,
+    head: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = user.py();
+    let user = python_string_bytes(user.cast_exact::<PyString>().ok()?)?;
+    let branch = python_string_bytes(branch.cast_exact::<PyString>().ok()?)?;
+    let head = python_string_bytes(head.cast_exact::<PyString>().ok()?)?;
+    let parts: [&[u8]; 6] = [
+        &user,
+        b" pushed to branch ",
+        &branch,
+        b". Head is now ",
+        &head,
+        b".",
+    ];
+    python_string_from_bytes(py, &parts.concat())
+}

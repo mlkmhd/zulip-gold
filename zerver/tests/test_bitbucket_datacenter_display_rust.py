@@ -30,3 +30,19 @@ class BitbucketDataCenterDisplayRustTest(TestCase):
                 view._format_pr_review_notice(1, "A", 2, "u", None, "B"),
                 "B: A",
             )
+
+    def test_prepared_repository_notices_keep_fields_and_spacing(self) -> None:
+        self.assertEqual(
+            view._format_fork_notice("نام\ud800", "[A](u)", "{雪}", "v"),
+            "User نام\ud800(login: [A](u)) forked the repository into [{雪}](v).",
+        )
+        self.assertEqual(
+            view._format_branch_update_notice("A", "", "終"),
+            "A pushed to branch . Head is now 終.",
+        )
+
+    def test_custom_repository_notice_templates_are_unchanged(self) -> None:
+        with patch.object(view, "BITBUCKET_FORK_BODY", "{fork_name}: {display_name}"):
+            self.assertEqual(view._format_fork_notice("A", "B", "C", "u"), "C: A")
+        with patch.object(view, "BRANCH_UPDATED_MESSAGE_TEMPLATE", "{head}: {branch_name}"):
+            self.assertEqual(view._format_branch_update_notice("A", "B", "C"), "C: B")

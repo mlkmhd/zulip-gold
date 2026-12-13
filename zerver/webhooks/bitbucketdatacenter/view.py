@@ -35,12 +35,19 @@ try:
 except ImportError:
     _rust_pr_display = None
 
+_rust_render_datacenter_fork = getattr(_rust_pr_display, "render_datacenter_fork", None)
+_rust_render_datacenter_branch_update = getattr(
+    _rust_pr_display, "render_datacenter_branch_update", None
+)
 _rust_render_datacenter_pr_review = getattr(_rust_pr_display, "render_datacenter_pr_review", None)
 
 BITBUCKET_FORK_BODY = (
     "User {display_name}(login: {username}) forked the repository into [{fork_name}]({fork_url})."
 )
 BRANCH_UPDATED_MESSAGE_TEMPLATE = "{user_name} pushed to branch {branch_name}. Head is now {head}."
+_STANDARD_FORK_BODY = BITBUCKET_FORK_BODY
+_STANDARD_BRANCH_UPDATED_BODY = BRANCH_UPDATED_MESSAGE_TEMPLATE
+
 PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE = (
     '{user_name} marked [PR #{number}]({url}) as "needs work".'
 )
@@ -129,6 +136,29 @@ def repo_comment_handler(
     return [{"topic": topic_name, "body": body}]
 
 
+def _format_fork_notice(display_name: str, username: str, fork_name: str, fork_url: str) -> str:
+    if _rust_render_datacenter_fork is not None and BITBUCKET_FORK_BODY == _STANDARD_FORK_BODY:
+        rendered = _rust_render_datacenter_fork(display_name, username, fork_name, fork_url)
+        if isinstance(rendered, str):
+            return rendered
+    return BITBUCKET_FORK_BODY.format(
+        display_name=display_name, username=username, fork_name=fork_name, fork_url=fork_url
+    )
+
+
+def _format_branch_update_notice(user_name: str, branch_name: str, head: str) -> str:
+    if (
+        _rust_render_datacenter_branch_update is not None
+        and BRANCH_UPDATED_MESSAGE_TEMPLATE == _STANDARD_BRANCH_UPDATED_BODY
+    ):
+        rendered = _rust_render_datacenter_branch_update(user_name, branch_name, head)
+        if isinstance(rendered, str):
+            return rendered
+    return BRANCH_UPDATED_MESSAGE_TEMPLATE.format(
+        user_name=user_name, branch_name=branch_name, head=head
+    )
+
+
 def repo_forked_handler(
     payload: WildValue,
     branches: str | None,
@@ -136,7 +166,7 @@ def repo_forked_handler(
 ) -> list[dict[str, str]]:
     repo_name = payload["repository"]["origin"]["name"].tame(check_string)
     topic_name = BITBUCKET_TOPIC_TEMPLATE.format(repository_name=repo_name)
-    body = BITBUCKET_FORK_BODY.format(
+    body = _format_fork_notice(
         display_name=payload["actor"]["displayName"].tame(check_string),
         username=get_user_name(payload),
         fork_name=payload["repository"]["name"].tame(check_string),
@@ -180,11 +210,7 @@ def repo_push_branch_data(payload: WildValue, change: WildValue) -> dict[str, st
             branch_name=branch_name,
         )
     elif event_type == "UPDATE":
-        body = BRANCH_UPDATED_MESSAGE_TEMPLATE.format(
-            user_name=user_name,
-            branch_name=branch_name,
-            head=branch_head,
-        )
+        body = _format_branch_update_notice(user_name, branch_name, branch_head)
     elif event_type == "DELETE":
         body = get_remove_branch_event_message(user_name, branch_name)
     else:

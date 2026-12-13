@@ -13312,3 +13312,10 @@ Rust formats full commit details, manual branch triggers and tag triggers.
 Django still selects the provider and trigger, validates links, and
 prepares the commit identifier, author and branch. Custom templates and
 independent HTTP coverage are unchanged.
+
+### Prepared Bitbucket Data Center repository notices
+
+Rust assembles fork and branch-update announcements from prepared fields.
+Django still validates payloads, derives actor and repository links,
+filters branches and sends messages. Template overrides and independent
+HTTP coverage are unchanged.
