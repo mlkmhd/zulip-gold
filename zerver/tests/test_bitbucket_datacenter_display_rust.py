@@ -46,3 +46,19 @@ class BitbucketDataCenterDisplayRustTest(TestCase):
             self.assertEqual(view._format_fork_notice("A", "B", "C", "u"), "C: A")
         with patch.object(view, "BRANCH_UPDATED_MESSAGE_TEMPLATE", "{head}: {branch_name}"):
             self.assertEqual(view._format_branch_update_notice("A", "B", "C"), "C: B")
+
+    def test_rename_keeps_punctuation_without_cloud_line_end(self) -> None:
+        self.assertEqual(
+            view._format_repo_rename_notice("نام\ud800", "original", "old", "雪!"),
+            "نام\ud800 changed the name of the **original** repo from **old** to **雪!**",
+        )
+        self.assertEqual(
+            view._format_repo_rename_notice("A", "B", "B", "終。"),
+            "A changed the name of the **B** repo from **B** to **終。**.",
+        )
+        with self.assertRaises(IndexError):
+            view._format_repo_rename_notice("A", "B", "B", "")
+
+    def test_custom_rename_template_is_unchanged(self) -> None:
+        with patch.object(view, "BITBUCKET_REPO_UPDATED_CHANGED", "{old} -> {new}"):
+            self.assertEqual(view._format_repo_rename_notice("A", "B", "B", "C"), "B -> C.")

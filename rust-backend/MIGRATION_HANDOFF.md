@@ -13326,3 +13326,9 @@ Rust formats issue and pull request links and the prepared comment
 action prefix shared by Gogs and Gitea. Django still handles payloads,
 actor and event selection, topics, and delivery; independent HTTP
 coverage is unchanged.
+
+### Prepared Bitbucket Data Center repository rename notices
+
+The Cloud and Data Center handlers share a Rust field-change formatter.
+Data Center still omits the trailing line break and Django still handles
+payload validation, custom templates, topics, and delivery.

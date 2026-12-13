@@ -1914,6 +1914,37 @@ pub(crate) fn render_bitbucket_commit_status<'py>(
     python_string_from_bytes(py, &parts.concat())
 }
 
+fn render_bitbucket_repo_field(
+    actor: &[u8],
+    change: &[u8],
+    repo: &[u8],
+    new: &[u8],
+    old: Option<&[u8]>,
+    newline: bool,
+) -> Option<Vec<u8>> {
+    let ending = if new.last()?.is_ascii_punctuation() {
+        b"**".as_slice()
+    } else {
+        b"**.".as_slice()
+    };
+    let mut parts = vec![
+        actor,
+        b" changed the ",
+        change,
+        b" of the **",
+        repo,
+        b"** repo",
+    ];
+    if let Some(old) = old {
+        parts.extend([b" from **".as_slice(), old, b"**"]);
+    }
+    parts.extend([b" to **".as_slice(), new, ending]);
+    if newline {
+        parts.push(b"\n");
+    }
+    Some(parts.concat())
+}
+
 #[pyfunction]
 pub(crate) fn render_bitbucket_repo_update<'py>(
     actor: &Bound<'py, PyAny>,
@@ -1927,26 +1958,33 @@ pub(crate) fn render_bitbucket_repo_update<'py>(
     let change = python_string_bytes(change.cast_exact::<PyString>().ok()?)?;
     let repo = python_string_bytes(repo_name.cast_exact::<PyString>().ok()?)?;
     let new = python_string_bytes(new.cast_exact::<PyString>().ok()?)?;
-    let ending = if new.last()?.is_ascii_punctuation() {
-        b"**\n".as_slice()
+    let old = if old.is_none() {
+        None
     } else {
-        b"**.\n".as_slice()
+        Some(python_string_bytes(old.cast_exact::<PyString>().ok()?)?)
     };
-    let mut parts: Vec<&[u8]> = vec![
-        &actor,
-        b" changed the ",
-        &change,
-        b" of the **",
-        &repo,
-        b"** repo",
-    ];
-    let old_text;
-    if !old.is_none() {
-        old_text = python_string_bytes(old.cast_exact::<PyString>().ok()?)?;
-        parts.extend([b" from **".as_slice(), &old_text, b"**".as_slice()]);
-    }
-    parts.extend([b" to **".as_slice(), &new, ending]);
-    python_string_from_bytes(py, &parts.concat())
+    python_string_from_bytes(
+        py,
+        &render_bitbucket_repo_field(&actor, &change, &repo, &new, old.as_deref(), true)?,
+    )
+}
+
+#[pyfunction]
+pub(crate) fn render_datacenter_rename<'py>(
+    actor: &Bound<'py, PyAny>,
+    original: &Bound<'_, PyAny>,
+    old: &Bound<'_, PyAny>,
+    new: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = actor.py();
+    let actor = python_string_bytes(actor.cast_exact::<PyString>().ok()?)?;
+    let repo = python_string_bytes(original.cast_exact::<PyString>().ok()?)?;
+    let old = python_string_bytes(old.cast_exact::<PyString>().ok()?)?;
+    let new = python_string_bytes(new.cast_exact::<PyString>().ok()?)?;
+    python_string_from_bytes(
+        py,
+        &render_bitbucket_repo_field(&actor, b"name", &repo, &new, Some(&old), false)?,
+    )
 }
 
 #[pyfunction]

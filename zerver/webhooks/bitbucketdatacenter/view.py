@@ -35,6 +35,7 @@ try:
 except ImportError:
     _rust_pr_display = None
 
+_rust_render_datacenter_rename = getattr(_rust_pr_display, "render_datacenter_rename", None)
 _rust_render_datacenter_fork = getattr(_rust_pr_display, "render_datacenter_fork", None)
 _rust_render_datacenter_branch_update = getattr(
     _rust_pr_display, "render_datacenter_branch_update", None
@@ -45,6 +46,7 @@ BITBUCKET_FORK_BODY = (
     "User {display_name}(login: {username}) forked the repository into [{fork_name}]({fork_url})."
 )
 BRANCH_UPDATED_MESSAGE_TEMPLATE = "{user_name} pushed to branch {branch_name}. Head is now {head}."
+_STANDARD_REPO_RENAME_BODY = BITBUCKET_REPO_UPDATED_CHANGED
 _STANDARD_FORK_BODY = BITBUCKET_FORK_BODY
 _STANDARD_BRANCH_UPDATED_BODY = BRANCH_UPDATED_MESSAGE_TEMPLATE
 
@@ -175,6 +177,21 @@ def repo_forked_handler(
     return [{"topic": topic_name, "body": body}]
 
 
+def _format_repo_rename_notice(actor: str, original: str, old: str, new: str) -> str:
+    if (
+        _rust_render_datacenter_rename is not None
+        and BITBUCKET_REPO_UPDATED_CHANGED == _STANDARD_REPO_RENAME_BODY
+    ):
+        rendered = _rust_render_datacenter_rename(actor, original, old, new)
+        if isinstance(rendered, str):
+            return rendered
+    body = BITBUCKET_REPO_UPDATED_CHANGED.format(
+        actor=actor, change="name", repo_name=original, old=old, new=new
+    )
+    punctuation = "." if new[-1] not in string.punctuation else ""
+    return f"{body}{punctuation}"
+
+
 def repo_modified_handler(
     payload: WildValue,
     branches: str | None,
@@ -184,15 +201,13 @@ def repo_modified_handler(
         repository_name=payload["new"]["name"].tame(check_string)
     )
     new_name = payload["new"]["name"].tame(check_string)
-    body = BITBUCKET_REPO_UPDATED_CHANGED.format(
-        actor=get_user_name(payload),
-        change="name",
-        repo_name=payload["old"]["name"].tame(check_string),
-        old=payload["old"]["name"].tame(check_string),
-        new=new_name,
-    )  # As of writing this, the only change we'd be notified about is a name change.
-    punctuation = "." if new_name[-1] not in string.punctuation else ""
-    body = f"{body}{punctuation}"
+    # The only change reported by this event is a name change.
+    body = _format_repo_rename_notice(
+        get_user_name(payload),
+        payload["old"]["name"].tame(check_string),
+        payload["old"]["name"].tame(check_string),
+        new_name,
+    )
     return [{"topic": topic_name_new, "body": body}]
 
 
