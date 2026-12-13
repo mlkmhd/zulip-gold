@@ -53,6 +53,12 @@ _rust_render_gitlab_emoji = getattr(_rust_gitlab_pipeline, "render_gitlab_emoji"
 _rust_render_gitlab_design_comment = getattr(
     _rust_gitlab_pipeline, "render_gitlab_design_comment", None
 )
+_rust_render_gitlab_deployment_status = getattr(
+    _rust_gitlab_pipeline, "render_gitlab_deployment_status", None
+)
+_rust_render_gitlab_deployment_decision = getattr(
+    _rust_gitlab_pipeline, "render_gitlab_deployment_decision", None
+)
 _rust_render_gitlab_job = getattr(_rust_gitlab_pipeline, "render_gitlab_job", None)
 _rust_render_gitlab_pipeline_build = getattr(
     _rust_gitlab_pipeline, "render_gitlab_pipeline_build", None
@@ -603,12 +609,23 @@ def get_deployment_approval_event_body(
         approver["username"].tame(check_string),
         approver["name"].tame(check_string),
     )
-    body = f"{approver_text} {approval_status} the {deployment_text}."
-
+    quote = ""
     if comment := payload["approval"]["comment"].tame(check_string):
-        body += CONTENT_MESSAGE_TEMPLATE.format(message=comment, fence=get_unused_fence(comment))
+        quote = CONTENT_MESSAGE_TEMPLATE.format(message=comment, fence=get_unused_fence(comment))
 
-    return body
+    return _format_deployment_decision(approver_text, approval_status, deployment_text, quote)
+
+
+def _format_deployment_decision(
+    approver_text: str, approval_status: str, deployment_text: str, quote: str
+) -> str:
+    if _rust_render_gitlab_deployment_decision is not None:
+        rendered = _rust_render_gitlab_deployment_decision(
+            approver_text, approval_status, deployment_text, quote
+        )
+        if isinstance(rendered, str):
+            return rendered
+    return f"{approver_text} {approval_status} the {deployment_text}.{quote}"
 
 
 def get_deployment_event_body(payload: WildValue, include_title: bool, realm: Realm) -> str:
@@ -626,6 +643,25 @@ def get_deployment_event_body(payload: WildValue, include_title: bool, realm: Re
     commit_url = payload["commit_url"].tame(check_string)
     commit_sha = commit_url.split("/")[-1][:7]
 
+    return _format_deployment_status(
+        deployment_status, deployment_text, user_text, commit_sha, commit_url, commit_title
+    )
+
+
+def _format_deployment_status(
+    deployment_status: str,
+    deployment_text: str,
+    user_text: str,
+    commit_sha: str,
+    commit_url: str,
+    commit_title: str,
+) -> str:
+    if _rust_render_gitlab_deployment_status is not None:
+        rendered = _rust_render_gitlab_deployment_status(
+            deployment_status, deployment_text, user_text, commit_sha, commit_url, commit_title
+        )
+        if isinstance(rendered, str):
+            return rendered
     deployment_event_body_map = {
         "running": f"{user_text} started a new {deployment_text}:\n> [{commit_sha}]({commit_url}) {commit_title}",
         "success": f"The {deployment_text} was successful.",

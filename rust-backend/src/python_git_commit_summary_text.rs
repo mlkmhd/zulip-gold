@@ -740,6 +740,60 @@ pub(crate) fn render_gitlab_design_comment<'py>(
 }
 
 #[pyfunction]
+pub(crate) fn render_gitlab_deployment_decision<'py>(
+    approver: &Bound<'py, PyAny>,
+    decision: &Bound<'_, PyAny>,
+    deployment: &Bound<'_, PyAny>,
+    quote: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    render_gitlab_display_parts(
+        approver,
+        [decision, deployment, quote],
+        [b" ", b" the ", b".", b""],
+    )
+}
+
+#[pyfunction]
+pub(crate) fn render_gitlab_deployment_status<'py>(
+    status: &Bound<'py, PyAny>,
+    deployment: &Bound<'_, PyAny>,
+    user: &Bound<'_, PyAny>,
+    commit_sha: &Bound<'_, PyAny>,
+    commit_url: &Bound<'_, PyAny>,
+    commit_title: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = status.py();
+    let status = python_string_bytes(status.cast_exact::<PyString>().ok()?)?;
+    let deployment = python_string_bytes(deployment.cast_exact::<PyString>().ok()?)?;
+    if status.as_ref() == b"running" {
+        let user = python_string_bytes(user.cast_exact::<PyString>().ok()?)?;
+        let sha = python_string_bytes(commit_sha.cast_exact::<PyString>().ok()?)?;
+        let url = python_string_bytes(commit_url.cast_exact::<PyString>().ok()?)?;
+        let title = python_string_bytes(commit_title.cast_exact::<PyString>().ok()?)?;
+        let parts: [&[u8]; 9] = [
+            &user,
+            b" started a new ",
+            &deployment,
+            b":\n> [",
+            &sha,
+            b"](",
+            &url,
+            b") ",
+            &title,
+        ];
+        return python_string_from_bytes(py, &parts.concat());
+    }
+    let ending: &[u8] = match status.as_ref() {
+        b"success" => b" was successful.",
+        b"failed" => b" failed.",
+        b"canceled" => b" was canceled.",
+        b"blocked" => b" is blocked and awaiting manual action.",
+        _ => return None,
+    };
+    python_string_from_bytes(py, &[b"The ".as_slice(), &deployment, ending].concat())
+}
+
+#[pyfunction]
 pub(crate) fn render_gitlab_wiki_notice<'py>(
     actor: &Bound<'py, PyAny>,
     action: &Bound<'_, PyAny>,

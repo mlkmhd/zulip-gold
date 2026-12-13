@@ -13276,3 +13276,11 @@ Rust assembles the final design comment notice with or without the design
 reference. Django still validates the payload, resolves the sender, derives
 the links, quotes the comment, selects the topic and sends the message.
 Custom templates and independent HTTP coverage are unchanged.
+
+### Prepared GitLab deployment notices
+
+Rust assembles the prepared status and approval or rejection announcements.
+Django still validates fields, resolves users and links, quotes comments,
+handles unsupported statuses, selects the topic, and sends the message.
+This changes notification text assembly, not deployment behavior or
+independent HTTP coverage.

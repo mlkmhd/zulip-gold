@@ -67,3 +67,23 @@ class GitLabPreparedDisplayRustTest(TestCase):
                 ),
                 "雪: commented",
             )
+
+    def test_deployment_status_preserves_plain_name_and_running_commit(self) -> None:
+        self.assertEqual(
+            view._format_deployment_status("blocked", "deployment", "A", "s", "u", "title"),
+            "The deployment is blocked and awaiting manual action.",
+        )
+        self.assertEqual(
+            view._format_deployment_status("running", "deployment", "A", "s", "u", "雪\ud800"),
+            "A started a new deployment:\n> [s](u) 雪\ud800",
+        )
+
+    def test_deployment_decision_preserves_prepared_quote(self) -> None:
+        self.assertEqual(
+            view._format_deployment_decision("@_**A|1**", "rejected", "deployment", "\nquote"),
+            "@_**A|1** rejected the deployment.\nquote",
+        )
+        self.assertEqual(
+            view._format_deployment_decision("A", "approved", "[deployment](u)", ""),
+            "A approved the [deployment](u).",
+        )
