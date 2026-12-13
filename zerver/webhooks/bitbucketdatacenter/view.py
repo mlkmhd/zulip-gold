@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -27,6 +28,15 @@ from zerver.lib.webhooks.git import (
 from zerver.models import UserProfile
 from zerver.webhooks.bitbucket.view import BITBUCKET_REPO_UPDATED_CHANGED, BITBUCKET_TOPIC_TEMPLATE
 
+try:
+    _rust_pr_display = load_native_contract(
+        "ZULIP_RUST_GIT_COMMIT_SUMMARY_TEXT", "GIT_COMMIT_SUMMARY_API"
+    )
+except ImportError:
+    _rust_pr_display = None
+
+_rust_render_datacenter_pr_review = getattr(_rust_pr_display, "render_datacenter_pr_review", None)
+
 BITBUCKET_FORK_BODY = (
     "User {display_name}(login: {username}) forked the repository into [{fork_name}]({fork_url})."
 )
@@ -47,6 +57,15 @@ PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE = (
 PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE_WITH_TITLE = """
 {user_name} removed all reviewers from [PR #{number} {title}]({url})
 """.strip()
+_STANDARD_PR_REVIEW_TEMPLATES = (
+    (
+        PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE,
+        PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE_WITH_TITLE,
+    ),
+    (PULL_REQUEST_REASSIGNED_TEMPLATE, PULL_REQUEST_REASSIGNED_TEMPLATE_WITH_TITLE),
+    (PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE, PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE_WITH_TITLE),
+)
+
 PULL_REQUEST_OPENED_OR_MODIFIED_TEMPLATE_WITH_REVIEWERS = """
 {user_name} {action} [PR #{number}]({url}) from `{source}` to \
 `{destination}` (assigned to {assignees} for review)
@@ -285,54 +304,70 @@ def get_pr_merged_body(payload: WildValue, action: str, include_title: str | Non
     )
 
 
+def _format_pr_review_notice(
+    kind: int,
+    user_name: str,
+    number: int,
+    url: str,
+    title: str | None,
+    assignees: str | None = None,
+    punctuation: str = "",
+) -> str:
+    titled = title is not None
+    templates = (
+        (
+            PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE,
+            PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE_WITH_TITLE,
+        ),
+        (PULL_REQUEST_REASSIGNED_TEMPLATE, PULL_REQUEST_REASSIGNED_TEMPLATE_WITH_TITLE),
+        (
+            PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE,
+            PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE_WITH_TITLE,
+        ),
+    )
+    template = templates[kind][titled]
+    if (
+        _rust_render_datacenter_pr_review is not None
+        and template == _STANDARD_PR_REVIEW_TEMPLATES[kind][titled]
+    ):
+        rendered = _rust_render_datacenter_pr_review(
+            kind, user_name, number, url, title, assignees, punctuation
+        )
+        if isinstance(rendered, str):
+            return rendered
+    fields: dict[str, str | int] = dict(user_name=user_name, number=number, url=url)
+    if title is not None:
+        fields["title"] = title
+    if assignees is not None:
+        fields["assignees"] = assignees
+    return template.format(**fields) + punctuation
+
+
 def get_pr_needs_work_body(payload: WildValue, include_title: str | None) -> str:
     pr = payload["pullRequest"]
-    if not include_title:
-        return PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE.format(
-            user_name=get_user_name(payload),
-            number=pr["id"].tame(check_int),
-            url=pr["links"]["self"][0]["href"].tame(check_string),
-        )
-    return PULL_REQUEST_MARKED_AS_NEEDS_WORK_TEMPLATE_WITH_TITLE.format(
-        user_name=get_user_name(payload),
-        number=pr["id"].tame(check_int),
-        url=pr["links"]["self"][0]["href"].tame(check_string),
-        title=pr["title"].tame(check_string),
+    return _format_pr_review_notice(
+        0,
+        get_user_name(payload),
+        pr["id"].tame(check_int),
+        pr["links"]["self"][0]["href"].tame(check_string),
+        pr["title"].tame(check_string) if include_title else None,
     )
 
 
 def get_pr_reassigned_body(payload: WildValue, include_title: str | None) -> str:
     pr = payload["pullRequest"]
     assignees_string = get_assignees_string(pr)
-    if not assignees_string:
-        if not include_title:
-            return PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE.format(
-                user_name=get_user_name(payload),
-                number=pr["id"].tame(check_int),
-                url=pr["links"]["self"][0]["href"].tame(check_string),
-            )
+    punctuation = ""
+    if not assignees_string and include_title:
         punctuation = "." if pr["title"].tame(check_string)[-1] not in string.punctuation else ""
-        message = PULL_REQUEST_REASSIGNED_TO_NONE_TEMPLATE_WITH_TITLE.format(
-            user_name=get_user_name(payload),
-            number=pr["id"].tame(check_int),
-            url=pr["links"]["self"][0]["href"].tame(check_string),
-            title=pr["title"].tame(check_string),
-        )
-        message = f"{message}{punctuation}"
-        return message
-    if not include_title:
-        return PULL_REQUEST_REASSIGNED_TEMPLATE.format(
-            user_name=get_user_name(payload),
-            number=pr["id"].tame(check_int),
-            url=pr["links"]["self"][0]["href"].tame(check_string),
-            assignees=assignees_string,
-        )
-    return PULL_REQUEST_REASSIGNED_TEMPLATE_WITH_TITLE.format(
-        user_name=get_user_name(payload),
-        number=pr["id"].tame(check_int),
-        url=pr["links"]["self"][0]["href"].tame(check_string),
-        assignees=assignees_string,
-        title=pr["title"].tame(check_string),
+    return _format_pr_review_notice(
+        1 if assignees_string else 2,
+        get_user_name(payload),
+        pr["id"].tame(check_int),
+        pr["links"]["self"][0]["href"].tame(check_string),
+        pr["title"].tame(check_string) if include_title else None,
+        assignees_string or None,
+        punctuation,
     )
 
 

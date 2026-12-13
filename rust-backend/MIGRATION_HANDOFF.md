@@ -13298,3 +13298,10 @@ Rust formats each reported field change or addition, including the
 original punctuation and line endings. Django still decides which fields
 changed and their order, and retains topic and delivery handling.
 Custom templates and independent HTTP coverage are unchanged.
+
+### Prepared Bitbucket Data Center PR review notices
+
+Rust assembles the needs-work, reviewer reassignment, and removal notices.
+Django still validates fields, resolves and formats reviewers, handles
+title punctuation, selects topics, and sends messages. Custom templates
+and independent HTTP coverage are unchanged.

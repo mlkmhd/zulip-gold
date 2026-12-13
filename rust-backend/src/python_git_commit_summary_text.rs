@@ -1948,3 +1948,50 @@ pub(crate) fn render_bitbucket_repo_update<'py>(
     parts.extend([b" to **".as_slice(), &new, ending]);
     python_string_from_bytes(py, &parts.concat())
 }
+
+#[pyfunction]
+pub(crate) fn render_datacenter_pr_review<'py>(
+    kind: u8,
+    user: &Bound<'py, PyAny>,
+    number: &Bound<'_, PyAny>,
+    url: &Bound<'_, PyAny>,
+    title: &Bound<'_, PyAny>,
+    assignees: &Bound<'_, PyAny>,
+    punctuation: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = user.py();
+    let user = python_string_bytes(user.cast_exact::<PyString>().ok()?)?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let number = python_string_bytes(&number)?;
+    let url = python_string_bytes(url.cast_exact::<PyString>().ok()?)?;
+    let punctuation = python_string_bytes(punctuation.cast_exact::<PyString>().ok()?)?;
+    let mut result = user.into_owned();
+    result.extend_from_slice(match kind {
+        0 => b" marked [PR #",
+        1 => b" reassigned [PR #",
+        2 => b" removed all reviewers from [PR #",
+        _ => return None,
+    });
+    result.extend_from_slice(&number);
+    if !title.is_none() {
+        let title = python_string_bytes(title.cast_exact::<PyString>().ok()?)?;
+        result.push(b' ');
+        result.extend_from_slice(&title);
+    }
+    result.extend_from_slice(b"](");
+    result.extend_from_slice(&url);
+    result.push(b')');
+    match kind {
+        0 => result.extend_from_slice(b" as \"needs work\"."),
+        1 => {
+            let assignees = python_string_bytes(assignees.cast_exact::<PyString>().ok()?)?;
+            result.extend_from_slice(b" to ");
+            result.extend_from_slice(&assignees);
+            result.push(b'.');
+        }
+        2 if title.is_none() => result.push(b'.'),
+        _ => {}
+    }
+    result.extend_from_slice(&punctuation);
+    python_string_from_bytes(py, &result)
+}
