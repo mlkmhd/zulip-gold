@@ -13319,3 +13319,10 @@ Rust assembles fork and branch-update announcements from prepared fields.
 Django still validates payloads, derives actor and repository links,
 filters branches and sends messages. Template overrides and independent
 HTTP coverage are unchanged.
+
+### Prepared Gogs and Gitea issue and comment display
+
+Rust formats issue and pull request links and the prepared comment
+action prefix shared by Gogs and Gitea. Django still handles payloads,
+actor and event selection, topics, and delivery; independent HTTP
+coverage is unchanged.

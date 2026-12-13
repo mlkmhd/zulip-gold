@@ -2042,3 +2042,41 @@ pub(crate) fn render_datacenter_branch_update<'py>(
     ];
     python_string_from_bytes(py, &parts.concat())
 }
+
+#[pyfunction]
+pub(crate) fn render_gogs_comment_action<'py>(
+    action: &Bound<'py, PyAny>,
+    comment_url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = action.py();
+    let action = python_string_bytes(action.cast_exact::<PyString>().ok()?)?;
+    let url = python_string_bytes(comment_url.cast_exact::<PyString>().ok()?)?;
+    let mut result = if action.as_ref() == b"created" {
+        b"[commented](".to_vec()
+    } else {
+        let mut result = action.into_owned();
+        result.extend_from_slice(b" a [comment](");
+        result
+    };
+    result.extend_from_slice(&url);
+    result.extend_from_slice(b") on");
+    python_string_from_bytes(py, &result)
+}
+
+#[pyfunction]
+pub(crate) fn render_gogs_item_url<'py>(
+    repo_url: &Bound<'py, PyAny>,
+    number: &Bound<'_, PyAny>,
+    pull_request: bool,
+) -> Option<Bound<'py, PyString>> {
+    let py = repo_url.py();
+    let repo = python_string_bytes(repo_url.cast_exact::<PyString>().ok()?)?;
+    let number = number.cast_exact::<PyInt>().ok()?.str().ok()?;
+    let number = python_string_bytes(&number)?;
+    let segment = if pull_request {
+        b"/pulls/".as_slice()
+    } else {
+        b"/issues/".as_slice()
+    };
+    python_string_from_bytes(py, &[&repo, segment, &number].concat())
+}

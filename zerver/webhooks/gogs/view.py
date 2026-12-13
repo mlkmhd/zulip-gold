@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse
 
 from zerver.decorator import webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
 from zerver.lib.validator import WildValue, check_bool, check_int, check_string
@@ -30,13 +31,26 @@ from zerver.models import UserProfile
 
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GOGS_EVENT")
 
+_gogs_display = load_native_contract("ZULIP_RUST_GIT_COMMIT_SUMMARY_TEXT", "GIT_COMMIT_SUMMARY_API")
+_rust_render_gogs_comment_action = getattr(_gogs_display, "render_gogs_comment_action", None)
+_rust_render_gogs_item_url = getattr(_gogs_display, "render_gogs_item_url", None)
+
+
+def _format_item_url(repo_url: str, number: int, pull_request: bool) -> str:
+    if _rust_render_gogs_item_url is not None:
+        rendered = _rust_render_gogs_item_url(repo_url, number, pull_request)
+        if isinstance(rendered, str):
+            return rendered
+    kind = "pulls" if pull_request else "issues"
+    return f"{repo_url}/{kind}/{number}"
+
 
 def get_issue_url(repo_url: str, issue_nr: int) -> str:
-    return f"{repo_url}/issues/{issue_nr}"
+    return _format_item_url(repo_url, issue_nr, False)
 
 
 def get_pr_url(repo_url: str, pr_nr: int) -> str:
-    return f"{repo_url}/pulls/{pr_nr}"
+    return _format_item_url(repo_url, pr_nr, True)
 
 
 def format_push_event(payload: WildValue) -> str:
@@ -127,16 +141,21 @@ def format_issues_event(payload: WildValue, include_title: bool = False) -> str:
     )
 
 
+def _format_issue_comment_action(action: str, comment_url: str) -> str:
+    if _rust_render_gogs_comment_action is not None:
+        rendered = _rust_render_gogs_comment_action(action, comment_url)
+        if isinstance(rendered, str):
+            return rendered
+    verb = "[commented]" if action == "created" else f"{action} a [comment]"
+    return f"{verb}({comment_url}) on"
+
+
 def format_issue_comment_event(payload: WildValue, include_title: bool = False) -> str:
     action = payload["action"].tame(check_string)
     comment = payload["comment"]
     issue = payload["issue"]
 
-    if action == "created":
-        action = "[commented]"
-    else:
-        action = f"{action} a [comment]"
-    action += "({}) on".format(comment["html_url"].tame(check_string))
+    action = _format_issue_comment_action(action, comment["html_url"].tame(check_string))
 
     is_pr_comment = is_pull_request_comment_event(payload)
     repo_url = payload["repository"]["html_url"].tame(check_string)
