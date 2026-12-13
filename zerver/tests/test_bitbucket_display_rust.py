@@ -23,3 +23,23 @@ class BitbucketDisplayRustTest(TestCase):
                 view._format_commit_status_notice("build", "u", "[a](v)", "done"),
                 "done: build",
             )
+
+    def test_repo_update_preserves_prepared_fields_punctuation_and_line_end(self) -> None:
+        self.assertEqual(
+            view._format_repo_update_row("نام\ud800", "full name", "雪", "{new}", "old"),
+            "نام\ud800 changed the full name of the **雪** repo from **old** to **{new}**\n",
+        )
+        self.assertEqual(
+            view._format_repo_update_row("A", "description", "B", "終。", None),
+            "A changed the description of the **B** repo to **終。**.\n",
+        )
+        with self.assertRaises(IndexError):
+            view._format_repo_update_row("A", "description", "B", "", None)
+
+    def test_repo_update_keeps_custom_templates(self) -> None:
+        with patch.object(view, "BITBUCKET_REPO_UPDATED_CHANGED", "{old} -> {new}"):
+            self.assertEqual(view._format_repo_update_row("A", "field", "B", "y", "x"), "x -> y.\n")
+        with patch.object(view, "BITBUCKET_REPO_UPDATED_ADDED", "{new}: {change}"):
+            self.assertEqual(
+                view._format_repo_update_row("A", "field", "B", "y", None), "y: field.\n"
+            )

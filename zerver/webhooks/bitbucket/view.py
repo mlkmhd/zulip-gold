@@ -42,6 +42,9 @@ try:
 except ImportError:
     _rust_bitbucket_display = None
 
+_rust_render_bitbucket_repo_update = getattr(
+    _rust_bitbucket_display, "render_bitbucket_repo_update", None
+)
 _rust_render_bitbucket_fork = getattr(_rust_bitbucket_display, "render_bitbucket_fork", None)
 _rust_render_bitbucket_commit_status = getattr(
     _rust_bitbucket_display, "render_bitbucket_commit_status", None
@@ -62,6 +65,9 @@ BITBUCKET_REPO_UPDATED_CHANGED = (
 BITBUCKET_REPO_UPDATED_ADDED = (
     "{actor} changed the {change} of the **{repo_name}** repo to **{new}**"
 )
+
+_STANDARD_REPO_UPDATED_CHANGED = BITBUCKET_REPO_UPDATED_CHANGED
+_STANDARD_REPO_UPDATED_ADDED = BITBUCKET_REPO_UPDATED_ADDED
 
 PULL_REQUEST_SUPPORTED_ACTIONS = [
     "approved",
@@ -491,6 +497,22 @@ def append_punctuation(title: str, message: str) -> str:
     return message
 
 
+def _format_repo_update_row(
+    actor: str, change: str, repo_name: str, new: str, old: str | None
+) -> str:
+    template = BITBUCKET_REPO_UPDATED_ADDED if old is None else BITBUCKET_REPO_UPDATED_CHANGED
+    standard = _STANDARD_REPO_UPDATED_ADDED if old is None else _STANDARD_REPO_UPDATED_CHANGED
+    if _rust_render_bitbucket_repo_update is not None and template == standard:
+        rendered = _rust_render_bitbucket_repo_update(actor, change, repo_name, new, old)
+        if isinstance(rendered, str):
+            return rendered
+    if old is None:
+        message = template.format(actor=actor, change=change, repo_name=repo_name, new=new)
+    else:
+        message = template.format(actor=actor, change=change, repo_name=repo_name, old=old, new=new)
+    return append_punctuation(new, message) + "\n"
+
+
 def get_repo_updated_body(request: HttpRequest, payload: WildValue, include_title: bool) -> str:
     changes = ["website", "name", "links", "language", "full_name", "description"]
     body = ""
@@ -503,24 +525,10 @@ def get_repo_updated_body(request: HttpRequest, payload: WildValue, include_titl
         if change == "full_name":
             change = "full name"
         if new and old:
-            message = BITBUCKET_REPO_UPDATED_CHANGED.format(
-                actor=actor,
-                change=change,
-                repo_name=repo_name,
-                old=str(old.value),
-                new=str(new.value),
-            )
-            message = append_punctuation(str(new.value), message) + "\n"
-            body += message
+            old_value, new_value = str(old.value), str(new.value)
+            body += _format_repo_update_row(actor, change, repo_name, new_value, old_value)
         elif new and not old:
-            message = BITBUCKET_REPO_UPDATED_ADDED.format(
-                actor=actor,
-                change=change,
-                repo_name=repo_name,
-                new=str(new.value),
-            )
-            message = append_punctuation(str(new.value), message) + "\n"
-            body += message
+            body += _format_repo_update_row(actor, change, repo_name, str(new.value), None)
 
     return body
 
