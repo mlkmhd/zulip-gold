@@ -13284,3 +13284,10 @@ Django still validates fields, resolves users and links, quotes comments,
 handles unsupported statuses, selects the topic, and sends the message.
 This changes notification text assembly, not deployment behavior or
 independent HTTP coverage.
+
+### Prepared Bitbucket Cloud fork and commit status notices
+
+Rust assembles the final fork and build-status messages. Django still
+validates fields, resolves users, builds commit links, selects topics,
+and sends messages. Custom templates and independent HTTP coverage are
+unchanged.

@@ -1866,3 +1866,50 @@ pub(crate) fn render_prepared_pr_event_header<'py>(
     }
     python_string_from_bytes(py, &text)
 }
+
+#[pyfunction]
+pub(crate) fn render_bitbucket_fork<'py>(
+    actor: &Bound<'py, PyAny>,
+    fork_name: &Bound<'_, PyAny>,
+    fork_url: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = actor.py();
+    let actor = python_string_bytes(actor.cast_exact::<PyString>().ok()?)?;
+    let fork_name = python_string_bytes(fork_name.cast_exact::<PyString>().ok()?)?;
+    let fork_url = python_string_bytes(fork_url.cast_exact::<PyString>().ok()?)?;
+    let parts: [&[u8]; 6] = [
+        &actor,
+        b" forked the repository into [",
+        &fork_name,
+        b"](",
+        &fork_url,
+        b").",
+    ];
+    python_string_from_bytes(py, &parts.concat())
+}
+
+#[pyfunction]
+pub(crate) fn render_bitbucket_commit_status<'py>(
+    key: &Bound<'py, PyAny>,
+    system_url: &Bound<'_, PyAny>,
+    commit_info: &Bound<'_, PyAny>,
+    status: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = key.py();
+    let key = python_string_bytes(key.cast_exact::<PyString>().ok()?)?;
+    let url = python_string_bytes(system_url.cast_exact::<PyString>().ok()?)?;
+    let commit = python_string_bytes(commit_info.cast_exact::<PyString>().ok()?)?;
+    let status = python_string_bytes(status.cast_exact::<PyString>().ok()?)?;
+    let parts: [&[u8]; 9] = [
+        b"[System ",
+        &key,
+        b"](",
+        &url,
+        b") changed status of ",
+        &commit,
+        b" to ",
+        &status,
+        b".",
+    ];
+    python_string_from_bytes(py, &parts.concat())
+}

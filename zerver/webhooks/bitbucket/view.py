@@ -9,6 +9,7 @@ from zerver.decorator import log_unsupported_webhook_event, webhook_view
 from zerver.lib.exceptions import UnsupportedWebhookEventTypeError
 from zerver.lib.external_accounts import DEFAULT_EXTERNAL_ACCOUNTS
 from zerver.lib.mention import silent_mention_syntax_for_user
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.partial import partial
 from zerver.lib.response import json_success
 from zerver.lib.typed_endpoint import JsonBodyPayload, typed_endpoint
@@ -34,12 +35,27 @@ from zerver.lib.webhooks.git import (
 )
 from zerver.models import UserProfile
 
+try:
+    _rust_bitbucket_display = load_native_contract(
+        "ZULIP_RUST_GIT_COMMIT_SUMMARY_TEXT", "GIT_COMMIT_SUMMARY_API"
+    )
+except ImportError:
+    _rust_bitbucket_display = None
+
+_rust_render_bitbucket_fork = getattr(_rust_bitbucket_display, "render_bitbucket_fork", None)
+_rust_render_bitbucket_commit_status = getattr(
+    _rust_bitbucket_display, "render_bitbucket_commit_status", None
+)
+
 BITBUCKET_TOPIC_TEMPLATE = "{repository_name}"
 
 BITBUCKET_FORK_BODY = "{actor} forked the repository into [{fork_name}]({fork_url})."
 BITBUCKET_COMMIT_STATUS_CHANGED_BODY = (
     "[System {key}]({system_url}) changed status of {commit_info} to {status}."
 )
+_STANDARD_FORK_BODY = BITBUCKET_FORK_BODY
+_STANDARD_COMMIT_STATUS_BODY = BITBUCKET_COMMIT_STATUS_CHANGED_BODY
+
 BITBUCKET_REPO_UPDATED_CHANGED = (
     "{actor} changed the {change} of the **{repo_name}** repo from **{old}** to **{new}**"
 )
@@ -273,11 +289,19 @@ def get_normal_push_body(request: HttpRequest, payload: WildValue, change: WildV
 
 
 def get_fork_body(request: HttpRequest, payload: WildValue, include_title: bool) -> str:
-    return BITBUCKET_FORK_BODY.format(
-        actor=get_user_info(request, payload["actor"]),
-        fork_name=get_repository_full_name(payload["fork"]),
-        fork_url=get_repository_url(payload["fork"]),
+    return _format_fork_notice(
+        get_user_info(request, payload["actor"]),
+        get_repository_full_name(payload["fork"]),
+        get_repository_url(payload["fork"]),
     )
+
+
+def _format_fork_notice(actor: str, fork_name: str, fork_url: str) -> str:
+    if _rust_render_bitbucket_fork is not None and BITBUCKET_FORK_BODY == _STANDARD_FORK_BODY:
+        rendered = _rust_render_bitbucket_fork(actor, fork_name, fork_url)
+        if isinstance(rendered, str):
+            return rendered
+    return BITBUCKET_FORK_BODY.format(actor=actor, fork_name=fork_name, fork_url=fork_url)
 
 
 def get_commit_comment_body(request: HttpRequest, payload: WildValue, include_title: bool) -> str:
@@ -304,11 +328,24 @@ def get_commit_status_changed_body(
         commit_id=commit_id,
     )
 
+    return _format_commit_status_notice(
+        payload["commit_status"]["key"].tame(check_string),
+        payload["commit_status"]["url"].tame(check_string),
+        commit_info,
+        payload["commit_status"]["state"].tame(check_string),
+    )
+
+
+def _format_commit_status_notice(key: str, system_url: str, commit_info: str, status: str) -> str:
+    if (
+        _rust_render_bitbucket_commit_status is not None
+        and BITBUCKET_COMMIT_STATUS_CHANGED_BODY == _STANDARD_COMMIT_STATUS_BODY
+    ):
+        rendered = _rust_render_bitbucket_commit_status(key, system_url, commit_info, status)
+        if isinstance(rendered, str):
+            return rendered
     return BITBUCKET_COMMIT_STATUS_CHANGED_BODY.format(
-        key=payload["commit_status"]["key"].tame(check_string),
-        system_url=payload["commit_status"]["url"].tame(check_string),
-        commit_info=commit_info,
-        status=payload["commit_status"]["state"].tame(check_string),
+        key=key, system_url=system_url, commit_info=commit_info, status=status
     )
 
 
