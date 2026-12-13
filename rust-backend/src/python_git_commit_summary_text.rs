@@ -2118,3 +2118,34 @@ pub(crate) fn render_gogs_item_url<'py>(
     };
     python_string_from_bytes(py, &[&repo, segment, &number].concat())
 }
+
+#[pyfunction]
+pub(crate) fn format_gogs_push_branch<'py>(
+    branch: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = branch.py();
+    let branch = python_string_bytes(branch.cast_exact::<PyString>().ok()?)?;
+    let marker = b"refs/heads/";
+    let mut remaining = branch.as_ref();
+    let mut output = Vec::with_capacity(remaining.len());
+    while let Some(index) = remaining
+        .windows(marker.len())
+        .position(|part| part == marker)
+    {
+        output.extend_from_slice(&remaining[..index]);
+        remaining = &remaining[index + marker.len()..];
+    }
+    output.extend_from_slice(remaining);
+    python_string_from_bytes(py, &output)
+}
+
+#[pyfunction]
+pub(crate) fn render_gogs_branch_url<'py>(
+    repo_url: &Bound<'py, PyAny>,
+    branch: &Bound<'_, PyAny>,
+) -> Option<Bound<'py, PyString>> {
+    let py = repo_url.py();
+    let repo = python_string_bytes(repo_url.cast_exact::<PyString>().ok()?)?;
+    let branch = python_string_bytes(branch.cast_exact::<PyString>().ok()?)?;
+    python_string_from_bytes(py, &[&repo, b"/src/".as_slice(), &branch].concat())
+}

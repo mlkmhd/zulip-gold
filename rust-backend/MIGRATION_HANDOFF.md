@@ -13332,3 +13332,9 @@ coverage is unchanged.
 The Cloud and Data Center handlers share a Rust field-change formatter.
 Data Center still omits the trailing line break and Django still handles
 payload validation, custom templates, topics, and delivery.
+
+### Prepared Gogs and Gitea branch presentation
+
+Rust prepares the push-notice branch label and the raw branch creation
+link. Django retains the existing branch filter, event validation,
+topic selection, and delivery; independent HTTP coverage is unchanged.
