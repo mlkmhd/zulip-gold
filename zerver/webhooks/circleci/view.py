@@ -44,6 +44,12 @@ TAG_TRIGGER_INFO_TEMPLATE = """
 Triggered on the latest tag on [{commit_sha}]({commit_link}).
 """
 
+_STANDARD_COMMIT_INFO_TEMPLATES = (
+    FULL_COMMIT_INFO_TEMPLATE,
+    MANUAL_TRIGGER_INFO_TEMPLATE,
+    TAG_TRIGGER_INFO_TEMPLATE,
+)
+
 WORKFLOW_BODY_TEMPLATE = """
 Workflow [`{workflow_name}`]({workflow_url}) within Pipeline #{pipeline_number} {formatted_status}.
 {commit_details}
@@ -61,6 +67,33 @@ _circleci_display = load_native_contract("ZULIP_RUST_CIRCLECI_DISPLAY", "CIRCLEC
 _render_prepared_circleci_result = getattr(
     _circleci_display, "render_prepared_circleci_result", None
 )
+
+
+_render_prepared_circleci_commit_details = getattr(
+    _circleci_display, "render_prepared_circleci_commit_details", None
+)
+
+
+def _format_commit_details(
+    kind: int, description: str, link: str, branch: str | None = None, author: str = ""
+) -> str:
+    template = (FULL_COMMIT_INFO_TEMPLATE, MANUAL_TRIGGER_INFO_TEMPLATE, TAG_TRIGGER_INFO_TEMPLATE)[
+        kind
+    ]
+    if (
+        _render_prepared_circleci_commit_details is not None
+        and template == _STANDARD_COMMIT_INFO_TEMPLATES[kind]
+    ):
+        rendered = _render_prepared_circleci_commit_details(kind, description, link, branch, author)
+        if isinstance(rendered, str):
+            return rendered
+    if kind == 0:
+        return template.format(
+            commit_details=description, commit_link=link, branch_name=branch, author_name=author
+        )
+    if kind == 1:
+        return template.format(branch_name=branch, commit_sha=description, commit_link=link)
+    return template.format(commit_sha=description, commit_link=link)
 
 
 def _render_pipeline_result(
@@ -161,12 +194,8 @@ def get_commit_details(payload: WildValue) -> str:
         if not commit_subject:
             # Manually triggered pipelines (possible only for GitHub and BitBucket projects currently).
             if not branch:
-                return TAG_TRIGGER_INFO_TEMPLATE.format(
-                    commit_sha=commit_id, commit_link=commit_link
-                )
-            return MANUAL_TRIGGER_INFO_TEMPLATE.format(
-                branch_name=branch, commit_sha=commit_id, commit_link=commit_link
-            )
+                return _format_commit_details(2, commit_id, commit_link)
+            return _format_commit_details(1, commit_id, commit_link, branch)
 
         commit_details = f"{commit_id}: {commit_subject}"
         author_name = payload["pipeline"]["vcs"]["commit"]["author"]["name"].tame(check_string)
@@ -192,12 +221,7 @@ def get_commit_details(payload: WildValue) -> str:
 
         branch = payload["pipeline"]["trigger_parameters"]["gitlab"]["branch"].tame(check_string)
 
-    return FULL_COMMIT_INFO_TEMPLATE.format(
-        commit_details=commit_details,
-        commit_link=commit_link,
-        author_name=author_name,
-        branch_name=branch,
-    )
+    return _format_commit_details(0, commit_details, commit_link, branch, author_name)
 
 
 def get_body(payload: WildValue) -> str:

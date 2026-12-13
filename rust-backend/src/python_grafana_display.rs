@@ -300,6 +300,36 @@ pub(crate) fn render_prepared_freshstatus(
 }
 
 #[pyfunction]
+pub(crate) fn render_prepared_circleci_commit_details(
+    kind: u8,
+    description: &Bound<'_, PyAny>,
+    link: &Bound<'_, PyAny>,
+    branch: &Bound<'_, PyAny>,
+    author: &Bound<'_, PyAny>,
+) -> Option<String> {
+    let description = text(description)?;
+    let link = text(link)?;
+    let branch = if branch.is_none() {
+        "None"
+    } else {
+        text(branch)?
+    };
+    match kind {
+        0 => Some(format!(
+            "\nTriggered on [\x60{description}\x60]({link}) on branch \x60{branch}\x60 by {}.\n",
+            text(author)?
+        )),
+        1 => Some(format!(
+            "\nTriggered on \x60{branch}\x60's HEAD on [{description}]({link}).\n"
+        )),
+        2 => Some(format!(
+            "\nTriggered on the latest tag on [{description}]({link}).\n"
+        )),
+        _ => None,
+    }
+}
+
+#[pyfunction]
 pub(crate) fn render_prepared_circleci_result(fields: &Bound<'_, PyTuple>) -> Option<String> {
     let [name, url, number, outcome, details] =
         fields.iter().collect::<Vec<_>>().try_into().ok()?;
