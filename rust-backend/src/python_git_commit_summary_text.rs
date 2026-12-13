@@ -2149,3 +2149,11 @@ pub(crate) fn render_gogs_branch_url<'py>(
     let branch = python_string_bytes(branch.cast_exact::<PyString>().ok()?)?;
     python_string_from_bytes(py, &[&repo, b"/src/".as_slice(), &branch].concat())
 }
+
+#[pyfunction]
+pub(crate) fn format_gogs_author_word(name: &Bound<'_, PyAny>) -> Option<String> {
+    let name = name.cast_exact::<PyString>().ok()?.to_str().ok()?;
+    name.split(py_space)
+        .find(|word| !word.is_empty())
+        .map(str::to_owned)
+}

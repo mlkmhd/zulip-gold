@@ -1867,12 +1867,12 @@ mod _zulip_backend {
     #[pymodule_export]
     use crate::python_git_commit_summary_text::{
         build_prepared_git_comment_message, build_prepared_pr_event_body,
-        finish_git_commit_summary_text, finish_gitlab_pipeline, format_gogs_push_branch,
-        format_prepared_tag_event, render_bitbucket_commit_status, render_bitbucket_fork,
-        render_bitbucket_repo_update, render_datacenter_branch_update, render_datacenter_fork,
-        render_datacenter_pr_review, render_datacenter_rename, render_github_check_run,
-        render_github_comment_action, render_github_commit_status, render_github_deployment,
-        render_github_deployment_status, render_github_discussion_answer,
+        finish_git_commit_summary_text, finish_gitlab_pipeline, format_gogs_author_word,
+        format_gogs_push_branch, format_prepared_tag_event, render_bitbucket_commit_status,
+        render_bitbucket_fork, render_bitbucket_repo_update, render_datacenter_branch_update,
+        render_datacenter_fork, render_datacenter_pr_review, render_datacenter_rename,
+        render_github_check_run, render_github_comment_action, render_github_commit_status,
+        render_github_deployment, render_github_deployment_status, render_github_discussion_answer,
         render_github_discussion_category, render_github_discussion_content,
         render_github_discussion_label, render_github_discussion_simple,
         render_github_discussion_state, render_github_discussion_transfer, render_github_fork,

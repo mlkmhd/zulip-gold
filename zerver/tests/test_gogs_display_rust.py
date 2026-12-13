@@ -30,3 +30,20 @@ class GogsDisplayRustTest(TestCase):
             view._format_created_branch_url("u/", "refs/heads/雪\ud800 _(a)"),
             "u//src/refs/heads/雪\ud800 _(a)",
         )
+
+    def test_author_word_matches_python_whitespace_and_error(self) -> None:
+        for name in (" \u001c雪\u00a0خبر", "الف\u2003ب", " \ud800 A", "نام", "\u0085A\tB"):
+            with self.subTest(name=name):
+                self.assertEqual(view._format_first_author_word(name), name.split()[0])
+        for empty in ("", " \u001c\u2003"):
+            with self.assertRaises(IndexError):
+                view._format_first_author_word(empty)
+
+    def test_existing_username_does_not_read_full_name(self) -> None:
+        from zerver.lib.validator import wrap_wild_value
+
+        data = [{"author": {"username": "exact name"}, "id": "s", "url": "u", "message": "m"}]
+        self.assertEqual(
+            view._transform_commits_list_to_common_format(wrap_wild_value("commits", data)),
+            [{"name": "exact name", "sha": "s", "url": "u", "message": "m"}],
+        )

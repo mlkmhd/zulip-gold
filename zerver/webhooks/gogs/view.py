@@ -32,6 +32,7 @@ from zerver.models import UserProfile
 fixture_to_headers = default_fixture_to_headers("HTTP_X_GOGS_EVENT")
 
 _gogs_display = load_native_contract("ZULIP_RUST_GIT_COMMIT_SUMMARY_TEXT", "GIT_COMMIT_SUMMARY_API")
+_rust_format_gogs_author_word = getattr(_gogs_display, "format_gogs_author_word", None)
 _rust_format_gogs_push_branch = getattr(_gogs_display, "format_gogs_push_branch", None)
 _rust_render_gogs_branch_url = getattr(_gogs_display, "render_gogs_branch_url", None)
 _rust_render_gogs_comment_action = getattr(_gogs_display, "render_gogs_comment_action", None)
@@ -84,11 +85,19 @@ def format_push_event(payload: WildValue) -> str:
     )
 
 
+def _format_first_author_word(name: str) -> str:
+    if _rust_format_gogs_author_word is not None:
+        rendered = _rust_format_gogs_author_word(name)
+        if isinstance(rendered, str):
+            return rendered
+    return name.split()[0]  # noqa: PLC0207 - preserve the existing split call for str subclasses.
+
+
 def _transform_commits_list_to_common_format(commits: WildValue) -> list[dict[str, str]]:
     return [
         {
             "name": commit["author"]["username"].tame(check_string)
-            or commit["author"]["name"].tame(check_string).split()[0],
+            or _format_first_author_word(commit["author"]["name"].tame(check_string)),
             "sha": commit["id"].tame(check_string),
             "url": commit["url"].tame(check_string),
             "message": commit["message"].tame(check_string),

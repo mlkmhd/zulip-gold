@@ -13338,3 +13338,10 @@ payload validation, custom templates, topics, and delivery.
 Rust prepares the push-notice branch label and the raw branch creation
 link. Django retains the existing branch filter, event validation,
 topic selection, and delivery; independent HTTP coverage is unchanged.
+
+### Prepared Gogs and Gitea commit author display
+
+Rust selects the first Python-style word of a validated author name
+when the username is empty. The username lookup remains lazy, and
+Django retains field validation and the existing empty-name behavior.
+Independent HTTP coverage is unchanged.
