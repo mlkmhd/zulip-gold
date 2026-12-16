@@ -13345,3 +13345,42 @@ Rust selects the first Python-style word of a validated author name
 when the username is empty. The username lookup remains lazy, and
 Django retains field validation and the existing empty-name behavior.
 Independent HTTP coverage is unchanged.
+
+### Bare Content-Type parsing for standalone thumbnail readiness
+
+Starting from `503bc9cda4`, the existing Rust library now normalizes ordinary
+Content-Type metadata for `ThumbnailReadinessConfig::ready`. The caller accepts
+simple ASCII types, spaces and tabs around the type, and unquoted token
+parameters. It defers ambiguous inputs, including encoded parameters, comments,
+non-ASCII types and line breaks. The caller validates the original type before
+normalization so the email parser's `text/plain` default cannot make malformed
+metadata appear inline. Configuration validation remains strict.
+
+[Reproduction instructions](README.md#verify-thumbnail-content-type-normalization)
+use rust-anything 6.1.0 with a temporary scaffold. The tool grouped the source
+with Django, so the script copies the unchanged stdlib-only reference and
+compares its bytes at the end. The scaffold contains the Rust module and its
+two text helpers. A path dependency on the entire backend would also scan
+the HTTP rate limiter's external Lua include, which the tool refuses.
+
+- CPython 3.12.14, Rust 1.100.1. Exact diff and direct contract replay matched
+  1,031/1,031 cases, including 66 exceptions, with zero dropped inputs.
+  Gate passed, including one fresh and 50 perturbed cases (seed 921192614).
+  The uncovered reference lines register MIME extensions for Python below 3.11.
+- A local microbenchmark measured 44,565 ns/call for Python, 355 ns through
+  the temporary bridge and 96 ns for the Rust function alone. Timings varied
+  under load. This benchmark excludes HTTP and storage.
+- The default locked suite passed 65 tests. The HTTP library suite passed
+  114 tests. A separate local comparison of the compiled readiness calculation
+  with Python's inline list and parser matched 2,072 inputs. Another 13
+  unsupported inputs returned `None`. Both counts reproduced with CPython
+  3.12 and 3.13. The HTTP binary built without libpython.
+- The existing thumbnail adapter passed 178 local checks in each mode,
+  extension disabled and enabled. This environment required
+  `PYO3_BUILD_EXTENSION_MODULE=1` for the Cargo Python extension build.
+
+The Python implementation, existing extension contract, file serving and
+HTTP routing remain unchanged. No request or service-side-effect parity
+is claimed here. The next dependency is attachment authorization, including
+the nullable visibility refresh and races with deletion. Verify the API
+and web aliases with isolated service state before counting a new route.

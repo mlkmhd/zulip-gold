@@ -9,7 +9,7 @@ fn py_space(ch: char) -> bool {
     )
 }
 
-fn py_lines(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn py_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut chars = text.char_indices().peekable();
     let mut from = 0;
     std::iter::from_fn(move || {

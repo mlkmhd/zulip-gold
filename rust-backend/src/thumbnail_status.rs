@@ -32,33 +32,32 @@ pub fn complete(
         .all(|format| seen.contains(&format))
 }
 
-/// Whether the readiness check needs an additional transcoded thumbnail.
-///
-/// The inline MIME list comes from the same configuration as Django. Only
-/// simple MIME values are evaluated here. Parameters, whitespace and legacy
-/// header forms must still use Django's header parser. This does not decide
-/// how to decode or serve the uploaded file.
+#[cfg(any(feature = "http", feature = "python"))]
+fn simple_token(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&byte))
+}
+
+#[cfg(any(feature = "http", feature = "python"))]
+fn simple_mime(value: &str) -> bool {
+    value
+        .split_once('/')
+        .is_some_and(|(main, sub)| simple_token(main) && simple_token(sub))
+}
+
+/// Keep the Python adapter and exported configuration restricted to bare types.
 #[cfg(any(feature = "http", feature = "python"))]
 pub fn transcode_required(content_type: Option<&str>, inline_mime: &[&str]) -> Option<bool> {
     let Some(content_type) = content_type.filter(|value| !value.is_empty()) else {
         return Some(false);
     };
-    let (main, sub) = content_type.split_once('/')?;
-    let simple_token = |token: &str| {
-        !token.is_empty()
-            && token
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&byte))
-    };
-    if !simple_token(main) || !simple_token(sub) {
+    if !simple_mime(content_type) {
         return None;
     }
     let normalized = content_type.to_ascii_lowercase();
-    Some(
-        !inline_mime
-            .iter()
-            .any(|inline| inline == &normalized.as_str()),
-    )
+    Some(!inline_mime.contains(&normalized.as_str()))
 }
 
 /// Versioned, operator-supplied configuration exported from Django.
@@ -91,11 +90,31 @@ impl ThumbnailReadinessConfig {
             && valid_variant(&config.transcode)
             && !config.inline_mime.is_empty()
             && config.inline_mime.iter().all(|kind| {
-                transcode_required(Some(kind), &[]).is_some()
-                    && kind.bytes().all(|byte| !byte.is_ascii_uppercase())
-                    && !kind.is_empty()
+                simple_mime(kind) && kind.bytes().all(|byte| !byte.is_ascii_uppercase())
             }))
         .then_some(config)
+    }
+
+    fn metadata_needs_transcode(&self, content_type: Option<&str>) -> Option<bool> {
+        let Some(value) = content_type.filter(|value| !value.is_empty()) else {
+            return Some(false);
+        };
+        // Validate the original type before normalization. The email parser's
+        // text/plain default must never make an invalid type appear inline.
+        let mut parts = value.split(';').map(|part| part.trim_matches([' ', '\t']));
+        if !simple_mime(parts.next()?) {
+            return None;
+        }
+        // Quoting, comments and extended parameter encodings need Django's
+        // full parser, which can fail even on a discarded parameter.
+        for parameter in parts {
+            let (name, value) = parameter.split_once('=')?;
+            if !simple_token(name) || !simple_token(value) {
+                return None;
+            }
+        }
+        let normalized = crate::mime_types::bare_content_type(value).ok()?;
+        Some(!self.inline_mime.contains(&normalized))
     }
 
     pub fn ready(
@@ -106,8 +125,9 @@ impl ThumbnailReadinessConfig {
         original_width: i64,
         original_height: i64,
     ) -> Option<bool> {
-        let inline: Vec<_> = self.inline_mime.iter().map(String::as_str).collect();
-        let transcode = transcode_required(content_type, &inline)?.then(|| self.transcode.clone());
+        let transcode = self
+            .metadata_needs_transcode(content_type)?
+            .then(|| self.transcode.clone());
         complete_from_metadata(
             metadata,
             self.normal.clone(),
@@ -313,15 +333,49 @@ mod metadata_tests {
             policy.ready(&json!([still, portrait]), Some("image/tiff"), 1, 25, 50),
             Some(true)
         );
+        let metadata = json!([row(&webp(840, 560, false))]);
+        for value in [
+            None,
+            Some(""),
+            Some("image/jpeg; legacy=yes"),
+            Some(" IMAGE/JPEG \t; charset=utf-8; name=a.jpg"),
+        ] {
+            assert_eq!(
+                policy.ready(&metadata, value, 1, 25, 50),
+                Some(true),
+                "{value:?}"
+            );
+        }
         assert_eq!(
-            policy.ready(&json!([]), Some("image/jpeg; legacy=yes"), 1, 25, 50),
-            None
+            policy.ready(&metadata, Some("image/tiff; name=sample"), 1, 25, 50),
+            Some(false)
         );
+        for value in [
+            "image/jpeg; name*=utf-16''a",
+            "image/jpeg; name=\"a;b\"",
+            "image/jpeg; x=(unfinished",
+            "image/jpeg)(",
+            "image/\u{1c89}",
+            "image/jpeg; name=one\ntwo",
+            "image/jpeg\n",
+            "image / jpeg",
+            "invalid; name=test",
+            "image/jpeg/extra",
+            "image/jpeg; name",
+        ] {
+            assert_eq!(
+                policy.ready(&metadata, Some(value), 1, 25, 50),
+                None,
+                "{value:?}"
+            );
+        }
 
         for (field, invalid) in [
             ("schema_version", json!(2)),
             ("normal", json!([])),
             ("inline_mime", json!([""])),
+            ("inline_mime", json!(["image/jpeg; name=sample"])),
+            ("inline_mime", json!([" IMAGE/JPEG "])),
             ("unknown", json!(0)),
         ] {
             let mut export = config.clone();

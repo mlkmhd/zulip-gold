@@ -1,0 +1,39 @@
+{"fn": "bare_content_type", "args": [""]}
+{"fn": "bare_content_type", "args": ["image/jpeg"]}
+{"fn": "bare_content_type", "args": ["IMAGE/JPEG; charset=UTF-8"]}
+{"fn": "bare_content_type", "args": ["image/tiff; name=sample"]}
+{"fn": "bare_content_type", "args": ["image/jpeg; legacy=yes"]}
+{"fn": "bare_content_type", "args": ["image/png; name=\"a;b.png\""]}
+{"fn": "bare_content_type", "args": ["text/html; charset=\"utf-8\""]}
+{"fn": "bare_content_type", "args": ["application/ld+json"]}
+{"fn": "bare_content_type", "args": ["application/octet-stream; name=\"\u06af\u0632\u0627\u0631\u0634.pdf\""]}
+{"fn": "bare_content_type", "args": ["image/svg+xml"]}
+{"fn": "bare_content_type", "args": ["audio/vnd.wave"]}
+{"fn": "bare_content_type", "args": ["multipart/form-data; boundary=----AaB03x"]}
+{"fn": "bare_content_type", "args": [" text/PLAIN \t; charset=ascii"]}
+{"fn": "bare_content_type", "args": ["image / png"]}
+{"fn": "bare_content_type", "args": ["image/jpeg/extra"]}
+{"fn": "bare_content_type", "args": ["image/"]}
+{"fn": "bare_content_type", "args": ["/jpeg"]}
+{"fn": "bare_content_type", "args": ["/"]}
+{"fn": "bare_content_type", "args": ["text"]}
+{"fn": "bare_content_type", "args": ["invalid; a=b/c"]}
+{"fn": "bare_content_type", "args": ["image/\u212a"]}
+{"fn": "bare_content_type", "args": ["\u0645\u062a\u0646/\u0622\u0632\u0645\u0627\u06cc\u0634"]}
+{"fn": "bare_content_type", "args": ["x/\u0130"]}
+{"fn": "bare_content_type", "args": ["image/\u03a3\u039f\u03a3"]}
+{"fn": "bare_content_type", "args": ["\u001ftEXt/Plain\u001f"]}
+{"fn": "bare_content_type", "args": ["\u2003IMAGE/png\u00a0"]}
+{"fn": "bare_content_type", "args": ["image/png\r\n"]}
+{"fn": "bare_content_type", "args": ["image/png\nadded"]}
+{"fn": "bare_content_type", "args": ["image/png\radded"]}
+{"fn": "bare_content_type", "args": ["image/png\u2028added"]}
+{"fn": "bare_content_type", "args": ["\n\n"]}
+{"fn": "bare_content_type", "args": ["image/jpeg; name=\"one\ntwo\""]}
+{"fn": "bare_content_type", "args": ["image/png;"]}
+{"fn": "bare_content_type", "args": ["image/png; a=1; a=2"]}
+{"fn": "bare_content_type", "args": ["image/png; name=\"unfinished"]}
+{"fn": "bare_content_type", "args": ["image/png (comment)"]}
+{"fn": "bare_content_type", "args": ["image/\u0000png"]}
+{"fn": "bare_content_type", "args": ["text/plain; filename*=UTF-8''test.txt"]}
+{"fn": "bare_content_type", "args": ["text/plain;charset=utf-8;format=flowed"]}

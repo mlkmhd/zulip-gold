@@ -3,6 +3,8 @@ pub mod bot_storage;
 pub mod direct_message_group;
 pub mod draft_text;
 pub mod draft_timestamp;
+#[cfg(any(feature = "http", test))]
+mod mime_types;
 #[cfg(any(feature = "http", feature = "python"))]
 pub mod realm_subdomain;
 pub mod stream_color;

@@ -329,6 +329,16 @@ Django نام تکراری را در view بررسی می‌کند و رقابت
 [پیاده‌سازی](src/http/attachments.rs)،
 [تست مقایسه](../zerver/tests/test_attachments.py)
 
+### وضعیت تصویر بندانگشتی
+
+`GET /api/v1/thumbnail/status/{realm_id_str}/{filename}` و مسیر متناظر
+وب همچنان در [Django](../zerver/views/thumbnail.py) اجرا می‌شوند. محاسبهٔ
+[آمادگی در Rust](src/thumbnail_status.rs) نوع MIME با پارامتر ساده را
+هم می‌پذیرد. این محاسبه مجوز دسترسی، خواندن فراداده یا ارائهٔ فایل را
+بر عهده ندارد. برای انتقال مسیر باید یکسان بودن خطای پیوست ناموجود،
+غیرمجاز یا بدون تصویر و اثر جانبی به‌روزرسانی `is_realm_public` در
+[بررسی مجوز پیوست](../zerver/lib/attachments.py) تأیید شود.
+
 ## قرارداد ایموجی‌های سفارشی
 
 `GET /api/v1/realm/emoji` و `GET /json/realm/emoji` فقط ایموجی‌های

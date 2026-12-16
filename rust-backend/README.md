@@ -1,6 +1,7 @@
 # Zulip Gold backend migration
 
-See `MIGRATION_HANDOFF.md` in this directory for
+See [the migration plan](MIGRATION_PLAN.md) for priorities and
+[the handoff](MIGRATION_HANDOFF.md) for
 the verified baseline, Multipass results, and remaining work.
 
 The first Rust component chooses display colors for new channel subscriptions.
@@ -5040,6 +5041,30 @@ ZULIP_RUST_THUMBNAIL_STATUS=1 PYTHONPATH="$NATIVE_EXTENSION_DIR:$PWD" \
 ```
 
 This is a default-off in-process bridge, not an independent HTTP route.
+
+### Verify thumbnail Content-Type normalization
+
+The standalone `ThumbnailReadinessConfig::ready` calculation also accepts
+ASCII media types with surrounding spaces or tabs and simple unquoted
+parameters such as `IMAGE/JPEG; charset=UTF-8`. Missing or empty types
+keep the historical no-transcode decision. Unsupported headers return
+`None` for the caller to defer to Django. Exported configuration still
+requires bare lowercase types. The Django extension keeps its existing
+bare-type contract.
+
+From the repository root, use Rust 1.97 or later for the temporary
+rust-anything 6.1.0 scaffold. The backend's own Rust minimum is unchanged.
+
+```sh
+bash rust-backend/tests/check_bare_content_type.sh
+cargo test --locked --manifest-path rust-backend/Cargo.toml --features http --lib
+```
+
+The script prints the temporary directory containing the reference copy,
+generated PyO3 scaffold, recording and verification results. It compares
+the core parser with Python, including exception messages. The Rust tests
+also check the stricter thumbnail input policy and fallback cases. Neither
+check requires serving requests or installing the scaffold into Django.
 
 ### Batch transcoded preview selection through Rust
 
