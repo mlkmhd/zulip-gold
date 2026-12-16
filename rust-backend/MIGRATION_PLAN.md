@@ -8,7 +8,7 @@ the corresponding behavior and side effects have been verified.
 | ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Pending                                                                  |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Pending                                                                  |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. DM pin pilot and scheduled-write bridges                    |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
@@ -23,6 +23,13 @@ Verify rollback before switching traffic.
 
 Track independent routes in [the API inventory](API_INVENTORY.md) and
 evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
+The [direct-message pin pilot](README.md#pin-direct-message-conversations-over-rust-http)
+passed isolated service checks and a full Zulip replay over both HTTP aliases.
+Scheduled-message and reminder writes still depend on native Markdown
+rendering and the remaining send policy and attachment integrations.
+The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
+cover restricted-channel access and use the current Django transaction
+for the locked reschedule and scheduled attachment claim.
 Before removing Python, reconcile the tool's obligations with these records
 and verify fresh installs, upgrades and all operational entry points
 without a Python interpreter, Python libraries or fallbacks.

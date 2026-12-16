@@ -13384,3 +13384,78 @@ HTTP routing remain unchanged. No request or service-side-effect parity
 is claimed here. The next dependency is attachment authorization, including
 the nullable visibility refresh and races with deletion. Verify the API
 and web aliases with isolated service state before counting a new route.
+
+### Direct-message pin HTTP pilot
+
+The order-3 pilot adds an opt-in Rust handler for
+`POST /api/v1/users/me/dm_conversations/pin` and its `/json` alias.
+It reuses the SQL statement from the Python extension, changes the
+authenticated actor's subscription in a transaction, and publishes the
+owner-only event after commit. Repeated pin values leave the row and
+notification queue untouched. The test broker uses the same event envelope and
+queue as the Django path.
+
+- A fresh synthetic PostgreSQL schema, Redis instance, and RabbitMQ
+  instance exercised both Rust routes with Basic Auth and a Django-signed
+  session, including CSRF failure, wrong host, malformed inputs, no-op
+  requests and the flag-off response. Eight concurrent identical writes
+  to two listeners produced one committed pin and one owner event.
+  A missing notification route rolled back the attempted change.
+- Differential replay of 504 inputs matched JSON status and body,
+  subscription rows and owner events. The reference ran the repository's
+  Django action functions and Pydantic validators on the same synthetic
+  schema with reduced model and request fixtures.
+- In two runs of five 100-operation batches, median per-call timings
+  were about 2.5 ms for the Django ORM action and 5.6 to 7.6 ms for
+  debug Rust over HTTP with Redis and RabbitMQ. These timings cover
+  different layers.
+- The [full Django comparison test](../zerver/tests/test_direct_message_pin_rust.py)
+  passed against a provisioned Zulip fixture on both HTTP aliases.
+  The test also replayed the operation through Django after the Rust
+  listener stopped. Independent coverage is 52 of 171 OpenAPI operations
+  and 50 of 190 explicit web operations.
+
+[Pilot activation and rollback](README.md#pin-direct-message-conversations-over-rust-http)
+
+### Scheduled message creation and edit prerequisites
+
+The existing scheduled POST and PATCH Django routes use three more native
+operations under the existing flags. The restricted-channel check
+reads the active sender and bot-owner subscriptions and reuses the caller's
+recursive group membership. The scheduled attachment claim reads and
+refills nullable visibility in the Django transaction, checks ownership,
+realm or message access, then holds a PostgreSQL key-share lock during
+the link write. The Markdown upload parser accepts literal Unicode
+segments without changing the order of the candidate attachment paths.
+Attachment authorization uses the database's 64-bit attachment IDs
+for cache refills and message access checks.
+
+A time-only PATCH can lock and update the owned, undelivered job in one
+Rust statement. It sets the time and sending client, clears a previous
+failure, and retains the existing rendered body and attachments.
+Django uses the saved row to publish the normal owner update after commit.
+
+- Isolated PostgreSQL replay matched the reference decisions and stored
+  state for 256 attachment and 1,440 restricted-channel cases. Repeating
+  attachment claims kept one association. An attachment deletion waited
+  on the claim lock and a rollback removed the tentative link. A deletion
+  that committed first left the claim without a link.
+- Creation followed by rescheduling preserved the Markdown and attached
+  paths. A concurrent delivery committed before a waiting reschedule, and
+  the reschedule returned the delivered outcome. When the reschedule
+  committed first, the worker rechecked the new delivery time. Python URL parsing
+  matched all 80 supported cases from a 264-case upload URL corpus.
+- Five 100-transaction batches measured a median of 1.431 ms for the
+  two-statement Python lock and update and 1.067 ms for the Rust statement
+  through PyO3, including transaction completion. This measures the
+  database operation on a synthetic schema.
+
+The [scheduled write parity test](../zerver/tests/test_scheduled_messages.py)
+replays creation, rescheduling, editing, and access denial with both
+implementations over the Basic Auth and session routes. In the
+provisioned Zulip fixture, 257 scheduled-message, reminder, and Markdown
+tests passed with the migration flags off and 257 passed with them on.
+Seven scheduled-message and reminder event tests also passed with the
+write flags on. These checks cover the Django entry points. Standalone
+HTTP ownership of scheduled POST and PATCH requires the rest of the
+Markdown and send checks.

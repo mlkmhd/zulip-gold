@@ -1185,7 +1185,9 @@ and the scheduled delivery worker.
   groups, existing topics, shared subscriptions for guests, direct-message
   permission groups, and sent conversation history. It also evaluates direct
   message system-group roles, inherited channel topic policy, and whether a bot
-  channel has active subscribers. Django retains validation order, channel
+  channel has active subscribers. For restricted channels Rust also checks
+  the sender and bot-owner subscriptions and the nested groups that grant
+  access to channel history. Django retains validation order, channel
   lookup, localized errors, and rate-limited notifications to bot owners.
 - `ZULIP_RUST_REMINDER_ACCESS` looks up message receipt and restricted
   channel content access during reminder creation and delivery. The worker
@@ -1197,11 +1199,13 @@ and the scheduled delivery worker.
   active channel subscriptions, protected history, and nested content-access
   groups before scheduled creation or editing links an upload. It also refills
   an invalidated realm-public cache inside the existing transaction. Ownership
-  and cached public access checks remain in Django. This flag is independent
-  of `ZULIP_RUST_SCHEDULED_ATTACHMENTS`; either flag can be rolled back alone.
+  and cached public access also run in Rust when both attachment flags are
+  set. That path locks the attachment key before linking it to the scheduled
+  row. Either flag can be rolled back alone.
 - `ZULIP_RUST_MARKDOWN_UPLOAD_PATHS` extracts path IDs from common local upload
-  URLs used by the Markdown renderer. Other URLs are handled by the existing
-  Python parser. Django still renders the HTML and authorizes attachment claims.
+  URLs used by the Markdown renderer, including literal Unicode path segments.
+  Other URLs use the existing Python parser. The Markdown renderer supplies
+  both the HTML and candidate attachment paths to the scheduled write.
 - `ZULIP_RUST_URL_FRAGMENTS` encodes channel and topic fragment components
   and sorts numeric direct-message slugs for links, including in reminder
   context. Python handles strings with lone surrogates and IDs outside
@@ -1315,12 +1319,14 @@ flags to `1` in the relevant Django or delivery worker process.
 | Environment variable                | Database operation                                                                           |
 | ----------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ZULIP_RUST_SCHEDULED_JOB_CREATION` | Insert validated scheduled messages and reminders in request order.                          |
-| `ZULIP_RUST_SCHEDULED_MESSAGE_EDIT` | Save edits to a scheduled message after Django locks and validates it.                       |
+| `ZULIP_RUST_SCHEDULED_MESSAGE_EDIT` | Save validated edits and lock and update a time-only edit in one statement.                  |
 | `ZULIP_RUST_SCHEDULED_JOB_CLAIM`    | Select the first due, undelivered, non-failed job by ID and acquire its PostgreSQL row lock. |
 | `ZULIP_RUST_SCHEDULED_JOB_RESULT`   | Store the delivered message ID or delivery failure on the locked row.                        |
 
-All operations use Django's existing database transaction. Django checks
-permissions, renders content, claims attachments, sends messages, and
+All operations use Django's existing database transaction. The time-only
+edit takes the same row lock as delivery, preserves the stored rendering
+and clears a previous failure. Content and recipient edits use the
+existing Markdown and permission entry points before persistence. Django
 publishes owner events after commit. The worker's lock remains held through
 delivery and the result write. Remove a flag and restart the corresponding
 process to return that operation to Django.
@@ -6557,6 +6563,36 @@ five paired batches each, median action-time speedups varied from about
 1.3 to 2.6 times for changes and 1.2 to 2.3 times for no-ops. This includes
 the Python bridge and database transaction, not HTTP or broker latency.
 Independent HTTP coverage is unchanged.
+
+### Pin direct-message conversations over Rust HTTP
+
+Set `ZULIP_RUST_DM_PIN_WRITES=1` on `zulip-http` with its PostgreSQL,
+RabbitMQ, and shared Redis configuration to serve
+`POST /api/v1/users/me/dm_conversations/pin` via Basic Auth. With the
+signed Django session and `ZULIP_RUST_WEB_POST_SCHEME` configuration, the
+same pilot serves `POST /json/users/me/dm_conversations/pin` with CSRF
+validation. This listener flag is independent of the Django extension
+flag `ZULIP_RUST_DM_PIN`. Django is the default upstream.
+
+The handler uses the existing conversation membership hash and locks
+only the authenticated user's subscription. A changed pin produces
+one owner-only event after commit. Repeating the same value sends no
+event. A failed broker confirmation after commit returns a service
+error. An identical retry succeeds without republishing the event.
+
+Run the parity test in a configured Zulip development environment with
+`ZULIP_RUST_HTTP_BIN` pointing to the locked HTTP build and
+`ZULIP_RUST_ACTIVITY_TEST_VHOST` set to a dedicated `zulip-rust-test-*`
+RabbitMQ vhost:
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features http --bin zulip-http
+./tools/test-backend zerver.tests.test_direct_message_pin_rust.DirectMessagePinHTTPTest
+```
+
+For rollback, route the two POST paths back to Django before disabling
+`ZULIP_RUST_DM_PIN_WRITES`. Both handlers use the same subscription
+column and event format.
 
 ### Replay recent direct-message conversations through Rust
 

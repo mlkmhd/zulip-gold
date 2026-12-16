@@ -24,9 +24,12 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۵۱ از ۱۷۱ عملیات OpenAPI (۲۹٫۸٪)
-و ۴۹ از ۱۹۰ عملیات صریح وب (۲۵٫۸٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۵۲ از ۱۷۱ عملیات OpenAPI (۳۰٫۴٪)
+و ۵۰ از ۱۹۰ عملیات صریح وب (۲۶٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
+پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
+در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
+[قرارداد پایلوت](README.md#pin-direct-message-conversations-over-rust-http)
 
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
 | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------- |
@@ -414,9 +417,11 @@ Django ترتیب حذف شناسه‌های تکراری، کنترل مجوز�
 `ZULIP_RUST_SCHEDULED_ATTACHMENT_ACCESS` پیش از اتصال فایل، دریافت
 پیام مستقیم، اشتراک فعال، سابقهٔ خصوصی و گروه‌های تودرتوی دسترسی
 محتوا را بررسی می‌کند. بازسازی کش دیدپذیری در همان تراکنش انجام
-می‌شود. پرچم مجوز پیوست از پرچم ثبت پیوند مستقل است. Django رندر
-Markdown، کنترل مالکیت و کش عمومی و تغییر دیدپذیری هنگام تحویل را
-مدیریت می‌کند. `ZULIP_RUST_URL_FRAGMENTS` کدگذاری بخش‌های پیوند کانال
+می‌شود. با روشن بودن هر دو پرچم پیوست، مالکیت و دسترسی عمومی و قفل
+پیش از ثبت پیوند هم در Rust بررسی می‌شوند. تغییر دیدپذیری هنگام
+تحویل در Django است. `ZULIP_RUST_MARKDOWN_UPLOAD_PATHS` مسیرهای محلی
+با نام Unicode را هم به‌صورت بومی استخراج می‌کند.
+`ZULIP_RUST_URL_FRAGMENTS` کدگذاری بخش‌های پیوند کانال
 و موضوع و مرتب‌سازی شناسه‌های پیام مستقیم را برای ساخت پیوند یادآوری
 انجام می‌دهد. با `ZULIP_RUST_REMINDER_CONTEXT`، اعتبارسنجی یادداشت،
 تشخیص محتوای widget، قالب پیوند موضوع و ترتیب mentionهای بی‌اعلان
@@ -443,7 +448,9 @@ Python هستند. برای سابقهٔ
 نمی‌کنند. [پرچم‌های Markdown](README.md#prepare-reminder-context-and-markdown-mention-data-through-rust)
 
 پل PyO3 می‌تواند درج رکورد و به‌روزرسانی پیش از تحویل را
-در تراکنش Django انجام دهد. worker می‌تواند سطر آماده را به ترتیب
+در تراکنش Django انجام دهد. ویرایش فقط زمان، سطر هم‌نوع متعلق به
+فرستنده را در یک دستور قفل و به‌روزرسانی می‌کند و خطای تحویل قبلی
+را پاک می‌کند. worker می‌تواند سطر آماده را به ترتیب
 شناسه قفل کند و نتیجهٔ ارسال را در همان تراکنش با Rust ثبت کند.
 [پرچم‌های عملیات پایگاه داده](README.md#run-scheduled-job-database-operations-through-rust)
 
@@ -674,7 +681,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/users/me/apns_device_token`                    | `add-apns-token`                       | `zerver.views.push_notifications.add_apns_device_token`                        | Django                         |
 | `DELETE` | `/api/v1/users/me/avatar`                               | `delete-avatar`                        | `zerver.views.user_settings.delete_avatar_backend`                             | Django                         |
 | `POST`   | `/api/v1/users/me/avatar`                               | `upload-avatar`                        | `zerver.views.user_settings.set_avatar_backend`                                | Django                         |
-| `POST`   | `/api/v1/users/me/dm_conversations/pin`                 | `update-dm-conversation-pin`           | `zerver.views.direct_message_groups.update_dm_conversation_pin`                | Django                         |
+| `POST`   | `/api/v1/users/me/dm_conversations/pin`                 | `update-dm-conversation-pin`           | `zerver.views.direct_message_groups.update_dm_conversation_pin`                | Rust اختیاری                   |
 | `DELETE` | `/api/v1/users/me/muted_users/{muted_user_id}`          | `unmute-user`                          | `zerver.views.muted_users.unmute_user`                                         | Django                         |
 | `POST`   | `/api/v1/users/me/muted_users/{muted_user_id}`          | `mute-user`                            | `zerver.views.muted_users.mute_user`                                           | Django                         |
 | `POST`   | `/api/v1/users/me/presence`                             | `update-presence`                      | `zerver.views.presence.update_active_status_backend`                           | Django                         |
@@ -868,7 +875,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/android_gcm_reg_id`                   | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/apns_device_token`                    | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/avatar`                               | `DELETE`, `POST`         | Django                                                          |
-| `/json/users/me/dm_conversations/pin`                 | `POST`                   | Django                                                          |
+| `/json/users/me/dm_conversations/pin`                 | `POST`                   | Rust اختیاری                                                    |
 | `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/onboarding_steps`                     | `POST`                   | Django                                                          |
 | `/json/users/me/presence`                             | `POST`                   | Django                                                          |
