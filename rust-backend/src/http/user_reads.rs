@@ -26,6 +26,7 @@ use super::{
     channel_members::{self, Outcome as ChannelMembers},
     channel_topics, custom_profile_fields,
     database::Database,
+    dm_pin::{self, Pin},
     draft_writes, drafts, export_consents,
     form::{Form, FormError},
     group_detail_request::{self, DetailKind, DetailReadError},
@@ -55,7 +56,7 @@ pub(super) const ALERT_WORDS_PATH: &str = "/api/v1/users/me/alert_words";
 pub(super) const ALERT_WORDS_SESSION_PATH: &str = "/json/users/me/alert_words";
 const INCOMING_WEBHOOK_BOT: i16 = 2;
 const DUPLICATE_NAVIGATION_VIEW: &str = "Navigation view already exists.";
-const NEVER_CACHE: &str = "max-age=0, no-cache, no-store, must-revalidate, private";
+pub(super) const NEVER_CACHE: &str = "max-age=0, no-cache, no-store, must-revalidate, private";
 
 #[derive(Clone, Copy)]
 enum Endpoint {
@@ -101,6 +102,7 @@ enum WriteOperation<'a> {
     CreateSnippet,
     CreateDrafts,
     EditDraft(Option<i64>),
+    SetDmPin,
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -120,6 +122,7 @@ impl WriteOperation<'_> {
             self,
             Self::CreateSnippet
                 | Self::CreateDrafts
+                | Self::SetDmPin
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -755,6 +758,7 @@ impl UserReads {
                     saved_snippet_writes
                         || settings.draft_deletes
                         || settings.draft_writes.is_some()
+                        || settings.dm_pin_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.navigation_view_posts
@@ -771,6 +775,9 @@ impl UserReads {
             }
             None if settings.draft_writes.is_some() => {
                 return Err("Draft POST and PATCH require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.dm_pin_writes => {
+                return Err("Direct-message pin writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -811,6 +818,40 @@ impl UserReads {
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
         })
+    }
+
+    async fn update_dm_pin(&self, pin: Pin, user_id: i32, realm_id: i32) -> Result<(), ApiError> {
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        match pin.apply(&transaction, user_id).await? {
+            dm_pin::Outcome::MissingConversation => Err(ApiError::DmConversationNotFound),
+            dm_pin::Outcome::InconsistentSubscription => Err(ApiError::database_unavailable(
+                "Could not update the direct-message conversation subscription",
+            )),
+            dm_pin::Outcome::Unchanged => {
+                transaction.commit().await?;
+                Ok(())
+            }
+            dm_pin::Outcome::Changed(event) => {
+                let activity = self
+                    .activity
+                    .as_ref()
+                    .expect("DM pin writes require RabbitMQ");
+                let queue = activity
+                    .notification_queue(realm_id, user_id)
+                    .await
+                    .ok_or(ApiError::NotificationUnavailable)?;
+                transaction.commit().await?;
+                activity.notify_user(queue, user_id, event).await.map_err(|error| {
+                    eprintln!("Could not confirm direct-message pin notification for user {user_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })
+            }
+        }
     }
 
     async fn authenticate(
@@ -1092,6 +1133,7 @@ enum ApiError {
     DraftNotFound,
     DraftSchema(drafts::SchemaError),
     DraftWrite(draft_writes::WriteError),
+    DmConversationNotFound,
     ScheduledJobNotFound(JobKind),
     RateLimited(f64),
 }
@@ -1515,6 +1557,14 @@ pub(super) async fn create_drafts(
     respond_write(state, peer, request, WriteOperation::CreateDrafts).await
 }
 
+pub(super) async fn set_dm_pin(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    respond_write(state, peer, request, WriteOperation::SetDmPin).await
+}
+
 pub(super) async fn edit_draft(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1597,6 +1647,14 @@ async fn respond_write(
 ) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
     let form = Form::parse(request).await;
+    if matches!(write, WriteOperation::SetDmPin)
+        && form.as_ref().is_ok_and(|form| {
+            form.post_value("method")
+                .is_some_and(|method| method != "POST")
+        })
+    {
+        return dm_pin::method_not_allowed(&headers);
+    }
     respond(state, peer, uri, headers, Some((write, form)), None).await
 }
 
@@ -1677,6 +1735,7 @@ async fn respond_with_target(
         let activity_name = match write {
             Some(WriteOperation::CreateDrafts) => "create_drafts",
             Some(WriteOperation::EditDraft(_)) => "edit_draft",
+            Some(WriteOperation::SetDmPin) => "update_dm_conversation_pin",
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -1794,6 +1853,12 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if matches!(write, WriteOperation::SetDmPin) {
+                let pin = Pin::from_form(&form).map_err(ApiError::Form)?;
+                state.update_dm_pin(pin, user_id, realm_id).await?;
+                let extra = ignored_parameters(&form, &["user_ids", "pinned", "client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if matches!(write, WriteOperation::DeleteBotStorage | WriteOperation::UpdateBotStorage) {
                 let parameter = if matches!(write, WriteOperation::UpdateBotStorage) {
                     let storage = bot_storage::storage(&form).map_err(ApiError::Form)?;
@@ -2089,6 +2154,7 @@ async fn respond_with_target(
                 | WriteOperation::DeleteNavigationView(_)
                 | WriteOperation::CreateDrafts
                 | WriteOperation::EditDraft(_)
+                | WriteOperation::SetDmPin
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::DeleteBotStorage
@@ -2176,11 +2242,19 @@ async fn respond_with_target(
         (Err(error), _) => {
             // Django evaluates typed-parameter templates at import under its
             // computed English default, not the later client's language.
-            let error_language = if matches!(endpoint, Endpoint::ChannelList)
-                && matches!(
-                    error,
-                    ApiError::Form(FormError::InvalidJson(_) | FormError::ExpectedBoolean(_))
-                ) {
+            let typed_value_error = matches!(
+                error,
+                ApiError::Form(
+                    FormError::InvalidJson(_)
+                        | FormError::ExpectedBoolean(_)
+                        | FormError::ExpectedIntegerItem(..)
+                        | FormError::ExpectedList(_)
+                )
+            );
+            let error_language = if typed_value_error
+                && (matches!(endpoint, Endpoint::ChannelList)
+                    || matches!(uri.path(), dm_pin::PATH | dm_pin::SESSION_PATH))
+            {
                 "en"
             } else {
                 language
@@ -2652,6 +2726,11 @@ fn error_response(
             "BAD_REQUEST",
             "User has disabled synchronizing drafts.",
         ),
+        ApiError::DmConversationNotFound => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "No such direct message conversation.",
+        ),
         ApiError::BotRequired => (
             StatusCode::BAD_REQUEST,
             "PERMISSION_DENIED",
@@ -2761,6 +2840,7 @@ fn error_response(
         | ApiError::PrivateSubscribersUnavailable
         | ApiError::NavigationViewNotFound
         | ApiError::DraftSyncDisabled
+        | ApiError::DmConversationNotFound
         | ApiError::UserGroupGuest
         | ApiError::InvitationBot
         | ApiError::InvalidUserGroup

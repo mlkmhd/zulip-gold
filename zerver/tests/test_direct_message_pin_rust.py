@@ -1,19 +1,30 @@
+import os
+from base64 import b64encode
+from contextlib import ExitStack
 from importlib import import_module
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
-from unittest import SkipTest
+from unittest import SkipTest, skipUnless
 from unittest.mock import Mock, patch
+from urllib.parse import quote, urlencode, urlsplit
 
 import orjson
+import pika
+from django.conf import settings
+from django.contrib.sessions.backends.db import SessionStore
 from django.db import connection
 from django.db.models.signals import post_save
+from django.test import LiveServerTestCase
 from django.test.utils import CaptureQueriesContext
 from typing_extensions import override
 
 from zerver.actions.direct_message_groups import do_set_direct_message_group_pin
 from zerver.lib import native_dm_pin
-from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.test_classes import ZulipTestCase, ZulipTransactionTestCase
+from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.models import Subscription
-from zerver.models.recipients import get_or_create_direct_message_group
+from zerver.models.recipients import get_direct_message_group, get_or_create_direct_message_group
 
 
 def extension() -> ModuleType:
@@ -143,3 +154,154 @@ class DirectMessagePinRustTest(ZulipTestCase):
         self.row.refresh_from_db()
         self.assertFalse(self.row.pin_to_top)
         witness.assert_called_once()
+
+
+@skipUnless(
+    os.environ.get("ZULIP_RUST_HTTP_BIN") and os.environ.get("ZULIP_RUST_ACTIVITY_TEST_VHOST"),
+    "Rust HTTP binary and private RabbitMQ vhost are required",
+)
+class DirectMessagePinHTTPTest(ZulipTransactionTestCase, LiveServerTestCase):
+    def test_api_and_session_pin_parity(self) -> None:
+        with ExitStack() as cleanup:
+            self.exercise_pin_routes(cleanup)
+
+    def exercise_pin_routes(self, cleanup: ExitStack) -> None:
+        vhost = os.environ["ZULIP_RUST_ACTIVITY_TEST_VHOST"]
+        assert vhost.startswith("zulip-rust-test-")
+        password = settings.RABBITMQ_PASSWORD
+        assert password is not None
+        amqp_url = (
+            f"amqp://{quote(settings.RABBITMQ_USERNAME, safe='')}:{quote(password, safe='')}"
+            f"@{settings.RABBITMQ_HOST}:{settings.RABBITMQ_PORT}/{quote(vhost, safe='')}"
+        )
+        owner = self.example_user("hamlet")
+        peer = self.example_user("cordelia")
+        members = sorted([owner.id, peer.id])
+        group = get_direct_message_group(members)
+        if group is None:
+            group = get_or_create_direct_message_group(members)
+            assert group.recipient is not None
+            cleanup.callback(group.recipient.delete)
+            cleanup.callback(group.delete)
+        rows = Subscription.objects.filter(recipient_id=group.recipient_id)
+        own = rows.get(user_profile=owner)
+        other = rows.get(user_profile=peer)
+        cleanup.callback(rows.filter(id=own.id).update, pin_to_top=own.pin_to_top)
+
+        session = SessionStore()
+        session.update(
+            {
+                "_auth_user_id": str(owner.id),
+                "_auth_user_backend": "zproject.backends.DevAuthBackend",
+                "_auth_user_hash": owner.get_session_auth_hash(),
+            }
+        )
+        session.create()
+        cleanup.callback(session.delete)
+        token = "a" * 32
+        basic = b64encode(f"{owner.delivery_email}:{owner.api_key}".encode()).decode()
+        auth = (
+            {"Authorization": f"Basic {basic}"},
+            {
+                "Cookie": f"{settings.SESSION_COOKIE_NAME}={session.session_key}; {settings.CSRF_COOKIE_NAME}={token}",
+                "X-CSRFToken": token,
+                "Origin": f"https://{owner.realm.host}",
+                "X-Forwarded-Proto": "https",
+            },
+        )
+        paths = ("/api/v1/users/me/dm_conversations/pin", "/json/users/me/dm_conversations/pin")
+        django_port = urlsplit(self.live_server_url).port
+        assert django_port is not None
+        with (
+            self.settings(
+                USING_RABBITMQ=True,
+                RABBITMQ_VHOST=vhost,
+                TORNADO_PROCESSES=1,
+                SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+            ),
+            pika.BlockingConnection(pika.URLParameters(amqp_url)) as broker,
+            TemporaryDirectory() as directory,
+        ):
+            channel = broker.channel()
+            for queue in ("notify_tornado", "user_activity"):
+                channel.queue_declare(queue, durable=True)
+                channel.queue_purge(queue)
+
+            def exercise(port: int, path: str, headers: dict[str, str]) -> list[tuple[int, object]]:
+                rows.filter(id=own.id).update(pin_to_top=False)
+                results = []
+                cases = (
+                    ({}, 400, False, False),
+                    ({"user_ids": "[true]", "pinned": "true"}, 400, False, False),
+                    ({"user_ids": "[9223372036854775808]", "pinned": "true"}, 400, False, False),
+                    (
+                        {
+                            "user_ids": f"[{peer.id},{owner.id},{peer.id}]",
+                            "pinned": "true",
+                            "extra": "1",
+                        },
+                        200,
+                        True,
+                        True,
+                    ),
+                    ({"user_ids": f"[{peer.id}]", "pinned": "true"}, 200, True, False),
+                    ({"user_ids": f"[{peer.id}]", "pinned": "false"}, 200, False, True),
+                )
+                for form, status, pinned, changed in cases:
+                    result = request_test_http(
+                        port,
+                        "POST",
+                        owner.realm.host,
+                        {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+                        path,
+                        body=urlencode(form),
+                    )
+                    self.assertEqual(result[0], status, result[1])
+                    self.assertEqual(rows.get(id=own.id).pin_to_top, pinned)
+                    self.assertEqual(rows.get(id=other.id).pin_to_top, other.pin_to_top)
+                    payload = channel.basic_get("notify_tornado", auto_ack=True)[2]
+                    if changed:
+                        assert payload is not None
+                        self.assertEqual(
+                            orjson.loads(payload),
+                            {
+                                "event": {
+                                    "type": "direct_message_conversation",
+                                    "user_ids": [peer.id],
+                                    "pinned": pinned,
+                                },
+                                "users": [owner.id],
+                            },
+                        )
+                    else:
+                        self.assertIsNone(payload)
+                    self.assertIsNone(channel.basic_get("notify_tornado", auto_ack=True)[2])
+                    results.append((result[0], orjson.loads(result[1])))
+                return results
+
+            secret = Path(directory) / "secret"
+            secret.write_text(settings.SECRET_KEY)
+            secret.chmod(0o600)
+            routes = list(zip(paths, auth, strict=True))
+            with patch.object(native_dm_pin, "_backend", None):
+                baseline = [exercise(django_port, path, headers) for path, headers in routes]
+            with rust_http_service(
+                {
+                    "ZULIP_RUST_DM_PIN_WRITES": "1",
+                    "ZULIP_RUST_AMQP_URL": amqp_url,
+                    "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
+                    "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
+                    "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
+                    "ZULIP_RUST_DJANGO_AUTH_BACKENDS": orjson.dumps(
+                        settings.AUTHENTICATION_BACKENDS
+                    ).decode(),
+                    "ZULIP_RUST_WEB_POST_SCHEME": "https",
+                }
+            ) as rust_port:
+                for (path, headers), expected in zip(routes, baseline, strict=True):
+                    with self.subTest(path=path):
+                        self.assertEqual(exercise(rust_port, path, headers), expected)
+            with patch.object(native_dm_pin, "_backend", None):
+                self.assertEqual(
+                    [exercise(django_port, path, headers) for path, headers in routes], baseline
+                )

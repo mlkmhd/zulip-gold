@@ -3,7 +3,7 @@ use std::{collections::HashSet, error::Error, path::Path};
 use axum::{
     Extension, Router,
     extract::DefaultBodyLimit,
-    routing::{delete, get, patch},
+    routing::{delete, get, patch, post},
 };
 pub use csrf::WebPostScheme;
 pub use rate_limit::ClientIpSource;
@@ -24,6 +24,7 @@ mod compatibility;
 mod csrf;
 mod custom_profile_fields;
 mod database;
+mod dm_pin;
 mod draft_writes;
 mod drafts;
 mod export_consents;
@@ -102,6 +103,7 @@ pub struct UserReadConfig<'a> {
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
     pub draft_writes: Option<DraftWriteConfig>,
+    pub dm_pin_writes: bool,
     pub reminder_deletes: bool,
     pub scheduled_message_deletes: bool,
     pub bot_storage_deletes: bool,
@@ -247,6 +249,7 @@ pub async fn router_with_user_reads(
         .as_ref()
         .is_some_and(|writes| writes.patches);
     let reminder_deletes = config.reminder_deletes;
+    let dm_pin_writes = config.dm_pin_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
     let bot_storage_deletes = config.bot_storage_deletes;
     let bot_storage_updates = config.bot_storage_size_limit.is_some();
@@ -263,6 +266,7 @@ pub async fn router_with_user_reads(
                 || draft_deletes
                 || draft_posts
                 || draft_patches
+                || dm_pin_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || bot_storage_deletes
@@ -514,7 +518,17 @@ pub async fn router_with_user_reads(
             navigation_view_detail_route.clone(),
         );
     }
+    let dm_pin_route = post(user_reads::set_dm_pin)
+        .options(dm_pin::options)
+        .fallback(dm_pin::unsupported_method)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    if dm_pin_writes {
+        routes = routes.route(dm_pin::PATH, dm_pin_route.clone());
+    }
     if browser_enabled {
+        if web_writes_enabled && dm_pin_writes {
+            routes = routes.route(dm_pin::SESSION_PATH, dm_pin_route);
+        }
         routes = routes.route(
             bot_storage::SESSION_PATH,
             if web_writes_enabled {

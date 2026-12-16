@@ -751,6 +751,7 @@ async fn verify_private_http(
         alert_word_posts: false,
         draft_deletes: false,
         draft_writes: None,
+        dm_pin_writes: false,
         reminder_deletes: false,
         scheduled_message_deletes: false,
         bot_storage_deletes: false,

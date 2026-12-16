@@ -203,6 +203,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_DRAFT_PATCHES")? {
                 return Err("Draft PATCH requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_DM_PIN_WRITES")? {
+                return Err("Direct-message pin writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if draft_deletes {
                 return Err("Draft DELETE requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -444,6 +447,7 @@ async fn user_read_router(
             alert_word_posts,
             draft_deletes,
             draft_writes,
+            dm_pin_writes: enabled("ZULIP_RUST_DM_PIN_WRITES")?,
             reminder_deletes: enabled("ZULIP_RUST_REMINDER_DELETES")?,
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
             bot_storage_deletes: enabled("ZULIP_RUST_BOT_STORAGE_DELETES")?,
