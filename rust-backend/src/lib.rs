@@ -596,13 +596,13 @@ mod scheduled_attachments;
 #[cfg(any(feature = "http", feature = "python"))]
 mod scheduled_fields;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod scheduled_input;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod scheduled_validation;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod scheduled_writes;
 
 #[cfg(feature = "python")]

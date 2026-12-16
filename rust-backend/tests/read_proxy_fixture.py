@@ -215,10 +215,10 @@ class PrivateReadProxy:
             return False
 
         wait_until(matching_log, timeout=3)
-        _, logged_method, _, peer, status = row
+        _, logged_method, _, *peers, status = row
         assert (logged_method, int(status)) == (method, result[0]), (method, path)
         self.requests += 1
-        return result, peer
+        return result, " ".join(peers)
 
     def enable_routes(
         self, route_names: tuple[str, ...], rust_port: int, *, upstreams_per_route: int = 1

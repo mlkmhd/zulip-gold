@@ -13457,5 +13457,32 @@ provisioned Zulip fixture, 257 scheduled-message, reminder, and Markdown
 tests passed with the migration flags off and 257 passed with them on.
 Seven scheduled-message and reminder event tests also passed with the
 write flags on. These checks cover the Django entry points. Standalone
-HTTP ownership of scheduled POST and PATCH requires the rest of the
-Markdown and send checks.
+HTTP ownership of creation and content or recipient edits requires the
+rest of the Markdown and send checks.
+
+### Scheduled message rescheduling over Rust HTTP
+
+The opt-in listener handles a form-encoded change to
+`scheduled_delivery_timestamp` on both scheduled-message detail aliases.
+It reuses the PostgreSQL lock and update statement and reads the event
+fields within the same transaction. The new timestamp and sending client
+commit before publication of the owner-only event. nginx delegates
+other PATCH shapes before Rust authenticates or records activity.
+
+- The isolated nginx and uWSGI rehearsal passed 116 TLS requests and
+  consumed 16 owner events from RabbitMQ. It compared status, JSON and
+  headers for API keys and browser sessions, including CSRF, a past
+  timestamp, a delivered job and another user's job. It checked the
+  stored time and client, reset failure, and observed the original PATCH
+  body reach Django for the mixed content edit. It verified that stopping
+  Rust and restoring the Django route preserved the queued message.
+- In separate sequential samples over the same private TLS proxy, the
+  median API PATCH response was 21.04 ms for Django and 8.45 ms for Rust.
+  The median browser-alias response was 22.20 ms for Django and 8.21 ms
+  for Rust. Each median used 24 warmed requests and includes the
+  database write and RabbitMQ publication. The fixture ran without Redis
+  rate limiting.
+
+The full PATCH operation remains outside the independent route count.
+The [pilot instructions](README.md#reschedule-scheduled-messages-through-rust-http)
+describe how to load and remove the staging map.

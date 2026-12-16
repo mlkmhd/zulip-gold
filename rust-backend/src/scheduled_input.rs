@@ -1,5 +1,13 @@
 use jiter::JsonValue;
 
+pub(crate) fn parse_integer(input: &str) -> Option<i64> {
+    match JsonValue::parse(input.as_bytes(), true).ok()? {
+        JsonValue::Int(value) => Some(value),
+        _ => None,
+    }
+}
+
+#[cfg(any(feature = "python", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ScheduledArgument {
     Integer(i64),
@@ -7,6 +15,7 @@ pub(crate) enum ScheduledArgument {
     Boolean(bool),
 }
 
+#[cfg(any(feature = "python", test))]
 #[derive(Clone, Copy)]
 pub(crate) enum ArgumentKind {
     Integer,
@@ -14,10 +23,14 @@ pub(crate) enum ArgumentKind {
     Boolean,
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn parse(input: &str, kind: ArgumentKind) -> Option<ScheduledArgument> {
     // Leave malformed JSON, schema errors, and arbitrary-size integers to Pydantic.
+    if matches!(kind, ArgumentKind::Integer) {
+        return parse_integer(input).map(ScheduledArgument::Integer);
+    }
     match (kind, JsonValue::parse(input.as_bytes(), true).ok()?) {
-        (ArgumentKind::Integer | ArgumentKind::Recipients, JsonValue::Int(value)) => {
+        (ArgumentKind::Recipients, JsonValue::Int(value)) => {
             Some(ScheduledArgument::Integer(value))
         }
         (ArgumentKind::Recipients, JsonValue::Array(values)) => values

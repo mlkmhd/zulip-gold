@@ -1,20 +1,26 @@
+#[cfg(any(feature = "python", test))]
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const FIRST_DATETIME_SECOND: i64 = -62_135_596_800;
 const LAST_DATETIME_SECOND: i64 = 253_402_300_799;
 
-pub(crate) fn delivery_time_is_future(timestamp: i64, now_microseconds: i64) -> Option<bool> {
-    // Out-of-range integers keep the datetime conversion errors of the caller.
-    (FIRST_DATETIME_SECOND..=LAST_DATETIME_SECOND)
-        .contains(&timestamp)
-        .then(|| timestamp * MICROS_PER_SECOND > now_microseconds)
+pub(crate) fn delivery_time_is_in_range(timestamp: i64) -> bool {
+    (FIRST_DATETIME_SECOND..=LAST_DATETIME_SECOND).contains(&timestamp)
 }
 
+#[cfg(any(feature = "python", test))]
+pub(crate) fn delivery_time_is_future(timestamp: i64, now_microseconds: i64) -> Option<bool> {
+    // Out-of-range integers keep the datetime conversion errors of the caller.
+    delivery_time_is_in_range(timestamp).then(|| timestamp * MICROS_PER_SECOND > now_microseconds)
+}
+
+#[cfg(any(feature = "python", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecipientKind {
     Channel,
     Direct,
 }
 
+#[cfg(any(feature = "python", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecipientError {
     InvalidType,
@@ -23,6 +29,7 @@ pub(crate) enum RecipientError {
     EmptyDirectList,
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn classify_recipient(
     message_type: &str,
     list_length: Option<usize>,

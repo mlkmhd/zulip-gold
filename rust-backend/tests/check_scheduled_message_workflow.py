@@ -1,5 +1,5 @@
 # ruff: noqa: INP001
-"""Rehearse scheduled-message composition, read routing, and rollback privately."""
+"""Rehearse scheduled-message writes, read routing, and rollback privately."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 import django
 from check_draft_workflow import Actor, Events, actor, request
 from django.conf import settings
-from read_activity_fixture import private_activity_broker
+from read_activity_fixture import private_activity_broker, rust_activity_environment
 from read_proxy_fixture import (
     PrivateReadProxy,
     ReadResult,
@@ -31,13 +31,15 @@ from read_proxy_fixture import (
 from zerver.lib.test_rust_http import rust_http_service
 
 if TYPE_CHECKING:
+    from read_proxy_fixture import PrivateActivity
+
     from zerver.models import UserProfile
     from zerver.models.scheduled_jobs import APIScheduledDirectMessageDict
 
 ROOT = Path(__file__).resolve().parents[2]
 API = "/api/v1/scheduled_messages"
 WEB = "/json/scheduled_messages"
-MAP = "scheduled-messages-map.conf"
+MAP = "scheduled-messages-reschedule-map.conf"
 ROUTE = "scheduled-messages-routes.conf"
 OK = {"result": "success", "msg": ""}
 INITIAL = "First synthetic scheduled message."
@@ -143,19 +145,86 @@ def edit(
     id: int,
     content: str,
     when: int,
+    upstream: str,
 ) -> APIScheduledDirectMessageDict:
     result = request(
         proxy,
         owner,
         "PATCH",
         f"{WEB}/{id}",
-        proxy.django_address,
+        upstream,
         body=urlencode({"content": content, "scheduled_delivery_timestamp": when}),
     )
     assert json.loads(result[1]) == OK
     result_card = card(id, owner, peer, content, when)
     announce(events, {"op": "update", "scheduled_message": result_card})
     return result_card
+
+
+def reschedule(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    id: int,
+    when: int,
+    upstream: str,
+) -> tuple[ReadResult, ...]:
+    from zerver.models import ScheduledMessage
+
+    responses: list[ReadResult] = []
+    for path in (API, WEB):
+        detail = f"{path}/{id}?client=ZulipMigration"
+        body = urlencode({"scheduled_delivery_timestamp": when})
+        denied = request(proxy, peer, "PATCH", detail, upstream, body=body, status=404)
+        assert json.loads(denied[1]) == {
+            "result": "error",
+            "msg": "Scheduled message does not exist",
+            "code": "BAD_REQUEST",
+        }
+        past = request(
+            proxy,
+            owner,
+            "PATCH",
+            detail,
+            upstream,
+            body=urlencode({"scheduled_delivery_timestamp": 1}),
+            status=400,
+        )
+        assert json.loads(past[1]) == {
+            "result": "error",
+            "msg": "Scheduled delivery time must be in the future.",
+            "code": "BAD_REQUEST",
+        }
+        ScheduledMessage.objects.filter(id=id).update(delivered=True)
+        already_sent = request(proxy, owner, "PATCH", detail, upstream, body=body, status=400)
+        assert json.loads(already_sent[1]) == {
+            "result": "error",
+            "msg": "Scheduled message was already sent",
+            "code": "BAD_REQUEST",
+        }
+        if path == WEB:
+            headers = {key: value for key, value in owner.web.items() if key != "X-CSRFToken"}
+            forbidden, actual = proxy.observe(
+                "PATCH",
+                owner.host,
+                {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+                detail,
+                body=body,
+            )
+            assert (forbidden[0], actual) == (403, upstream)
+            responses.append(forbidden)
+        events.assert_empty()
+        ScheduledMessage.objects.filter(id=id).update(
+            delivered=False, failed=True, failure_message="Synthetic failure"
+        )
+        success = request(proxy, owner, "PATCH", detail, upstream, body=body)
+        assert json.loads(success[1]) == OK
+        row = ScheduledMessage.objects.select_related("sending_client").get(id=id)
+        assert row.failure_message is None and row.sending_client.name == "ZulipMigration"
+        announce(events, {"op": "update", "scheduled_message": card(id, owner, peer, EDITED, when)})
+        responses.extend((denied, past, already_sent, success))
+    return tuple(responses)
 
 
 def cancel(proxy: PrivateReadProxy, owner: Actor, events: Events, id: int) -> None:
@@ -168,7 +237,12 @@ def cancel(proxy: PrivateReadProxy, owner: Actor, events: Events, id: int) -> No
 
 
 def exercise(
-    proxy: PrivateReadProxy, directory: Path, owner: Actor, peer: Actor, events: Events
+    proxy: PrivateReadProxy,
+    directory: Path,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    broker: PrivateActivity,
 ) -> None:
     when = int(time()) + 86_400
     django_address = proxy.django_address
@@ -188,17 +262,24 @@ def exercise(
 
         wait_until(current)
 
-    def compose(upstream: str) -> tuple[APIScheduledDirectMessageDict, tuple[ReadResult, ...]]:
+    def compose(
+        upstream: str,
+    ) -> tuple[APIScheduledDirectMessageDict, tuple[ReadResult, ...], tuple[ReadResult, ...]]:
         initial = create(proxy, owner, peer, events, when)
         snapshot(proxy, owner, [initial], upstream)
         id = initial["scheduled_message_id"]
-        revised = edit(proxy, owner, peer, events, id, EDITED, when + 3_600)
+        edit_upstream = (
+            django_address if upstream == django_address else f"{upstream} : {django_address}"
+        )
+        edit(proxy, owner, peer, events, id, EDITED, when + 1_800, edit_upstream)
+        writes = reschedule(proxy, owner, peer, events, id, when + 3_600, upstream)
+        revised = card(id, owner, peer, EDITED, when + 3_600)
         snapshot(proxy, peer, [], upstream)
-        return revised, snapshot(proxy, owner, [revised], upstream)
+        return revised, snapshot(proxy, owner, [revised], upstream), writes
 
     ready(django_address)
     proxy.assert_untrusted_tls_rejected(owner.host, API)
-    original, response = compose(django_address)
+    original, response, original_writes = compose(django_address)
     cancel(proxy, owner, events, original["scheduled_message_id"])
     snapshot(proxy, owner, [], django_address)
 
@@ -210,23 +291,40 @@ def exercise(
             "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
             "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
             "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
+            "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
             "ZULIP_RUST_CLIENT_IP_SOURCE": "proxy",
+            "ZULIP_RUST_WEB_POST_SCHEME": "https",
+            **rust_activity_environment(broker),
+            "ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES": "1",
         }
     ) as port:
         rust = f"127.0.0.1:{port}"
         proxy.enable_routes((ROUTE,), port, upstreams_per_route=2)
         ready(rust)
-        revised, responses = compose(rust)
+        revised, responses, writes = compose(rust)
         same_card(responses, response, same_id=False)
+        for index, (actual, expected) in enumerate(zip(writes, original_writes, strict=True)):
+            assert actual[:2] == expected[:2], index
+            compare_read_headers(actual, expected, f"scheduled-message reschedule {index + 1}")
         cancel(proxy, owner, events, revised["scheduled_message_id"])
         snapshot(proxy, owner, [], rust)
-        kept, original_kept_responses = compose(rust)
+        kept, original_kept_responses, _ = compose(rust)
 
+    kept_id = kept["scheduled_message_id"]
     for path in (API, WEB):
         failed = request(proxy, owner, "GET", path, rust, status=502)
         assert json.loads(failed[1]) == json.loads(proxy.error_body())
         assert request(proxy, owner, "HEAD", path, rust, status=502)[1] == b""
-    kept_id = kept["scheduled_message_id"]
+        headers = owner.basic if path == API else owner.web
+        failed_write = proxy.request(
+            "PATCH",
+            owner.host,
+            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+            f"{path}/{kept_id}",
+            body=urlencode({"scheduled_delivery_timestamp": when + 14_400}),
+        )
+        assert failed_write[0] == 502
+        assert json.loads(failed_write[1]) == json.loads(proxy.error_body())
     assert card(kept_id, owner, peer, EDITED, when + 3_600) == kept
     events.assert_empty()
 
@@ -234,11 +332,11 @@ def exercise(
     ready(django_address)
     restored = snapshot(proxy, owner, [kept], django_address)
     same_card(restored, original_kept_responses, same_id=True)
-    latest = edit(proxy, owner, peer, events, kept_id, RETAINED, when + 7_200)
+    latest = edit(proxy, owner, peer, events, kept_id, RETAINED, when + 7_200, django_address)
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == 10
+    assert events.count == 16
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -294,7 +392,7 @@ def main() -> None:
                 activity=broker,
             ) as proxy,
         ):
-            exercise(proxy, directory, owner, peer, Events(channel, owner))
+            exercise(proxy, directory, owner, peer, Events(channel, owner), broker)
 
 
 if __name__ == "__main__":

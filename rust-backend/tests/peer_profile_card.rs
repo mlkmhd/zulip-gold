@@ -336,6 +336,7 @@ async fn verify_tcp(root: &Path) {
         dm_pin_writes: false,
         reminder_deletes: false,
         scheduled_message_deletes: false,
+        scheduled_message_reschedules: false,
         bot_storage_deletes: false,
         bot_storage_size_limit: None,
         navigation_view_posts: false,

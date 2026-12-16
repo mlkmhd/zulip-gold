@@ -141,7 +141,7 @@ impl ActivityPublisher {
         user_id: i32,
         endpoint: &str,
         client_name: &str,
-    ) -> Result<(), ActivityError> {
+    ) -> Result<i32, ActivityError> {
         let client_id = resolve_client(db, client_name).await?;
         let event = serde_json::json!({
             "query": endpoint,
@@ -150,7 +150,8 @@ impl ActivityPublisher {
             "client_id": client_id,
         });
         let queue = queue_name(user_id as u32 % self.0.shards, self.0.shards);
-        self.publish(&queue, event).await
+        self.publish(&queue, event).await?;
+        Ok(client_id)
     }
 
     pub(super) async fn notification_queue(&self, realm_id: i32, user_id: i32) -> Option<&str> {

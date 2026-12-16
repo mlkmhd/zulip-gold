@@ -41,7 +41,7 @@ use super::{
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domains, realm_emoji,
     saved_snippets::{self, SnippetEvent},
-    scheduled_messages::{self, JobKind},
+    scheduled_messages::{self, JobKind, RescheduleOutcome},
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
@@ -112,6 +112,7 @@ enum WriteOperation<'a> {
     RemoveAlertWords,
     DeleteDraft(Option<i64>),
     DeleteScheduledJob(JobKind, Option<i64>),
+    RescheduleMessage { id: i64, timestamp: i64 },
     DeleteBotStorage,
     UpdateBotStorage,
 }
@@ -761,6 +762,7 @@ impl UserReads {
                         || settings.dm_pin_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
+                        || settings.scheduled_message_reschedules
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
@@ -787,6 +789,9 @@ impl UserReads {
             }
             None if settings.scheduled_message_deletes => {
                 return Err("Scheduled message DELETE requires ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.scheduled_message_reschedules => {
+                return Err("Scheduled message rescheduling requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.navigation_view_posts || settings.navigation_view_details => {
                 return Err("Navigation view writes require ZULIP_RUST_AMQP_URL".into());
@@ -1001,17 +1006,18 @@ impl UserReads {
         user_id: i32,
         activity_name: &str,
         client: &str,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Option<i32>, ApiError> {
         if let Some(activity) = &self.activity {
-            activity
+            let client_id = activity
                 .record(database, user_id, activity_name, client)
                 .await
                 .map_err(|error| {
                     eprintln!("User read activity failed: {error}");
                     ApiError::ActivityUnavailable
                 })?;
+            return Ok(Some(client_id));
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -1135,6 +1141,8 @@ enum ApiError {
     DraftWrite(draft_writes::WriteError),
     DmConversationNotFound,
     ScheduledJobNotFound(JobKind),
+    ScheduledMessageAlreadySent,
+    ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
 }
 
@@ -1620,6 +1628,38 @@ pub(super) async fn delete_scheduled_job(
     .await
 }
 
+pub(super) async fn reschedule_message(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Some(id) = id
+        .parse::<i64>()
+        .ok()
+        .filter(|_| id.bytes().all(|byte| byte.is_ascii_digit()))
+    else {
+        return scheduled_messages::django_fallback(browser);
+    };
+    let Some((form, timestamp)) = scheduled_messages::reschedule_form(request).await else {
+        return scheduled_messages::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((
+            WriteOperation::RescheduleMessage { id, timestamp },
+            Ok(form),
+        )),
+        None,
+    )
+    .await
+}
+
 pub(super) async fn write_saved_snippet_detail(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1746,6 +1786,7 @@ async fn respond_with_target(
             Some(WriteOperation::RemoveAlertWords) => "remove_alert_words",
             Some(WriteOperation::DeleteDraft(_)) => "delete_draft",
             Some(WriteOperation::DeleteScheduledJob(kind, _)) => kind.delete_activity(),
+            Some(WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             None => endpoint.activity_name(),
@@ -1755,7 +1796,7 @@ async fn respond_with_target(
         } else {
             None
         };
-        let (database, user_id, realm_id, is_bot) = if let Some(sessions) = browser_session {
+        let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
             let (user, database) = match sessions
@@ -1825,15 +1866,15 @@ async fn respond_with_target(
             } else {
                 "website"
             };
-            state
+            let client_id = state
                 .record_activity(&database, user.id, activity_name, client)
                 .await?;
-            (database, user.id, user.realm_id, user.is_bot)
+            (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
             let client = client_name(form_client, uri.query(), &headers);
             // Basic Auth records activity before the quota check.
-            state
+            let client_id = state
                 .record_activity(&database, user.id, activity_name, &client)
                 .await?;
             if !state.rate_limiter.as_ref().is_some_and(|limiter| {
@@ -1847,7 +1888,7 @@ async fn respond_with_target(
                     .limit(user.id, &user.rate_limits, &mut rate_limit)
                     .await?;
             }
-            (database, user.id, user.realm_id, user.is_bot)
+            (database, user.id, user.realm_id, user.is_bot, client_id)
         };
         if matches!(endpoint, Endpoint::BotStorage) && !is_bot {
             return Err(ApiError::BotRequired);
@@ -2044,6 +2085,67 @@ async fn respond_with_target(
                     })?;
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
+            if let WriteOperation::RescheduleMessage { id, timestamp } = write {
+                let offset = Duration::from_secs(timestamp.unsigned_abs());
+                let deliver_at = if timestamp < 0 {
+                    SystemTime::UNIX_EPOCH - offset
+                } else {
+                    SystemTime::UNIX_EPOCH + offset
+                };
+                if deliver_at <= SystemTime::now() {
+                    return Err(ApiError::ScheduledDeliveryTimeNotInFuture);
+                }
+                let activity = state
+                    .activity
+                    .as_ref()
+                    .expect("rescheduling requires RabbitMQ");
+                let queue = activity
+                    .notification_queue(realm_id, user_id)
+                    .await
+                    .ok_or(ApiError::NotificationUnavailable)?;
+                let job = {
+                    let mut writer = state
+                        .database
+                        .writer()
+                        .await
+                        .map_err(ApiError::database_unavailable)?;
+                    let client_id = client_id.expect("activity recorded for reschedule");
+                    match scheduled_messages::reschedule(
+                        &mut writer, user_id, id, deliver_at, client_id,
+                    )
+                    .await?
+                    {
+                        RescheduleOutcome::Updated(job) => job,
+                        RescheduleOutcome::Missing => {
+                            return Err(ApiError::ScheduledJobNotFound(JobKind::Message));
+                        }
+                        RescheduleOutcome::Delivered => {
+                            return Err(ApiError::ScheduledMessageAlreadySent);
+                        }
+                        RescheduleOutcome::NotUpdated => {
+                            return Err(ApiError::database_unavailable(
+                                "Scheduled message update did not affect any rows",
+                            ));
+                        }
+                    }
+                };
+                activity
+                    .notify_user(
+                        queue,
+                        user_id,
+                        serde_json::json!({
+                            "type": "scheduled_messages",
+                            "op": "update",
+                            "scheduled_message": job,
+                        }),
+                    )
+                    .await
+                    .map_err(|error| {
+                        eprintln!("Could not confirm notification for scheduled message {id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
+            }
             if let WriteOperation::DeleteScheduledJob(kind, id) = write {
                 let id = id.ok_or(ApiError::ScheduledJobNotFound(kind))?;
                 let activity = state
@@ -2157,6 +2259,7 @@ async fn respond_with_target(
                 | WriteOperation::SetDmPin
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
+                | WriteOperation::RescheduleMessage { .. }
                 | WriteOperation::DeleteBotStorage
                 | WriteOperation::UpdateBotStorage => {
                     unreachable!("handled above")
@@ -2761,6 +2864,16 @@ fn error_response(
             "BAD_REQUEST",
             "Scheduled message does not exist",
         ),
+        ApiError::ScheduledMessageAlreadySent => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Scheduled message was already sent",
+        ),
+        ApiError::ScheduledDeliveryTimeNotInFuture => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Scheduled delivery time must be in the future.",
+        ),
         ApiError::NavigationViewNotFound => (
             StatusCode::NOT_FOUND,
             "BAD_REQUEST",
@@ -2854,6 +2967,8 @@ fn error_response(
         | ApiError::DraftNotFound
         | ApiError::DraftSchema(_)
         | ApiError::DraftWrite(_)
+        | ApiError::ScheduledMessageAlreadySent
+        | ApiError::ScheduledDeliveryTimeNotInFuture
         | ApiError::ScheduledJobNotFound(_) => (String::new(), "Accept-Language"),
         _ => (String::new(), "Accept-Language, Cookie"),
     };

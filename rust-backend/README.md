@@ -756,18 +756,37 @@ Use the [same private Django and RabbitMQ fixture](#rehearse-draft-composition-a
 `$checkout/rust-backend/tests/check_scheduled_message_workflow.py`.
 Use only disposable test data and a loopback-only network namespace.
 
-Basic Auth schedules a future direct message. A Django session then
-edits and cancels it with the normal CSRF header. These writes stay
-on Django in both routing states. The opt-in Rust GET and HEAD routes
-reflect the committed version, keep the other account's list empty,
-and leave the owner-only broker events to Django. No delivery worker
-runs and the scheduled message is not sent.
+Basic Auth schedules a future direct message through Django. A Django
+session sends a content edit through nginx's internal redirect using
+the original PATCH body and CSRF header. Both API aliases then
+reschedule through the opt-in Rust route. The rehearsal compares
+responses, checks the sending client and the reset failure state, and
+receives the owner-only update events from RabbitMQ. GET and HEAD
+reflect the committed job and keep the peer's list empty.
 
-Stopping Rust produces 502 on the opted-in reads without deleting the
-pending message. Removing the optional route and reloading nginx
-restores the same card and session through Django. The owner can
-reschedule and cancel it there. This is a private TLS rehearsal, not
-a new route, a default-routing change, or a production result.
+Stopping Rust produces 502 on the opted-in reads and writes. Removing
+the route include and reloading nginx restores access through Django.
+The owner can still edit and cancel the retained job.
+
+## Reschedule scheduled messages through Rust HTTP
+
+Set `ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES=1` on the Rust listener
+with local PostgreSQL and `ZULIP_RUST_AMQP_URL`. To enable the browser
+alias, also configure Django sessions and `ZULIP_RUST_WEB_POST_SCHEME`.
+On the isolated nginx host, use `scheduled-messages-reschedule-map.conf`
+in place of `scheduled-messages-map.conf` and include
+`scheduled-messages-routes.conf` in `app.d/`. Run `nginx -t` before
+reloading. The sample map is scoped to the staging realm host.
+
+The pilot accepts form-encoded PATCH requests that change only
+`scheduled_delivery_timestamp` to an integer within Django's datetime
+range. An unsupported request shape takes nginx's named internal
+redirect to Django before Rust authenticates, records activity, or
+writes. A RabbitMQ confirmation failure can return an error after the
+reschedule commits.
+
+To roll back PATCH routing, restore `scheduled-messages-map.conf` and
+reload nginx. Unset the listener flag and restart after the proxy switch.
 
 ### Rehearse reminder creation, cancellation, and read rollback
 

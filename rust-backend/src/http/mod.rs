@@ -106,6 +106,7 @@ pub struct UserReadConfig<'a> {
     pub dm_pin_writes: bool,
     pub reminder_deletes: bool,
     pub scheduled_message_deletes: bool,
+    pub scheduled_message_reschedules: bool,
     pub bot_storage_deletes: bool,
     pub bot_storage_size_limit: Option<u64>,
     pub navigation_view_posts: bool,
@@ -251,6 +252,7 @@ pub async fn router_with_user_reads(
     let reminder_deletes = config.reminder_deletes;
     let dm_pin_writes = config.dm_pin_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
+    let scheduled_message_reschedules = config.scheduled_message_reschedules;
     let bot_storage_deletes = config.bot_storage_deletes;
     let bot_storage_updates = config.bot_storage_size_limit.is_some();
     let navigation_view_posts = config.navigation_view_posts;
@@ -269,6 +271,7 @@ pub async fn router_with_user_reads(
                 || dm_pin_writes
                 || reminder_deletes
                 || scheduled_message_deletes
+                || scheduled_message_reschedules
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -495,15 +498,25 @@ pub async fn router_with_user_reads(
     let reminder_detail_route = scheduled_job_delete
         .clone()
         .layer(axum::Extension(scheduled_messages::JobKind::Reminder));
+    let mut scheduled_message_detail_route = axum::routing::MethodRouter::new();
+    if scheduled_message_deletes {
+        scheduled_message_detail_route = scheduled_message_detail_route
+            .delete(user_reads::delete_scheduled_job)
+            .layer(axum::Extension(scheduled_messages::JobKind::Message));
+    }
+    if scheduled_message_reschedules {
+        scheduled_message_detail_route =
+            scheduled_message_detail_route.patch(user_reads::reschedule_message);
+    }
     let scheduled_message_detail_route =
-        scheduled_job_delete.layer(axum::Extension(scheduled_messages::JobKind::Message));
+        scheduled_message_detail_route.layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     if reminder_deletes {
         routes = routes.route(
             scheduled_messages::REMINDER_DETAIL_PATH,
             reminder_detail_route.clone(),
         );
     }
-    if scheduled_message_deletes {
+    if scheduled_message_deletes || scheduled_message_reschedules {
         routes = routes.route(
             scheduled_messages::DETAIL_PATH,
             scheduled_message_detail_route.clone(),
@@ -556,7 +569,7 @@ pub async fn router_with_user_reads(
                 reminder_detail_route,
             );
         }
-        if web_writes_enabled && scheduled_message_deletes {
+        if web_writes_enabled && (scheduled_message_deletes || scheduled_message_reschedules) {
             routes = routes.route(
                 scheduled_messages::SESSION_DETAIL_PATH,
                 scheduled_message_detail_route,
