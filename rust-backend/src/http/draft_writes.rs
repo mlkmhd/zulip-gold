@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    fmt::Write as _,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -20,7 +19,7 @@ use crate::{
     draft_timestamp::{self, TimestampError},
 };
 
-use super::drafts;
+use super::{database::postgres_sql, drafts};
 
 const DIRECT_MESSAGE_GROUP: i16 = 3;
 const DEFAULT_SUBSCRIPTION_COLOR: &str = "#c2c2c2";
@@ -73,16 +72,6 @@ struct ValidatedDraft {
     topic: String,
     content: String,
     timestamp: SystemTime,
-}
-
-// The shared queries bind each parameter once, in argument order.
-fn postgres_sql(query: &str) -> String {
-    let mut parts = query.split("%s");
-    let mut sql = parts.next().unwrap_or_default().to_owned();
-    for (index, part) in parts.enumerate() {
-        write!(sql, "${}{part}", index + 1).expect("writing to a String is infallible");
-    }
-    sql
 }
 
 fn timestamp(value: Option<Timestamp>) -> Result<SystemTime, WriteError> {

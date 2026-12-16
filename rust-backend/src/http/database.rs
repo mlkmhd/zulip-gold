@@ -1,9 +1,19 @@
-use std::{error::Error, io, net::IpAddr, sync::Arc, time::Duration};
+use std::{error::Error, fmt::Write as _, io, net::IpAddr, sync::Arc, time::Duration};
 
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 use tokio_postgres::{Client, Config, NoTls, config::Host};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+// Shared SQL uses the Python driver's positional placeholders.
+pub(super) fn postgres_sql(query: &str) -> String {
+    let mut parts = query.split("%s");
+    let mut sql = parts.next().unwrap_or_default().to_owned();
+    for (index, part) in parts.enumerate() {
+        write!(sql, "${}{part}", index + 1).expect("writing to a String is infallible");
+    }
+    sql
+}
 
 pub(super) struct Database {
     config: Config,
