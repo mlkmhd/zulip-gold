@@ -12,7 +12,7 @@ pub(crate) const REFRESH_REALM_PUBLIC_SQL: &str = "
 
 pub(crate) const MESSAGE_ACCESS_SQL: &str = "
     WITH RECURSIVE actor AS (
-        SELECT %s::integer AS attachment_id, %s::integer AS id,
+        SELECT %s::bigint AS attachment_id, %s::integer AS id,
                %s::boolean AS is_guest, %s::smallint AS channel_type
     ), linked_messages AS (
         SELECT message.id, message.is_channel_message, message.recipient_id,

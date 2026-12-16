@@ -3938,6 +3938,48 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn restricted_channel_send_access(
+        cursor: &Bound<'_, PyAny>,
+        sender: (i32, Option<i32>, bool, bool),
+        channel: (i64, i16, bool, i32, i32),
+        cached_groups: Option<HashSet<i32>>,
+    ) -> PyResult<(bool, bool, Option<HashSet<i32>>)> {
+        let (sender_id, bot_owner_id, can_forge_sender, is_guest) = sender;
+        let (channel_id, channel_type, public_history, subscribe_group, add_subscribers_group) =
+            channel;
+        let bot_owner_id = bot_owner_id.filter(|_| !can_forge_sender);
+        cursor.call_method1(
+            "execute",
+            (
+                send_permissions::CHANNEL_SEND_SUBSCRIPTIONS_SQL,
+                (
+                    channel_id,
+                    channel_type,
+                    sender_id,
+                    bot_owner_id,
+                    sender_id,
+                    bot_owner_id,
+                ),
+            ),
+        )?;
+        let (is_subscribed, owner_is_subscribed): (bool, bool) =
+            cursor.call_method0("fetchone")?.extract()?;
+        if is_subscribed || can_forge_sender || owner_is_subscribed {
+            return Ok((is_subscribed, true, None));
+        }
+        if !public_history || is_guest {
+            return Ok((false, false, None));
+        }
+
+        let (groups, newly_loaded) = match cached_groups {
+            Some(groups) => (groups, false),
+            None => (channel_permission_group_ids(cursor, sender_id)?, true),
+        };
+        let allowed = groups.contains(&subscribe_group) || groups.contains(&add_subscribers_group);
+        Ok((false, allowed, newly_loaded.then_some(groups)))
+    }
+
+    #[pyfunction]
     fn dm_group_has_active_member(
         cursor: &Bound<'_, PyAny>,
         group_id: i32,
@@ -3976,7 +4018,7 @@ mod _zulip_backend {
     #[pyfunction]
     fn refresh_attachment_realm_public(
         cursor: &Bound<'_, PyAny>,
-        attachment_id: i32,
+        attachment_id: i64,
         realm_id: i32,
     ) -> PyResult<()> {
         cursor.call_method1(
@@ -3992,7 +4034,7 @@ mod _zulip_backend {
     #[pyfunction]
     fn attachment_message_access(
         cursor: &Bound<'_, PyAny>,
-        attachment_id: i32,
+        attachment_id: i64,
         user_id: i32,
         is_guest: bool,
         channel_type: i16,
@@ -4011,7 +4053,7 @@ mod _zulip_backend {
     #[pyfunction]
     fn channel_has_active_subscribers(
         cursor: &Bound<'_, PyAny>,
-        channel_id: i32,
+        channel_id: i64,
         stream_type: i16,
     ) -> PyResult<bool> {
         cursor.call_method1(
@@ -8584,6 +8626,55 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn claim_existing_scheduled_attachment(
+        cursor: &Bound<'_, PyAny>,
+        path_id: &str,
+        scheduled_message_id: i64,
+        actor: (i32, i32, bool, i16),
+    ) -> PyResult<bool> {
+        type Attachment = (i64, i32, i32, Option<bool>);
+
+        let (user_id, realm_id, is_guest, channel_type) = actor;
+        cursor.call_method1(
+            "execute",
+            (scheduled_attachments::LOOK_UP_ATTACHMENT_SQL, (path_id,)),
+        )?;
+        let row: Option<Attachment> = cursor.call_method0("fetchone")?.extract()?;
+        let Some((id, mut owner, mut realm, mut public)) = row else {
+            return Ok(false);
+        };
+        if public.is_none() {
+            refresh_attachment_realm_public(cursor, id, realm_id)?;
+            // Read in a new statement so a concurrent cache refill is visible.
+            cursor.call_method1(
+                "execute",
+                (scheduled_attachments::RELOAD_ATTACHMENT_SQL, (id,)),
+            )?;
+            let row: Option<Attachment> = cursor.call_method0("fetchone")?.extract()?;
+            let Some(reloaded) = row else {
+                return Ok(false);
+            };
+            (_, owner, realm, public) = reloaded;
+        }
+        if owner != user_id
+            && !(public == Some(true) && realm == realm_id && !is_guest)
+            && !attachment_message_access(cursor, id, user_id, is_guest, channel_type)?
+        {
+            return Ok(false);
+        }
+        // The key-share lock protects the authorized row through the link write.
+        cursor.call_method1(
+            "execute",
+            (
+                scheduled_attachments::LINK_EXISTING_SQL,
+                (id, scheduled_message_id),
+            ),
+        )?;
+        let (linked,): (bool,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(linked)
+    }
+
+    #[pyfunction]
     fn unlink_scheduled_attachments(
         cursor: &Bound<'_, PyAny>,
         path_ids: Vec<String>,
@@ -8666,6 +8757,26 @@ mod _zulip_backend {
             ),
         )?;
         Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn reschedule_existing_message(
+        cursor: &Bound<'_, PyAny>,
+        id: i64,
+        sender_id: i32,
+        delivery_type: i16,
+        deliver_at: &Bound<'_, PyAny>,
+        client_id: i32,
+    ) -> PyResult<String> {
+        cursor.call_method1(
+            "execute",
+            (
+                crate::scheduled_writes::RESCHEDULE_SQL,
+                (id, sender_id, delivery_type, deliver_at, client_id),
+            ),
+        )?;
+        let (result,): (String,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(result)
     }
 
     #[pyfunction]

@@ -31,6 +31,7 @@ from zerver.lib.exceptions import (
     DeliveryTimeNotInFutureError,
     JsonableError,
     RealmDeactivatedError,
+    ResourceNotFoundError,
     UserDeactivatedError,
 )
 from zerver.lib.message import SendMessageRequest, truncate_topic
@@ -341,6 +342,36 @@ def edit_scheduled_message(
     deliver_at: datetime | None,
     realm: Realm,
 ) -> None:
+    reschedule = getattr(_rust_scheduled_message_edit, "reschedule_existing_message", None)
+    if (
+        reschedule is not None
+        and deliver_at is not None
+        and recipient_type_name is None
+        and message_to is None
+        and topic_name is None
+        and message_content is None
+        and 0 <= scheduled_message_id < 2**63
+    ):
+        with connection.cursor() as cursor:
+            result = reschedule(
+                cursor,
+                scheduled_message_id,
+                sender.id,
+                ScheduledMessage.SEND_LATER,
+                deliver_at,
+                client.id,
+            )
+        if result == "missing":
+            raise ResourceNotFoundError(_("Scheduled message does not exist"))
+        if result == "delivered":
+            raise JsonableError(_("Scheduled message was already sent"))
+        if result != "updated":
+            raise DatabaseError("Scheduled message update did not affect any rows.")
+
+        updated_message = access_scheduled_message(sender, scheduled_message_id)
+        notify_update_scheduled_message(sender, updated_message)
+        return
+
     scheduled_message_object = access_scheduled_message(
         sender, scheduled_message_id, lock_message=True
     )

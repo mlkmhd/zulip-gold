@@ -24,7 +24,11 @@ from zerver.lib.exceptions import (
 )
 from zerver.lib.internal_event_types import InternalStreamCreateEvent, InternalStreamDeleteEvent
 from zerver.lib.partial import partial
-from zerver.lib.send_permission_queries import channel_permission_group_ids, channel_topic_exists
+from zerver.lib.send_permission_queries import (
+    channel_permission_group_ids,
+    channel_topic_exists,
+    restricted_channel_send_access,
+)
 from zerver.lib.stream_subscription import (
     get_guest_user_ids_for_streams,
     get_subscribed_stream_ids_for_user,
@@ -710,31 +714,44 @@ def access_stream_for_send_message(
         # This is a public stream and sender is not a guest user
         return {"is_subscribed": None}
 
-    is_subscribed = subscribed_to_stream(sender, stream.id)
-    if is_subscribed:
-        # It is private, but your are subscribed
-        return {"is_subscribed": is_subscribed}
-
-    if sender.can_forge_sender:
-        # can_forge_sender allows sending to any stream in the realm.
-        return {"is_subscribed": is_subscribed}
-
-    if sender.is_bot and (
-        sender.bot_owner is not None and subscribed_to_stream(sender.bot_owner, stream.id)
-    ):
-        # Bots can send to any stream their owner can.
-        return {"is_subscribed": is_subscribed}
-
-    if stream.history_public_to_subscribers and not sender.is_guest:
-        if user_group_membership_details.user_recursive_group_ids is None:
-            user_group_membership_details.user_recursive_group_ids = channel_permission_group_ids(
-                sender, use_rust=use_rust
-            )
-
-        if is_user_in_groups_granting_content_access(
-            stream, user_group_membership_details.user_recursive_group_ids
-        ):
+    native_access = (
+        restricted_channel_send_access(
+            sender, stream, user_group_membership_details.user_recursive_group_ids
+        )
+        if use_rust
+        else None
+    )
+    if native_access is not None:
+        is_subscribed, allowed, newly_loaded_groups = native_access
+        if newly_loaded_groups is not None:
+            user_group_membership_details.user_recursive_group_ids = newly_loaded_groups
+        if allowed:
             return {"is_subscribed": is_subscribed}
+    else:
+        is_subscribed = subscribed_to_stream(sender, stream.id)
+        if is_subscribed:
+            return {"is_subscribed": True}
+
+        if sender.can_forge_sender:
+            # can_forge_sender allows sending to any stream in the realm.
+            return {"is_subscribed": False}
+
+        if sender.is_bot and (
+            sender.bot_owner is not None and subscribed_to_stream(sender.bot_owner, stream.id)
+        ):
+            # Bots can send to any stream their owner can.
+            return {"is_subscribed": False}
+
+        if stream.history_public_to_subscribers and not sender.is_guest:
+            if user_group_membership_details.user_recursive_group_ids is None:
+                user_group_membership_details.user_recursive_group_ids = (
+                    channel_permission_group_ids(sender, use_rust=use_rust)
+                )
+
+            if is_user_in_groups_granting_content_access(
+                stream, user_group_membership_details.user_recursive_group_ids
+            ):
+                return {"is_subscribed": False}
 
     # All other cases are an error.
     raise JsonableError(

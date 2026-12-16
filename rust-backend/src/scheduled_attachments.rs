@@ -5,6 +5,30 @@ pub(crate) const LINK_SQL: &str = "
     ON CONFLICT DO NOTHING
 ";
 
+pub(crate) const LOOK_UP_ATTACHMENT_SQL: &str = "
+    SELECT id, owner_id, realm_id, is_realm_public
+    FROM zulip.zerver_attachment WHERE path_id = %s
+";
+
+pub(crate) const RELOAD_ATTACHMENT_SQL: &str = "
+    SELECT id, owner_id, realm_id, is_realm_public
+    FROM zulip.zerver_attachment WHERE id = %s
+";
+
+pub(crate) const LINK_EXISTING_SQL: &str = "
+    WITH attachment AS MATERIALIZED (
+        SELECT id FROM zulip.zerver_attachment
+        WHERE id = %s
+        FOR KEY SHARE
+    ), linked AS (
+        INSERT INTO zulip.zerver_attachment_scheduled_messages
+            (attachment_id, scheduledmessage_id)
+        SELECT id, %s FROM attachment
+        ON CONFLICT DO NOTHING
+    )
+    SELECT EXISTS (SELECT 1 FROM attachment)
+";
+
 // Keep the attachment row locks used by the ORM path before removing links.
 pub(crate) const UNLINK_SQL: &str = "
     WITH locked_attachments AS (

@@ -26,8 +26,12 @@ pub(crate) fn local_upload_path<'url>(
     // Relative URL normalization can remove empty or dot segments.
     if path_id.split('/').all(|segment| {
         !matches!(segment, "" | "." | "..")
-            && segment.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'~' | b'%')
+            && segment.chars().all(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(character, '_' | '-' | '.' | '~' | '%')
+                    || (!character.is_ascii()
+                        && !character.is_control()
+                        && !character.is_whitespace())
             })
     }) {
         Some(path_id)
@@ -54,6 +58,13 @@ mod tests {
             );
         }
         assert_eq!(
+            local_upload_path(
+                "https://zulip.example:443/user_uploads/1/a/سلام📝.txt?download=1",
+                Some("zulip.example:443"),
+            ),
+            Some("1/a/سلام📝.txt")
+        );
+        assert_eq!(
             local_upload_path("user_uploads/1/a.txt", None),
             Some("1/a.txt")
         );
@@ -69,7 +80,7 @@ mod tests {
             "/user_uploads/1/../a.txt",
             "/user_uploads/1/./a.txt",
             "/user_uploads/1/foo\tbar.txt",
-            "/user_uploads/1/سلام.txt",
+            "/user_uploads/1/with space.txt",
             "/user_uploads/",
         ] {
             assert_eq!(local_upload_path(url, Some("zulip.example")), None, "{url}");

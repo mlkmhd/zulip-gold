@@ -603,6 +603,9 @@ mod scheduled_input;
 mod scheduled_validation;
 
 #[cfg(feature = "python")]
+mod scheduled_writes;
+
+#[cfg(feature = "python")]
 mod send_permissions;
 
 #[cfg(any(feature = "native-markdown", test))]

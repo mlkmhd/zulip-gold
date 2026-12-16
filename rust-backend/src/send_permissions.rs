@@ -60,3 +60,15 @@ pub(crate) const HAS_INACCESSIBLE_RECIPIENTS_SQL: &str = "
         )
     )
 ";
+
+pub(crate) const CHANNEL_SEND_SUBSCRIPTIONS_SQL: &str = "
+    WITH channel_subscriptions AS (
+        SELECT subscription.user_profile_id
+        FROM zulip.zerver_subscription AS subscription
+        JOIN zulip.zerver_recipient AS recipient ON recipient.id = subscription.recipient_id
+        WHERE recipient.type_id = %s AND recipient.type = %s
+          AND subscription.active AND subscription.user_profile_id IN (%s, %s)
+    )
+    SELECT EXISTS (SELECT 1 FROM channel_subscriptions WHERE user_profile_id = %s),
+           EXISTS (SELECT 1 FROM channel_subscriptions WHERE user_profile_id = %s)
+";

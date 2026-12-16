@@ -15,6 +15,7 @@ from zerver.models import (
     Attachment,
     ImageAttachment,
     Message,
+    Recipient,
     ScheduledMessage,
     Stream,
 )
@@ -54,10 +55,36 @@ def do_claim_attachments(
             user_profile.realm.web_public_streams_enabled() and stream.is_web_public
         )
 
-    for path_id in potential_path_ids:
-        is_valid, attachment = validate_attachment_request(
-            user_profile, path_id, use_rust=use_rust_for_scheduled_attachment_access
+    native_claim = None
+    if (
+        isinstance(message, ScheduledMessage)
+        and use_rust_for_scheduled_attachments
+        and use_rust_for_scheduled_attachment_access
+        and connection.in_atomic_block
+    ):
+        native_claim = getattr(
+            import_module("_zulip_backend"), "claim_existing_scheduled_attachment", None
         )
+
+    for path_id in potential_path_ids:
+        if native_claim is not None:
+            with connection.cursor() as cursor:
+                is_valid = native_claim(
+                    cursor,
+                    path_id,
+                    message.id,
+                    (
+                        user_profile.id,
+                        user_profile.realm_id,
+                        user_profile.is_guest,
+                        Recipient.STREAM,
+                    ),
+                )
+            attachment = None
+        else:
+            is_valid, attachment = validate_attachment_request(
+                user_profile, path_id, use_rust=use_rust_for_scheduled_attachment_access
+            )
         if not is_valid:
             # Technically, there are 2 cases here:
             # * The user put something in their message that has the form
@@ -76,8 +103,10 @@ def do_claim_attachments(
             )
             continue
 
-        assert attachment is not None
         claimed = True
+        if native_claim is not None:
+            continue
+        assert attachment is not None
         if use_rust_for_scheduled_attachments:
             assert isinstance(message, ScheduledMessage)
             with connection.cursor() as cursor:

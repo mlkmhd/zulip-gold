@@ -2,9 +2,11 @@ import os
 import re
 import time
 from base64 import b64encode
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -43,6 +45,7 @@ from zerver.actions.streams import (
 )
 from zerver.actions.user_groups import check_add_user_group
 from zerver.actions.users import change_user_is_active, do_change_user_role
+from zerver.lib import markdown
 from zerver.lib import scheduled_messages as message_display
 from zerver.lib.addressee import Addressee
 from zerver.lib.events import fetch_initial_state_data
@@ -869,6 +872,164 @@ class ScheduledMessageTest(ZulipTestCase):
                 self.assertIs(request, source)
             if witness is not None:
                 witness.assert_called_once()
+
+    def test_native_scheduled_write_matches_django(self) -> None:
+        try:
+            backend = import_module("_zulip_backend")
+        except ModuleNotFoundError as error:
+            if error.name != "_zulip_backend":
+                raise
+            self.skipTest("Rust extension is unavailable")
+        native_functions = (
+            "claim_existing_scheduled_attachment",
+            "restricted_channel_send_access",
+            "local_markdown_upload_path",
+            "insert_scheduled_jobs",
+            "update_scheduled_message",
+            "reschedule_existing_message",
+        )
+        if not all(hasattr(backend, name) for name in native_functions):
+            self.skipTest("Rust extension is older than the scheduled write contract")
+        witnesses = {name: mock.Mock(wraps=getattr(backend, name)) for name in native_functions}
+        sender = self.example_user("hamlet")
+        other = self.example_user("othello")
+        stream = self.make_stream(
+            "Private scheduled write parity",
+            realm=sender.realm,
+            invite_only=True,
+            history_public_to_subscribers=False,
+        )
+        self.subscribe(sender, stream.name)
+        assert stream.recipient_id is not None
+        sender_subscription = Subscription.objects.filter(
+            user_profile=sender, recipient_id=stream.recipient_id
+        )
+        path = self.create_attachment_helper(sender)
+        attachment = Attachment.objects.get(path_id=path.removeprefix("/user_uploads/"))
+        attachment.id = 2**31
+        attachment.path_id = "1/test/آزمایش.txt"
+        attachment.save(force_insert=True)
+        url = f"/user_uploads/{attachment.path_id}"
+        initial = f"**First** [Upload]({url})"
+        edited = f"**Second** `{url}`"
+        when = int(time.time()) + 86_400
+        api = "/api/v1/scheduled_messages"
+        payload = {
+            "type": "channel",
+            "to": str(stream.id),
+            "topic": "Parity",
+            "content": initial,
+            "scheduled_delivery_timestamp": when,
+        }
+
+        def replay(
+            use_native: bool, use_session: bool
+        ) -> tuple[list[dict[str, Any]], list[Mapping[str, Any]]]:
+            with ExitStack() as stack:
+                for flag in (
+                    "USE_RUST_FOR_SEND_PERMISSIONS",
+                    "USE_RUST_FOR_ATTACHMENTS",
+                    "USE_RUST_FOR_ATTACHMENT_ACCESS",
+                ):
+                    stack.enter_context(mock.patch.object(scheduled_messages, flag, use_native))
+                for flag in ("_rust_scheduled_job_creation", "_rust_scheduled_message_edit"):
+                    stack.enter_context(
+                        mock.patch.object(scheduled_messages, flag, backend if use_native else None)
+                    )
+                stack.enter_context(
+                    mock.patch.object(
+                        markdown, "_rust_markdown_upload_paths", backend if use_native else None
+                    )
+                )
+                if use_native:
+                    for name, witness in witnesses.items():
+                        stack.enter_context(mock.patch.object(backend, name, witness))
+
+                Attachment.objects.filter(id=attachment.id).update(is_realm_public=None)
+                with self.capture_send_event_calls(expected_num_events=0):
+                    denied = self.api_post(other, api, payload)
+                self.assert_json_error(denied, f"Not authorized to send to channel '{stream.name}'")
+                self.assertFalse(ScheduledMessage.objects.exists())
+
+                endpoint = "/json/scheduled_messages" if use_session else api
+                with self.capture_send_event_calls(expected_num_events=1) as added:
+                    result = self.assert_json_success(
+                        self.client_post(endpoint, payload)
+                        if use_session
+                        else self.api_post(sender, endpoint, payload)
+                    )
+                id = result["scheduled_message_id"]
+                job = ScheduledMessage.objects.get(id=id)
+                self.assertEqual(list(job.attachment_set.all()), [attachment])
+                self.assertTrue(job.has_attachment)
+                self.assertIn("<strong>First</strong>", job.rendered_content)
+                attachment.refresh_from_db()
+                self.assertIs(attachment.is_realm_public, False)
+                snapshots = [{**job.to_dict(), "scheduled_message_id": 0}]
+
+                detail = f"{endpoint}/{id}"
+
+                def patch_as_sender(data: dict[str, int | str]) -> "TestHttpResponse":
+                    if use_session:
+                        return self.client_patch(detail, data)
+                    return self.api_patch(sender, detail, data)
+
+                with self.capture_send_event_calls(expected_num_events=0):
+                    self.assert_json_error(
+                        self.api_patch(
+                            other, f"{api}/{id}", {"scheduled_delivery_timestamp": when + 60}
+                        ),
+                        "Scheduled message does not exist",
+                        404,
+                    )
+                ScheduledMessage.objects.filter(id=id).update(failed=True, failure_message="Failed")
+                with self.capture_send_event_calls(expected_num_events=1) as rescheduled:
+                    self.assert_json_success(
+                        patch_as_sender({"scheduled_delivery_timestamp": when + 60})
+                    )
+                job.refresh_from_db()
+                self.assertFalse(job.failed)
+                self.assertIsNone(job.failure_message)
+                self.assertTrue(job.has_attachment)
+                self.assertEqual(list(job.attachment_set.all()), [attachment])
+                snapshots.append({**job.to_dict(), "scheduled_message_id": 0})
+
+                sender_subscription.update(active=False)
+                try:
+                    with self.capture_send_event_calls(expected_num_events=0):
+                        self.assert_json_error(
+                            patch_as_sender({"content": edited}),
+                            f"Not authorized to send to channel '{stream.name}'",
+                        )
+                    job.refresh_from_db()
+                    self.assertEqual({**job.to_dict(), "scheduled_message_id": 0}, snapshots[-1])
+                    self.assertEqual(list(job.attachment_set.all()), [attachment])
+                finally:
+                    sender_subscription.update(active=True)
+
+                with self.capture_send_event_calls(expected_num_events=1) as changed:
+                    self.assert_json_success(patch_as_sender({"content": edited}))
+                job.refresh_from_db()
+                self.assertFalse(job.has_attachment)
+                self.assertFalse(job.attachment_set.exists())
+                self.assertIn("<strong>Second</strong>", job.rendered_content)
+                self.assertIn(f"<code>{url}</code>", job.rendered_content)
+                snapshots.append({**job.to_dict(), "scheduled_message_id": 0})
+                job.delete()
+
+                added[0]["event"]["scheduled_messages"][0]["scheduled_message_id"] = 0
+                for event in [*rescheduled, *changed]:
+                    event["event"]["scheduled_message"]["scheduled_message_id"] = 0
+                return snapshots, [*added, *rescheduled, *changed]
+
+        self.login_user(sender)
+        for use_session in (False, True):
+            with self.subTest(use_session=use_session):
+                expected = replay(False, use_session)
+                self.assertEqual(replay(True, use_session), expected)
+        for name, witness in witnesses.items():
+            with self.subTest(native=name):
+                witness.assert_called()
 
     def test_scheduled_batch_preserves_order_and_rolls_back_attachment_claims(self) -> None:
         self.login("hamlet")
@@ -1924,13 +2085,30 @@ class ScheduledMessageTest(ZulipTestCase):
         attachment.refresh_from_db()
         self.assertTrue(attachment.is_realm_public)
         Attachment.objects.filter(id=attachment.id).update(is_realm_public=None)
+        removed = False
+
+        def delete_before_refresh(
+            execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
+        ) -> Any:
+            nonlocal removed
+            statement = str(sql).lstrip().replace('"', "")
+            if (
+                not removed
+                and re.match(r"UPDATE (?:zulip\.)?zerver_attachment\b", statement)
+                and "is_realm_public" in statement
+            ):
+                removed = True
+                Attachment.objects.filter(id=attachment.id).delete()
+            return execute(sql, params, many, context)
+
         with (
-            mock.patch.object(Attachment, "refresh_from_db", side_effect=Attachment.DoesNotExist),
+            connection.execute_wrapper(delete_before_refresh),
             self.assertLogs(level="WARNING") as logs,
         ):
             job_id = self.assert_json_success(
                 self.api_post(sender, "/api/v1/scheduled_messages", payload)
             )["scheduled_message_id"]
+        self.assertTrue(removed)
         self.assertEqual(
             logs.output,
             [
