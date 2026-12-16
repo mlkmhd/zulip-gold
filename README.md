@@ -25,7 +25,7 @@ _The Modern interface in dark mode, showing a sample launch-planning conversatio
 
 Zulip Gold is migrating its backend from Python/Django to Rust in stages. Django remains the default and the reference for compatibility. Django can call Rust through a Python extension for selected tasks while still handling those requests. An opt-in Rust HTTP service can handle some operations directly.
 
-These figures reflect isolated verification on the current main branch, not the released or deployed version. The stable [Zulip Gold 13.2.2 release](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.2) recorded 42 OpenAPI and 41 web operations.
+These figures reflect isolated verification for [Zulip Gold 13.2.3](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.3). The previous release, [13.2.2](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.2), recorded 42 OpenAPI and 41 web operations. Deployment still requires explicit routing.
 
 | Verified standalone Rust HTTP coverage |        Operations |
 | -------------------------------------- | ----------------: |
