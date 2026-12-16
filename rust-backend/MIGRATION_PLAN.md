@@ -4,14 +4,14 @@ Baseline: `503bc9cda4`. Keep the existing `zulip-backend` library and
 `zulip-http` binary. Preserve Django as the default and reference until
 the corresponding behavior and side effects have been verified.
 
-| Order | Work | Status |
-| --- | --- | --- |
-| 1 | Bare Content-Type parsing for thumbnail readiness | Verified for simple ASCII metadata. Complex headers still require Python |
-| 2 | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD | Pending |
-| 3 | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Pending |
-| 4 | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations | Pending |
-| 5 | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes | Pending |
-| 6 | Schema and data upgrades, installation, management, backup, import/export and test tooling | Pending |
+| Order | Work                                                                                                   | Status                                                                   |
+| ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
+| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Pending                                                                  |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Pending                                                                  |
+| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
+| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
+| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
 
 For each supported unit, record the Python reference with error messages,
 run diff, benchmark both sides, and run gate. Keep generated scaffolding
@@ -21,8 +21,8 @@ body, authentication, permissions, PostgreSQL changes, cache and Redis
 state, RabbitMQ deliveries, event recipients, ordering and retries.
 Verify rollback before switching traffic.
 
-Track independent routes in [API_INVENTORY.md](API_INVENTORY.md) and
-evidence and limitations in [MIGRATION_HANDOFF.md](MIGRATION_HANDOFF.md).
+Track independent routes in [the API inventory](API_INVENTORY.md) and
+evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
 Before removing Python, reconcile the tool's obligations with these records
 and verify fresh installs, upgrades and all operational entry points
 without a Python interpreter, Python libraries or fallbacks.

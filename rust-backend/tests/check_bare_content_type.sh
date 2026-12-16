@@ -55,7 +55,7 @@ mod tests {
     }
 }
 RUST
-} > "$bridge/src/port.rs"
+} >"$bridge/src/port.rs"
 
 cargo fmt --manifest-path "$bridge/Cargo.toml"
 rust-anything build "$bridge"

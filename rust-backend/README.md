@@ -1,7 +1,7 @@
 # Zulip Gold backend migration
 
-See [the migration plan](MIGRATION_PLAN.md) for priorities and
-[the handoff](MIGRATION_HANDOFF.md) for
+See [the migration plan](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/MIGRATION_PLAN.md) for priorities and
+[the handoff](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/MIGRATION_HANDOFF.md) for
 the verified baseline, Multipass results, and remaining work.
 
 The first Rust component chooses display colors for new channel subscriptions.
