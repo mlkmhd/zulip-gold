@@ -143,16 +143,74 @@ fn anchor(
     Some(())
 }
 
+// The web composer encodes punctuation in both fields as decimal
+// character references. Preserve those references without interpreting
+// the label as inline Markdown or accepting raw HTML.
+fn reply_label(html: &mut String, text: &str) -> Option<()> {
+    for (index, part) in text.split('&').enumerate() {
+        if index != 0 {
+            if let Some((number, _)) = part.strip_prefix('#').and_then(|s| s.split_once(';'))
+                && !number.is_empty()
+                && number.bytes().all(|d| d.is_ascii_digit())
+            {
+                html.push('&');
+            } else if part.contains(';') {
+                return None;
+            } else {
+                html.push_str("&amp;");
+            }
+        }
+        html.push_str(part);
+    }
+    Some(())
+}
+
+fn reply(html: &mut String, link: &markdown_links::Link) -> Option<()> {
+    // prepare() has checked the local conversation prefix and message ID.
+    if !link
+        .href
+        .chars()
+        .all(|c| word_char(c) || "#._~-/,%".contains(c))
+    {
+        return None;
+    }
+    html.push_str(r#"<a class="message-reply-link" "#);
+    html.push_str(&super::attribute("href", &link.href));
+    html.push('>');
+    if let Some((sender, excerpt)) = &link.reply_parts {
+        html.push_str(r#"<strong class="message-reply-sender" dir="auto">"#);
+        reply_label(html, sender)?;
+        html.push_str(r#"</strong><span class="message-reply-excerpt" dir="auto">"#);
+        reply_label(html, excerpt)?;
+        html.push_str("</span>");
+    } else {
+        reply_label(html, &link.text)?;
+    }
+    html.push_str("</a>");
+    Some(())
+}
+
 pub(super) fn named<'a>(
     html: &mut String,
     uploads: &mut BTreeSet<String>,
     token: &'a str,
     realm_url: Option<&str>,
 ) -> Option<&'a str> {
-    let link = markdown_links::prepare(token, 0, None, &POLICY).ok()??;
+    let mut link = markdown_links::prepare(token, 0, None, &POLICY).ok()??;
+    // Django rewrites absolute links to this realm before testing for a reply.
+    if link.title.as_deref() == Some("zulip-message-reply")
+        && let Some(origin) = realm_url
+        && link.href.starts_with(origin)
+    {
+        let policy = Policy {
+            realm_url: Some(origin.to_owned()),
+            ..POLICY.clone()
+        };
+        link = markdown_links::prepare(token, 0, None, &policy).ok()??;
+    }
     let consumed = &token[..link.end];
-    // Keep the stricter upload grammar in document(). Escapes, nested
-    // markup and reply links require Django's earlier inline processors.
+    // Keep the stricter upload grammar in document(). Escapes and nested
+    // markup can depend on earlier inline processors.
     let literal = |s: &str| {
         s.chars()
             .all(|c| super::text_char(c) || " ._*/:+?!&=@#(),-%".contains(c))
@@ -165,8 +223,14 @@ pub(super) fn named<'a>(
         || ["***", "@*", "@_*", "#*", "#_*"]
             .iter()
             .any(|&marker| consumed.contains(marker))
-        || link.reply
-        || !literal(&link.text)
+    {
+        return None;
+    }
+    if link.reply {
+        reply(html, &link)?;
+        return Some(&token[link.end..]);
+    }
+    if !literal(&link.text)
         || link
             .title
             .as_deref()

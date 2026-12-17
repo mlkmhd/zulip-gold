@@ -868,8 +868,12 @@ file URLs still use Django. When upgrading the pinned `tlds` package, run
 Explicit Markdown links can also carry a label and an optional title.
 The writer retains literal label text, uses the sanitized URL for
 an empty label and supports ordinary root-relative links and fragments.
-The upload parser still controls local file claims. Ambiguous escapes,
-reply links and labels requiring mention expansion go to Django.
+The upload parser still controls local file claims. Reply links to a
+local channel or DM with a message ID preserve the sender and excerpt
+as separate fields with automatic text direction. Both the vertical
+bar and legacy encoded middle dot separators work. Decimal character
+references from the web composer remain intact. Ambiguous escapes
+and labels requiring mention expansion go to Django.
 Inline `<time:2024-03-01T01:15+03:30>` timestamps keep their original
 display text and use UTC in the HTML `datetime` attribute. Invalid
 calendar dates are escaped. Unsupported separators and incomplete

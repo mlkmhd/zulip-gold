@@ -201,9 +201,11 @@ struct Image<'a> {
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"</?(?:p|blockquote|li|table)>|<(a|zulip-media)"#,
-        r#"(?: class="(?:stream(?:-topic)?|message-link)"(?: data-stream-id="[0-9]+")?)?"#,
+        r#"(?: class="(?:stream(?:-topic)?|message-link|message-reply-link)"(?: data-stream-id="[0-9]+")?)?"#,
         r#" href="([^"]+)"(?: title(?:="[^"]*")?)?>([^<]*)"#,
-        r#"(?:<em>general chat</em>(?: @ 💬)?)?</(?:a|zulip-media)>"#,
+        r#"(?:<em>general chat</em>(?: @ 💬)?"#,
+        r#"|<strong class="message-reply-sender" dir="auto">[^<]*</strong>"#,
+        r#"<span class="message-reply-excerpt" dir="auto">[^<]*</span>)?</(?:a|zulip-media)>"#,
     ))
     .expect("valid scheduled upload token")
 });

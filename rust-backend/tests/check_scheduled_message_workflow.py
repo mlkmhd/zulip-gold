@@ -2075,10 +2075,12 @@ def pending_thumbnail_edits(
                         for key in paths
                     ]
                 )
-                for count, route in [(25, API), (24, WEB)]:
+                for count, route, reply in [(25, API, False), (24, WEB, False), (24, API, True)]:
                     urls = [f"/user_uploads/{key}" for key in reversed(paths[:count])]
                     links = [*urls, urls[0]]
                     content = " ".join(f"[عکس]({item})" for item in links)
+                    if reply:
+                        content += ' [علی | Back&#33;](#narrow/dm/1/near/3 "zulip-message-reply")'
                     replies.append(
                         request(
                             proxy,
@@ -2094,7 +2096,15 @@ def pending_thumbnail_edits(
                         saved.attachment_set.values_list("path_id", flat=True)
                     ) == set(paths[:count])
                     html = "<p>" + " ".join(f'<a href="{item}">عکس</a>' for item in links) + "</p>"
-                    if count == 24 and settings.INLINE_IMAGE_PREVIEW and realm.inline_image_preview:
+                    if reply:
+                        html = html.removesuffix("</p>") + (
+                            ' <a class="message-reply-link" href="#narrow/dm/1/near/3">'
+                            '<strong class="message-reply-sender" dir="auto">علی</strong>'
+                            '<span class="message-reply-excerpt" dir="auto">Back&#33;</span></a></p>'
+                        )
+                    elif (
+                        count == 24 and settings.INLINE_IMAGE_PREVIEW and realm.inline_image_preview
+                    ):
                         preview_html = expected.split("\n", 1)[1]
                         html += "\n" + "".join(preview_html.replace(url, item) for item in urls)
                     assert saved.rendered_content == html
@@ -3183,7 +3193,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (232 if channel_writes else 126 if direct_writes else 16)
+    assert events.count == (234 if channel_writes else 128 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

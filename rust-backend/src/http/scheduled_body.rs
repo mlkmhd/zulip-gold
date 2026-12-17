@@ -1440,6 +1440,45 @@ mod tests {
     }
 
     #[test]
+    fn reply_links_preserve_character_references_and_text_direction() {
+        let body = Body::parse_for_realm(
+            r#"[علی | A &#38; &#60;B&#62;](https://chat.test/#narrow/dm/1/near/3 "zulip-message-reply")"#,
+            500,
+            Some("https://chat.test"),
+        ).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                r##"<p><a class="message-reply-link" href="#narrow/dm/1/near/3">"##,
+                r#"<strong class="message-reply-sender" dir="auto">علی</strong>"#,
+                r#"<span class="message-reply-excerpt" dir="auto">A &#38; &#60;B&#62;</span></a></p>"#
+            )
+        );
+        assert!(body.uploads.is_empty());
+        for label in ["<img src=x>", "a | <script>", "a | @**all**"] {
+            let source = format!(r#"[{label}](#narrow/dm/1/near/3 "zulip-message-reply")"#);
+            assert!(Body::parse(&source, 500).is_none());
+        }
+    }
+
+    #[test]
+    fn legacy_reply_links_support_a_middle_dot_or_an_unsplit_label() {
+        let body = Body::parse(
+            r#"[A &#183; B & C](#narrow/channel/2-core/topic/hello/near/4 "zulip-message-reply") [hello](#narrow/dm/1/near/3 "zulip-message-reply")"#,
+            500,
+        ).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                r##"<p><a class="message-reply-link" href="#narrow/channel/2-core/topic/hello/near/4">"##,
+                r#"<strong class="message-reply-sender" dir="auto">A</strong>"#,
+                r#"<span class="message-reply-excerpt" dir="auto">B &amp; C</span></a> "#,
+                r##"<a class="message-reply-link" href="#narrow/dm/1/near/3">hello</a></p>"##
+            )
+        );
+    }
+
+    #[test]
     fn timestamps_keep_source_text_and_convert_to_utc() {
         let body = Body::parse(
             "At <time:2024-03-01T01:15+03:30> or <time:2020-W53-7>.",

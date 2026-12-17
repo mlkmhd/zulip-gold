@@ -14621,3 +14621,27 @@ With 24 warmed samples per implementation, median channel creation with
 them all with a session edit took 44.58 ms and 106.54 ms respectively.
 The benchmark verified 2,400 thumbnail jobs including warmup, HTML,
 claims, ignored parameters and owner events.
+
+### Scheduled reply links
+
+The writer shares the named link parser's local conversation and
+message ID checks. It serializes sender and excerpt separately with
+automatic text direction. It preserves decimal character references
+from the web composer and recognizes the older middle dot separator.
+The automatic preview scan now counts these links.
+
+Two differential runs compared rendered HTML and attachment candidates
+against Django for 5,768 accepted cases out of 19,460 inputs with no
+differences. The HTTPS rehearsal covered a reply next to 24 uploads.
+Both backends suppressed automatic previews while retaining all
+attachment relations and thumbnail jobs. It checked 647 requests,
+234 owner events and rollback. Accounting checked 57 requests, one
+charge and activity per request and 24 owner events. Both Clippy runs,
+focused type and lint checks, 412 Rust tests (17 ignored) and 328 serial
+Django tests passed.
+
+Median times over 24 warmed samples per backend for a channel message
+with a DM reply were 11.71 ms for Rust and 25.79 ms for Django. Editing
+it over a web session to reference a channel message took 11.94 ms
+and 31.89 ms respectively. The benchmark checked the exact HTML, source,
+response, handling of ignored parameters, client and event recipient.
