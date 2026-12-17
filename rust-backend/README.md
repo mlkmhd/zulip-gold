@@ -1048,9 +1048,12 @@ scanner, an ordinary link can claim a file regardless of its extension.
 Rust matches the full URL for video detection, ignoring one compression
 suffix (`.gz`, `.Z`, `.bz2`, `.xz` or `.br`). For example, `clip.mp4?dl=1`
 has no video preview, while `doc.pdf?name=clip.mp4` has one. Only the
-path identifies the attachment. The site and realm image preview
-settings, quote rules and 24-URL limit apply. External media previews
-still require Django.
+path identifies the attachment. Named Markdown links to supported HTTPS
+images can also generate previews using the
+[Camo configuration](#record-onboarding-steps-and-schedule-the-video-reminder-through-rust).
+The site and realm image preview settings, quote rules and 24-URL limit
+apply. Django handles bare external image URLs and previews that require
+provider-specific URL rewriting or fetching.
 
 For Unicode emoji and shortcodes, set
 `ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE` to the deployment's
@@ -2073,10 +2076,12 @@ storage backends, multipart shapes and text requiring charset detection.
 
 Set `ZULIP_RUST_ATTACHMENT_DELETE_CONFIG` to the JSON configuration for the
 local upload root and Memcached connection. DELETE `/api/v1/attachments/{id}`
-and the `/json/` alias accept ordinary unclaimed files owned by the account.
-The listener deletes the local file and its companion metadata, updates
-storage usage, invalidates the usage cache and publishes an owner event.
-Django handles images, claimed files, remote storage and unsupported paths.
+and the `/json/` alias accept ordinary unclaimed files owned by the account,
+including PNG and JPEG images with pending thumbnails. The listener locks
+the image row before deleting it, then removes the local file and its
+companion metadata, updates storage usage, invalidates the usage cache
+and publishes an owner event. Django handles completed thumbnails, claimed
+files, remote storage and unsupported paths.
 
 Use `attachment-delete-map.conf` and `attachment-delete-routes.conf` in
 staging. `check_realm_domain_writes.py --attachment-delete` verifies ownership,
@@ -2990,7 +2995,7 @@ aliases and publishes the current onboarding steps to the signed-in user after
 committing the completed step. A retry keeps the original completion timestamp.
 
 Use the scheduled message and welcome bot settings for the video reminder.
-For external named video links, set `ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG`
+For named external video and image links, set `ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG`
 to a private JSON file with `static_url`, `external_uri_scheme`, optional
 `public_upload_root`, `camo_uri` and `camo_key` from Django. Set
 `ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW` to Django's effective setting.

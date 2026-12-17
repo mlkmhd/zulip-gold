@@ -8,7 +8,7 @@ the corresponding behavior and side effects have been verified.
 | ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. Verified scheduled writes and optional operations in the API inventory |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
@@ -23,6 +23,14 @@ Verify rollback before switching traffic.
 
 Track independent routes in [the API inventory](API_INVENTORY.md) and
 evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
+Phase 3 provides opt-in Rust handlers for 166 live operations documented
+in OpenAPI and 183 of 190 explicit web operations. The two other live
+operations in OpenAPI are the phase 4 event polling and queue cleanup
+routes. The other three entries are documentation examples. The
+remaining web operations are event polling and cleanup and message
+summarization in phase 4, signup checks and self-hosted billing in phase
+5, and realm import status in phase 6.
+
 The [direct-message pin pilot](README.md#pin-direct-message-conversations-over-rust-http)
 passed isolated service checks and a full Zulip replay over both HTTP aliases.
 The [topic visibility pilot](README.md#update-topic-visibility-through-rust)
@@ -88,6 +96,8 @@ type and automatic video previews by full URL, including queries,
 fragments and compression suffixes. The upload scanner can also
 identify local files without an extension. Explicit media without
 matching preview metadata stays literal and can still claim the file.
+Named Markdown links to supported external HTTPS images use the Camo
+configuration for automatic previews.
 The writer batches upload visibility refreshes and attachment claims
 while checking private file access separately for each attachment.
 Automatic previews in lists, tables and headings use Django's traversal
