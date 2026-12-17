@@ -16,7 +16,7 @@ use crate::{
     },
     markdown_mention_syntax::{Kind, find},
     markdown_mentions::{possible_group_mentions, possible_user_mentions},
-    send_permissions::HAS_ACTIVE_MEMBER_SQL,
+    send_permissions::RECURSIVE_GROUP_IDS_SQL,
 };
 
 static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| UserPolicy {
@@ -96,23 +96,22 @@ impl Mentions {
         if candidates.is_empty() {
             return Ok(true);
         }
-        // Bound group lookups and permission checks for a single render.
-        if candidates.len() > 16 {
-            return Ok(false);
-        }
+        // Walk from the active sender to all parent groups once. Each
+        // subgroup is a NamedUserGroup, but a policy itself may be an
+        // anonymous group. The message length bounds the set of names.
         let names: Vec<_> = candidates.keys().collect();
-        let rows = tx
-            .query(
-                "SELECT g.usergroup_ptr_id, g.name, g.deactivated, g.is_system_group,
-                    g.can_mention_group_id, policy.name AS policy, sender.delivery_email
+        let query = format!(
+            "SELECT g.usergroup_ptr_id, g.name, g.deactivated, g.is_system_group,
+                    policy.name AS policy, sender.delivery_email,
+                    (sender.is_active AND g.can_mention_group_id IN ({})) AS member
              FROM zulip.zerver_namedusergroup g
              JOIN zulip.zerver_userprofile sender ON sender.id = $1 AND sender.realm_id = g.realm_id
              LEFT JOIN zulip.zerver_namedusergroup policy
                ON policy.usergroup_ptr_id = g.can_mention_group_id
              WHERE g.realm_id = $2 AND g.name = ANY($3::text[])",
-                &[&sender, &realm, &names],
-            )
-            .await?;
+            postgres_sql(RECURSIVE_GROUP_IDS_SQL)
+        );
+        let rows = tx.query(&query, &[&sender, &realm, &names]).await?;
         for row in rows {
             let name: String = row.try_get("name")?;
             let Some(id) = i32::try_from(row.try_get::<_, i64>("usergroup_ptr_id")?).ok() else {
@@ -127,15 +126,8 @@ impl Mentions {
                 let Some(bots) = bots else {
                     return Ok(false);
                 };
-                let group: i64 = row.try_get("can_mention_group_id")?;
                 !is_cross_realm_bot(row.try_get("delivery_email")?, bots)
-                    && tx
-                        .query_one(
-                            &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
-                            &[&group, &&[sender][..]],
-                        )
-                        .await?
-                        .try_get(0)?
+                    && row.try_get::<_, bool>("member")?
             };
             let key = name.to_lowercase();
             if self

@@ -44,7 +44,7 @@ from zerver.lib.test_rust_http import rust_http_service
 if TYPE_CHECKING:
     from read_proxy_fixture import PrivateActivity
 
-    from zerver.models import UserProfile
+    from zerver.models import NamedUserGroup, UserProfile
     from zerver.models.scheduled_jobs import APIScheduledDirectMessageDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1163,6 +1163,35 @@ def take_thumbnail(events: Events, image_id: int, path: str) -> bool:
     return True
 
 
+@contextmanager
+def mention_batch(subgroup: NamedUserGroup, nobody: int) -> Iterator[list[NamedUserGroup]]:
+    from zerver.models import GroupGroupMembership, NamedUserGroup, UserGroup
+
+    realm = subgroup.realm
+    policy = UserGroup.objects.create(realm=realm)
+    batch: list[NamedUserGroup] = []
+    try:
+        GroupGroupMembership.objects.create(supergroup=policy, subgroup=subgroup)
+        batch.extend(
+            NamedUserGroup.objects.create(
+                name=f"scheduled-mention-{index}",
+                realm=realm,
+                realm_for_sharding=realm,
+                can_add_members_group_id=nobody,
+                can_join_group_id=nobody,
+                can_leave_group_id=nobody,
+                can_manage_group_id=nobody,
+                can_remove_members_group_id=nobody,
+                can_mention_group_id=policy.id if index % 2 else subgroup.id,
+            )
+            for index in range(18)
+        )
+        yield batch
+    finally:
+        NamedUserGroup.objects.filter(id__in=[g.id for g in batch]).delete()
+        policy.delete()
+
+
 def channel_edits(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -1246,6 +1275,38 @@ def channel_edits(
 
     def group_mentions(groups: dict[str, int]) -> None:
         group = NamedUserGroup.objects.get(id=groups["hamletcharacters"])
+        # Alternate direct and inherited policies, then revoke only
+        # the final one and verify that no part of the edit is saved.
+        with mention_batch(group, groups[SystemGroups.NOBODY]) as batch:
+            content = " ".join(f"@*{g.name}*" for g in batch)
+            job = update(WEB, content=content)
+            spans = " ".join(
+                f'<span class="user-group-mention" data-user-group-id="{g.id}">@{g.name}</span>'
+                for g in batch
+            )
+            assert job.rendered_content == f"<p>{spans}</p>"
+            before_job = job.to_dict()
+            last = batch[-1]
+            last.can_mention_group_id = groups[SystemGroups.NOBODY]
+            last.save(update_fields=["can_mention_group"])
+            reply = request(
+                proxy,
+                owner,
+                "PATCH",
+                f"{API}/{id}",
+                upstream,
+                body=urlencode({"content": "Edited " + content}),
+                status=400,
+            )
+            assert (
+                json.loads(reply[1])["msg"]
+                == f"You are not allowed to mention user group '{last.name}'."
+            )
+            responses.append(reply)
+            job.refresh_from_db()
+            assert job.to_dict() == before_job
+            events.assert_empty()
+
         original_permission = group.can_mention_group_id
         assert not group.deactivated
         raw = f"@*{group.name}*"
@@ -3193,7 +3254,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (234 if channel_writes else 128 if direct_writes else 16)
+    assert events.count == (236 if channel_writes else 128 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

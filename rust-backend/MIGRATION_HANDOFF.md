@@ -14645,3 +14645,25 @@ with a DM reply were 11.71 ms for Rust and 25.79 ms for Django. Editing
 it over a web session to reference a channel message took 11.94 ms
 and 31.89 ms respectively. The benchmark checked the exact HTML, source,
 response, handling of ignored parameters, client and event recipient.
+
+### Group mention permission batches
+
+Group lookup and policy checks share one snapshot. The query walks
+from the active sender to parent groups once, including anonymous
+policies. Comparing membership against the previous recursive query
+for all 276 same-realm user and group pairs in the fixture showed no
+differences.
+
+Both backends accepted 18 mentions with alternating direct and inherited
+policies. Denying the last mention returned the same error with no
+changes to the job and no event. The workflow checked 651 TLS requests,
+236 private events and rollback. Accounting checked 57 requests, one
+charge and activity per request and 24 owner events. Both Clippy runs,
+focused type and lint checks, 412 Rust tests (17 ignored) and 330 serial
+Django tests passed.
+
+With 24 warmed samples per backend, channel creation with 18 group
+mentions took a median 13.92 ms in Rust and 67.04 ms in Django.
+Editing by web session took 13.77 ms and 71.93 ms respectively.
+The benchmark also checked all 18 rendered spans, saved source,
+client, ignored parameters, responses and event recipients.

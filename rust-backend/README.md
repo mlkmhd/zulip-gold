@@ -925,12 +925,13 @@ support channel and topic wildcards. Ambiguous names, non-ASCII IDs, unsupported
 characters and lookups above 64 candidates or rows still require
 Django. Only the owner receives the scheduling event.
 
-For custom and system groups the writer checks the group's mention policy
-and recursive membership. It uses the configured cross-realm bot list
+For custom and system groups the writer checks all mention policies
+in one query using the sender's direct and inherited memberships.
+It uses the configured cross-realm bot list
 for restricted policies. Quoted, silent and deactivated groups do not
 require mention permission. A change to the recipient rechecks the
-original content. Messages with more than 16 candidate group names
-or multiple distinct group permission errors go to Django.
+original content. Messages with multiple distinct group permission
+errors go to Django because the first error depends on database order.
 System group labels use the Markdown worker's English default even
 on localized requests. Permission errors retain the raw group name.
 

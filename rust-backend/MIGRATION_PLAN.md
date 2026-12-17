@@ -40,7 +40,7 @@ channel and DM reply links with separate sender and excerpt fields,
 ordered realm linkifiers for simple numeric ID and repository patterns,
 inline timestamps with UTC conversion,
 user mentions with guest visibility checks and silent quoted mentions,
-custom and system group mentions with recursive permission checks,
+custom and system group mentions with batched recursive permission checks,
 channel and topic links with history checks and explicit message links,
 the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
