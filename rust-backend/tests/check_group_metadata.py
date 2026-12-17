@@ -1,0 +1,246 @@
+# ruff: noqa: INP001
+"""Compare names, descriptions, group permissions and ordered events over private TLS."""
+
+from __future__ import annotations
+
+import json
+from statistics import median
+from time import perf_counter, time
+from typing import TYPE_CHECKING
+from urllib.parse import urlencode
+
+from check_draft_workflow import Actor, Events
+from read_activity_fixture import ActivityObserver
+from read_proxy_fixture import PrivateReadProxy, wait_until
+from read_quota_fixture import QuotaCounter
+
+from zerver.lib.test_rust_http import rust_http_service
+
+if TYPE_CHECKING:
+    from zerver.models import NamedUserGroup, UserProfile
+
+API = "/api/v1"
+WEB = "/json"
+MAP = "group-metadata-write-map.conf"
+ROUTES = "group-metadata-write-routes.conf"
+CONFIG = "ZULIP_RUST_GROUP_METADATA_WRITES"
+FORM = {"Content-Type": "application/x-www-form-urlencoded"}
+OK = {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
+
+
+def exercise(
+    proxy: PrivateReadProxy,
+    admin: Actor,
+    member: Actor,
+    events: Events,
+    activity: ActivityObserver,
+    counters: dict[int, QuotaCounter],
+    environment: dict[str, str],
+) -> None:
+    from zerver.actions.user_groups import create_user_group_in_database
+    from zerver.lib.user_groups import get_system_user_group_by_name
+    from zerver.models import GroupGroupMembership, NamedUserGroup, RealmAuditLog, UserProfile
+    from zerver.models.clients import get_client
+    from zerver.models.groups import SystemGroups
+    from zerver.models.realm_audit_logs import AuditLogEventType
+
+    realm = member.user.realm
+    client = get_client("website")
+    recipients = set(
+        UserProfile.objects.filter(realm=realm, is_active=True).values_list("id", flat=True)
+    )
+    nobody = get_system_user_group_by_name(SystemGroups.NOBODY, realm.id)
+    administrators = get_system_user_group_by_name(SystemGroups.ADMINISTRATORS, realm.id)
+    owners = get_system_user_group_by_name(SystemGroups.OWNERS, realm.id)
+    original_management = realm.can_manage_all_groups_id
+    groups: list[NamedUserGroup] = []
+    responses: list[dict[str, object]] = []
+    counts = dict.fromkeys(counters, 0)
+
+    def set_management(group: NamedUserGroup) -> None:
+        realm.can_manage_all_groups = group
+        realm.save(update_fields=["can_manage_all_groups"])
+
+    def group(
+        name: str, members: list[UserProfile], manager: NamedUserGroup = nobody
+    ) -> NamedUserGroup:
+        new = create_user_group_in_database(
+            name,
+            members,
+            realm,
+            acting_user=member.user,
+            description="Initial description",
+            group_settings_map={"can_manage_group": manager},
+        )
+        groups.append(new)
+        return new
+
+    sub = group("Stage three delegates", [member.user])
+    manager = group("Stage three managers", [])
+    GroupGroupMembership.objects.create(supergroup=manager, subgroup=sub)
+    target = group("Stage three metadata", [], manager)
+    audit = RealmAuditLog.objects.filter(
+        modified_user_group=target,
+        event_type__in=[
+            AuditLogEventType.USER_GROUP_NAME_CHANGED,
+            AuditLogEventType.USER_GROUP_DESCRIPTION_CHANGED,
+        ],
+    )
+    last_audit_id = 0
+
+    def url(base: str, id: int) -> str:
+        return f"{base}/user_groups/{id}"
+
+    def request(
+        base: str,
+        upstream: str,
+        fields: dict[str, str],
+        *,
+        who: Actor = member,
+        id: int = target.id,
+        status: int = 200,
+    ) -> float:
+        counter = counters[who.id]
+        headers = who.basic if base == API else who.web
+        before = counter.sample()
+        since = int(time())
+        started = perf_counter()
+        response, peer = proxy.observe(
+            "PATCH",
+            who.host,
+            {**headers, **FORM},
+            f"{url(base, id)}?client=website&extra=1",
+            body=urlencode(fields),
+        )
+        elapsed = (perf_counter() - started) * 1000
+        assert (response[0], peer) == (status, upstream), (response[0], peer, response[1])
+        counter.record_allowed(before, response, base, status=status)
+        counts[who.id] += 1
+        activity.expect(
+            user_id=who.id, client_id=client.id, query="edit_user_group", since=since, label=base
+        )
+        reply = json.loads(response[1])
+        if status == 200:
+            assert reply == OK
+        responses.append(reply)
+        return elapsed
+
+    def expect(
+        *changes: tuple[str, str, str], actor: Actor = member, deactivated: bool = False
+    ) -> None:
+        nonlocal last_audit_id
+        rows = list(audit.filter(id__gt=last_audit_id).order_by("id"))
+        assert len(rows) == len(changes)
+        for row, (field, old, new) in zip(rows, changes, strict=True):
+            last_audit_id = row.id
+            assert row.acting_user_id == actor.id
+            assert row.event_type == (
+                AuditLogEventType.USER_GROUP_NAME_CHANGED
+                if field == "name"
+                else AuditLogEventType.USER_GROUP_DESCRIPTION_CHANGED
+            )
+            assert row.extra_data == {RealmAuditLog.OLD_VALUE: old, RealmAuditLog.NEW_VALUE: new}
+            notice = events.next()
+            assert set(notice["users"]) == recipients
+            event = {
+                "type": "user_group",
+                "op": "update",
+                "group_id": target.id,
+                "data": {field: new},
+            }
+            if field == "name":
+                event["deactivated"] = deactivated
+            assert notice["event"] == event, (notice, event)
+            events.count += 1
+        events.assert_empty()
+
+    def ready() -> None:
+        consecutive = 0
+
+        def serving() -> bool:
+            nonlocal consecutive
+            status = proxy.request(
+                "PATCH", member.host, FORM, url(API, target.id), body="description=ready"
+            )[0]
+            consecutive = consecutive + 1 if status == 401 else 0
+            return consecutive == 3
+
+        wait_until(serving, timeout=30)
+
+    def replay(upstream: str, fallback: str) -> float:
+        original_name = "Stage three metadata"
+        new_name = "گروه آزمون"
+        NamedUserGroup.objects.filter(id=target.id).update(
+            name=original_name, description="Initial description", deactivated=False
+        )
+        set_management(owners)
+        request(API, upstream, {"description": "Updated", "name": new_name})
+        expect(("name", original_name, new_name), ("description", "Initial description", "Updated"))
+        request(WEB, upstream, {"name": new_name, "description": "Updated"})
+        expect()
+        request(
+            WEB, fallback, {"name": manager.name, "description": "Discarded duplicate"}, status=400
+        )
+        request(API, fallback, {"name": "@invalid"}, status=400)
+        request(WEB, fallback, {"description": "Unauthorized"}, who=admin, status=400)
+        request(API, fallback, {"name": "Protected"}, id=administrators.id, who=admin, status=400)
+        request(WEB, fallback, {"name": "Missing"}, id=9_000_000_000, status=400)
+        expect()
+        target.refresh_from_db()
+        assert (target.name, target.description, target.can_manage_group_id) == (
+            new_name,
+            "Updated",
+            manager.id,
+        )
+        set_management(administrators)
+        request(API, upstream, {"description": "Admin update"}, who=admin)
+        expect(("description", "Updated", "Admin update"), actor=admin)
+        NamedUserGroup.objects.filter(id=target.id).update(deactivated=True)
+        request(WEB, upstream, {"name": "Deactivated name"})
+        expect(("name", new_name, "Deactivated name"), deactivated=True)
+        timings: list[float] = []
+        old = "Admin update"
+        for index in range(6):
+            new = f"Description {index}"
+            timings.append(request(API, upstream, {"description": new}))
+            expect(("description", old, new))
+            old = new
+        return median(timings[2:])
+
+    try:
+        ready()
+        django_ms = replay(proxy.django_address, proxy.django_address)
+        reference, responses = responses, []
+        with rust_http_service(environment) as port:
+            upstream = f"127.0.0.1:{port}"
+            proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
+            ready()
+            rust_ms = replay(upstream, f"{upstream} : {proxy.django_address}")
+            assert responses == reference
+        before = counters[member.id].sample()
+        headers = {**member.basic, **FORM}
+        assert (
+            proxy.request(
+                "PATCH", member.host, headers, url(API, target.id), body="description=down"
+            )[0]
+            == 502
+        )
+        assert counters[member.id].sample().arrival == before.arrival
+        proxy.disable_route(ROUTES)
+        ready()
+        request(WEB, proxy.django_address, {"description": "Rollback"})
+        expect(("description", "Description 5", "Rollback"))
+        for user_id, counter in counters.items():
+            counter.verify_total(counts[user_id])
+        activity.assert_empty()
+        print(
+            f"{proxy.requests} group metadata TLS requests, {activity.count} quota charges and activities, "
+            f"{events.count} ordered realm events and audits"
+        )
+        print(f"Median group description PATCH: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
+    finally:
+        realm.can_manage_all_groups_id = original_management
+        realm.save(update_fields=["can_manage_all_groups"])
+        RealmAuditLog.objects.filter(modified_user_group__in=groups).delete()
+        for row in reversed(groups):
+            row.delete()

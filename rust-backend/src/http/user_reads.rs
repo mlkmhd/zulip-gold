@@ -46,6 +46,7 @@ use super::{
     form::{Form, FormError},
     group_detail_request::{self, DetailKind, DetailReadError},
     group_listing_request::{self, ReadError as GroupReadError},
+    group_metadata_write::{self, Change as GroupMetadataChange},
     invitation_reads::{self, InvitationRead},
     invitation_write::{self, Kind as InviteKind},
     linkifiers,
@@ -119,6 +120,7 @@ enum Endpoint {
     RealmDomains,
     RealmUserDefaults,
     DeviceWrite,
+    GroupMetadataWrite,
     RealmPlaygrounds,
     RealmEmoji,
     CustomProfileFields,
@@ -186,6 +188,7 @@ enum WriteOperation<'a> {
     RealmDomain(&'a RealmDomainChange),
     RealmUserDefaults(&'a RealmUserDefaultsChange),
     WriteDevice(DeviceChange),
+    WriteGroupMetadata(&'a GroupMetadataChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
     ChannelFolder(&'a ChannelFolderChange),
@@ -295,6 +298,7 @@ impl Endpoint {
             Self::Linkifiers => "list_linkifiers",
             Self::RealmDomains => "list_realm_domains",
             Self::RealmUserDefaults => "update_realm_user_settings_defaults",
+            Self::GroupMetadataWrite => "edit_user_group",
             Self::DeviceWrite => unreachable!("device writes select the activity name"),
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
             Self::RealmEmoji => "list_emoji",
@@ -531,6 +535,7 @@ impl Endpoint {
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::RealmUserDefaults
+            | Self::GroupMetadataWrite
             | Self::DeviceWrite
             | Self::SubscriptionSettings
             | Self::ChannelEmail(_)
@@ -1033,6 +1038,7 @@ impl UserReads {
                         || settings.default_channels_writes
                         || settings.realm_user_default_writes
                         || settings.device_writes
+                        || settings.group_metadata_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
@@ -1098,6 +1104,9 @@ impl UserReads {
             }
             None if settings.message_interaction_cache_manifest.is_some() => {
                 return Err("Reaction and submessage writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.group_metadata_writes => {
+                return Err("User group metadata writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.device_writes => {
                 return Err("Device writes require ZULIP_RUST_AMQP_URL".into());
@@ -3596,6 +3605,34 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_group_metadata(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (Ok(id), Ok(form)) = (id.parse(), Form::parse(request).await) else {
+        return group_metadata_write::django_fallback(browser);
+    };
+    let Some(change) = GroupMetadataChange::from_form(id, &form) else {
+        return group_metadata_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteGroupMetadata(&change), Ok(form))),
+        Some(Endpoint::GroupMetadataWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_device(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4527,7 +4564,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
-            Some(WriteOperation::RealmUserDefaults(_)) => endpoint.activity_name(),
+            Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
@@ -4619,6 +4656,8 @@ async fn respond_with_target(
         let mut flag_window = None;
         let mut email_writer = None;
         let mut channel_email = None;
+        let mut group_writer = None;
+        let mut prepared_group_metadata = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -4667,6 +4706,14 @@ async fn respond_with_target(
                     .expect("web write route configured")
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
+            }
+            if let Some(WriteOperation::WriteGroupMetadata(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_group_metadata.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if matches!(write, Some(WriteOperation::RealmUserDefaults(_)))
                 && !realm_user_defaults_write::eligible(&database, user.id, user.realm_id).await?
@@ -4865,6 +4912,14 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if let Some(WriteOperation::WriteGroupMetadata(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_group_metadata.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if matches!(write, Some(WriteOperation::RealmUserDefaults(_)))
                 && !realm_user_defaults_write::eligible(&database, user.id, user.realm_id).await?
             {
@@ -5125,6 +5180,24 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_group_metadata {
+                let activity = state.activity.as_ref().expect("group metadata writes require RabbitMQ");
+                if prepared.events.is_empty() {
+                    prepared.transaction.commit().await?;
+                } else {
+                    let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                        .await.ok_or(ApiError::NotificationUnavailable)?;
+                    prepared.transaction.commit().await?;
+                    for event in prepared.events {
+                        activity.notify_queues(queues.clone(), event).await.map_err(|error| {
+                            eprintln!("Could not confirm user group event for realm {realm_id}: {error}");
+                            ApiError::NotificationUnavailable
+                        })?;
+                    }
+                }
+                let extra = ignored_parameters(&form, &["client", "name", "description"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let WriteOperation::WriteDevice(change) = write {
                 let mut writer = state.database.writer().await.map_err(ApiError::database_unavailable)?;
                 let activity = state.activity.as_ref().expect("device writes require RabbitMQ");
@@ -5878,6 +5951,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::RealmUserDefaults(_)
                 | WriteOperation::WriteDevice(_)
+                | WriteOperation::WriteGroupMetadata(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::ProfileData(_)
@@ -5974,6 +6048,7 @@ async fn respond_with_target(
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
             Endpoint::DeviceWrite => device_write::django_fallback(),
+            Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
@@ -6311,6 +6386,7 @@ fn error_response(
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
             | Endpoint::RealmUserDefaults
+            | Endpoint::GroupMetadataWrite
             | Endpoint::DeviceWrite
             | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji

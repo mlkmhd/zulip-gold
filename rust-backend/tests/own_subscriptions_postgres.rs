@@ -155,6 +155,7 @@ async fn verify_tcp(root: &Path) {
         realm_domain_writes: false,
         realm_user_default_writes: false,
         device_writes: false,
+        group_metadata_writes: false,
         realm_playground_writes: false,
         channel_folder_writes: false,
         profile_field_writes: false,

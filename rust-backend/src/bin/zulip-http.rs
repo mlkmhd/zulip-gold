@@ -181,6 +181,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     "User-group membership read pilot requires ZULIP_RUST_DATABASE_URL".into(),
                 );
             }
+            if enabled("ZULIP_RUST_GROUP_METADATA_WRITES")? {
+                return Err("User group metadata writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_DEVICE_WRITES")? {
                 return Err("Device writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -681,6 +684,7 @@ async fn user_read_router(
             realm_domain_writes: enabled("ZULIP_RUST_REALM_DOMAIN_WRITES")?,
             realm_user_default_writes: enabled("ZULIP_RUST_REALM_USER_DEFAULT_WRITES")?,
             device_writes: enabled("ZULIP_RUST_DEVICE_WRITES")?,
+            group_metadata_writes: enabled("ZULIP_RUST_GROUP_METADATA_WRITES")?,
             realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,
             channel_folder_writes: enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")?,
             profile_field_writes: enabled("ZULIP_RUST_PROFILE_FIELD_WRITES")?,

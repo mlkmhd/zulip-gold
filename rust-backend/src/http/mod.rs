@@ -47,6 +47,7 @@ mod form;
 pub mod group_detail_request;
 #[doc(hidden)]
 pub mod group_listing_request;
+mod group_metadata_write;
 #[doc(hidden)]
 pub mod invitation_reads;
 mod invitation_write;
@@ -174,6 +175,7 @@ pub struct UserReadConfig<'a> {
     pub realm_domain_writes: bool,
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
+    pub group_metadata_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
     pub profile_field_writes: bool,
@@ -370,6 +372,7 @@ pub async fn router_with_user_reads(
     let realm_domain_writes = config.realm_domain_writes;
     let realm_user_default_writes = config.realm_user_default_writes;
     let device_writes = config.device_writes;
+    let group_metadata_writes = config.group_metadata_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
@@ -443,6 +446,7 @@ pub async fn router_with_user_reads(
                 || user_topic_writes
                 || realm_domain_writes
                 || realm_user_default_writes
+                || group_metadata_writes
                 || realm_playground_writes
                 || linkifier_writes
                 || realm_emoji_writes
@@ -736,6 +740,14 @@ pub async fn router_with_user_reads(
                 .route(message_read_all::SESSION_PATH, all)
                 .route(message_read_write::CHANNEL_SESSION_PATH, channel)
                 .route(message_read_write::TOPIC_SESSION_PATH, topic);
+        }
+    }
+    if group_metadata_writes {
+        let write = patch(user_reads::write_group_metadata)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(group_metadata_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(group_metadata_write::SESSION_PATH, write);
         }
     }
     if device_writes {

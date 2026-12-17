@@ -2408,6 +2408,22 @@ and add `realm-playgrounds-write-routes.conf` to `app.d/`. Run
 fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
 Remove the route include, validate nginx and reload to roll back.
 
+## Change a user group's name and description through Rust
+
+Set `ZULIP_RUST_GROUP_METADATA_WRITES=1` to enable `PATCH` on
+`/api/v1/user_groups/{id}` and `/json/user_groups/{id}`. The web route uses the
+existing signed-session and CSRF settings. Both need PostgreSQL and RabbitMQ.
+The writer checks recursive membership in the group's or the organization's
+management group. It saves the changes with each field's audit entry and
+publishes the name and description events in order to active realm users.
+Permission-setting changes, reactivation and unsupported requests go to Django.
+
+Use the private nginx `group-metadata-write-map.conf` and
+`group-metadata-write-routes.conf` includes together. Run
+`tests/check_realm_domain_writes.py --group-metadata` in the isolated staging
+fixture to check recursive permissions, writes, audit entries, events and
+rollback after removing the includes.
+
 ## Register and remove client devices through Rust
 
 Set `ZULIP_RUST_DEVICE_WRITES=1` to enable Basic Auth `POST` requests on

@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۰۷ از ۱۷۱ عملیات OpenAPI (۶۲٫۶٪)
-و ۱۱۵ از ۱۹۰ عملیات صریح وب (۶۰٫۵٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۰۸ از ۱۷۱ عملیات OpenAPI (۶۳٫۲٪)
+و ۱۱۶ از ۱۹۰ عملیات صریح وب (۶۱٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -859,7 +859,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/typing`                                        | `set-typing-status`                    | `zerver.views.typing.send_notification_backend`                                | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/user_groups`                                   | `get-user-groups`                      | `zerver.views.user_groups.get_user_groups`                                     | Rust اختیاری                   |
 | `POST`   | `/api/v1/user_groups/create`                            | `create-user-group`                    | `zerver.views.user_groups.add_user_group`                                      | Django                         |
-| `PATCH`  | `/api/v1/user_groups/{user_group_id}`                   | `update-user-group`                    | `zerver.views.user_groups.edit_user_group`                                     | Django                         |
+| `PATCH`  | `/api/v1/user_groups/{user_group_id}`                   | `update-user-group`                    | `zerver.views.user_groups.edit_user_group`                                     | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/user_groups/{user_group_id}/deactivate`        | `deactivate-user-group`                | `zerver.views.user_groups.deactivate_user_group`                               | Django                         |
 | `GET`    | `/api/v1/user_groups/{user_group_id}/members`           | `get-user-group-members`               | `zerver.views.user_groups.get_user_group_members`                              | Rust اختیاری                   |
 | `POST`   | `/api/v1/user_groups/{user_group_id}/members`           | `update-user-group-members`            | `zerver.views.user_groups.update_user_group_backend`                           | Django                         |
@@ -1063,7 +1063,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/typing`                                        | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/user_groups`                                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/user_groups/create`                            | `POST`                   | Django                                                          |
-| `/json/user_groups/{user_group_id}`                   | `PATCH`                  | Django                                                          |
+| `/json/user_groups/{user_group_id}`                   | `PATCH`                  | Rust آزمایشی با واگذاری                                        |
 | `/json/user_groups/{user_group_id}/deactivate`        | `POST`                   | Django                                                          |
 | `/json/user_groups/{user_group_id}/members`           | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                         |
 | `/json/user_groups/{user_group_id}/members/{user_id}` | `GET`                    | Rust اختیاری                                                    |
