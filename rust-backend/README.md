@@ -2833,6 +2833,22 @@ registration, key and token rotation, retry and rollback against the isolated
 Django reference. Its private RabbitMQ fixture captures jobs without starting
 a worker.
 
+## Accept encrypted device registrations on the remote bouncer
+
+Set `ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG` on the staged bouncer
+listener. The private JSON file contains the effective `bouncer_enabled`,
+`rate_limiting_enabled`, `external_host`, `keys`, `redis_url`, `redis_prefix`,
+`rate_limits`, and `debug_rate_limiting` settings. `keys` maps base64 public
+keys to the corresponding private keys. `rate_limits` applies to remote
+server credentials and uses the same Redis bucket as Django.
+
+Enable `remote-push-registration-map.conf` and its companion routes for
+the bouncer's root host. Rust checks the server credentials and its realm's
+ownership, decrypts the registration, updates the last-request times, and
+registers the device idempotently. Unsupported requests use Django.
+Run `check_realm_domain_writes.py --remote-push-registration` to check
+synthetic APNs and FCM registrations, quota, and route rollback.
+
 ## Register and remove local mobile push tokens through Rust
 
 On installations where Django's `ZULIP_SERVICE_PUSH_NOTIFICATIONS` is disabled,

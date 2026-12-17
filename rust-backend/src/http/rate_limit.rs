@@ -153,6 +153,25 @@ impl RateLimiter {
             "{}ratelimit:RateLimitedUser:{user_id}:api_by_user",
             self.prefix
         );
+        self.check_bucket(&prefix, rules).await
+    }
+
+    pub(super) async fn check_remote_server(
+        &self,
+        uuid: &str,
+    ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
+        let prefix = format!(
+            "{}ratelimit:RateLimitedRemoteZulipServer:<{uuid}>:api_by_remote_server",
+            self.prefix
+        );
+        self.check_bucket(&prefix, &self.rules).await
+    }
+
+    async fn check_bucket(
+        &self,
+        prefix: &str,
+        rules: &[(u64, u64)],
+    ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
         let mut invocation = self.script.prepare_invoke();
         invocation
             .key(format!("{prefix}:block"))

@@ -24,7 +24,7 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۱ از ۱۷۱ عملیات OpenAPI (۹۴٫۲٪) و ۱۷۸ از ۱۹۰ عملیات صریح
+جدول‌ها ۱۶۲ از ۱۷۱ عملیات OpenAPI (۹۴٫۷٪) و ۱۷۸ از ۱۹۰ عملیات صریح
 وب (۹۳٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
@@ -127,6 +127,7 @@
 | `POST /api/v1/users/me/onboarding_steps` و alias وب | ثبت مرحلهٔ آشنایی، رویداد خصوصی و پیام زمان‌بندی‌شدهٔ ربات برای یادآور ویدیو | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/mobile_push/test_notification` و alias وب | اعلان آزمایشی APNs و FCM برای دستگاه‌های کاربر و تطبیق پاسخ پراکسی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/mobile_push/e2ee/test_notification` و alias وب | رمزنگاری اعلان آزمایشی، پردازش تأیید پراکسی و ثبت وضعیت push | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/remotes/push/e2ee/register` | احراز هویت سرور، بررسی مالکیت سازمان، بازکردن محمولهٔ رمزنگاری‌شده و ثبت دستگاه | Rust در بونسر آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/jwt/fetch_api_key` | اعتبارسنجی JWT سازمان، بازگرداندن کلید حساب انسانی فعال و ثبت فعالیت | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/zcommand` و alias وب | فرمان `ping` و تغییر پوسته و عرض صفحه با ثبت ممیزی و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/dev_list_users` با `HEAD` متناظر | فهرست حساب‌های فعال مخصوص توسعه بر اساس نقش، نشانی سازمان و سقف حساب‌های اضافی | Rust در استقرار توسعه با واگذاری به Django | Django |
@@ -858,7 +859,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/reminders`                                     | `get-reminders`                        | `zerver.views.scheduled_messages.fetch_reminders`                              | Rust اختیاری                   |
 | `POST`   | `/api/v1/reminders`                                     | `create-message-reminder`              | `zerver.views.reminders.create_reminders_message_backend`                      | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/reminders/{reminder_id}`                       | `delete-reminder`                      | `zerver.views.reminders.delete_reminder`                                       | Rust اختیاری                   |
-| `POST`   | `/api/v1/remotes/push/e2ee/register`                    | `register-remote-push-device`          | `zilencer.views.register_remote_push_device_for_e2ee_push_notification`        | Django (push)                  |
+| `POST`   | `/api/v1/remotes/push/e2ee/register`                    | `register-remote-push-device`          | `zilencer.views.register_remote_push_device_for_e2ee_push_notification`        | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/remove_client_device`                          | `remove-client-device`                 | `zerver.views.devices.remove_device`                                           | Rust آزمایشی با واگذاری       |
 | `POST`   | `/rest-error-handling`                                  | `rest-error-handling`                  | —                                                                              | مستندات                        |
 | `GET`    | `/api/v1/saved_snippets`                                | `get-saved-snippets`                   | `zerver.views.saved_snippets.get_saved_snippets`                               | Rust اختیاری                   |

@@ -344,6 +344,7 @@ def main() -> None:
     additional.add_argument("--api-jwt", action="store_true")
     additional.add_argument("--push-test", action="store_true")
     additional.add_argument("--push-e2ee-test", action="store_true")
+    additional.add_argument("--remote-push-registration", action="store_true")
     additional.add_argument("--event-register", action="store_true")
     additional.add_argument("--realm-deactivate", action="store_true")
     additional.add_argument(
@@ -1066,6 +1067,12 @@ def main() -> None:
         from check_muted_user_writes import exercise as exercise_muted_users
 
         flag, routes_map, check = CACHE_FLAG, MUTED_USER_MAP, exercise_muted_users
+    elif args.remote_push_registration:
+        from check_remote_push_registration import CONFIG
+        from check_remote_push_registration import MAP as REMOTE_REGISTRATION_MAP
+        from check_remote_push_registration import exercise as exercise_remote_registration
+
+        flag, routes_map, check = CONFIG, REMOTE_REGISTRATION_MAP, exercise_remote_registration
     elif args.zcommand:
         from check_user_settings_writes import CACHE_FLAG, cache_environment
         from check_zcommand import MAP as ZCOMMAND_MAP
@@ -1156,6 +1163,7 @@ def main() -> None:
                 enqueue_email=args.realm_deactivate,
                 loopback_service_settings=loopback_settings,
                 jwt_keys=jwt_keys,
+                remote_registration_quota=args.remote_push_registration,
                 event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,

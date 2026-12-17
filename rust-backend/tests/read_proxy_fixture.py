@@ -331,6 +331,7 @@ def private_read_proxy(
     loopback_service_settings: Mapping[str, str | bool | None] | None = None,
     event_register_worker: tuple[int, str] | None = None,
     jwt_keys: Mapping[str, object] | None = None,
+    remote_registration_quota: bool = False,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -442,6 +443,13 @@ http {{
             "settings.RATE_LIMITING = True\n"
             "settings.RATE_LIMITING_RULES = {**settings.RATE_LIMITING_RULES, "
             f"'api_by_user': [({quota.window}, {quota.limit})]}}\n"
+        )
+    if remote_registration_quota:
+        assert quota is not None
+        quota_settings += (
+            "assert settings.ZILENCER_ENABLED\n"
+            "settings.RATE_LIMITING_RULES = {**settings.RATE_LIMITING_RULES, "
+            f"'api_by_remote_server': [({quota.window}, {quota.limit})]}}\n"
         )
     activity_settings = ""
     if activity is not None:

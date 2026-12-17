@@ -47,6 +47,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let public_settings_policy =
         env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").map(PathBuf::from);
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
+    let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -62,6 +63,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let app = if let Some(path) = dev_user_list {
                 app.merge(
                     _zulip_backend::http::dev_user_list::router(
+                        &database,
+                        Path::new(&path),
+                        &locale_dir,
+                    )
+                    .await?,
+                )
+            } else {
+                app
+            };
+            let app = if let Some(path) = remote_push_registration {
+                app.merge(
+                    _zulip_backend::http::remote_push_registration::router(
                         &database,
                         Path::new(&path),
                         &locale_dir,
@@ -135,6 +148,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Err(env::VarError::NotPresent) => {
+            if remote_push_registration.is_some() {
+                return Err("Remote device registration requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if dev_user_list.is_some() {
                 return Err("Development user listing requires ZULIP_RUST_DATABASE_URL".into());
             }

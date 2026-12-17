@@ -142,6 +142,7 @@ pub mod realm_subdomain_response;
 mod realm_user_defaults_write;
 mod realm_write;
 mod reminder_write;
+pub mod remote_push_registration;
 mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_body;
