@@ -122,6 +122,7 @@ enum Endpoint {
     ChannelFolders,
     MessageRender,
     MessageFlags,
+    MessageFlagsNarrow,
     MarkChannelRead,
     UserSettings,
     ChannelId,
@@ -190,6 +191,7 @@ enum WriteOperation<'a> {
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     WriteMessageFlags(&'a MessageFlagChange),
+    WriteMessageNarrowFlags(&'a MessageFlagChange, &'a message_fetch_read::FlagSelection),
     MarkChannelRead(&'a ChannelReadSelection),
     MarkAllRead,
     UserSettings(&'a UserSettingsChange),
@@ -245,6 +247,7 @@ impl WriteOperation<'_> {
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::WriteMessageNarrowFlags(..)
                 | Self::MarkChannelRead(_)
                 | Self::MarkAllRead
                 | Self::UpdatePresence(_)
@@ -287,6 +290,7 @@ impl Endpoint {
             Self::ChannelFolders => "get_channel_folders",
             Self::MessageRender => "render_message_backend",
             Self::MessageFlags => "update_message_flags",
+            Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
             Self::UserSettings => unreachable!("setting writes select the activity name"),
             Self::ChannelId => "json_get_stream_id",
@@ -512,6 +516,7 @@ impl Endpoint {
             | Self::ProfileData
             | Self::SubscriptionSettings
             | Self::MessageRender
+            | Self::MessageFlagsNarrow
             | Self::MessageFlags
             | Self::MarkChannelRead
             | Self::UserSettings
@@ -1461,6 +1466,28 @@ impl UserReads {
         Ok(results)
     }
 
+    async fn prepare_message_flags_narrow(
+        &self,
+        selection: &message_fetch_read::FlagSelection,
+        user: i32,
+        realm: i32,
+    ) -> Result<Option<message_fetch_read::Window>, ApiError> {
+        let mut reader = self
+            .database
+            .snapshot_reader(user)
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = reader
+            .build_transaction()
+            .read_only(true)
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        let window = selection.read(&transaction, user, realm).await?;
+        transaction.commit().await?;
+        Ok(window)
+    }
+
     async fn prepare_message_render(
         &self,
         realm: i32,
@@ -1795,7 +1822,7 @@ impl UserReads {
         change: &MessageFlagChange,
         user: i32,
         realm: i32,
-    ) -> Result<Vec<i32>, ApiError> {
+    ) -> Result<(usize, Vec<i32>), ApiError> {
         let publisher = self
             .activity
             .as_ref()
@@ -1810,7 +1837,7 @@ impl UserReads {
             .await
             .map_err(ApiError::database_unavailable)?;
         let transaction = writer.transaction().await?;
-        let (updates, ignored) = match change
+        let (updates, ignored, changed) = match change
             .apply(
                 &transaction,
                 user,
@@ -1820,11 +1847,13 @@ impl UserReads {
             .await?
         {
             message_flag_write::Outcome::InvalidMessage => return Err(ApiError::InvalidMessage),
-            message_flag_write::Outcome::Updated(updates, ignored) => (updates, ignored),
+            message_flag_write::Outcome::Updated(updates, ignored, changed) => {
+                (updates, ignored, changed)
+            }
         };
         transaction.commit().await?;
         self.notify_read(publisher, queue, user, updates).await?;
-        Ok(ignored)
+        Ok((changed, ignored))
     }
 
     async fn update_subscription_settings(
@@ -3542,6 +3571,41 @@ async fn user_settings_from_request(
     .await
 }
 
+pub(super) async fn write_message_narrow_flags(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return message_flag_write::django_fallback(browser);
+    };
+    let Some(change) = MessageFlagChange::from_messages(
+        &form,
+        Vec::new(),
+        state.message_read_mobile_shards.is_some(),
+        state.channel_topics_lowercase.is_some(),
+    ) else {
+        return message_flag_write::django_fallback(browser);
+    };
+    let Some(selection) = message_fetch_read::FlagSelection::from_form(&form) else {
+        return message_flag_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((
+            WriteOperation::WriteMessageNarrowFlags(&change, &selection),
+            Ok(form),
+        )),
+        Some(Endpoint::MessageFlagsNarrow),
+    )
+    .await
+}
+
 pub(super) async fn write_message_flags(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4361,7 +4425,7 @@ async fn respond_with_target(
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
-            Some(WriteOperation::WriteMessageFlags(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteMessageFlags(_) | WriteOperation::WriteMessageNarrowFlags(..)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
             Some(WriteOperation::UserSettings(change)) => change.activity_name(),
@@ -4398,6 +4462,7 @@ async fn respond_with_target(
         let mut message = None;
         let mut matches = None;
         let mut page = None;
+        let mut flag_window = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -4488,6 +4553,13 @@ async fn respond_with_target(
             if matches!(bots, Some(bot_reads::Outcome::Delegate)) {
                 delegate = true;
                 return Ok(String::new());
+            }
+            if let Some(WriteOperation::WriteMessageNarrowFlags(_, selection)) = write {
+                flag_window = state.prepare_message_flags_narrow(selection, user.id, user.realm_id).await?;
+                if flag_window.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if matches!(endpoint, Endpoint::FetchMessages) {
                 page = state.prepare_message_fetch(user.id, user.realm_id, &request_client, uri.query()).await?;
@@ -4654,6 +4726,13 @@ async fn respond_with_target(
             if matches!(bots, Some(bot_reads::Outcome::Delegate)) {
                 delegate = true;
                 return Ok(String::new());
+            }
+            if let Some(WriteOperation::WriteMessageNarrowFlags(_, selection)) = write {
+                flag_window = state.prepare_message_flags_narrow(selection, user.id, user.realm_id).await?;
+                if flag_window.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if matches!(endpoint, Endpoint::FetchMessages) {
                 page = state.prepare_message_fetch(user.id, user.realm_id, &request_client, uri.query()).await?;
@@ -4919,8 +4998,26 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, selection.fields());
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
+            if let (WriteOperation::WriteMessageNarrowFlags(change, _), Some(window)) = (write, flag_window) {
+                let first = window.ids.first().copied();
+                let last = window.ids.last().copied();
+                let count = window.ids.len();
+                let mut change = change.clone();
+                change.requested = window.ids;
+                let (changed, ignored) = state.update_message_flags(&change, user_id, realm_id).await?;
+                let data = serde_json::json!({
+                    "processed_count": count, "updated_count": changed,
+                    "first_processed_id": first, "last_processed_id": last,
+                    "found_oldest": window.found_oldest, "found_newest": window.found_newest,
+                    "ignored_because_not_subscribed_channels": ignored,
+                });
+                let extra = ignored_parameters(&form, message_flag_write::NARROW_FIELDS);
+                let data = serde_json::to_string(&data).expect("narrow flags serialize");
+                let fields = &data[1..data.len() - 1];
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
+            }
             if let WriteOperation::WriteMessageFlags(change) = write {
-                let ignored = state.update_message_flags(change, user_id, realm_id).await?;
+                let (_, ignored) = state.update_message_flags(change, user_id, realm_id).await?;
                 let ignored = serde_json::to_string(&ignored).expect("channel IDs serialize");
                 let ids = serde_json::to_string(&change.requested).expect("message IDs serialize");
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
@@ -5519,6 +5616,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::WriteMessageFlags(_)
+                | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
                 | WriteOperation::MarkAllRead
                 | WriteOperation::UserSettings(_)
@@ -5617,6 +5715,7 @@ async fn respond_with_target(
             Endpoint::ReadMessage(_) => read_message::django_fallback(browser),
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
             Endpoint::FetchMessages => message_fetch_read::django_fallback(browser),
+            Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
@@ -5940,6 +6039,7 @@ fn error_response(
             | Endpoint::ChannelFolders
             | Endpoint::MessageRender
             | Endpoint::MessageFlags
+            | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead
             | Endpoint::UserSettings
             | Endpoint::ChannelId

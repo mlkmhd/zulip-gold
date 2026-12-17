@@ -1999,7 +1999,8 @@ Remove the route include and reload nginx to restore Django.
 ## Update message display flags through Rust
 
 Set `ZULIP_RUST_MESSAGE_FLAG_WRITES=1` for `POST /api/v1/messages/flags`
-and `POST /json/messages/flags`. The listener adds or removes
+and `POST /json/messages/flags`, including their `/narrow` variants.
+The listener adds or removes
 `starred`, `collapsed` and `hide_link_previews`. It validates access before
 creating historical receipts and sends the owner an `update_message_flags`
 event after commit. Set `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` to
@@ -2011,10 +2012,16 @@ The listener skips unsubscribed channels and supplies conversation, topic
 visibility and mention details in the owner's event. Unsupported flags
 and invalid forms go to Django.
 
+The `/narrow` variants share the message page selector for receipt history
+and accessible channel or topic history. They apply the flag change to
+the selected IDs and return the processed and updated counts, the first
+and last processed IDs and the window boundaries.
+
 Use the staging `message-flags-write-map.conf` and
 `message-flags-write-routes.conf` for the verified host with PostgreSQL,
 Redis, RabbitMQ and signed sessions. Run `check_realm_domain_writes.py
---message-flags` with the [private replay arguments](#update-topic-visibility-through-rust).
+--message-flags` and `check_realm_domain_writes.py --flag-narrow` with the
+[private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
 ## Revoke invitations through Rust

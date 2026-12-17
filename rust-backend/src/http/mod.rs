@@ -687,9 +687,15 @@ pub async fn router_with_user_reads(
     if message_flag_writes {
         let flags = post(user_reads::write_message_flags)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
-        routes = routes.route(message_flag_write::PATH, flags.clone());
+        let narrow = post(user_reads::write_message_narrow_flags)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(message_flag_write::PATH, flags.clone())
+            .route(message_flag_write::NARROW_PATH, narrow.clone());
         if browser_enabled && web_writes_enabled {
-            routes = routes.route(message_flag_write::SESSION_PATH, flags);
+            routes = routes
+                .route(message_flag_write::SESSION_PATH, flags)
+                .route(message_flag_write::SESSION_NARROW_PATH, narrow);
         }
     }
     if message_read_writes {

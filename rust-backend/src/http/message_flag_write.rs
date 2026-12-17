@@ -19,8 +19,21 @@ use super::{
 pub(super) const PATH: &str = "/api/v1/messages/flags";
 pub(super) const SESSION_PATH: &str = "/json/messages/flags";
 pub(super) const FIELDS: &[&str] = &["client", "flag", "messages", "op"];
+pub(super) const NARROW_PATH: &str = "/api/v1/messages/flags/narrow";
+pub(super) const SESSION_NARROW_PATH: &str = "/json/messages/flags/narrow";
+pub(super) const NARROW_FIELDS: &[&str] = &[
+    "client",
+    "flag",
+    "op",
+    "anchor",
+    "include_anchor",
+    "narrow",
+    "num_before",
+    "num_after",
+];
 const READ_HISTORY: i64 = 1 | (1 << 10);
 
+#[derive(Clone)]
 pub(super) struct Change {
     flag: &'static str,
     mask: i64,
@@ -30,7 +43,7 @@ pub(super) struct Change {
 
 pub(super) enum Outcome {
     InvalidMessage,
-    Updated(Delivery, Vec<i32>),
+    Updated(Delivery, Vec<i32>, usize),
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
@@ -48,6 +61,16 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 
 impl Change {
     pub fn from_form(form: &Form, read_enabled: bool, unread_enabled: bool) -> Option<Self> {
+        let messages = serde_json::from_str::<Vec<i32>>(form.value("messages")?).ok()?;
+        Self::from_messages(form, messages, read_enabled, unread_enabled)
+    }
+
+    pub fn from_messages(
+        form: &Form,
+        requested: Vec<i32>,
+        read_enabled: bool,
+        unread_enabled: bool,
+    ) -> Option<Self> {
         if form.post_value("method").is_some() {
             return None;
         }
@@ -63,7 +86,6 @@ impl Change {
             "hide_link_previews" => ("hide_link_previews", 1 << 13),
             _ => return None,
         };
-        let requested = serde_json::from_str::<Vec<i32>>(form.value("messages")?).ok()?;
         Some(Self {
             flag,
             mask,
@@ -113,10 +135,12 @@ impl Change {
                 (value & self.mask != 0) != self.add
             })
             .collect();
+        let count = messages.len();
         if self.flag == "read" && self.add {
             return Ok(Outcome::Updated(
                 message_read_write::mark_read(transaction, user, realm, &messages).await?,
                 ignored_channels,
+                count,
             ));
         }
         let (set, clear) = if self.add {
@@ -182,6 +206,7 @@ impl Change {
                 push_message_ids: Vec::new(),
             },
             ignored_channels,
+            count,
         ))
     }
 
