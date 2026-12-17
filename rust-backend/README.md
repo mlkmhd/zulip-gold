@@ -916,6 +916,7 @@ writer reads it from `zerver_realm` when the source includes a possible
 fence. The empty language, `text`, `txt` and `plain` are supported.
 Valid `json` and `json-object` fences use the same token classes as Pygments.
 JSON-like snippets containing comments or incomplete expressions use Django.
+The `diff` and `udiff` fences preserve unified and context diff highlighting.
 The `quote` and `quoted` fence tags produce separate blockquotes.
 The `spoiler` tag renders its optional title and content independently.
 Mentions in spoilers still require the usual permissions. Plain code,

@@ -1758,6 +1758,21 @@ def channel_edits(
                 '<span class="w"> </span><span class="kc">null</span><span class="p">]</span>\n'
                 '<span class="p">}</span>\n</code></pre></div>'
             )
+            row = update(
+                WEB,
+                content=(
+                    "~~~udiff\ndiff --git a/file b/file\n--- a/file\n+++ b/file\n"
+                    "@@ -1 +1 @@\n old\n-<old>\n+<new>&\n~~~"
+                ),
+            )
+            assert row.rendered_content == (
+                '<div class="codehilite" data-code-language="Diff"><pre><span></span><code>'
+                '<span class="gh">diff --git a/file b/file</span>\n'
+                '<span class="gd">--- a/file</span>\n<span class="gi">+++ b/file</span>\n'
+                '<span class="gu">@@ -1 +1 @@</span>\n<span class="w"> </span>old\n'
+                '<span class="gd">-&lt;old&gt;</span>\n'
+                '<span class="gi">+&lt;new&gt;&amp;</span>\n</code></pre></div>'
+            )
             realm.can_mention_many_users_group_id = groups["hamletcharacters"]
             realm.save(update_fields=["can_mention_many_users_group"])
             row = update(WEB, content=both)
@@ -2876,14 +2891,12 @@ def check_accounting(
             url_template="https://example.com/ticket/{id}",
         )
         try:
-            fallback = (
-                upstream
-                if upstream == proxy.django_address
-                else f"{upstream} : {proxy.django_address}"
-            )
-            write("PATCH", detail, fallback, update, content="Ticket 123")
+            write("PATCH", detail, upstream, update, content="Ticket 123 and `Ticket 456`")
             row.refresh_from_db()
-            assert 'href="https://example.com/ticket/123"' in row.rendered_content
+            assert row.rendered_content == (
+                '<p><a href="https://example.com/ticket/123">Ticket 123</a> and '
+                "<code>Ticket 456</code></p>"
+            )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
         finally:
             rule.delete()
@@ -3196,7 +3209,7 @@ def exercise(
             # must leave rendering and the update to Django.
             rule = RealmFilter.objects.create(
                 realm=owner.user.realm,
-                pattern="Ticket (?P<id>[0-9]+)",
+                pattern="Ticket[ ](?P<id>[0-9]+)",
                 url_template="https://example.com/ticket/{id}",
             )
             try:
@@ -3654,7 +3667,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    expected_events = 296 if channel_writes else 152 if direct_writes else 16
+    expected_events = 298 if channel_writes else 152 if direct_writes else 16
     assert events.count == expected_events, (events.count, expected_events)
     print(
         "Scheduled-message composition and rollback passed; "

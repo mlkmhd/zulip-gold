@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod autolinks;
+mod diff_code;
 mod json_code;
 mod linkifiers;
 mod list;
@@ -641,6 +642,9 @@ fn render_fenced_code(code: &[std::borrow::Cow<'_, str>], language: &str) -> Opt
     }
     if language.eq_ignore_ascii_case("json") || language.eq_ignore_ascii_case("json-object") {
         return json_code::highlight(source);
+    }
+    if language.eq_ignore_ascii_case("diff") || language.eq_ignore_ascii_case("udiff") {
+        return diff_code::highlight(source);
     }
     let open = match language {
         "" => "<div class=\"codehilite\">",

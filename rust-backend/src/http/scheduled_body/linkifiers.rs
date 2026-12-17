@@ -26,15 +26,19 @@ pub(in super::super) fn supports_linkifier(pattern: &str, template: &str) -> boo
 impl<'a> Rule<'a> {
     fn parse(pattern: &'a str, template: &'a str) -> Option<Self> {
         let (prefix, rest) = pattern.split_once("(?P<")?;
-        if !prefix.contains(['#', '-'])
-            || prefix.len() > 64
-            || !prefix
+        let repo = rest.strip_prefix("repo>[a-zA-Z-_0-9]+)#(?P<");
+        let marker_prefix = prefix.contains(['#', '-'])
+            && prefix
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"#-_".contains(&c))
-        {
+                .all(|c| c.is_ascii_alphanumeric() || b"#-_".contains(&c));
+        let phrase_prefix = repo.is_none()
+            && prefix.strip_suffix(' ').is_some_and(|word| {
+                word.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && word.bytes().all(|c| c.is_ascii_alphanumeric())
+            });
+        if prefix.len() > 64 || !(marker_prefix || phrase_prefix) {
             return None;
         }
-        let repo = rest.strip_prefix("repo>[a-zA-Z-_0-9]+)#(?P<");
         let (min, max) = match repo.unwrap_or(rest) {
             "id>[0-9]{2,8})" => (2, 8),
             "id>[0-9]+)" => (1, usize::MAX),
@@ -155,8 +159,16 @@ impl<'a> Linkifiers<'a> {
         at_start: bool,
         at_end: bool,
     ) -> Option<()> {
-        if self.rules.is_empty() || !text.contains(['#', '-']) {
+        let mut possible = self
+            .rules
+            .iter()
+            .filter(|rule| text.contains(rule.prefix))
+            .peekable();
+        if possible.peek().is_none() {
             return emoji.text(html, text, at_start, at_end);
+        }
+        if !text.is_ascii() && possible.any(|rule| rule.prefix.contains(' ')) {
+            return None;
         }
         let mut start = 0;
         let mut boundary = at_start;

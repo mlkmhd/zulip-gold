@@ -52,13 +52,15 @@ The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code, nested fenced quotes and spoilers,
-a plain fenced code block ending a quoted message, syntax highlighting for valid JSON fences,
+a plain fenced code block ending a quoted message, syntax highlighting for
+valid JSON and diff fences,
 multilingual text, combining marks, literal punctuation, Unicode and custom emoji,
 inline code spanning lines within paragraphs and literal attachment syntax,
 named and numeric HTML references in prose,
 automatic links for web addresses and email, explicit links with titles,
 channel and DM reply links with separate sender and excerpt fields,
-ordered realm linkifiers for simple numeric ID and repository patterns,
+ordered realm linkifiers for simple numeric IDs, repository patterns and
+single-word ticket references such as `Ticket 123`,
 inline timestamps with UTC conversion,
 user mentions with Unicode decimal IDs and guest visibility filtering,
 ordinary emphasis for unresolved references and silent quoted mentions,
