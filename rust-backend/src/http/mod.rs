@@ -110,6 +110,7 @@ pub mod local_images;
 mod local_storage;
 pub mod oauth_video_call;
 pub mod onboarding_write;
+pub mod password_api_key;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
@@ -235,6 +236,7 @@ pub struct UserReadConfig<'a> {
     pub push_test_policy: Option<push_test::Policy>,
     pub push_e2ee_test_policy: Option<push_e2ee_test::Policy>,
     pub api_jwt_policy: Option<api_jwt::Policy>,
+    pub password_api_key_policy: Option<password_api_key::Policy>,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
     pub group_subgroups_writes: bool,
@@ -565,6 +567,7 @@ pub async fn router_with_user_reads(
         return Err("Encrypted push tests require the remote push bouncer settings".into());
     }
     let api_jwt = config.api_jwt_policy.is_some();
+    let password_api_key = config.password_api_key_policy.is_some();
     let push_registration_writes = config.push_registration_mobile_shards.is_some();
     let group_metadata_writes = config.group_metadata_writes;
     let group_subgroups_writes = config.group_subgroups_writes;
@@ -1080,6 +1083,13 @@ pub async fn router_with_user_reads(
         if browser_enabled && web_writes_enabled {
             routes = routes.route(push_registration_write::SESSION_PATH, write);
         }
+    }
+    if password_api_key {
+        routes = routes.route(
+            password_api_key::PATH,
+            post(user_reads::fetch_password_key)
+                .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT)),
+        );
     }
     if api_jwt {
         routes = routes.route(

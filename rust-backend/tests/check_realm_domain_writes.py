@@ -342,6 +342,7 @@ def main() -> None:
     additional.add_argument("--oauth-video-call", action="store_true")
     additional.add_argument("--dev-user-list", action="store_true")
     additional.add_argument("--api-jwt", action="store_true")
+    additional.add_argument("--password-api-key", action="store_true")
     additional.add_argument("--push-test", action="store_true")
     additional.add_argument("--push-e2ee-test", action="store_true")
     additional.add_argument("--remote-push-registration", action="store_true")
@@ -1067,6 +1068,12 @@ def main() -> None:
         from check_muted_user_writes import exercise as exercise_muted_users
 
         flag, routes_map, check = CACHE_FLAG, MUTED_USER_MAP, exercise_muted_users
+    elif args.password_api_key:
+        from check_password_api_key import CONFIG
+        from check_password_api_key import MAP as PASSWORD_API_KEY_MAP
+        from check_password_api_key import exercise as exercise_password_api_key
+
+        flag, routes_map, check = CONFIG, PASSWORD_API_KEY_MAP, exercise_password_api_key
     elif args.remote_push_registration:
         from check_remote_push_registration import CONFIG
         from check_remote_push_registration import MAP as REMOTE_REGISTRATION_MAP
@@ -1163,6 +1170,7 @@ def main() -> None:
                 enqueue_email=args.realm_deactivate,
                 loopback_service_settings=loopback_settings,
                 jwt_keys=jwt_keys,
+                password_api_key_fixture=args.password_api_key,
                 remote_registration_quota=args.remote_push_registration,
                 event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,

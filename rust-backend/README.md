@@ -2790,6 +2790,24 @@ from the effective Django settings. Use `api-jwt-map.conf` and
 `check_realm_domain_writes.py --api-jwt` with synthetic keys to compare
 authentication, selective routing, activity, headers, and rollback.
 
+## Exchange a password for an API key through Rust
+
+`POST /api/v1/fetch_api_key` supports the built-in email backend with the
+current Django Argon2id password format. Rust uses the same username quota
+in Redis, clears authentication history after success, and records the
+API login activity. Other hashers, external authentication and requests
+that require a login email use Django.
+
+Set `ZULIP_RUST_PASSWORD_API_KEY_CONFIG` to a private JSON file with the
+effective `email_authentication`, `custom_authentication_wrapper`,
+`ldap_authentication`, `default_argon2_hasher`, `rate_limit_authenticate`,
+`rate_limiting`, `send_login_emails`, and `rules` settings. `rules` comes
+from `RATE_LIMITING_RULES['authenticate_by_username']`. The listener uses
+the existing Redis and RabbitMQ configuration. Enable
+`password-api-key-map.conf` and `password-api-key-routes.conf` for the
+staged host. Run `check_realm_domain_writes.py --password-api-key` to
+compare successful and failed authentication, Redis, activity, and rollback.
+
 ## Run slash commands through Rust
 
 The settings writer also serves `POST /api/v1/zcommand` and its web alias.

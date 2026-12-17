@@ -796,6 +796,11 @@ async fn user_read_router(
             realm_user_default_writes: enabled("ZULIP_RUST_REALM_USER_DEFAULT_WRITES")?,
             device_writes: enabled("ZULIP_RUST_DEVICE_WRITES")?,
             local_push_token_writes: enabled("ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES")?,
+            password_api_key_policy: env::var_os("ZULIP_RUST_PASSWORD_API_KEY_CONFIG")
+                .map(|path| {
+                    _zulip_backend::http::password_api_key::Policy::from_file(Path::new(&path))
+                })
+                .transpose()?,
             api_jwt_policy: env::var_os("ZULIP_RUST_API_JWT_CONFIG")
                 .map(|path| _zulip_backend::http::api_jwt::Policy::from_file(Path::new(&path)))
                 .transpose()?,

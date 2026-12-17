@@ -137,7 +137,7 @@ use super::{
     welcome_message,
 };
 
-use super::{api_jwt, onboarding_write, push_e2ee_test, push_test};
+use super::{api_jwt, onboarding_write, password_api_key, push_e2ee_test, push_test};
 
 use crate::draft_input::{self, ParseError};
 
@@ -1208,6 +1208,7 @@ pub(super) struct UserReads {
     push_test_policy: Option<Arc<push_test::Policy>>,
     push_e2ee_test_policy: Option<Arc<push_e2ee_test::Policy>>,
     api_jwt_policy: Option<Arc<api_jwt::Policy>>,
+    password_api_key_policy: Option<Arc<password_api_key::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1317,6 +1318,9 @@ impl UserReads {
             Some(config) => Some(RateLimiter::connect(config).await?),
             None => None,
         };
+        if settings.password_api_key_policy.is_some() && rate_limiter.is_none() {
+            return Err("Password API-key exchange requires ZULIP_RUST_REDIS_URL".into());
+        }
         let saved_snippet_writes = settings.saved_snippet_max_content_length.is_some();
         let activity = match settings.activity {
             Some(config) => Some(
@@ -1461,6 +1465,9 @@ impl UserReads {
             }
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.password_api_key_policy.is_some() => {
+                return Err("Password API-key exchange requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.api_jwt_policy.is_some() => {
                 return Err("JWT API-key exchange requires ZULIP_RUST_AMQP_URL".into());
@@ -1687,6 +1694,7 @@ impl UserReads {
             push_test_policy: settings.push_test_policy.map(Arc::new),
             push_e2ee_test_policy: settings.push_e2ee_test_policy.map(Arc::new),
             api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
+            password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -3087,6 +3095,155 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn fetch_password_key(
+    State(state): State<UserReads>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let Ok(form) = Form::parse(request).await else {
+        return password_api_key::django_fallback();
+    };
+    let Some((username, password)) = password_api_key::credentials(&form) else {
+        return password_api_key::django_fallback();
+    };
+    let Some(realm) = subdomain(&headers, &state.external_host) else {
+        return password_api_key::django_fallback();
+    };
+    let policy = state
+        .password_api_key_policy
+        .as_ref()
+        .expect("Password exchange configured");
+    if !policy.enabled() {
+        return password_api_key::django_fallback();
+    }
+    let Ok(db) = state.database.client().await else {
+        return password_api_key::django_fallback();
+    };
+    let Ok(Some(account)) = policy.account(&db, &realm, username).await else {
+        return password_api_key::django_fallback();
+    };
+
+    let language = Locales::for_request(&headers);
+    let unavailable = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "application/json"), (header::CONTENT_LANGUAGE, language)],
+            "{\"result\":\"error\",\"msg\":\"Service unavailable\",\"code\":\"SERVICE_UNAVAILABLE\"}\n",
+        ).into_response()
+    };
+    let Some(slot) = policy.verification_slot() else {
+        return unavailable();
+    };
+    let limiter = state
+        .rate_limiter
+        .as_ref()
+        .expect("Password exchange requires Redis");
+    let Ok(limit) = limiter
+        .check_password_authentication(username, policy.rules())
+        .await
+    else {
+        return unavailable();
+    };
+    if let Some(seconds) = limit.retry_after {
+        let mut response = error_response(
+            ApiError::RateLimited(seconds),
+            &state.locales,
+            language,
+            &headers,
+            uri.path(),
+            false,
+        );
+        limit.set_headers(response.headers_mut());
+        response
+            .headers_mut()
+            .insert(header::CONTENT_LANGUAGE, HeaderValue::from_static(language));
+        response.headers_mut().insert(
+            header::VARY,
+            HeaderValue::from_static("Accept-Language, Cookie"),
+        );
+        return response;
+    }
+
+    let candidate = password.to_owned();
+    let hash = account.password_hash.clone();
+    let Ok(valid) = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        password_api_key::verify(&candidate, &hash)
+    })
+    .await
+    else {
+        return unavailable();
+    };
+    let fresh_account = if valid {
+        let Ok(fresh) = policy.account(&db, &realm, username).await else {
+            return unavailable();
+        };
+        fresh.filter(|fresh| fresh.id == account.id && fresh.password_hash == account.password_hash)
+    } else {
+        None
+    };
+    let outcome = if fresh_account.is_some() {
+        "success"
+    } else {
+        "failed"
+    };
+    eprintln!(
+        "Password API authentication subdomain={realm};user_id={};outcome={outcome}",
+        account.id
+    );
+    let Some(account) = fresh_account else {
+        let msg = state
+            .locales
+            .gettext(language, "Your username or password is incorrect");
+        let body = serde_json::json!({"result":"error","msg":msg,"code":"AUTHENTICATION_FAILED"});
+        let mut response = (
+            StatusCode::UNAUTHORIZED,
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CONTENT_LANGUAGE, language),
+                (header::VARY, "Accept-Language, Cookie"),
+            ],
+            format!("{body}\n"),
+        )
+            .into_response();
+        limit.set_headers(response.headers_mut());
+        return response;
+    };
+    if limiter
+        .clear_password_authentication(username)
+        .await
+        .is_err()
+    {
+        return unavailable();
+    }
+    let name = client_name(form.value("client"), uri.query(), &headers);
+    let activity = state
+        .activity
+        .as_ref()
+        .expect("Password exchange requires RabbitMQ");
+    if activity
+        .record(&db, account.id, password_api_key::PATH, &name)
+        .await
+        .is_err()
+    {
+        return unavailable();
+    }
+    let email = serde_json::to_string(&account.email).expect("email serializes");
+    let key = serde_json::to_string(&account.api_key).expect("API key serializes");
+    let extra = ignored_parameters(&form, password_api_key::FIELDS);
+    let mut response = (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CONTENT_LANGUAGE, language),
+            (header::VARY, "Accept-Language, Cookie"),
+        ],
+        format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{key},\"email\":{email},\"user_id\":{}{extra}}}\n", account.id),
+    ).into_response();
+    limit.set_headers(response.headers_mut());
+    response
 }
 
 pub(super) async fn fetch_jwt_key(State(state): State<UserReads>, request: Request) -> Response {

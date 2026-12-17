@@ -332,6 +332,7 @@ def private_read_proxy(
     event_register_worker: tuple[int, str] | None = None,
     jwt_keys: Mapping[str, object] | None = None,
     remote_registration_quota: bool = False,
+    password_api_key_fixture: bool = False,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -450,6 +451,16 @@ http {{
             "assert settings.ZILENCER_ENABLED\n"
             "settings.RATE_LIMITING_RULES = {**settings.RATE_LIMITING_RULES, "
             f"'api_by_remote_server': [({quota.window}, {quota.limit})]}}\n"
+        )
+    if password_api_key_fixture:
+        assert quota is not None
+        quota_settings += (
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.SEND_LOGIN_EMAILS = False\n"
+            "settings.RATE_LIMITING_AUTHENTICATE = True\n"
+            "settings.PASSWORD_HASHERS = ['django.contrib.auth.hashers.Argon2PasswordHasher']\n"
+            "settings.RATE_LIMITING_RULES = {**settings.RATE_LIMITING_RULES, "
+            f"'authenticate_by_username': [({quota.window}, {quota.limit})]}}\n"
         )
     activity_settings = ""
     if activity is not None:

@@ -167,6 +167,35 @@ impl RateLimiter {
         self.check_bucket(&prefix, &self.rules).await
     }
 
+    fn password_authentication_prefix(&self, username: &str) -> String {
+        format!(
+            "{}ratelimit:RateLimitedAuthenticationByUsername:{username}",
+            self.prefix
+        )
+    }
+
+    pub(super) async fn check_password_authentication(
+        &self,
+        username: &str,
+        rules: &[(u64, u64)],
+    ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
+        let rules = if rules.is_empty() { &NO_RULES } else { rules };
+        self.check_bucket(&self.password_authentication_prefix(username), rules)
+            .await
+    }
+
+    pub(super) async fn clear_password_authentication(
+        &self,
+        username: &str,
+    ) -> redis::RedisResult<()> {
+        let prefix = self.password_authentication_prefix(username);
+        redis::cmd("DEL")
+            .arg(format!("{prefix}:gcra"))
+            .arg(format!("{prefix}:block"))
+            .query_async(&mut self.connection.clone())
+            .await
+    }
+
     async fn check_bucket(
         &self,
         prefix: &str,

@@ -24,7 +24,7 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۲ از ۱۷۱ عملیات OpenAPI (۹۴٫۷٪) و ۱۷۸ از ۱۹۰ عملیات صریح
+جدول‌ها ۱۶۳ از ۱۷۱ عملیات OpenAPI (۹۵٫۳٪) و ۱۷۸ از ۱۹۰ عملیات صریح
 وب (۹۳٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
@@ -129,6 +129,7 @@
 | `POST /api/v1/mobile_push/e2ee/test_notification` و alias وب | رمزنگاری اعلان آزمایشی، پردازش تأیید پراکسی و ثبت وضعیت push | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/remotes/push/e2ee/register` | احراز هویت سرور، بررسی مالکیت سازمان، بازکردن محمولهٔ رمزنگاری‌شده و ثبت دستگاه | Rust در بونسر آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/jwt/fetch_api_key` | اعتبارسنجی JWT سازمان، بازگرداندن کلید حساب انسانی فعال و ثبت فعالیت | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/fetch_api_key` | اعتبارسنجی گذرواژهٔ Argon2 حساب انسانی فعال و تطبیق سهمیه و فعالیت | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/zcommand` و alias وب | فرمان `ping` و تغییر پوسته و عرض صفحه با ثبت ممیزی و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/dev_list_users` با `HEAD` متناظر | فهرست حساب‌های فعال مخصوص توسعه بر اساس نقش، نشانی سازمان و سقف حساب‌های اضافی | Rust در استقرار توسعه با واگذاری به Django | Django |
 | ثبت و حذف دستگاه مشتری در API و وب | احراز هویت Basic یا نشست، CSRF، بررسی مالکیت دستگاه و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -796,7 +797,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/export/realm`                                  | `export-realm`                         | `zerver.views.realm_export.export_realm`                                       | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/export/realm/consents`                         | `get-realm-export-consents`            | `zerver.views.realm_export.get_users_export_consents`                          | Rust اختیاری                   |
 | `DELETE` | `/api/v1/export/realm/{export_id}`                      | `delete-realm-export`                  | `zerver.views.realm_export.delete_realm_export`                                | Rust آزمایشی با واگذاری به Django                         |
-| `POST`   | `/api/v1/fetch_api_key`                                 | `fetch-api-key`                        | `zerver.views.auth.api_fetch_api_key`                                          | Django                         |
+| `POST`   | `/api/v1/fetch_api_key`                                 | `fetch-api-key`                        | `zerver.views.auth.api_fetch_api_key`                                          | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/get_stream_id`                                 | `get-stream-id`                        | `zerver.views.streams.json_get_stream_id`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Rust اختیاری                   |
 | `POST`   | `/api/v1/invites`                                       | `send-invites`                         | `zerver.views.invite.invite_users_backend`                                     | Rust آزمایشی با واگذاری به Django                         |
