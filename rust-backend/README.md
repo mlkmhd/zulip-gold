@@ -940,10 +940,11 @@ Channel links such as `#**Denmark**`, `#**Denmark>release**` and
 access for the sender. A bot cannot use its owner's subscription for
 this lookup. Topic links without a message ID use the latest matching
 message in public history or the sender's latest matching receipt in
-protected history. Explicit IDs keep their original digits. The
-writer needs read access to `zulip.zerver_usermessage`. Unknown or
-inaccessible channels, nonempty topics in empty-topic-only channels
-and scans above 64 channel candidates or 16 topics go to Django.
+protected history. A single query checks the history of all accessible
+topic links, including mixed public and protected channels. Explicit
+IDs keep their original digits. The writer needs read access to
+`zulip.zerver_usermessage`. Unknown or inaccessible channels and
+nonempty topics in empty-topic-only channels go to Django.
 
 Ordered lists preserve the initial number, including Persian digits
 and leading zeros. Unordered lists can mix `*`, `+` and `-` markers.

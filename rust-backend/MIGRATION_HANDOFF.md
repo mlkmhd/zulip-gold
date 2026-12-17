@@ -14667,3 +14667,24 @@ mentions took a median 13.92 ms in Rust and 67.04 ms in Django.
 Editing by web session took 13.77 ms and 71.93 ms respectively.
 The benchmark also checked all 18 rendered spans, saved source,
 client, ignored parameters, responses and event recipients.
+
+### Batched topic history for scheduled channel links
+
+An accessible topic now contributes one row to a single history query.
+Public history uses the newest message in the realm and channel.
+Protected history uses the sender's newest receipt in that channel.
+The two predicates are shared with the single-topic Python adapter.
+All 504 fixture lookups matched the corresponding single-topic query.
+
+In a mixed edit, 65 channel candidates in code remained literal. Of
+20 displayed topic links, only two forms of a public topic gained an
+anchor. Adding a private receipt changed just the protected link.
+The workflow verified 655 TLS requests, 240 private owner events and
+rollback. Accounting verified 57 requests with one charge and activity
+each and 24 owner events. Both Clippy runs, focused type and lint
+checks, 412 Rust tests (17 ignored) and 330 serial Django tests passed.
+
+Median channel creation with 24 distinct topic links took 14.05 ms
+in Rust and 71.81 ms in Django over 24 warmed samples per backend.
+A session edit took 14.38 ms and 78.33 ms respectively. The benchmark
+verified responses, ignored parameters, source, HTML, client and events.

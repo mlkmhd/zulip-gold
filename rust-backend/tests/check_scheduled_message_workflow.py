@@ -1585,7 +1585,23 @@ def channel_edits(
                 private_url = f"/#narrow/channel/{private.id}-core-team/topic/{anchor}"
                 row = update(WEB, content=raw_link)
                 assert f'href="{private_url}"' in row.rendered_content
+                # Resolve matching topics in both channels together. Names
+                # in code can be candidates but must not become links.
+                literal = " ".join(f"#**unavailable-{i}**" for i in range(65))
+                extra = " ".join(f"#**Denmark>missing-{i}**" for i in range(17))
+                mixed = f"`{literal}` {extra} #**Denmark>{topic}** {raw_link} #**Denmark>{topic.upper()}**"
+                row = update(API, content=mixed)
+                assert f"<code>{literal}</code>" in row.rendered_content
+                assert row.rendered_content.count('class="stream-topic"') == 20
+                assert row.rendered_content.count(f'/with/{msg.id}"') == 2
+                assert row.rendered_content.count("/with/") == 2
+                assert f'href="{private_url}"' in row.rendered_content
+                before_receipt = row.rendered_content
                 UserMessage.objects.create(user_profile=owner.user, message=protected)
+                row = update(WEB, content=mixed)
+                assert row.rendered_content == before_receipt.replace(
+                    f'href="{private_url}"', f'href="{private_url}/with/{protected.id}"'
+                )
                 row = update(API, content=f"See {raw_link}")
                 assert f'href="{private_url}/with/{protected.id}"' in row.rendered_content
             finally:
@@ -3254,7 +3270,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (236 if channel_writes else 128 if direct_writes else 16)
+    assert events.count == (240 if channel_writes else 128 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

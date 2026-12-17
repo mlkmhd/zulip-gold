@@ -7,14 +7,10 @@ use std::{collections::HashMap, sync::LazyLock};
 use regex::Regex;
 use tokio_postgres::{Error, Transaction};
 
-use super::{
-    database::postgres_sql, scheduled_body::attribute, scheduled_permissions::channel_groups,
-};
+use super::{scheduled_body::attribute, scheduled_permissions::channel_groups};
 use crate::{
-    markdown_channel_links::possible_references,
-    markdown_channel_spans::channel_link,
-    markdown_code::escape_code,
-    mention_data::{PROTECTED_TOPIC_ANCHOR_SQL, PUBLIC_TOPIC_ANCHOR_SQL},
+    markdown_channel_links::possible_references, markdown_channel_spans::channel_link,
+    markdown_code::escape_code, mention_data::TOPIC_ANCHORS_SQL,
     message_topic::channel_topic_policy_violation,
 };
 
@@ -50,7 +46,7 @@ impl Channels {
     ) -> Result<Self, Error> {
         let mut channels = Self::default();
         let (names, topics) = possible_references(content);
-        if names.is_empty() || names.len() > 64 || topics.len() > 16 {
+        if names.is_empty() {
             return Ok(channels);
         }
         let names: Vec<_> = names.into_iter().collect();
@@ -105,24 +101,41 @@ impl Channels {
                 },
             );
         }
+        // Only look up history for accessible channels. Keep the original
+        // spellings as keys even when two links refer to the same topic.
+        let mut names = Vec::new();
+        let mut subjects = Vec::new();
+        let mut recipients = Vec::new();
+        let mut public = Vec::new();
         for (name, topic) in topics {
-            let Some(channel) = channels.0.get_mut(&name) else {
+            let Some(channel) = channels.0.get(&name) else {
                 continue;
             };
             if split_topic(&topic).1.is_some() || (channel.empty_only && !topic.is_empty()) {
                 continue;
             }
-            let (query, owner) = if channel.public_history {
-                (PUBLIC_TOPIC_ANCHOR_SQL, realm)
-            } else {
-                (PROTECTED_TOPIC_ANCHOR_SQL, sender)
-            };
-            let anchor = tx
-                .query_opt(&postgres_sql(query), &[&owner, &channel.recipient, &topic])
-                .await?
-                .map(|row| row.try_get::<_, i32>(0).map(i64::from))
-                .transpose()?;
-            channel.anchors.insert(topic, anchor);
+            names.push(name);
+            subjects.push(topic);
+            recipients.push(channel.recipient);
+            public.push(channel.public_history);
+        }
+        if !names.is_empty() {
+            let rows = tx
+                .query(
+                    TOPIC_ANCHORS_SQL,
+                    &[&realm, &sender, &names, &subjects, &recipients, &public],
+                )
+                .await?;
+            for row in rows {
+                let channel = channels
+                    .0
+                    .get_mut(row.try_get::<_, &str>("name")?)
+                    .expect("queried only accessible channels");
+                let anchor: Option<i32> = row.try_get("anchor")?;
+                channel
+                    .anchors
+                    .insert(row.try_get("topic")?, anchor.map(i64::from));
+            }
         }
         Ok(channels)
     }

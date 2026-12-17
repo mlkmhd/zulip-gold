@@ -18,17 +18,54 @@ pub(crate) const GROUP_MEMBERS_SQL: &str = "
     WHERE member.is_active
 ";
 
-pub(crate) const PUBLIC_TOPIC_ANCHOR_SQL: &str = "
-    SELECT id FROM zulip.zerver_message
-    WHERE realm_id = %s AND recipient_id = %s AND is_channel_message
-      AND upper(subject::text) = upper(%s)
-    ORDER BY id DESC LIMIT 1
-";
+// Use the same history predicates for the single-topic Python adapter
+// and the scheduled writer's correlated lookups. Only protected history
+// uses the receipt ID to determine the latest visible message.
+macro_rules! public_anchor {
+    ($realm:literal, $recipient:literal, $topic:literal) => {
+        concat!(
+            "SELECT id FROM zulip.zerver_message
+             WHERE realm_id = ",
+            $realm,
+            " AND recipient_id = ",
+            $recipient,
+            " AND is_channel_message AND upper(subject::text) = upper(",
+            $topic,
+            ")
+             ORDER BY id DESC LIMIT 1"
+        )
+    };
+}
 
-pub(crate) const PROTECTED_TOPIC_ANCHOR_SQL: &str = "
-    SELECT message.id FROM zulip.zerver_usermessage AS receipt
-    JOIN zulip.zerver_message AS message ON message.id = receipt.message_id
-    WHERE receipt.user_profile_id = %s AND message.recipient_id = %s
-      AND message.is_channel_message AND upper(message.subject::text) = upper(%s)
-    ORDER BY receipt.id DESC LIMIT 1
-";
+macro_rules! protected_anchor {
+    ($sender:literal, $recipient:literal, $topic:literal) => {
+        concat!(
+            "SELECT message.id FROM zulip.zerver_usermessage AS receipt
+             JOIN zulip.zerver_message AS message ON message.id = receipt.message_id
+             WHERE receipt.user_profile_id = ",
+            $sender,
+            " AND message.recipient_id = ",
+            $recipient,
+            " AND message.is_channel_message AND upper(message.subject::text) = upper(",
+            $topic,
+            ")
+             ORDER BY receipt.id DESC LIMIT 1"
+        )
+    };
+}
+
+#[cfg(feature = "python")]
+pub(crate) const PUBLIC_TOPIC_ANCHOR_SQL: &str = public_anchor!("%s", "%s", "%s");
+#[cfg(feature = "python")]
+pub(crate) const PROTECTED_TOPIC_ANCHOR_SQL: &str = protected_anchor!("%s", "%s", "%s");
+
+#[cfg(feature = "http")]
+pub(crate) const TOPIC_ANCHORS_SQL: &str = concat!(
+    "SELECT link.name, link.topic, CASE WHEN link.public_history THEN (",
+    public_anchor!("$1", "link.recipient", "link.topic"),
+    ") ELSE (",
+    protected_anchor!("$2", "link.recipient", "link.topic"),
+    ") END AS anchor
+     FROM unnest($3::text[], $4::text[], $5::integer[], $6::boolean[])
+        AS link(name, topic, recipient, public_history)"
+);
