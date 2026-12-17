@@ -1884,6 +1884,24 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update user status through Rust
+
+Set `ZULIP_RUST_USER_STATUS_WRITES=1` to enable status-text updates and
+emoji clearing on `POST /api/v1/users/me/status` and the administrator
+endpoint `POST /api/v1/users/{id}/status`. Configure signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for their web aliases.
+
+The listener stores the status and client attribution in one transaction
+and sends the event to viewers permitted to access the target user. The
+pilot delegates away changes and nonempty emoji selections to Django
+before recording activity or quota.
+
+In staging, scope `user-status-write-map.conf` to the verified host and
+include `user-status-routes.conf` in `app.d/`. Run
+`check_realm_domain_writes.py --statuses` with the same private fixture
+arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
+Restore the read map, validate nginx and reload to roll back.
+
 ## Update organization linkifiers through Rust
 
 Set `ZULIP_RUST_LINKIFIER_CACHE_MANIFEST` to a JSON file with a Memcached

@@ -271,6 +271,7 @@ def main() -> None:
     additional = parser.add_mutually_exclusive_group()
     additional.add_argument("--playgrounds", action="store_true", help="replay playground writes")
     additional.add_argument("--linkifiers", action="store_true", help="replay linkifier writes")
+    additional.add_argument("--statuses", action="store_true", help="replay status writes")
     for tool in (
         "nginx",
         "uwsgi",
@@ -294,7 +295,7 @@ def main() -> None:
     verify_private_database()
     from zerver.models import UserProfile
 
-    if args.playgrounds or args.linkifiers:
+    if args.playgrounds or args.linkifiers or args.statuses:
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
         assert primary.is_realm_admin and not secondary.is_realm_admin
@@ -320,6 +321,11 @@ def main() -> None:
         from check_realm_linkifier_writes import exercise as exercise_linkifiers
 
         flag, routes_map, check = CACHE_FLAG, LINKIFIERS_MAP, exercise_linkifiers
+    elif args.statuses:
+        from check_user_status_writes import MAP as STATUS_MAP
+        from check_user_status_writes import exercise as exercise_statuses
+
+        flag, routes_map, check = "ZULIP_RUST_USER_STATUS_WRITES", STATUS_MAP, exercise_statuses
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (

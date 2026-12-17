@@ -30,6 +30,7 @@ impl<'a> UserStatus<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum StatusUpdateError {
     NoValues,
     MissingEmojiName,

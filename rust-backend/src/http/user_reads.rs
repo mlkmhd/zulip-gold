@@ -61,6 +61,7 @@ use super::{
     unicode_lowercase::UnicodeLowercase,
     user_directory::{self, DirectorySelection, UserIdsError},
     user_status_read::{self, ReadOutcome as StatusReadOutcome},
+    user_status_write::{self, StatusWrite, Target as StatusTarget},
 };
 
 use crate::draft_input::{self, ParseError};
@@ -126,6 +127,7 @@ enum WriteOperation<'a> {
     RealmDomain(&'a RealmDomainChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
+    WriteStatus(&'a StatusWrite),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -157,6 +159,7 @@ impl WriteOperation<'_> {
                 | Self::RealmDomain(RealmDomainChange::Add(..))
                 | Self::RealmPlayground(RealmPlaygroundChange::Add { .. })
                 | Self::RealmLinkifier(RealmLinkifierChange::Add(_))
+                | Self::WriteStatus(_)
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -830,6 +833,7 @@ impl UserReads {
                         || settings.realm_domain_writes
                         || settings.realm_playground_writes
                         || settings.linkifier_cache_manifest.is_some()
+                        || settings.user_status_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -867,6 +871,9 @@ impl UserReads {
             }
             None if settings.linkifier_cache_manifest.is_some() => {
                 return Err("Realm linkifier writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.user_status_writes => {
+                return Err("User status writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -962,6 +969,58 @@ impl UserReads {
                 })
             }
         }
+    }
+
+    async fn update_user_status(
+        &self,
+        input: &StatusWrite,
+        actor: i32,
+        realm: i32,
+        client: i32,
+    ) -> Result<(), ApiError> {
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        let (event, recipients) = match input.apply(&transaction, actor, realm, client).await? {
+            user_status_write::Outcome::Updated { event, recipients } => (event, recipients),
+            user_status_write::Outcome::Rejected(rejection) => {
+                use crate::user_status::StatusUpdateError;
+                use user_status_write::Rejection;
+                return Err(match rejection {
+                    Rejection::MissingUser => ApiError::MissingTargetUser,
+                    Rejection::InactiveUser => ApiError::DeactivatedTargetUser,
+                    Rejection::Restricted => ApiError::RestrictedTargetUser,
+                    Rejection::Bot => ApiError::InvitationBot,
+                    Rejection::Invalid(StatusUpdateError::NoValues) => {
+                        ApiError::BadRequest("Client did not pass any new values.")
+                    }
+                    Rejection::Invalid(StatusUpdateError::MissingEmojiName) => {
+                        ApiError::BadRequest(
+                            "Client must pass emoji_name if they pass either emoji_code or reaction_type.",
+                        )
+                    }
+                });
+            }
+        };
+        let publisher = self
+            .activity
+            .as_ref()
+            .expect("user status writes require notifications");
+        let queues = publisher
+            .notification_queues(realm, &recipients)
+            .await
+            .ok_or(ApiError::NotificationUnavailable)?;
+        transaction.commit().await?;
+        publisher
+            .notify_queues(queues, event)
+            .await
+            .map_err(|error| {
+                eprintln!("Could not confirm user status notification for realm {realm}: {error}");
+                ApiError::NotificationUnavailable
+            })
     }
 
     async fn save_user_topic(
@@ -1768,6 +1827,55 @@ pub(super) async fn update_muted_topic(
     respond_write(state, peer, request, WriteOperation::UpdateMutedTopic).await
 }
 
+pub(super) async fn write_own_user_status(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_user_status(state, peer, StatusTarget::Own, request).await
+}
+
+pub(super) async fn write_user_status_admin(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return user_status_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_user_status(state, peer, StatusTarget::Admin(id), request).await
+}
+
+async fn write_user_status(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    target: StatusTarget,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return user_status_write::django_fallback(browser);
+    };
+    let Some(input) = StatusWrite::from_form(&form, target) else {
+        return user_status_write::django_fallback(browser);
+    };
+    let write = WriteOperation::WriteStatus(&input);
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((write, Ok(form))),
+        Some(Endpoint::UserStatus(None)),
+    )
+    .await
+}
+
 pub(super) async fn create_realm_domain(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -2498,6 +2606,10 @@ async fn respond_with_target(
                 RealmLinkifierChange::Remove(_) => "delete_linkifier",
                 RealmLinkifierChange::Reorder(_) => "reorder_linkifiers",
             },
+            Some(WriteOperation::WriteStatus(input)) => match input.target {
+                StatusTarget::Own => "update_user_status_backend",
+                StatusTarget::Admin(_) => "update_user_status_admin",
+            },
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -2683,6 +2795,14 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::WriteStatus(input) = write {
+                let client = client_id.expect("user status writer client");
+                state.update_user_status(input, user_id, realm_id, client).await?;
+                let extra = ignored_parameters(
+                    &form, &["status_text", "emoji_name", "emoji_code", "reaction_type", "client"],
+                );
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if matches!(write, WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_)) {
                 let prepared = prepared_realm.expect("realm change prepared before accounting");
                 let RealmWriteReply { data, processed, event, recipients } = apply_realm_setting(write, &prepared, &form).await?;
@@ -3164,6 +3284,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
+                | WriteOperation::WriteStatus(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)

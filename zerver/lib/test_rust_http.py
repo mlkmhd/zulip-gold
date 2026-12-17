@@ -42,6 +42,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_CROSS_REALM_BOT_EMAILS", None)
     env.pop("ZULIP_RUST_DM_PIN_WRITES", None)
     env.pop("ZULIP_RUST_USER_TOPIC_WRITES", None)
+    env.pop("ZULIP_RUST_USER_STATUS_WRITES", None)
     env.pop("ZULIP_RUST_REMINDER_DELETES", None)
     env.pop("ZULIP_RUST_REMINDER_NOTE_LIMIT", None)
     env.pop("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES", None)

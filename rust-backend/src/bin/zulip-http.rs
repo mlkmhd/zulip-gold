@@ -177,6 +177,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")? {
                 return Err("User status read pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_USER_STATUS_WRITES")? {
+                return Err("User status writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")? {
                 return Err(
                     "Subscription status read pilot requires ZULIP_RUST_DATABASE_URL".into(),
@@ -546,6 +549,7 @@ async fn user_read_router(
             realm_presence_rehearsal,
             own_subscription_threshold,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
+            user_status_writes: enabled("ZULIP_RUST_USER_STATUS_WRITES")?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,
             channel_members_read_pilot: enabled("ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT")?,

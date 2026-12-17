@@ -317,6 +317,7 @@ async fn verify_tcp(root: &Path) {
         user_group_membership_read_pilot: false,
         channel_id_read_pilot: false,
         user_status_read_pilot: false,
+        user_status_writes: false,
         subscription_status_read_pilot: false,
         subscribed_channels_read_pilot: false,
         channel_members_read_pilot: false,

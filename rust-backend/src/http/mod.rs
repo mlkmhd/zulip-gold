@@ -92,6 +92,7 @@ mod user_agent;
 pub mod user_directory;
 mod user_reads;
 mod user_status_read;
+mod user_status_write;
 mod user_topics;
 mod visible_target;
 
@@ -108,6 +109,7 @@ pub struct UserReadConfig<'a> {
     pub user_group_membership_read_pilot: bool,
     pub channel_id_read_pilot: bool,
     pub user_status_read_pilot: bool,
+    pub user_status_writes: bool,
     pub own_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_email_rehearsal: Option<peer_profile_card::EmailRehearsal>,
@@ -248,6 +250,7 @@ pub async fn router_with_user_reads(
         return Err("Own profile rehearsal requires signed Django sessions".into());
     }
     let user_status_read_pilot = config.user_status_read_pilot;
+    let user_status_writes = config.user_status_writes;
     if user_status_read_pilot && !browser_enabled {
         return Err("User status read pilot requires signed Django sessions".into());
     }
@@ -345,6 +348,7 @@ pub async fn router_with_user_reads(
                 || realm_domain_writes
                 || realm_playground_writes
                 || linkifier_writes
+                || user_status_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -518,11 +522,31 @@ pub async fn router_with_user_reads(
             .route("/api/v1/users/me", read.clone())
             .route("/json/users/me", read);
     }
-    if user_status_read_pilot {
-        let status = get(user_reads::get_user_status);
-        routes = routes
-            .route(user_status_read::PATH, status.clone())
-            .route(user_status_read::SESSION_PATH, status);
+    if user_status_read_pilot || user_status_writes {
+        let admin_write = post(user_reads::write_user_status_admin)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let own_write = post(user_reads::write_own_user_status)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let read = get(user_reads::get_user_status);
+        let combined = get(user_reads::get_user_status)
+            .post(user_reads::write_user_status_admin)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let method = |writes| match (user_status_read_pilot, writes) {
+            (true, true) => combined.clone(),
+            (true, false) => read.clone(),
+            (false, _) => admin_write.clone(),
+        };
+        routes = routes.route(user_status_read::PATH, method(user_status_writes));
+        if user_status_writes {
+            routes = routes.route(user_status_write::PATH, own_write.clone());
+        }
+        let browser_status_write = browser_enabled && web_writes_enabled && user_status_writes;
+        if user_status_read_pilot || browser_status_write {
+            routes = routes.route(user_status_read::SESSION_PATH, method(browser_status_write));
+        }
+        if browser_status_write {
+            routes = routes.route(user_status_write::SESSION_PATH, own_write);
+        }
     }
     if subscription_status_read_pilot {
         let read = get(user_reads::get_subscription_status);
