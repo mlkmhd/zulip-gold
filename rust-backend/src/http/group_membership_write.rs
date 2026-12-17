@@ -113,23 +113,8 @@ impl Change {
             return Ok(None);
         }
         let workplace: i64 = row.try_get("workplace_users_group_id")?;
-        let other_effects: bool = transaction
-            .query_one(
-                "WITH RECURSIVE supergroups(id) AS (
-                 SELECT $1::bigint
-                 UNION
-                 SELECT edge.supergroup_id FROM zulip.zerver_groupgroupmembership AS edge
-                 JOIN supergroups ON supergroups.id = edge.subgroup_id
-             )
-             SELECT EXISTS(SELECT 1 FROM supergroups WHERE id=$2)
-                 OR EXISTS(SELECT 1 FROM zulip.zerver_stream AS s
-                           JOIN supergroups AS g ON g.id IN (s.can_add_subscribers_group_id,
-                               s.can_administer_channel_group_id, s.can_subscribe_group_id)
-                           WHERE s.realm_id=$3)",
-                &[&self.group, &workplace, &realm],
-            )
-            .await?
-            .try_get(0)?;
+        let other_effects =
+            has_billing_or_metadata_effects(&transaction, self.group, workplace, realm).await?;
         if other_effects {
             return Ok(None);
         }
@@ -200,4 +185,28 @@ pub(super) fn django_fallback(browser: bool) -> Response {
         [("x-accel-redirect", location)],
     )
         .into_response()
+}
+
+pub(super) async fn has_billing_or_metadata_effects(
+    tx: &Transaction<'_>,
+    group: i64,
+    workplace: i64,
+    realm: i32,
+) -> Result<bool, Error> {
+    tx.query_one(
+        "WITH RECURSIVE supergroups(id) AS (
+                 SELECT $1::bigint
+                 UNION
+                 SELECT edge.supergroup_id FROM zulip.zerver_groupgroupmembership AS edge
+                 JOIN supergroups ON supergroups.id = edge.subgroup_id
+             )
+             SELECT EXISTS(SELECT 1 FROM supergroups WHERE id=$2)
+                 OR EXISTS(SELECT 1 FROM zulip.zerver_stream AS s
+                           JOIN supergroups AS g ON g.id IN (s.can_add_subscribers_group_id,
+                               s.can_administer_channel_group_id, s.can_subscribe_group_id)
+                           WHERE s.realm_id=$3)",
+        &[&group, &workplace, &realm],
+    )
+    .await?
+    .try_get(0)
 }

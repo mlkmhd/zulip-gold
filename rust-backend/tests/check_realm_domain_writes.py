@@ -366,6 +366,9 @@ def main() -> None:
     additional.add_argument(
         "--group-deactivate", action="store_true", help="replay user group deactivation"
     )
+    additional.add_argument(
+        "--group-subgroups", action="store_true", help="replay user subgroup updates"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -416,6 +419,7 @@ def main() -> None:
         or args.message_edits
         or args.group_create
         or args.group_deactivate
+        or args.group_subgroups
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -585,6 +589,12 @@ def main() -> None:
         from check_multiuse_invite_write import policy_environment as cache_environment
 
         flag, routes_map, check = CONFIG, MULTIUSE_INVITE_MAP, exercise_multiuse_invite
+    elif args.group_subgroups:
+        from check_group_subgroups_write import CONFIG
+        from check_group_subgroups_write import MAP as GROUP_SUBGROUPS_MAP
+        from check_group_subgroups_write import exercise as exercise_group_subgroups
+
+        flag, routes_map, check = CONFIG, GROUP_SUBGROUPS_MAP, exercise_group_subgroups
     elif args.group_deactivate:
         from check_group_deactivate_write import CONFIG
         from check_group_deactivate_write import MAP as GROUP_DEACTIVATE_MAP

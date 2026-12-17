@@ -2480,6 +2480,23 @@ billing. Use the private nginx `group-membership-write-map.conf` and
 staging fixture to check permissions, audits, events and routing after
 rollback.
 
+## Update supported user group subgroups through Rust
+
+Set `ZULIP_RUST_GROUP_SUBGROUPS_WRITES=1` for `POST` on
+`/api/v1/user_groups/{id}/subgroups` and `/json/user_groups/{id}/subgroups`.
+The listener requires PostgreSQL and RabbitMQ. Browser requests use signed
+sessions and CSRF. Rust checks the permission for adding or removing
+subgroups and locks the affected group graph to prevent cycles. Changes and
+audit entries for the parent and children commit together. Active realm
+users receive the subgroup event after commit.
+
+Django handles requests that add and remove at once, use the historical
+`/members` subgroup parameters, or affect channel metadata or workplace
+billing. Load `group-subgroups-write-map.conf` and
+`group-subgroups-write-routes.conf` in the private nginx fixture. Run
+`tests/check_realm_domain_writes.py --group-subgroups` to compare both aliases,
+permissions, audit entries, events and rollback.
+
 ## Change a user group's name and description through Rust
 
 Set `ZULIP_RUST_GROUP_METADATA_WRITES=1` to enable `PATCH` on

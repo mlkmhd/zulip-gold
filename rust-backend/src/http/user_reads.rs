@@ -50,6 +50,7 @@ use super::{
     group_listing_request::{self, ReadError as GroupReadError},
     group_membership_write::{self, Change as GroupMembershipChange},
     group_metadata_write::{self, Change as GroupMetadataChange},
+    group_subgroups_write::{self, Change as GroupSubgroupsChange},
     invitation_reads::{self, InvitationRead},
     invitation_write::{self, Kind as InviteKind},
     linkifiers,
@@ -130,6 +131,7 @@ enum Endpoint {
     PushTokenWrite,
     PushRegistrationWrite,
     GroupMetadataWrite,
+    GroupSubgroupsWrite,
     GroupDeactivateWrite,
     GroupCreateWrite,
     GroupMembershipWrite,
@@ -205,6 +207,7 @@ enum WriteOperation<'a> {
     WritePushToken(&'a PushTokenChange),
     WritePushRegistration(&'a PushRegistrationChange),
     WriteGroupMetadata(&'a GroupMetadataChange),
+    WriteGroupSubgroups(&'a GroupSubgroupsChange),
     WriteGroupDeactivate(i64),
     WriteGroupCreate(&'a GroupCreateChange),
     WriteGroupMembership(&'a GroupMembershipChange),
@@ -285,6 +288,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::WriteGroupSubgroups(_)
                 | Self::WriteGroupDeactivate(_)
                 | Self::WriteGroupCreate(_)
                 | Self::WritePushRegistration(_)
@@ -328,6 +332,7 @@ impl Endpoint {
             Self::RealmDomains => "list_realm_domains",
             Self::RealmUserDefaults => "update_realm_user_settings_defaults",
             Self::GroupMetadataWrite => "edit_user_group",
+            Self::GroupSubgroupsWrite => "update_subgroups_of_user_group",
             Self::GroupDeactivateWrite => "deactivate_user_group",
             Self::GroupCreateWrite => "add_user_group",
             Self::GroupMembershipWrite => "update_user_group_backend",
@@ -574,6 +579,7 @@ impl Endpoint {
             | Self::RealmUserDefaults
             | Self::MultiuseInviteWrite
             | Self::GroupMetadataWrite
+            | Self::GroupSubgroupsWrite
             | Self::GroupDeactivateWrite
             | Self::GroupCreateWrite
             | Self::GroupMembershipWrite
@@ -1104,6 +1110,7 @@ impl UserReads {
                         || settings.local_push_token_writes
                         || settings.push_registration_mobile_shards.is_some()
                         || settings.group_metadata_writes
+                        || settings.group_subgroups_writes
                         || settings.group_deactivate_writes
                         || settings.group_create_writes
                         || settings.group_membership_writes
@@ -1182,6 +1189,9 @@ impl UserReads {
             }
             None if settings.group_deactivate_writes => {
                 return Err("User group deactivation requires ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.group_subgroups_writes => {
+                return Err("Group subgroup updates require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.group_metadata_writes => {
                 return Err("User group metadata writes require ZULIP_RUST_AMQP_URL".into());
@@ -3749,6 +3759,37 @@ pub(super) async fn write_group_deactivate(
     .await
 }
 
+pub(super) async fn write_group_subgroups(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return group_subgroups_write::django_fallback(browser);
+    };
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(group) = id.parse() else {
+        return group_subgroups_write::django_fallback(browser);
+    };
+    let Some(change) = GroupSubgroupsChange::from_form(group, &form) else {
+        return group_subgroups_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteGroupSubgroups(&change), Ok(form))),
+        Some(Endpoint::GroupSubgroupsWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_group_membership(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4850,6 +4891,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
+            Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageContent(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
@@ -4949,6 +4991,7 @@ async fn respond_with_target(
         let mut channel_email = None;
         let mut group_writer = None;
         let mut prepared_group_metadata = None;
+        let mut prepared_group_subgroups = None;
         let mut prepared_group_deactivate = None;
         let mut prepared_group_create = None;
         let mut message_content_writer = None;
@@ -5005,7 +5048,14 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
-            if let Some(WriteOperation::WriteGroupDeactivate(group)) = write {
+            if let Some(WriteOperation::WriteGroupSubgroups(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_group_subgroups = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_group_subgroups.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteGroupDeactivate(group)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
@@ -5264,7 +5314,14 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
-            if let Some(WriteOperation::WriteGroupDeactivate(group)) = write {
+            if let Some(WriteOperation::WriteGroupSubgroups(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_group_subgroups = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_group_subgroups.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteGroupDeactivate(group)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
@@ -5611,6 +5668,18 @@ async fn respond_with_target(
                     })?;
                 }
                 let extra = ignored_parameters(&form, &["client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_group_subgroups {
+                let activity = state.activity.as_ref().expect("subgroup update requires RabbitMQ");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                prepared.transaction.commit().await?;
+                activity.notify_queues(queues, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm subgroup update event for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, group_subgroups_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let Some(prepared) = prepared_group_membership {
@@ -6461,6 +6530,7 @@ async fn respond_with_target(
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
+                | WriteOperation::WriteGroupSubgroups(_)
                 | WriteOperation::WriteGroupDeactivate(_)
                 | WriteOperation::WriteGroupCreate(_)
                 | WriteOperation::WriteGroupMembership(_)
@@ -6563,6 +6633,7 @@ async fn respond_with_target(
             Endpoint::PushTokenWrite => push_token_write::django_fallback(browser),
             Endpoint::PushRegistrationWrite => push_registration_write::django_fallback(browser),
             Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
+            Endpoint::GroupSubgroupsWrite => group_subgroups_write::django_fallback(browser),
             Endpoint::GroupDeactivateWrite => group_deactivate_write::django_fallback(browser),
             Endpoint::GroupCreateWrite => group_create_write::django_fallback(browser),
             Endpoint::GroupMembershipWrite => group_membership_write::django_fallback(browser),
@@ -6908,6 +6979,7 @@ fn error_response(
             | Endpoint::RealmUserDefaults
             | Endpoint::MultiuseInviteWrite
             | Endpoint::GroupMetadataWrite
+            | Endpoint::GroupSubgroupsWrite
             | Endpoint::GroupDeactivateWrite
             | Endpoint::GroupCreateWrite
             | Endpoint::GroupMembershipWrite

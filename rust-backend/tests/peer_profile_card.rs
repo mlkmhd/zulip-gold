@@ -344,6 +344,7 @@ async fn verify_tcp(root: &Path) {
         local_push_token_writes: false,
         push_registration_mobile_shards: None,
         group_metadata_writes: false,
+        group_subgroups_writes: false,
         group_deactivate_writes: false,
         group_create_writes: false,
         group_membership_writes: false,
