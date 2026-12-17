@@ -9,6 +9,7 @@ from statistics import median
 from time import perf_counter, time
 from typing import TYPE_CHECKING
 
+import pyvips
 from check_draft_workflow import Actor, Events
 from check_scheduled_message_workflow import take_thumbnail
 from django.conf import settings
@@ -70,8 +71,11 @@ def exercise(
     images = ROOT / "static" / "images" / "test-images"
     png = (images / "avatars" / "example_profile_picture.png").read_bytes()
     small_png = (images / "checkbox.png").read_bytes()
+    rotated = pyvips.Image.new_from_buffer(small_png, "").embed(0, 0, 72, 50).copy()
+    rotated.set_type(pyvips.GValue.gint_type, "orientation", 6)
+    jpeg = rotated.jpegsave_buffer()
     expected_images = {}
-    for sample in (png, small_png):
+    for sample in (png, small_png, jpeg):
         with libvips_check_image(sample, truncated_animation=True) as original:
             width, height = original.width, original.height
             if "orientation" in original.get_fields() and 5 <= original.get("orientation") <= 8:
@@ -174,7 +178,7 @@ def exercise(
                 image.original_height_px,
                 image.frames,
             ) == expected_images[data]
-            assert image.thumbnail_metadata == [] and image.content_type == "image/png"
+            assert image.thumbnail_metadata == [] and image.content_type == mime
             wait_until(lambda: take_thumbnail(events, image.id, item.path_id))
         else:
             assert not preview.exists()
@@ -221,6 +225,11 @@ def exercise(
         request(upstream, "safe.info", b"Synthetic text.", "text/plain", route=WEB)
         request(upstream, "empty.bin", b"", "application/octet-stream")
         request(fallback, "unicode.txt", "café".encode(), "text/plain", route=WEB)
+        for codec in ("utf-8-sig", "utf-16", "utf-32"):
+            request(upstream, f"unicode-{codec}.txt", "متن آزمایشی".encode(codec), "text/plain")
+        request(upstream, "sound.mp3", b"Synthetic audio", "audio/mpeg", route=WEB)
+        request(upstream, "example.pdf", b"%PDF-1.4\n% Synthetic document", "application/pdf")
+        request(upstream, "example.mp4", b"Synthetic video", "video/mp4")
         timings.extend(
             request(upstream, f"stage-three-{index}.txt", b"Next sample.\n", "text/plain")
             for index in range(4)
@@ -228,6 +237,7 @@ def exercise(
         image_timings = [
             request(upstream, "ordinary.png", png, "image/png"),
             request(upstream, "tiny.png", small_png, "image/png", route=WEB),
+            request(upstream, "rotated.jpg", jpeg, "image/jpeg", route=WEB),
         ]
         request(fallback, "invalid.png", b"Not an image", "image/png", route=WEB)
         clear()
@@ -261,7 +271,9 @@ def exercise(
             f"{proxy.requests} local attachment upload TLS requests, {activity.count} quota charges and activities, {events.count} ordered owner events"
         )
         print(f"Median local attachment upload: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
-        print(f"Median local PNG upload: Django {django_png_ms:.2f} ms, Rust {rust_png_ms:.2f} ms")
+        print(
+            f"Median local image upload: Django {django_png_ms:.2f} ms, Rust {rust_png_ms:.2f} ms"
+        )
     finally:
         clear()
         realm.custom_upload_quota_gb = original_quota

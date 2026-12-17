@@ -2055,12 +2055,14 @@ Set `ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG` to a JSON file with `root`,
 `address`, `key_prefixes` and `max_file_bytes`. These are the local upload
 root, Memcached address and prefixes, and the deployment's file size limit
 in bytes. POST `/api/v1/user_uploads` and `/json/user_uploads` accept a
-single multipart file with a simple filename and an octet-stream, supported
-ASCII text, or still PNG content type in self-hosted realms. The listener
-checks the realm storage quota, saves the original bytes and attachment,
-refreshes the storage usage cache and sends the owner an attachment event.
-For PNGs it reads the dimensions with libvips, records the image metadata
-and publishes a job for the existing thumbnail worker.
+single multipart file with a simple filename in self-hosted realms.
+Supported types include octet-stream, PDF, common audio and video, text
+in ASCII or with a standard Unicode byte order mark, and still PNG and
+JPEG images. The listener checks the realm storage quota, saves the
+original bytes and attachment, refreshes the storage usage cache and
+sends the owner an attachment event. For images it reads the dimensions
+with libvips, applies the orientation, records the image metadata and
+publishes a job for the existing thumbnail worker.
 
 Use `attachment-upload-map.conf` and `attachment-upload-routes.conf` in staging.
 `check_realm_domain_writes.py --attachment-upload` compares saved bytes,

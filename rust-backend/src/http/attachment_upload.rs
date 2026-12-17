@@ -12,13 +12,32 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::{
     attachment_delete::{Storage, realm_upload_usage},
-    local_images,
+    local_images::{self, AttachmentImage},
     realm_write::RealmWrite,
     scheduled_previews::Thumbnail,
 };
 
 pub(super) const PATH: &str = "/api/v1/user_uploads";
 pub(super) const SESSION_PATH: &str = "/json/user_uploads";
+
+const UPLOAD_TYPES: &[&str] = &[
+    "application/octet-stream",
+    "application/pdf",
+    "audio/aac",
+    "audio/flac",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/vnd.wave",
+    "audio/wav",
+    "audio/webm",
+    "audio/x-wav",
+    "image/jpeg",
+    "image/png",
+    "text/plain",
+    "video/mp4",
+    "video/quicktime",
+    "video/webm",
+];
 
 pub struct Config {
     pub(super) storage: Arc<Storage>,
@@ -48,6 +67,7 @@ pub(super) struct Input {
     filename: String,
     content_type: &'static str,
     data: Bytes,
+    image: Option<AttachmentImage>,
 }
 
 pub(super) struct Prepared<'a> {
@@ -72,18 +92,31 @@ impl Input {
         {
             return None;
         }
-        let mime = match field.content_type()? {
-            "text/plain" => "text/plain",
-            "application/octet-stream" => "application/octet-stream",
-            "image/png" => "image/png",
-            _ => return None,
-        };
+        // Django retains the declared MIME spelling. Only accept the exact common forms.
+        let declared = field.headers().get("content-type")?.to_str().ok()?;
+        let mime = UPLOAD_TYPES
+            .iter()
+            .copied()
+            .find(|&known| known == declared)?;
         let data = field.bytes().await.ok()?;
         if data.len() > max_bytes || multipart.next_field().await.ok()?.is_some() {
             return None;
         }
         let content_type = match mime {
             "text/plain" if data.is_empty() => mime,
+            "text/plain" if data.starts_with(b"\xef\xbb\xbf") => {
+                "text/plain; charset=\"UTF-8-SIG\""
+            }
+            "text/plain"
+                if data.starts_with(b"\xff\xfe\x00\x00")
+                    || data.starts_with(b"\x00\x00\xfe\xff") =>
+            {
+                "text/plain; charset=\"UTF-32\""
+            }
+            "text/plain" if data.starts_with(b"\xfe\xff\x00\x00") => return None,
+            "text/plain" if data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff") => {
+                "text/plain; charset=\"UTF-16\""
+            }
             "text/plain"
                 if data.len() < 32 * 1024
                     && data
@@ -93,13 +126,19 @@ impl Input {
                 "text/plain; charset=\"ascii\""
             }
             "text/plain" => return None,
-            "image/png" if !data.starts_with(b"\x89PNG\r\n\x1a\n") => return None,
             _ => mime,
+        };
+        let image = match mime {
+            "image/png" if data.starts_with(b"\x89PNG\r\n\x1a\n") => Some(AttachmentImage::Png),
+            "image/jpeg" if data.starts_with(b"\xff\xd8\xff") => Some(AttachmentImage::Jpeg),
+            "image/png" | "image/jpeg" => return None,
+            _ => None,
         };
         Some(Self {
             filename,
             content_type,
             data,
+            image,
         })
     }
 
@@ -125,10 +164,12 @@ impl Input {
         {
             return Ok(None);
         }
-        let dimensions = if self.content_type == "image/png" {
+        let dimensions = if let Some(kind) = self.image {
             let source = self.data.clone();
-            let Ok(Some(dimensions)) =
-                tokio::task::spawn_blocking(move || local_images::png_dimensions(&source)).await
+            let Ok(Some(dimensions)) = tokio::task::spawn_blocking(move || {
+                local_images::attachment_dimensions(&source, kind)
+            })
+            .await
             else {
                 return Ok(None);
             };

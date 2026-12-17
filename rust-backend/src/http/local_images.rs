@@ -99,10 +99,16 @@ pub(super) enum Shape {
     FitDown { width: i32, height: i32 },
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AttachmentImage {
+    Png,
+    Jpeg,
+}
+
 // Render local PNG avatars with the same libvips operations as Django.
 #[cfg(unix)]
 mod linux {
-    use super::Shape;
+    use super::{AttachmentImage, Shape};
     use std::{
         ffi::{c_char, c_int, c_void},
         ptr,
@@ -111,14 +117,15 @@ mod linux {
 
     const MAX_PIXELS: u64 = 90_000_000;
     type NewImage = unsafe extern "C" fn(*const c_void, usize, *const c_char, ...) -> *mut c_void;
-    type LoadPng = unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, ...) -> c_int;
+    type LoadImage = unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, ...) -> c_int;
     type Thumbnail =
         unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, c_int, ...) -> c_int;
     type SavePng = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut usize, ...) -> c_int;
 
     struct Vips {
         new_image: NewImage,
-        load_png: LoadPng,
+        load_png: LoadImage,
+        load_jpeg: LoadImage,
         thumbnail: Thumbnail,
         save_png: SavePng,
         width: unsafe extern "C" fn(*const c_void) -> c_int,
@@ -156,7 +163,8 @@ mod linux {
             let init = symbol!(c"vips_init", unsafe extern "C" fn(*const c_char) -> c_int);
             let vips = Self {
                 new_image: symbol!(c"vips_image_new_from_buffer", NewImage),
-                load_png: symbol!(c"vips_pngload_buffer", LoadPng),
+                load_png: symbol!(c"vips_pngload_buffer", LoadImage),
+                load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SavePng),
                 width: symbol!(
@@ -275,12 +283,16 @@ mod linux {
         VIPS.get_or_init(Vips::load).is_some()
     }
 
-    pub(super) fn png_dimensions(data: &[u8]) -> Option<[i32; 2]> {
+    pub(super) fn attachment_dimensions(data: &[u8], kind: AttachmentImage) -> Option<[i32; 2]> {
         let vips = VIPS.get_or_init(Vips::load).as_ref()?;
         let mut value = ptr::null_mut();
-        // Select the PNG loader explicitly and keep the borrowed buffer alive for the image.
+        let load = match kind {
+            AttachmentImage::Png => vips.load_png,
+            AttachmentImage::Jpeg => vips.load_jpeg,
+        };
+        // Select a specific loader and keep the borrowed buffer alive for the image.
         let result = unsafe {
-            (vips.load_png)(
+            load(
                 data.as_ptr().cast(),
                 data.len(),
                 &mut value,
@@ -352,12 +364,12 @@ mod linux {
     }
 }
 
-pub(super) fn png_dimensions(data: &[u8]) -> Option<[i32; 2]> {
+pub(super) fn attachment_dimensions(data: &[u8], kind: AttachmentImage) -> Option<[i32; 2]> {
     #[cfg(unix)]
-    return linux::png_dimensions(data);
+    return linux::attachment_dimensions(data, kind);
     #[cfg(not(unix))]
     {
-        let _ = data;
+        let _ = (data, kind);
         None
     }
 }
