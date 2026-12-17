@@ -13980,3 +13980,28 @@ On the local fixture, rejecting a new five-person DM took a median
 retaining the inactive recipient took 6.89 ms versus 9.18 ms. Each
 median covers 24 warmed samples with upstream and error checks. The
 group creation rejection was slower in Rust in this run.
+
+### Cross-realm recipients for scheduled direct messages
+
+The scheduled writer accepts the same configured bot list as drafts.
+A foreign recipient must first resolve by delivery address, even for
+a request whose body is empty. The later check of conversation members
+uses public addresses and runs after visibility and account status.
+The authenticated sender must still belong to the sending realm.
+
+With both DM policies set to Nobody, the isolated fixture created a
+scheduled message to an allowed system bot, verified its group and
+active subscriptions, rejected a move to an unrelated foreign user
+and edited the original via session authentication. It compared
+errors, source, owner events and rollback across 448 TLS requests and
+140 private events. Without the list, a separate run verified the
+Django upstream for foreign IDs across both aliases (295 TLS requests,
+82 private events overall). Redis and the activity queue each recorded
+51 entries across 51 requests, with 24 events for successful writes.
+
+Both Clippy configurations, focused type and lint checks, 360 Rust
+tests (17 ignored) and 311 serial Django tests passed. Over 24 warmed
+samples per route, local medians for API creation to the bot were
+13.31 ms in Rust and 17.07 ms in Django. Session edits retaining the
+recipient took 12.92 ms and 21.29 ms respectively. The benchmark
+verified upstream selection, the saved recipient and owner events.

@@ -66,17 +66,19 @@ pub(super) fn first_inactive(
     }
 }
 
-// Run only on a failed lookup or invalid body. A user from another
-// realm may be an allowed cross-realm bot, which Django must resolve.
+// Run only on a failed lookup or invalid body. Django first looks up
+// foreign IDs using the delivery address, before validating body text.
 pub(super) async fn invalid_user<'a>(
     tx: &Transaction<'_>,
     realm: i32,
     ids: &[i32],
+    explicit: bool,
+    bots: Option<&HashSet<String>>,
 ) -> Result<Option<Preparation<'a>>, Error> {
     let mut missing = HashSet::new();
     for row in tx
         .query(
-            "SELECT DISTINCT requested.id, u.id IS NULL
+            "SELECT DISTINCT requested.id, u.delivery_email
          FROM unnest($1::int[]) AS requested(id)
          LEFT JOIN zulip.zerver_userprofile u ON u.id = requested.id
          WHERE u.realm_id IS DISTINCT FROM $2",
@@ -84,13 +86,19 @@ pub(super) async fn invalid_user<'a>(
         )
         .await?
     {
-        if !row.try_get::<_, bool>(1)? {
-            return Ok(Some(Preparation::Delegate));
+        if let Some(email) = row.try_get::<_, Option<&str>>(1)? {
+            let Some(bots) = bots else {
+                return Ok(Some(Preparation::Delegate));
+            };
+            if crate::draft_recipients::is_cross_realm_bot(email, bots) {
+                continue;
+            }
         }
         missing.insert(row.try_get::<_, i32>(0)?);
     }
     Ok(match missing.len() {
         0 => None,
+        _ if !explicit => missing.into_iter().min().map(Preparation::InvalidUser),
         1 => missing.into_iter().next().map(Preparation::InvalidUser),
         _ if ids.len() > MAX_SET_ORDER_IDS => Some(Preparation::Delegate),
         _ => set_order(ids)

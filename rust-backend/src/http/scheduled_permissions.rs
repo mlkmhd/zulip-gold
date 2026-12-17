@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::database::postgres_sql;
 use crate::{
+    draft_recipients::is_cross_realm_bot,
     role_permissions::has_system_group_permission,
     send_permissions::{
         CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL, CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL,
@@ -91,6 +94,7 @@ impl DirectPolicy {
 
 pub(super) enum DirectError {
     Inaccessible,
+    CrossRealm,
     Deactivated(String),
 }
 
@@ -100,25 +104,28 @@ pub(super) async fn check(
     realm: i32,
     members: &[i32],
     requested: Option<&[i32]>,
+    bots: Option<&HashSet<String>>,
 ) -> Result<Decision<DirectPolicy, DirectError>, Error> {
     let people = tx.query(
-        "SELECT u.id, u.role, u.is_bot,
-                CASE WHEN NOT u.is_active AND NOT u.is_mirror_dummy THEN u.email END AS inactive_email,
-                statement_timestamp() - u.date_joined < r.waiting_period_threshold * interval '24 hours' AS provisional,
+        "SELECT u.id, u.role, u.is_bot, u.realm_id, u.email,
+                CASE WHEN u.realm_id <> r.id THEN u.delivery_email END AS foreign_email,
+                (NOT u.is_active AND NOT u.is_mirror_dummy) OR home.deactivated AS inactive,
+                statement_timestamp() - u.date_joined < home.waiting_period_threshold * interval '24 hours' AS provisional,
                 r.can_access_all_users_group_id AS visibility_id,
                 r.direct_message_permission_group_id AS permission_id,
                 r.direct_message_initiator_group_id AS initiator_id,
                 permission.name AS permission, initiator.name AS initiator
          FROM zulip.zerver_realm r
-         JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
+         JOIN zulip.zerver_userprofile u ON u.id = ANY($2)
+         JOIN zulip.zerver_realm home ON home.id = u.realm_id
          LEFT JOIN zulip.zerver_namedusergroup permission
            ON permission.usergroup_ptr_id = r.direct_message_permission_group_id
           AND permission.is_system_group AND permission.realm_id = r.id
          LEFT JOIN zulip.zerver_namedusergroup initiator
            ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
           AND initiator.is_system_group AND initiator.realm_id = r.id
-         WHERE r.id = $1 AND NOT r.deactivated AND u.id = ANY($2)
-           AND (u.is_active OR u.id <> $3)
+         WHERE r.id = $1 AND NOT r.deactivated
+           AND (u.id <> $3 OR (u.is_active AND u.realm_id = r.id))
          ORDER BY u.id",
         &[&realm, &members, &sender],
     ).await?;
@@ -129,6 +136,17 @@ pub(super) async fn check(
     let sender_row = &people[members.binary_search(&sender).expect("sender in DM")];
     if members.len() == 1 {
         return Ok(Decision::Checked(DirectPolicy::Allowed));
+    }
+    // Addressee resolves IDs by delivery address. On failure the caller
+    // selects the first invalid ID, including any missing recipients.
+    let mut foreign = false;
+    for row in &people {
+        if let Some(email) = row.try_get::<_, Option<&str>>("foreign_email")? {
+            if !bots.is_some_and(|trusted| is_cross_realm_bot(email, trusted)) {
+                return Ok(Decision::Delegate);
+            }
+            foreign = true;
+        }
     }
     // Guest visibility is checked before looking up or creating a DM group.
     // Otherwise an attempted send could itself create shared subscriptions.
@@ -166,8 +184,8 @@ pub(super) async fn check(
     // the recipient's public email and must never expose an invisible user.
     let mut inactive = std::collections::BTreeMap::new();
     for row in &people {
-        if let Some(email) = row.try_get::<_, Option<String>>("inactive_email")? {
-            inactive.insert(row.try_get::<_, i32>("id")?, email);
+        if row.try_get::<_, bool>("inactive")? {
+            inactive.insert(row.try_get::<_, i32>("id")?, row.try_get("email")?);
         }
     }
     if !inactive.is_empty() {
@@ -177,6 +195,19 @@ pub(super) async fn check(
                 None => Decision::Delegate,
             },
         );
+    }
+    // validate_recipient_user_profiles uses the public address for
+    // this second check, which includes the sender.
+    if foreign && let Some(trusted) = bots {
+        let mut realms = HashSet::new();
+        for row in &people {
+            if !is_cross_realm_bot(row.try_get("email")?, trusted) {
+                realms.insert(row.try_get::<_, i32>("realm_id")?);
+            }
+        }
+        if realms.len() > 1 {
+            return Ok(Decision::Denied(DirectError::CrossRealm));
+        }
     }
     // Bot senders and conversations with no other human are exempt
     // from both DM policies, after the recipient visibility check.

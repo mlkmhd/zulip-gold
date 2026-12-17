@@ -281,6 +281,7 @@ impl ScheduledWrite {
             .as_deref()
             .or(previous_content.as_deref())
             .expect("content supplied by request or locked job");
+        let bots = self.config.cross_realm_bot_emails.as_deref();
         let content = match normalize_body(raw, self.config.max_message_length) {
             Ok(content) => content.into_owned(),
             Err(error) => {
@@ -289,7 +290,10 @@ impl ScheduledWrite {
                 // group creation nor posting policy runs for a bad body.
                 match &target {
                     Target::Direct(ids) => {
-                        if let Some(result) = invalid_user(&transaction, realm, ids).await? {
+                        if let Some(result) =
+                            invalid_user(&transaction, realm, ids, self.target.is_some(), bots)
+                                .await?
+                        {
                             return Ok(result);
                         }
                     }
@@ -366,12 +370,25 @@ impl ScheduledWrite {
                 members.push(sender);
                 members.sort_unstable();
                 members.dedup();
-                match scheduled_permissions::check(&transaction, sender, realm, &members, requested)
-                    .await?
+                match scheduled_permissions::check(
+                    &transaction,
+                    sender,
+                    realm,
+                    &members,
+                    requested,
+                    bots,
+                )
+                .await?
                 {
                     Decision::Delegate => {
-                        if let Some(Target::Direct(ids)) = &self.target
-                            && let Some(result) = invalid_user(&transaction, realm, ids).await?
+                        if let Some(result) = invalid_user(
+                            &transaction,
+                            realm,
+                            requested.unwrap_or(&members),
+                            requested.is_some(),
+                            bots,
+                        )
+                        .await?
                         {
                             return Ok(result);
                         }
@@ -380,6 +397,11 @@ impl ScheduledWrite {
                     Decision::Denied(DirectError::Inaccessible) => {
                         return Ok(Preparation::Rejected(
                             "You do not have permission to access some of the recipients.",
+                        ));
+                    }
+                    Decision::Denied(DirectError::CrossRealm) => {
+                        return Ok(Preparation::Rejected(
+                            "You can't send direct messages outside of your organization.",
                         ));
                     }
                     Decision::Denied(DirectError::Deactivated(email)) => {
@@ -594,6 +616,7 @@ mod tests {
             ScheduledWriteConfig {
                 max_message_length: 10000,
                 channels,
+                cross_realm_bot_emails: None,
                 realm_urls: Default::default(),
                 emoji: None,
             },

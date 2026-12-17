@@ -166,6 +166,10 @@ pub(crate) enum DirectRecipientError<'a> {
     CrossRealm,
 }
 
+pub(crate) fn is_cross_realm_bot(email: &str, bot_emails: &HashSet<String>) -> bool {
+    bot_emails.contains(&email.to_lowercase())
+}
+
 pub(crate) fn validate_direct_recipients<'a>(
     user_id: i32,
     realm_id: i32,
@@ -174,7 +178,7 @@ pub(crate) fn validate_direct_recipients<'a>(
     cross_realm_bot_emails: &HashSet<String>,
     recipients: &'a [DirectRecipient],
 ) -> Result<(), DirectRecipientError<'a>> {
-    let is_cross_realm_bot = |email: &str| cross_realm_bot_emails.contains(&email.to_lowercase());
+    let trusted = |email: &str| is_cross_realm_bot(email, cross_realm_bot_emails);
     let by_id: HashMap<_, _> = recipients
         .iter()
         .map(|row| (i64::from(row.id), row))
@@ -183,7 +187,7 @@ pub(crate) fn validate_direct_recipients<'a>(
     for id in ids {
         let row = by_id
             .get(id)
-            .filter(|row| row.realm_id == realm_id || is_cross_realm_bot(&row.delivery_email))
+            .filter(|row| row.realm_id == realm_id || trusted(&row.delivery_email))
             .ok_or(DirectRecipientError::InvalidId(*id))?;
         resolved.push(*row);
     }
@@ -193,14 +197,14 @@ pub(crate) fn validate_direct_recipients<'a>(
     }
 
     let mut realms = HashSet::new();
-    if !is_cross_realm_bot(email) {
+    if !trusted(email) {
         realms.insert(realm_id);
     }
     for row in resolved {
         if row.deactivated {
             return Err(DirectRecipientError::Deactivated(&row.email));
         }
-        if !is_cross_realm_bot(&row.email) {
+        if !trusted(&row.email) {
             realms.insert(row.realm_id);
         }
     }

@@ -134,6 +134,7 @@ pub struct UserReadConfig<'a> {
 pub struct ScheduledWriteConfig {
     pub max_message_length: usize,
     pub channels: bool,
+    pub cross_realm_bot_emails: Option<Arc<HashSet<String>>>,
     pub realm_urls: Arc<HashMap<i32, String>>,
     pub emoji: Option<Arc<ScheduledEmoji>>,
 }

@@ -798,8 +798,16 @@ This also enables timestamp-only edits. Use
 `scheduled-messages-direct-map.conf` in place of the reschedule map.
 Keep the named Django locations in `scheduled-messages-routes.conf`.
 
-The pilot accepts form POSTs and PATCHes on both aliases. It supports
-active users and bots in the same realm. Use a JSON list of recipient IDs.
+The pilot accepts form POSTs and PATCHes on both aliases. Use a JSON
+list of recipient IDs. To resolve IDs outside the sender's realm, set
+`ZULIP_RUST_CROSS_REALM_BOT_EMAILS` to a JSON array containing Django's
+exact `CROSS_REALM_BOT_EMAILS` setting, as for drafts. Restart the
+listener when it changes. Without this setting, foreign IDs go to
+Django. With it, Rust checks the delivery address during lookup and
+rejects unlisted foreign IDs as invalid. After checking visibility
+and account status, it uses public addresses to exempt configured
+bots from the single-realm rule for conversations.
+
 Rust checks for empty edits and required fields on a type change before
 validating the delivery time. It checks the recipient shape after the
 delivery time and, for edits, after checking ownership and job state.
@@ -807,8 +815,8 @@ Rust reports invalid user IDs and invalid topic characters before empty
 messages or null bytes. It checks channel existence after validating the
 body. If several requested IDs are missing or several accounts are
 inactive, the first error within that group follows CPython's integer
-set order. Such requests with more than 1024 explicit IDs go to Django,
-as do cross-realm recipients. Edits retaining the conversation use
+set order. Such requests with more than 1024 explicit IDs go to Django.
+Edits retaining the conversation use
 ascending recipient IDs.
 Malformed JSON and unknown message types still go to Django.
 For guests, Rust checks visibility through group membership or shared
@@ -896,6 +904,9 @@ sender's emoticon setting, and adds a ticket linkifier and a custom
 emoji in the synthetic realm. It also temporarily deactivates test
 recipients with Django's account status helper. It restores these
 settings on exit. Start with emoticon translation off for Hamlet.
+The cross-realm cases require a human in a different realm and an
+active trusted bot in another realm with no existing DM group with
+Hamlet. The rehearsal removes the temporary group on exit.
 Use a realm with one active generic bot and no
 pending messages for the bot. The group rejection cases need an unused
 DM group consisting of Hamlet, Cordelia and the first three other active

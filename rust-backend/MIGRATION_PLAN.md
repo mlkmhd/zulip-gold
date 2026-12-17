@@ -33,6 +33,7 @@ The pilots cover headings, horizontal rules, tables, indented and fenced plain c
 Unicode and custom emoji, the sender's emoticon preference, realm-local
 document URLs and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.
+It can also resolve cross-realm recipients using Django's configured bot list.
 The remaining Markdown, permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction

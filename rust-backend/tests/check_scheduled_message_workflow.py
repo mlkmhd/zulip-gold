@@ -351,6 +351,111 @@ def inactive_recipient(user: UserProfile) -> Iterator[None]:
         change_user_is_active(user, True)
 
 
+def foreign_users(owner: Actor) -> tuple[UserProfile, UserProfile]:
+    from zerver.models import UserProfile
+
+    users = (
+        UserProfile.objects.filter(is_active=True, realm__deactivated=False)
+        .exclude(realm=owner.user.realm)
+        .order_by("id")
+    )
+    bot = next(
+        u
+        for u in users
+        if u.is_bot
+        and u.delivery_email.lower() in settings.CROSS_REALM_BOT_EMAILS
+        and u.email.lower() in settings.CROSS_REALM_BOT_EMAILS
+    )
+    outsider = next(
+        u
+        for u in users
+        if not u.is_bot and u.delivery_email.lower() not in settings.CROSS_REALM_BOT_EMAILS
+    )
+    return bot, outsider
+
+
+def cross_realm_edits(
+    proxy: PrivateReadProxy, owner: Actor, events: Events, when: int, upstream: str
+) -> list[ReadResult]:
+    from zerver.models import ScheduledMessage, Subscription
+    from zerver.models.recipients import get_direct_message_group
+
+    bot, outsider = foreign_users(owner)
+    members = sorted([bot.id, owner.id])
+    assert get_direct_message_group(members) is None
+    results = []
+    fields = {"type": "direct", "scheduled_delivery_timestamp": when, "to": json.dumps([bot.id])}
+    for ids, expected in (
+        ([bot.id], "Message must not be empty"),
+        ([bot.id, outsider.id], f"Invalid user ID {outsider.id}"),
+    ):
+        rejected = request(
+            proxy,
+            owner,
+            "POST",
+            WEB,
+            upstream,
+            status=400,
+            body=urlencode({**fields, "to": json.dumps(ids), "content": ""}),
+        )
+        assert json.loads(rejected[1])["msg"] == expected
+        results.append(rejected)
+        assert get_direct_message_group(members) is None
+        events.assert_empty()
+    created = request(
+        proxy, owner, "POST", API, upstream, body=urlencode({**fields, "content": INITIAL})
+    )
+    id = json.loads(created[1])["scheduled_message_id"]
+    assert json.loads(created[1]) == {**OK, "scheduled_message_id": id}
+    try:
+        row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+        assert row.realm_id == owner.user.realm_id and row.to_dict()["to"] == [bot.id]
+        assert row.content == INITIAL and row.rendered_content == f"<p>{INITIAL}</p>"
+        group = get_direct_message_group(members)
+        assert group is not None and row.recipient_id == group.recipient_id
+        assert (
+            list(
+                Subscription.objects.filter(
+                    recipient=row.recipient, active=True, is_user_active=True
+                )
+                .order_by("user_profile_id")
+                .values_list("user_profile_id", flat=True)
+            )
+            == members
+        )
+        announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+        denied = request(
+            proxy,
+            owner,
+            "PATCH",
+            f"{API}/{id}",
+            upstream,
+            status=400,
+            body=urlencode({"to": json.dumps([outsider.id]), "content": "Forbidden"}),
+        )
+        assert json.loads(denied[1])["msg"] == f"Invalid user ID {outsider.id}"
+        results.append(denied)
+        row.refresh_from_db()
+        assert row.content == INITIAL and row.recipient_id == group.recipient_id
+        events.assert_empty()
+        results.append(
+            request(
+                proxy, owner, "PATCH", f"{WEB}/{id}", upstream, body=urlencode({"content": EDITED})
+            )
+        )
+        row.refresh_from_db()
+        assert row.content == EDITED and row.to_dict()["to"] == [bot.id]
+        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+    finally:
+        cancel(proxy, owner, events, id)
+        group = get_direct_message_group(members)
+        if group is not None:
+            assert group.recipient is not None
+            group.recipient.delete()
+            group.delete()
+    return results
+
+
 def check_dm_permissions(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -504,6 +609,7 @@ def check_dm_permissions(
                 assert list(jobs.values()) == before
                 events.assert_empty()
         denied_new_group("Direct messages are disabled in this organization.")
+        results.extend(cross_realm_edits(proxy, owner, events, when, upstream))
         results.extend(bot_edits(proxy, owner, peer, events, when, upstream))
         attempt("Disabled", "Direct messages are disabled in this organization.")
         policy(groups[SystemGroups.OWNERS], groups[SystemGroups.EVERYONE])
@@ -1254,6 +1360,9 @@ def listener_settings(
         **(
             {
                 "ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE": str(emoji_codes_path),
+                "ZULIP_RUST_CROSS_REALM_BOT_EMAILS": json.dumps(
+                    sorted(settings.CROSS_REALM_BOT_EMAILS)
+                ),
                 "ZULIP_RUST_EMOJI_URL_BASE": get_public_upload_root_url(),
             }
             if direct_writes
@@ -1363,6 +1472,10 @@ def check_accounting(
         write("PATCH", detail, upstream, update, status=400, type="private")
         write("PATCH", f"{API}/{id}", upstream, update, status=400, to="[]")
         write("PATCH", detail, upstream, update, status=400, content="\n ")
+        _, outsider = foreign_users(owner)
+        denied = write("PATCH", detail, upstream, update, status=400, to=json.dumps([outsider.id]))
+        assert json.loads(denied[1])["msg"] == f"Invalid user ID {outsider.id}"
+        events.assert_empty()
         with inactive_recipient(peer.user):
             reply = write("PATCH", detail, upstream, update, status=400, content="Inactive")
             assert json.loads(reply[1])["msg"] == f"'{peer.user.email}' is no longer using Zulip."
@@ -1491,7 +1604,7 @@ def check_accounting(
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
     successes = 24 if check_channels else 15
-    requests = successes + (24 if check_channels else 21)
+    requests = successes + (27 if check_channels else 24)
     counter.verify_total(requests)
     assert events.count == successes
     assert activity.count == requests
@@ -2020,7 +2133,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (134 if channel_writes else 76 if direct_writes else 16)
+    assert events.count == (140 if channel_writes else 82 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

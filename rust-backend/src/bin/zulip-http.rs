@@ -467,6 +467,12 @@ async fn user_read_router(
                 Some(ScheduledWriteConfig {
                     max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
                     channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
+                    cross_realm_bot_emails: optional_env("ZULIP_RUST_CROSS_REALM_BOT_EMAILS")?
+                        .map(|value| {
+                            serde_json::from_str::<std::collections::HashSet<String>>(&value)
+                        })
+                        .transpose()?
+                        .map(Into::into),
                     emoji: env::var_os("ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE")
                         .map(|path| {
                             ScheduledEmoji::load(Path::new(&path), emoji_url_base.as_deref())
