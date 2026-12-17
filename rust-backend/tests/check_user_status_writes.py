@@ -30,8 +30,9 @@ def exercise(
     counters: dict[int, QuotaCounter],
     environment: dict[str, str],
 ) -> None:
+    from zerver.lib.emoji import emoji_codes_path
     from zerver.lib.users import get_user_ids_who_can_access_user
-    from zerver.models import NamedUserGroup, Subscription, UserProfile, UserStatus
+    from zerver.models import NamedUserGroup, RealmEmoji, Subscription, UserProfile, UserStatus
     from zerver.models.clients import get_client
 
     client = get_client("website")
@@ -60,6 +61,10 @@ def exercise(
     unicode = UserStatus.UNICODE_EMOJI
     car = {"emoji_name": "car", "emoji_code": "1f697", "reaction_type": unicode}
     cleared = {"emoji_name": "", "emoji_code": "", "reaction_type": unicode}
+    extra = {"emoji_name": "zulip", "emoji_code": "zulip", "reaction_type": "zulip_extra_emoji"}
+    custom_rows: list[int] = []
+    custom: dict[str, str] = {}
+    retired: dict[str, str] = {}
 
     def request(
         path: str,
@@ -133,7 +138,7 @@ def exercise(
         realm.can_access_all_users_group_id = id
         realm.save(update_fields=["can_access_all_users_group"])
 
-    def replay(upstream: str, fallback: str) -> tuple[list[dict[str, object]], float]:
+    def replay(upstream: str) -> tuple[list[dict[str, object]], float]:
         status_rows.delete()
         set_policy(everyone.id)
         update(
@@ -149,7 +154,7 @@ def exercise(
             f"{API}/me/status",
             member,
             {"emoji_name": "car"},
-            fallback,
+            upstream,
             text="در حال کار 🧪",
             emoji=car,
             changed=car,
@@ -162,6 +167,24 @@ def exercise(
             text="Working",
             emoji=car,
             changed={"status_text": "Working"},
+        )
+        update(
+            f"{API}/{member.id}/status",
+            admin,
+            {"emoji_name": "zulip", "emoji_code": "zulip"},
+            upstream,
+            text="Working",
+            emoji=extra,
+            changed=extra,
+        )
+        update(
+            f"{WEB}/me/status",
+            member,
+            {"emoji_name": custom["emoji_name"]},
+            upstream,
+            text="Working",
+            emoji=custom,
+            changed=custom,
         )
         update(
             f"{WEB}/me/status",
@@ -188,6 +211,13 @@ def exercise(
                 (f"{API}/{foreign_id}/status", admin, {"status_text": "Denied"}),
                 (f"{WEB}/me/status", member, {}),
                 (f"{API}/me/status", member, {"status_text": "Denied", "emoji_code": "abc"}),
+                (f"{API}/me/status", member, {"emoji_name": "missing-synthetic-emoji"}),
+                (f"{WEB}/me/status", member, {**car, "emoji_code": "abc"}),
+                (f"{API}/{member.id}/status", admin, {**car, "emoji_name": "zulip"}),
+                (f"{API}/me/status", member, {**extra, "reaction_type": "invalid"}),
+                (f"{API}/me/status", member, {**custom, "emoji_code": "0" + custom["emoji_code"]}),
+                (f"{API}/me/status", member, {**custom, "emoji_name": "wrong-name"}),
+                (f"{WEB}/{member.id}/status", admin, retired),
             )
         ]
         assert status_rows.get().status_text == "Assigned"
@@ -219,7 +249,10 @@ def exercise(
         return errors, median(durations[2:])
 
     def ready(upstream: str) -> None:
+        stable = 0
+
         def unauthenticated() -> bool:
+            nonlocal stable
             response, peer = proxy.observe(
                 "POST",
                 member.host,
@@ -227,20 +260,34 @@ def exercise(
                 f"{API}/me/status",
                 body=urlencode({"status_text": "Probe"}),
             )
-            return (response[0], peer) == (401, upstream)
+            stable = stable + 1 if (response[0], peer) == (401, upstream) else 0
+            return stable >= 3
 
         wait_until(unauthenticated, timeout=30)
 
     try:
+        for info, deactivated in ((custom, False), (retired, True)):
+            emoji = RealmEmoji.objects.create(
+                realm=realm,
+                author=admin.user,
+                name="synthetic-status-retired" if deactivated else "synthetic-status-active",
+                file_name="synthetic.png",
+                deactivated=deactivated,
+            )
+            custom_rows.append(emoji.id)
+            info.update(
+                emoji_name=emoji.name, emoji_code=str(emoji.id), reaction_type="realm_emoji"
+            )
         original_guest_subs.update(active=False)
         ready(proxy.django_address)
-        expected, django_ms = replay(proxy.django_address, proxy.django_address)
-        with rust_http_service(environment) as port:
+        expected, django_ms = replay(proxy.django_address)
+        with rust_http_service(
+            {**environment, "ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE": str(emoji_codes_path)}
+        ) as port:
             upstream = f"127.0.0.1:{port}"
-            fallback = f"{upstream} : {proxy.django_address}"
             proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
             ready(upstream)
-            actual, rust_ms = replay(upstream, fallback)
+            actual, rust_ms = replay(upstream)
             assert actual == expected
 
         before = counters[member.id].sample()
@@ -271,9 +318,9 @@ def exercise(
             changed={"status_text": ""},
         )
         activity.assert_empty()
-        counters[member.id].verify_total(27)
-        counters[admin.id].verify_total(6)
-        assert events.count == 25
+        counters[member.id].verify_total(39)
+        counters[admin.id].verify_total(12)
+        assert events.count == 29
         print(
             f"{proxy.requests} status TLS requests, {activity.count} quota charges and activities, {events.count} viewer-scoped events"
         )
@@ -281,6 +328,7 @@ def exercise(
             f"Median status POST over four warmed samples: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms"
         )
     finally:
+        RealmEmoji.objects.filter(id__in=custom_rows).delete()
         original_guest_subs.update(active=True)
         status_rows.delete()
         if before_status is not None:

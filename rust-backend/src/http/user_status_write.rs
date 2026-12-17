@@ -5,7 +5,11 @@ use axum::{
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
-use super::form::Form;
+use super::{
+    ScheduledEmoji,
+    emoji_request::{EmojiRequest, InvalidEmoji},
+    form::Form,
+};
 use crate::{
     draft_text::is_python_whitespace,
     user_status::{StatusUpdateError, prepare_status_update},
@@ -25,8 +29,8 @@ pub(super) enum Target {
 pub(super) struct StatusWrite {
     pub target: Target,
     text: Option<String>,
-    clear_emoji: bool,
-    validation: Result<(), StatusUpdateError>,
+    emoji_name: Option<String>,
+    emoji_data: Result<(Option<String>, Option<String>), StatusUpdateError>,
 }
 
 pub(super) enum Rejection {
@@ -35,6 +39,7 @@ pub(super) enum Rejection {
     Restricted,
     Bot,
     Invalid(StatusUpdateError),
+    InvalidEmoji(InvalidEmoji),
 }
 
 pub(super) enum Outcome {
@@ -56,7 +61,7 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 }
 
 impl StatusWrite {
-    pub fn from_form(form: &Form, target: Target) -> Option<Self> {
+    pub fn from_form(form: &Form, target: Target, has_emoji_catalog: bool) -> Option<Self> {
         // Away changes the realm presence settings and invalidates the user
         // cache. Emoji selection needs the installation's emoji catalog.
         if form.post_value("method").is_some()
@@ -71,22 +76,33 @@ impl StatusWrite {
         }
         let text = text.map(|text| text.trim_matches(is_python_whitespace));
         let name = form.value("emoji_name");
-        if name.is_some_and(|name| !name.is_empty()) {
+        if name.is_some_and(|name| {
+            !name.is_empty()
+                && (!has_emoji_catalog
+                    || [
+                        Some(name),
+                        form.value("emoji_code"),
+                        form.value("reaction_type"),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|value| value.contains('\0')))
+        }) {
             return None;
         }
-        let validation = prepare_status_update(
+        let emoji_data = prepare_status_update(
             None,
             text,
             name,
             form.value("emoji_code"),
             form.value("reaction_type"),
         )
-        .map(|_| ());
+        .map(|(code, kind)| (code.map(str::to_owned), kind.map(str::to_owned)));
         Some(Self {
             target,
             text: text.map(str::to_owned),
-            clear_emoji: name.is_some(),
-            validation,
+            emoji_name: name.map(str::to_owned),
+            emoji_data,
         })
     }
 
@@ -96,6 +112,7 @@ impl StatusWrite {
         actor: i32,
         realm: i32,
         client: i32,
+        catalog: Option<&ScheduledEmoji>,
     ) -> Result<Outcome, Error> {
         let user = match self.target {
             Target::Own => actor,
@@ -141,21 +158,49 @@ impl StatusWrite {
         if let Some(rejection) = rejected {
             return Ok(Outcome::Rejected(rejection));
         }
-        if let Err(error) = self.validation {
-            return Ok(Outcome::Rejected(Rejection::Invalid(error)));
-        }
+        let (code, reaction_type) = match &self.emoji_data {
+            Ok(data) => data,
+            Err(error) => return Ok(Outcome::Rejected(Rejection::Invalid(*error))),
+        };
+        let emoji_name = self.emoji_name.as_deref();
+        let resolved;
+        let (code, reaction_type) = match emoji_name {
+            None => (None, None),
+            Some("") => (code.as_deref(), reaction_type.as_deref()),
+            Some(name) => {
+                let request = EmojiRequest {
+                    name,
+                    code: code.as_deref(),
+                    reaction_type: reaction_type.as_deref(),
+                };
+                let (code, kind) = match request
+                    .resolve(
+                        transaction,
+                        realm,
+                        catalog.expect("emoji catalog configured"),
+                    )
+                    .await?
+                {
+                    Ok(data) => data,
+                    Err(error) => return Ok(Outcome::Rejected(Rejection::InvalidEmoji(error))),
+                };
+                resolved = code;
+                (Some(resolved.as_str()), Some(kind))
+            }
+        };
 
         transaction.execute(
             "INSERT INTO zulip.zerver_userstatus AS status
                 (user_profile_id, client_id, timestamp, status_text, emoji_name, emoji_code, reaction_type)
-             VALUES ($1, $2, clock_timestamp(), COALESCE($3, ''), '', '', 'unicode_emoji')
+             VALUES ($1, $2, clock_timestamp(), COALESCE($3, ''), COALESCE($4, ''),
+                     COALESCE($5, ''), COALESCE($6, 'unicode_emoji'))
              ON CONFLICT (user_profile_id) DO UPDATE SET
                 client_id = EXCLUDED.client_id, timestamp = EXCLUDED.timestamp,
                 status_text = COALESCE($3, status.status_text),
-                emoji_name = CASE WHEN $4 THEN '' ELSE status.emoji_name END,
-                emoji_code = CASE WHEN $4 THEN '' ELSE status.emoji_code END,
-                reaction_type = CASE WHEN $4 THEN 'unicode_emoji' ELSE status.reaction_type END",
-            &[&user, &client, &self.text, &self.clear_emoji],
+                emoji_name = COALESCE($4, status.emoji_name),
+                emoji_code = COALESCE($5, status.emoji_code),
+                reaction_type = COALESCE($6, status.reaction_type)",
+            &[&user, &client, &self.text, &emoji_name, &code, &reaction_type],
         ).await?;
         let public: bool = row.try_get::<_, bool>("public_profiles")? || row.try_get("is_bot")?;
         let recipients = transaction
@@ -180,10 +225,10 @@ impl StatusWrite {
         if let Some(text) = &self.text {
             event["status_text"] = json!(text);
         }
-        if self.clear_emoji {
-            event["emoji_name"] = json!("");
-            event["emoji_code"] = json!("");
-            event["reaction_type"] = json!("unicode_emoji");
+        if let Some(name) = emoji_name {
+            event["emoji_name"] = json!(name);
+            event["emoji_code"] = json!(code);
+            event["reaction_type"] = json!(reaction_type);
         }
         Ok(Outcome::Updated { event, recipients })
     }

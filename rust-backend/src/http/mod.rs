@@ -32,6 +32,7 @@ mod dm_pin;
 mod dm_recipient;
 mod draft_writes;
 mod drafts;
+mod emoji_request;
 mod export_consents;
 mod form;
 #[doc(hidden)]
@@ -110,6 +111,7 @@ pub struct UserReadConfig<'a> {
     pub channel_id_read_pilot: bool,
     pub user_status_read_pilot: bool,
     pub user_status_writes: bool,
+    pub user_status_emoji: Option<Arc<ScheduledEmoji>>,
     pub own_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_email_rehearsal: Option<peer_profile_card::EmailRehearsal>,

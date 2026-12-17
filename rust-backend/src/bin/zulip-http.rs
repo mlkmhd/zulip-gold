@@ -3,6 +3,7 @@ use std::{
     error::Error,
     net::SocketAddr,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use _zulip_backend::http::{
@@ -550,6 +551,10 @@ async fn user_read_router(
             own_subscription_threshold,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             user_status_writes: enabled("ZULIP_RUST_USER_STATUS_WRITES")?,
+            user_status_emoji: env::var_os("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE")
+                .map(|path| ScheduledEmoji::load(Path::new(&path), None))
+                .transpose()?
+                .map(Arc::new),
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,
             channel_members_read_pilot: enabled("ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT")?,

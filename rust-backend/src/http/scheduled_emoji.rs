@@ -24,6 +24,14 @@ pub struct ScheduledEmoji {
 }
 
 impl ScheduledEmoji {
+    pub(super) fn code_for_name(&self, name: &str) -> Option<&str> {
+        self.names.get(name).map(String::as_str)
+    }
+
+    pub(super) fn contains_code(&self, code: &str) -> bool {
+        self.unicode.names.contains_key(code)
+    }
+
     pub fn load(path: &Path, url_base: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
         let codes: Codes = serde_json::from_slice(&std::fs::read(path)?)?;
         if codes.emoticon_conversions.len() != EMOTICON_CONVERSIONS.len()

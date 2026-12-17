@@ -1892,9 +1892,13 @@ endpoint `POST /api/v1/users/{id}/status`. Configure signed sessions and
 `ZULIP_RUST_WEB_POST_SCHEME` for their web aliases.
 
 The listener stores the status and client attribution in one transaction
-and sends the event to viewers permitted to access the target user. The
-pilot delegates away changes and nonempty emoji selections to Django
-before recording activity or quota.
+and sends the event to viewers permitted to access the target user. Set
+`ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE` to the installation's generated
+`emoji_codes.json` to include Unicode, Zulip extra, and custom organization
+emoji. The listener resolves active custom emoji from PostgreSQL and checks
+explicit code and type against the same rules as Django. It delegates
+nonempty selections if the catalog is unset. Away changes also go to Django
+before activity or quota is recorded.
 
 In staging, scope `user-status-write-map.conf` to the verified host and
 include `user-status-routes.conf` in `app.d/`. Run

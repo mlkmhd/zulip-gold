@@ -22,7 +22,7 @@ use tokio_postgres::Client;
 use super::realm_assets::{self, Asset};
 use super::user_topics::{self, TopicUpdate};
 use super::{
-    DraftWriteConfig, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
+    DraftWriteConfig, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
     alert_words, attachments, bot_storage, channel_details, channel_folders,
     channel_icon::{self, Selection as IconSelection},
@@ -31,7 +31,9 @@ use super::{
     channel_topics, custom_profile_fields,
     database::Database,
     dm_pin::{self, Pin},
-    draft_writes, drafts, export_consents,
+    draft_writes, drafts,
+    emoji_request::InvalidEmoji,
+    export_consents,
     form::{Form, FormError},
     group_detail_request::{self, DetailKind, DetailReadError},
     group_listing_request::{self, ReadError as GroupReadError},
@@ -735,6 +737,7 @@ pub(super) struct UserReads {
     database: Arc<Database>,
     external_host: Arc<str>,
     emoji_url_base: Option<Arc<str>>,
+    user_status_emoji: Option<Arc<ScheduledEmoji>>,
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
@@ -898,6 +901,7 @@ impl UserReads {
             database: Arc::new(database),
             external_host: Arc::from(settings.external_host.to_ascii_lowercase()),
             emoji_url_base: settings.emoji_url_base.map(Arc::from),
+            user_status_emoji: settings.user_status_emoji,
             locales,
             rate_limiter,
             activity,
@@ -984,7 +988,16 @@ impl UserReads {
             .await
             .map_err(ApiError::database_unavailable)?;
         let transaction = writer.transaction().await?;
-        let (event, recipients) = match input.apply(&transaction, actor, realm, client).await? {
+        let result = input
+            .apply(
+                &transaction,
+                actor,
+                realm,
+                client,
+                self.user_status_emoji.as_deref(),
+            )
+            .await?;
+        let (event, recipients) = match result {
             user_status_write::Outcome::Updated { event, recipients } => (event, recipients),
             user_status_write::Outcome::Rejected(rejection) => {
                 use crate::user_status::StatusUpdateError;
@@ -994,6 +1007,7 @@ impl UserReads {
                     Rejection::InactiveUser => ApiError::DeactivatedTargetUser,
                     Rejection::Restricted => ApiError::RestrictedTargetUser,
                     Rejection::Bot => ApiError::InvitationBot,
+                    Rejection::InvalidEmoji(error) => ApiError::InvalidStatusEmoji(error),
                     Rejection::Invalid(StatusUpdateError::NoValues) => {
                         ApiError::BadRequest("Client did not pass any new values.")
                     }
@@ -1311,6 +1325,7 @@ enum ApiError {
     Csrf(String),
     Unauthorized(&'static str),
     BadRequest(&'static str),
+    InvalidStatusEmoji(InvalidEmoji),
     UserGroupGuest,
     InvitationBot,
     AdministratorRequired,
@@ -1861,7 +1876,8 @@ async fn write_user_status(
     let Ok(form) = Form::parse(request).await else {
         return user_status_write::django_fallback(browser);
     };
-    let Some(input) = StatusWrite::from_form(&form, target) else {
+    let Some(input) = StatusWrite::from_form(&form, target, state.user_status_emoji.is_some())
+    else {
         return user_status_write::django_fallback(browser);
     };
     let write = WriteOperation::WriteStatus(&input);
@@ -3755,6 +3771,9 @@ fn error_response(
         ApiError::BadRequest(message) | ApiError::InvalidNavigationView(message) => {
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", message)
         }
+        ApiError::InvalidStatusEmoji(ref error) => {
+            (StatusCode::BAD_REQUEST, "BAD_REQUEST", error.message())
+        }
         ApiError::InvalidMessage => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid message(s)"),
         ApiError::ReadReceiptsDisabled => (
             StatusCode::BAD_REQUEST,
@@ -4080,6 +4099,9 @@ fn error_response(
     };
     let translated = locales.gettext(language, message);
     let message = match &error {
+        ApiError::InvalidStatusEmoji(InvalidEmoji::Unknown(name)) => {
+            translated.replace("{emoji_name}", name)
+        }
         ApiError::NoPresenceData(raw) => translated.replace("{user_id_or_email}", raw),
         ApiError::Csrf(reason) => translated.replace("{reason}", reason),
         ApiError::ScheduledInvalidUser(id) => translated.replace("{user_id}", &id.to_string()),
@@ -4197,6 +4219,7 @@ fn error_response(
             (String::new(), "Accept-Language, Cookie")
         }
         ApiError::Form(_)
+        | ApiError::InvalidStatusEmoji(_)
         | ApiError::SnippetNotFound
         | ApiError::InvalidNavigationView(_)
         | ApiError::InvalidChannelName(_)
