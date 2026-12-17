@@ -26,19 +26,24 @@ pub(super) const FIELDS: &[&str] = &[
     "welcome_message_custom_text",
 ];
 
+pub(super) enum Kind {
+    Multiuse,
+    Email,
+}
+
 pub(super) struct Change {
-    invite_as: i16,
-    include_defaults: bool,
-    expires: Option<i32>,
-    welcome_text: Option<String>,
-    channels: Vec<i64>,
-    groups: Vec<i64>,
+    pub invite_as: i16,
+    pub include_defaults: bool,
+    pub expires: Option<i32>,
+    pub welcome_text: Option<String>,
+    pub channels: Vec<i64>,
+    pub groups: Vec<i64>,
 }
 
 pub(super) struct Prepared<'a> {
-    write: RealmWrite<'a>,
+    pub write: RealmWrite<'a>,
     origin: String,
-    content_type: i32,
+    pub content_type: i32,
 }
 
 impl Change {
@@ -84,6 +89,18 @@ impl Change {
         realm: i32,
         branding: &BrandingPolicy,
     ) -> Result<Option<Prepared<'a>>, Error> {
+        self.prepare_kind(tx, actor, realm, branding, Kind::Multiuse)
+            .await
+    }
+
+    pub async fn prepare_kind<'a>(
+        &self,
+        tx: Transaction<'a>,
+        actor: i32,
+        realm: i32,
+        branding: &BrandingPolicy,
+        kind: Kind,
+    ) -> Result<Option<Prepared<'a>>, Error> {
         let write = RealmWrite::lock(tx, actor, realm).await?;
         if !write.has_actor()
             || (self.invite_as == 100 && !write.is_owner())
@@ -92,14 +109,20 @@ impl Change {
         {
             return Ok(None);
         }
+        let model = match kind {
+            Kind::Multiuse => "multiuseinvite",
+            Kind::Email => "preregistrationuser",
+        };
         let Some(row) = write.transaction.query_opt(
-            "SELECT r.string_id, r.create_multiuse_invite_group_id, r.can_add_subscribers_group_id,
+            "SELECT r.string_id, CASE WHEN $3::text = 'multiuseinvite' THEN r.create_multiuse_invite_group_id
+                                      ELSE r.can_invite_users_group_id END AS permission_id,
+                    r.can_add_subscribers_group_id,
                     r.can_manage_all_groups_id, t.id AS content_type
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
-             JOIN zulip.django_content_type t ON t.app_label = 'zerver' AND t.model = 'multiuseinvite'
+             JOIN zulip.django_content_type t ON t.app_label = 'zerver' AND t.model = $3
              WHERE u.id = $1 AND r.id = $2 AND u.role <> 600 AND NOT u.is_bot",
-            &[&actor, &realm],
+            &[&actor, &realm, &model],
         ).await? else {
             return Ok(None);
         };
@@ -110,7 +133,7 @@ impl Change {
             .iter()
             .map(|row| row.try_get(0))
             .collect::<Result<_, Error>>()?;
-        if !groups.contains(&row.try_get::<_, i64>("create_multiuse_invite_group_id")?) {
+        if !groups.contains(&row.try_get::<_, i64>("permission_id")?) {
             return Ok(None);
         }
         if !self.channels.is_empty() {

@@ -333,6 +333,7 @@ def main() -> None:
         "--flag-narrow", action="store_true", help="replay flag updates in a message narrow"
     )
     additional.add_argument("--welcome-message", action="store_true")
+    additional.add_argument("--invite-create", action="store_true")
     additional.add_argument(
         "--message-sends", "--send-self", action="store_true", help="replay immediate message sends"
     )
@@ -510,6 +511,7 @@ def main() -> None:
         or args.user_deactivate
         or args.user_reactivate
         or args.invite_resend
+        or args.invite_create
         or args.bot_settings_write
         or args.realm_settings_write
         or args.channel_icon_upload
@@ -819,6 +821,13 @@ def main() -> None:
         from check_user_reactivate import reactivate_environment as cache_environment
 
         flag, routes_map, check = CONFIG, USER_REACTIVATE_MAP, exercise_user_reactivate
+    elif args.invite_create:
+        from check_invite_create import MAP as INVITE_CREATE_MAP
+        from check_invite_create import exercise as exercise_invite_create
+        from check_invite_create import policy_environment as cache_environment
+        from check_invite_resend import CONFIG
+
+        flag, routes_map, check = CONFIG, INVITE_CREATE_MAP, exercise_invite_create
     elif args.invite_resend:
         from check_invite_resend import CONFIG
         from check_invite_resend import MAP as INVITE_RESEND_MAP
@@ -1010,7 +1019,8 @@ def main() -> None:
                 quota=quota,
                 activity=broker,
                 shared_test_cache=True,
-                closed_realm_creation=args.invite_resend,
+                closed_realm_creation=args.invite_resend or args.invite_create,
+                disable_billing=args.invite_create,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,

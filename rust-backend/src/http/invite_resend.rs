@@ -22,11 +22,32 @@ pub struct Policy {
     corporate_enabled: bool,
     from_address: String,
     tokenized_from_address: Option<String>,
+    initial_invitation_minutes: Option<i32>,
+    billing_enabled: Option<bool>,
+    reserved_system_bot_emails: Option<Vec<String>>,
+    disposable_domains: Option<std::collections::HashSet<String>>,
 }
 
 impl Policy {
     pub fn from_file(path: &Path) -> io::Result<Self> {
-        let policy: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        let mut policy: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        if policy
+            .initial_invitation_minutes
+            .is_some_and(|minutes| minutes <= 0)
+            || policy.initial_invitation_minutes.is_some()
+                && (policy.billing_enabled != Some(false)
+                    || policy.reserved_system_bot_emails.is_none())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Initial invitations require billing disabled, positive default expiry and reserved bot addresses",
+            ));
+        }
+        if let Some(emails) = &mut policy.reserved_system_bot_emails {
+            for email in emails {
+                *email = email.trim().to_uppercase();
+            }
+        }
         if policy.open_realm_creation
             || policy.development_log_emails
             || !simple_address(&policy.from_address)
@@ -43,6 +64,22 @@ impl Policy {
         Ok(policy)
     }
 
+    pub(super) fn initial_minutes(&self) -> Option<i32> {
+        self.initial_invitation_minutes
+    }
+
+    pub(super) fn reserved_emails(&self) -> &[String] {
+        self.reserved_system_bot_emails
+            .as_deref()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn permits_domain(&self, domain: &str) -> bool {
+        self.disposable_domains
+            .as_ref()
+            .is_some_and(|blocked| !blocked.contains(&domain.to_ascii_lowercase()))
+    }
+
     fn sender(&self) -> String {
         self.tokenized_from_address.as_ref().map_or_else(
             || self.from_address.clone(),
@@ -51,7 +88,7 @@ impl Policy {
     }
 }
 
-fn simple_address(address: &str) -> bool {
+pub(super) fn simple_address(address: &str) -> bool {
     address.split_once('@').is_some_and(|(local, domain)| {
         !local.is_empty()
             && !domain.is_empty()
@@ -81,13 +118,36 @@ pub(super) async fn prepare<'tx>(
     if !write.has_actor() {
         return Ok(None);
     }
+    let Some(email) = prepare_email(&write, id, policy, branding, Delivery::Resend).await? else {
+        return Ok(None);
+    };
+    Ok(Some(Prepared {
+        transaction: write.transaction,
+        email,
+    }))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Delivery {
+    Initial(Option<i32>),
+    Resend,
+}
+
+pub(super) async fn prepare_email(
+    write: &RealmWrite<'_>,
+    id: i64,
+    policy: &Policy,
+    branding: &BrandingPolicy,
+    delivery: Delivery,
+) -> Result<Option<Value>, Error> {
+    let (actor, realm) = (write.actor, write.realm);
     let tx = &write.transaction;
     let rows = tx.query(
         "SELECT p.email,p.referred_by_id,p.invited_as,referrer.full_name,referrer.delivery_email,
                 r.string_id,r.name AS realm_name,r.default_language,confirmation.confirmation_key,
                 CASE WHEN confirmation.realm_id IS NULL THEN NULL ELSE confirmed.string_id END AS confirmation_realm,
                 confirmation.realm_id IS NULL OR confirmation.realm_id=r.id AS confirmation_realm_ok,
-                confirmation.expiry_date
+                confirmation.expiry_date, p.invited_at
          FROM zulip.zerver_preregistrationuser p
          JOIN zulip.zerver_realm r ON r.id=p.realm_id AND r.id=$2
          JOIN zulip.zerver_userprofile referrer ON referrer.id=p.referred_by_id AND referrer.realm_id=r.id
@@ -120,11 +180,15 @@ pub(super) async fn prepare<'tx>(
         return Ok(None);
     }
     let expiry: Option<std::time::SystemTime> = row.try_get("expiry_date")?;
+    let invited_at: Option<std::time::SystemTime> = match delivery {
+        Delivery::Initial(_) => Some(row.try_get("invited_at")?),
+        Delivery::Resend => None,
+    };
     let timestamp = tx
         .query_one(
-            "WITH sent AS (SELECT clock_timestamp() AS at)
+            "WITH sent AS (SELECT coalesce($1::timestamptz, clock_timestamp()) AS at)
          SELECT at,to_char(at AT TIME ZONE 'UTC','Dy, DD Mon YYYY HH24:MI:SS \"+0000\"') FROM sent",
-            &[],
+            &[&invited_at],
         )
         .await?;
     let now: std::time::SystemTime = timestamp.try_get(0)?;
@@ -152,9 +216,11 @@ pub(super) async fn prepare<'tx>(
     let referrer: &str = row.try_get("delivery_email")?;
     let realm_name: &str = row.try_get("realm_name")?;
     let language: &str = row.try_get("default_language")?;
-    if let Some(expiry) = expiry.filter(|date| {
-        date.duration_since(now)
-            .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400)
+    if let Some(expiry) = expiry.filter(|date| match delivery {
+        Delivery::Initial(minutes) => minutes.is_some_and(|minutes| minutes >= 4 * 24 * 60),
+        Delivery::Resend => date
+            .duration_since(now)
+            .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400),
     }) {
         let reminder = expiry - std::time::Duration::from_secs(2 * 86_400);
         let data = json!({
@@ -198,10 +264,7 @@ pub(super) async fn prepare<'tx>(
         "realm_id":realm,
         "date":rfc2822_date,
     });
-    Ok(Some(Prepared {
-        transaction: write.transaction,
-        email: event,
-    }))
+    Ok(Some(event))
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

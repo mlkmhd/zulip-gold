@@ -100,6 +100,7 @@ mod avatar_reset;
 mod avatar_upload;
 mod bigbluebutton_link;
 mod bot_settings_write;
+mod invite_create;
 pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
@@ -357,6 +358,10 @@ pub async fn router_with_user_reads(
     }
     let user_reactivations = config.user_reactivation_cache_manifest.is_some();
     let invite_resends = config.invite_resend_policy.is_some();
+    let invite_creates = config
+        .invite_resend_policy
+        .as_ref()
+        .is_some_and(|policy| policy.initial_minutes().is_some());
     let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
     let realm_asset_upload_limits = config
@@ -910,6 +915,14 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(subscription_write::SESSION_PATH, bulk)
                 .route(subscription_write::SESSION_DETAIL_PATH, detail);
+        }
+    }
+    if invite_creates {
+        let write = post(user_reads::create_email_invite)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(invite_create::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(invite_create::SESSION_PATH, write);
         }
     }
     if multiuse_invite_writes {

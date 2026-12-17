@@ -35,7 +35,6 @@ use super::user_deactivate::{self, Target as DeactivationTarget};
 use super::user_name_write::{self, Change as UserNameChange};
 use super::user_reactivate;
 use super::user_topics::{self, TopicUpdate};
-use super::welcome_message;
 use super::{
     DraftWriteConfig, PresenceWritePolicy, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig,
     WebPostScheme,
@@ -133,6 +132,7 @@ use super::{
     user_status_write::{self, StatusWrite, Target as StatusTarget},
     visible_target::event_viewers,
 };
+use super::{invite_create, welcome_message};
 
 use crate::draft_input::{self, ParseError};
 
@@ -231,6 +231,7 @@ enum Endpoint {
     UserDeactivation(DeactivationTarget),
     UserReactivation,
     InviteResend,
+    InviteCreate,
     MultiuseInviteWrite,
     UserGroups,
     UserTopics,
@@ -288,6 +289,7 @@ enum WriteOperation<'a> {
     DeactivateUser(DeactivationTarget),
     ReactivateUser(i32),
     ResendInvite(i64),
+    CreateEmailInvite(&'a invite_create::Change),
     CreateMultiuseInvite(&'a MultiuseInviteChange),
     WriteSubscriptions {
         bulk: bool,
@@ -381,6 +383,7 @@ impl WriteOperation<'_> {
                 | Self::WriteGroupMembership(_)
                 | Self::ReactivateUser(_)
                 | Self::ResendInvite(_)
+                | Self::CreateEmailInvite(_)
                 | Self::WriteChannelMutation(ChannelMutationChange::UploadIcon { .. })
                 | Self::UploadEmoji(_)
                 | Self::UploadAvatar(_)
@@ -505,6 +508,7 @@ impl Endpoint {
             Self::UserDeactivation(target) => target.activity_name(),
             Self::UserReactivation => "reactivate_user_backend",
             Self::InviteResend => "resend_user_invite_email",
+            Self::InviteCreate => "invite_users_backend",
             Self::MultiuseInviteWrite => "generate_multiuse_invite_backend",
             Self::UserGroups => "get_user_groups",
             Self::UserTopics => "update_user_topic",
@@ -703,6 +707,7 @@ impl Endpoint {
             | Self::UserDeactivation(_)
             | Self::UserReactivation
             | Self::InviteResend
+            | Self::InviteCreate
             | Self::MultiuseInviteWrite
             | Self::GroupMetadataWrite
             | Self::ApiKeyWrite(_)
@@ -5359,6 +5364,35 @@ pub(super) async fn resend_invitation(
     .await
 }
 
+pub(super) async fn create_email_invite(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return invite_create::django_fallback(browser);
+    };
+    let minutes = state
+        .invite_resend_policy
+        .as_deref()
+        .and_then(invite_resend::Policy::initial_minutes)
+        .expect("initial email invitations configured");
+    let Some(change) = invite_create::Change::from_form(&form, minutes) else {
+        return invite_create::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::CreateEmailInvite(&change), Ok(form))),
+        Some(Endpoint::InviteCreate),
+    )
+    .await
+}
+
 pub(super) async fn create_multiuse_invite(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -6012,7 +6046,7 @@ async fn respond_with_target(
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
             Some(WriteOperation::DeactivateUser(_)) => endpoint.activity_name(),
             Some(WriteOperation::ReactivateUser(_)) => endpoint.activity_name(),
-            Some(WriteOperation::ResendInvite(_)) => endpoint.activity_name(),
+            Some(WriteOperation::ResendInvite(_) | WriteOperation::CreateEmailInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::CreateMultiuseInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
@@ -6091,6 +6125,7 @@ async fn respond_with_target(
         let mut prepared_emoji = None;
         let mut prepared_invitation = None;
         let mut prepared_invite_resend = None;
+        let mut prepared_invite_create = None;
         let mut prepared_multiuse_invite = None;
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
@@ -6557,6 +6592,15 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            } else if let Some(WriteOperation::CreateEmailInvite(change)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let policy = state.invite_resend_policy.as_deref().expect("initial invitations configured");
+                let branding = state.invitation_policy.as_deref().expect("initial invitations require branding");
+                prepared_invite_create = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, branding).await?;
+                if prepared_invite_create.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             } else if let Some(WriteOperation::ResendInvite(id)) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invite_resend_policy.as_deref().expect("invitation resend policy is configured");
@@ -7014,6 +7058,15 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
                 if prepared_emoji.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::CreateEmailInvite(change)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let policy = state.invite_resend_policy.as_deref().expect("initial invitations configured");
+                let branding = state.invitation_policy.as_deref().expect("initial invitations require branding");
+                prepared_invite_create = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, branding).await?;
+                if prepared_invite_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7821,6 +7874,22 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":{ignored}{extra}}}\n"));
             }
+            if let Some(prepared) = prepared_invite_create {
+                let activity = state.activity.as_ref().expect("initial invitations require RabbitMQ");
+                let queues = activity.notification_queues(realm_id, &prepared.audience)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                prepared.transaction.commit().await?;
+                activity.publish(invite_resend::QUEUE, prepared.email).await.map_err(|error| {
+                    eprintln!("Could not confirm initial invitation email for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                activity.notify_queues(queues, multiuse_invite_write::notification()).await.map_err(|error| {
+                    eprintln!("Could not confirm initial invitation notification for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, invite_create::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_invite_resend {
                 let activity = state.activity.as_ref().expect("invitation resends require RabbitMQ");
                 if !activity.ready().await {
@@ -8459,6 +8528,7 @@ async fn respond_with_target(
                 | WriteOperation::DeactivateUser(_)
                 | WriteOperation::ReactivateUser(_)
                 | WriteOperation::ResendInvite(_)
+                | WriteOperation::CreateEmailInvite(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
                 | WriteOperation::WriteApiKey(_)
@@ -8621,6 +8691,7 @@ async fn respond_with_target(
             Endpoint::UserDeactivation(target) => user_deactivate::django_fallback(browser, target),
             Endpoint::UserReactivation => user_reactivate::django_fallback(browser),
             Endpoint::InviteResend => invite_resend::django_fallback(browser),
+            Endpoint::InviteCreate => invite_create::django_fallback(browser),
             Endpoint::MultiuseInviteWrite => multiuse_invite_write::django_fallback(browser),
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
@@ -8993,6 +9064,7 @@ fn error_response(
             | Endpoint::UserDeactivation(_)
             | Endpoint::UserReactivation
             | Endpoint::InviteResend
+            | Endpoint::InviteCreate
             | Endpoint::MultiuseInviteWrite
             | Endpoint::GroupMetadataWrite
             | Endpoint::ApiKeyWrite(_)

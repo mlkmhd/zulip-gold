@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۵۰ از ۱۷۱ عملیات OpenAPI (۸۷٫۷٪) و ۱۶۴ از ۱۹۰ عملیات صریح
-وب (۸۶٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۵۱ از ۱۷۱ عملیات OpenAPI (۸۸٫۳٪) و ۱۶۵ از ۱۹۰ عملیات صریح
+وب (۸۶٫۸٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -45,6 +45,7 @@
 | `POST /api/v1/realm/emoji/{emoji_name}` و alias وب | افزودن ایموجی PNG برای مدیر مجاز، پردازش تصویر، ممیزی، پاک‌سازی کش و رویداد سازمان | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/subscriptions/properties` و `PATCH /api/v1/users/me/subscriptions/{stream_id}` و aliasهای وب      | تنظیم اشتراک فعال، ثبت مقدار قدیم و جدید و اعلان خصوصی پس از هر commit                                | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
 | `DELETE /api/v1/invites/{invite_id}` و `DELETE /api/v1/invites/multiuse/{invite_id}` و aliasهای وب                        | لغو دعوت‌نامه، حذف یادآوری ایمیلی، ممیزی و اعلان به دعوت‌کننده و مدیران                                | Rust و nginx آزمایشی با واگذاری درخواست‌های پشتیبانی‌نشده به Django                  | Django               |
+| `POST /api/v1/invites` و alias وب | دعوت به یک نشانی ایمیل، انتخاب کانال، پیوند تأیید، ثبت شمارنده، یادآوری و رویداد | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/invites/{invite_id}/resend` و alias وب | ارسال مجدد دعوت‌نامه در استقرار با ساخت سازمان بسته، شمارنده روزانه، زمان‌بندی یادآوری و صف ایمیل | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST` و `DELETE /api/v1/default_streams` و عملیات گروه کانال‌های پیش‌فرض با aliasهای وب                             | مجوز مدیر، ایجاد و تغییر کانال‌ها و گروه‌ها، ترتیب فهرست و رویداد اعضای فعال                         | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `POST` و `DELETE /api/v1/users/me/muted_users/{muted_user_id}` و alias وب                                            | بی‌صداکردن کاربر، ثبت خواندن، ممیزی، پاک‌سازی کش و رویداد خصوصی                                     | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
@@ -786,7 +787,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/fetch_api_key`                                 | `fetch-api-key`                        | `zerver.views.auth.api_fetch_api_key`                                          | Django                         |
 | `GET`    | `/api/v1/get_stream_id`                                 | `get-stream-id`                        | `zerver.views.streams.json_get_stream_id`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Rust اختیاری                   |
-| `POST`   | `/api/v1/invites`                                       | `send-invites`                         | `zerver.views.invite.invite_users_backend`                                     | Django                         |
+| `POST`   | `/api/v1/invites`                                       | `send-invites`                         | `zerver.views.invite.invite_users_backend`                                     | Rust آزمایشی با واگذاری به Django                         |
 | `POST`   | `/api/v1/invites/multiuse`                              | `create-invite-link`                   | `zerver.views.invite.generate_multiuse_invite_backend`                         | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/invites/multiuse/{invite_id}`                  | `revoke-invite-link`                   | `zerver.views.invite.revoke_multiuse_invite`                                   | Rust آزمایشی با واگذاری به Django |
 | `DELETE` | `/api/v1/invites/{invite_id}`                           | `revoke-email-invite`                  | `zerver.views.invite.revoke_user_invite`                                       | Rust آزمایشی با واگذاری به Django |
@@ -1006,7 +1007,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/export/realm/{export_id}`                      | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
-| `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                         |
+| `/json/invites`                                       | `GET`, `POST`            | Rust آزمایشی با واگذاری به Django                         |
 | `/json/invites/multiuse`                              | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/invites/multiuse/{invite_id}`                  | `DELETE`                 | Rust آزمایشی با واگذاری به Django |
 | `/json/invites/{invite_id}`                           | `DELETE`                 | Rust آزمایشی با واگذاری به Django |

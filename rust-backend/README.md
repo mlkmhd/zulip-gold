@@ -3036,6 +3036,27 @@ Enable `user-reactivate-map.conf` and `user-reactivate-routes.conf` together.
 Run `check_realm_domain_writes.py --user-reactivate` in private staging to
 verify both aliases, cache refresh, audit, subscriptions and routing rollback.
 
+## Create email invitations through Rust
+
+For a deployment with closed organization creation and billing disabled,
+include `billing_enabled: false`, `initial_invitation_minutes` and
+`reserved_system_bot_emails` in `ZULIP_RUST_INVITE_RESEND_POLICY`. Use the
+effective Django invitation lifetime and cross-realm bot addresses. Supply
+`disposable_domains` from Django's disposable-domain list after applying its
+allow overrides to enable Rust for organizations that block disposable addresses.
+
+Rust handles a single plain ASCII address, including selected channels and
+groups and a supported invitation role. It stores the invitation and
+confirmation, updates the daily counter, schedules an eligible reminder, and
+publishes the initial email job and `invites_changed` event. Django handles
+address lists, display-name email syntax, and deployment policies outside
+that configuration.
+
+Use `invite-create-map.conf` as the HTTP map for `invitation-list-routes.conf`
+and run `check_realm_domain_writes.py --invite-create` in the private fixture.
+The fixture keeps both the email queue and the database local and checks
+permissions, confirmation, reminder, audience, and routing rollback.
+
 ## Resend email invitations through Rust
 
 For a deployment with closed realm creation and development email
