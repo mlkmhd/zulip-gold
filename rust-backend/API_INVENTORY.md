@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۴۵ از ۱۷۱ عملیات OpenAPI (۸۴٫۸٪) و ۱۵۷ از ۱۹۰ عملیات صریح
-وب (۸۲٫۶٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۴۶ از ۱۷۱ عملیات OpenAPI (۸۵٫۴٪) و ۱۵۸ از ۱۹۰ عملیات صریح
+وب (۸۳٫۲٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -34,6 +34,7 @@
 | عملیات یا جریان                                                                                                       | منطق اختیاری Rust                                                                                     | مسیر HTTP در توسعه و staging                                                      | مسیر پیش‌فرض استقرار |
 | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------- |
 | `GET /api/v1/server_settings` با `HEAD` متناظر                                                                        | تنظیمات عمومی با PostgreSQL؛ درخواست ناشناس و نشست مرورگر پشتیبانی‌شده                                | Rust مستقیم و nginx آزمایشی، بدون نام مستعار وب                                   | Django               |
+| `GET /api/v1/calls/bigbluebutton/create` و alias وب با `HEAD` | ساخت پیوند ورود امضاشده با دادهٔ سازگار با امضاکنندهٔ Django | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/users/me` و `GET /json/users/me` با `HEAD` متناظر                                                        | Basic/session، PostgreSQL، آواتار در زمان درخواست، Redis و ثبت فعالیت RabbitMQ                        | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{user_id_or_email}/presence` و نام مستعار وب با `HEAD` متناظر                                      | شناسه یا ایمیل نمایشی، خواندن وضعیت حضور و تنظیم دسترسی سازمان، Redis و RabbitMQ                      | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/realm/presence` و نام مستعار وب با `HEAD` متناظر                                                         | وضعیت حضور قدیمی سازمان با تاریخچهٔ دو هفته‌ای، کنترل دسترسی، Redis و RabbitMQ                        | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
@@ -754,7 +755,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PUT`    | `/api/v1/bot_storage`                                   | `update-bot-storage`                   | `zerver.views.storage.update_storage`                                          | Rust اختیاری                   |
 | `GET`    | `/api/v1/bots/{bot_id}/api_key`                         | `get-bot-api-key`                      | `zerver.views.users.get_bot_api_key`                                           | Rust اختیاری                         |
 | `POST`   | `/api/v1/bots/{bot_id}/api_key/regenerate`              | `regenerate-bot-api-key`               | `zerver.views.users.regenerate_bot_api_key`                                    | Rust آزمایشی با واگذاری       |
-| `GET`    | `/api/v1/calls/bigbluebutton/create`                    | `create-big-blue-button-video-call`    | `zerver.views.video_calls.get_bigbluebutton_url`                               | Django                         |
+| `GET`    | `/api/v1/calls/bigbluebutton/create`                    | `create-big-blue-button-video-call`    | `zerver.views.video_calls.get_bigbluebutton_url`                               | Rust آزمایشی با واگذاری                         |
 | `POST`   | `/api/v1/calls/constructorgroups/create`                | `create-constructor-groups-video-call` | `zerver.views.video_calls.make_constructor_groups_video_call`                  | Django                         |
 | `POST`   | `/api/v1/calls/google_meet/create`                      | `create-google-meet-video-call`        | `zerver.views.video_calls.make_google_meet_video_call`                         | Django                         |
 | `POST`   | `/api/v1/calls/nextcloud_talk/create`                   | `create-nextcloud-talk-video-call`     | `zerver.views.video_calls.create_nextcloud_talk_url`                           | Django                         |
@@ -979,7 +980,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/bots/{bot_id}`                                 | `DELETE`, `PATCH`        | PATCH: Rust آزمایشی با واگذاری؛ DELETE: Rust آزمایشی با واگذاری                                                          |
 | `/json/bots/{bot_id}/api_key`                         | `GET`                    | Rust اختیاری                                                          |
 | `/json/bots/{bot_id}/api_key/regenerate`              | `POST`                   | Rust آزمایشی با واگذاری       |
-| `/json/calls/bigbluebutton/create`                    | `GET`                    | Django                                                          |
+| `/json/calls/bigbluebutton/create`                    | `GET`                    | Rust آزمایشی با واگذاری                                                          |
 | `/json/calls/constructorgroups/create`                | `POST`                   | Django                                                          |
 | `/json/calls/google_meet/create`                      | `POST`                   | Django                                                          |
 | `/json/calls/nextcloud_talk/create`                   | `POST`                   | Django                                                          |

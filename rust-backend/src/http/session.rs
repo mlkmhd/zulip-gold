@@ -25,6 +25,7 @@ fn session_user_id(session: &Value) -> Option<i32> {
     }
 }
 
+const BIGBLUEBUTTON_SALT: &[u8] = b"django.core.signing.Signersigner";
 const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
@@ -34,6 +35,7 @@ type Sha256Mac = Hmac<Sha256>;
 
 pub(super) struct Sessions {
     signing_key: [u8; 32],
+    bigbluebutton_key: [u8; 32],
     upload_key: [u8; 32],
     auth_key: [u8; 32],
     backends: HashSet<String>,
@@ -81,12 +83,21 @@ impl Sessions {
         }
         Ok(Self {
             signing_key: derive_key(SESSION_SALT, secret),
+            bigbluebutton_key: derive_key(BIGBLUEBUTTON_SALT, secret),
             upload_key: derive_key(UPLOAD_SALT, secret),
             auth_key: derive_key(AUTH_SALT, secret),
             backends,
             cookie_name: config.cookie_name.to_owned(),
             csrf_cookie_name: config.csrf_cookie_name.to_owned(),
         })
+    }
+
+    pub(super) fn sign_bigbluebutton(&self, value: &str) -> String {
+        URL_SAFE_NO_PAD.encode(
+            mac(&self.bigbluebutton_key, value.as_bytes())
+                .finalize()
+                .into_bytes(),
+        )
     }
 
     pub(super) fn sign_upload(&self, value: &str) -> String {

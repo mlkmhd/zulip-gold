@@ -96,6 +96,7 @@ mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
 mod avatar_reset;
+mod bigbluebutton_link;
 mod bot_settings_write;
 pub mod invite_resend;
 mod local_storage;
@@ -229,6 +230,7 @@ pub struct UserReadConfig<'a> {
     pub profile_data_writes: bool,
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
+    pub bigbluebutton_links: bool,
     pub user_deactivation_cache_manifest: Option<&'a Path>,
     pub user_deactivation_session_cache_prefix: Option<&'a str>,
     pub user_reactivation_cache_manifest: Option<&'a Path>,
@@ -321,6 +323,10 @@ pub async fn router_with_user_reads(
 ) -> Result<Router, Box<dyn Error>> {
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
+    let bigbluebutton_links = config.bigbluebutton_links;
+    if bigbluebutton_links && !browser_enabled {
+        return Err("BigBlueButton links require the Django signing key".into());
+    }
     let realm_asset_reads = config.realm_asset_policy.is_some();
     let bot_settings_writes = config.bot_settings_cache_manifest.is_some();
     if bot_settings_writes && config.own_profile_rehearsal.is_none() {
@@ -1388,6 +1394,12 @@ pub async fn router_with_user_reads(
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
         }
+    }
+    if bigbluebutton_links {
+        let read = get(user_reads::get_bigbluebutton_link);
+        routes = routes
+            .route(bigbluebutton_link::PATH, read.clone())
+            .route(bigbluebutton_link::SESSION_PATH, read);
     }
     if user_deactivations {
         let own = axum::routing::delete(user_reads::deactivate_own_account)

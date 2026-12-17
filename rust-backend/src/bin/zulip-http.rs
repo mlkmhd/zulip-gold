@@ -783,6 +783,7 @@ async fn user_read_router(
                 .as_deref()
                 .map(Path::new),
             avatar_changes_disabled: enabled("ZULIP_RUST_AVATAR_CHANGES_DISABLED")?,
+            bigbluebutton_links: enabled("ZULIP_RUST_BIGBLUEBUTTON_LINKS")?,
             user_deactivation_cache_manifest: env::var_os(
                 "ZULIP_RUST_USER_DEACTIVATE_CACHE_MANIFEST",
             )

@@ -2925,6 +2925,18 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Create BigBlueButton join links through Rust
+
+Set `ZULIP_RUST_BIGBLUEBUTTON_LINKS=1` and configure the Django signing key.
+Rust serves GET and HEAD on `/api/v1/calls/bigbluebutton/create` and its
+browser alias. It signs the meeting name, meeting ID, moderator and camera
+setting so the existing Django join handler can verify the link.
+
+Enable `bigbluebutton-link-map.conf` and `bigbluebutton-link-routes.conf`
+together. Run `check_realm_domain_writes.py --bigbluebutton-link` to verify
+API and browser responses, Django signature verification, Unicode meeting
+names and routing rollback.
+
 ## Deactivate ordinary accounts through Rust
 
 Set `ZULIP_RUST_USER_DEACTIVATE_CACHE_MANIFEST` and

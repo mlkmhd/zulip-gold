@@ -21,6 +21,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio_postgres::Client;
 
 use super::avatar_reset;
+use super::bigbluebutton_link;
 use super::bot_settings_write::{self, Change as BotSettingsChange};
 use super::invite_resend;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
@@ -180,6 +181,7 @@ enum Endpoint {
     UserSettings,
     ChannelId,
     ChannelEmail(channel_email::Request),
+    BigBlueButtonLink,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
@@ -436,6 +438,7 @@ impl Endpoint {
             Self::UserSettings => unreachable!("setting writes select the activity name"),
             Self::PushRegistrationWrite => "register_push_device",
             Self::ChannelId => "json_get_stream_id",
+            Self::BigBlueButtonLink => "get_bigbluebutton_url",
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -697,6 +700,7 @@ impl Endpoint {
             | Self::PushTokenWrite
             | Self::PushRegistrationWrite
             | Self::SubscriptionSettings
+            | Self::BigBlueButtonLink
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
@@ -2941,6 +2945,30 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn get_bigbluebutton_link(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let form = Form::from_query(uri.query());
+    if !form
+        .as_ref()
+        .is_ok_and(|form| bigbluebutton_link::Meeting::from_form(form).is_some())
+    {
+        return bigbluebutton_link::django_fallback(uri.path().starts_with("/json/"));
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::BigBlueButtonLink),
+    )
+    .await
 }
 
 pub(super) async fn get_channel_email(
@@ -6887,6 +6915,14 @@ async fn respond_with_target(
             let extra = ignored_parameters(&form, &[message_history::EMPTY_TOPIC, "client"]);
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"message_history\":{entries}{extra}}}\n"));
         }
+        if matches!(endpoint, Endpoint::BigBlueButtonLink) {
+            let signer = state.sessions.as_deref().expect("BigBlueButton requires a Django signing key");
+            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+            let meeting = bigbluebutton_link::Meeting::from_form(&form).expect("BigBlueButton parameters validated");
+            let url = serde_json::json!(meeting.join_url(user_id, signer));
+            let extra = ignored_parameters(&form, bigbluebutton_link::FIELDS);
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"url\":{url}{extra}}}\n"));
+        }
         if let Some(exports) = exports {
             return match exports {
                 realm_exports::Outcome::Exports(exports) => Ok(format!(
@@ -8239,6 +8275,7 @@ async fn respond_with_target(
             Endpoint::GroupMembershipWrite => group_membership_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
+            Endpoint::BigBlueButtonLink => bigbluebutton_link::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
@@ -8671,6 +8708,7 @@ fn error_response(
             | Endpoint::MarkChannelRead
             | Endpoint::UserSettings
             | Endpoint::ChannelId
+            | Endpoint::BigBlueButtonLink
             | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)

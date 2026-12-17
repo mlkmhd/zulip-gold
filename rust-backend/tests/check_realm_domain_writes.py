@@ -410,6 +410,9 @@ def main() -> None:
         "--user-name-writes", action="store_true", help="replay user name updates"
     )
     additional.add_argument(
+        "--bigbluebutton-link", action="store_true", help="replay BigBlueButton links"
+    )
+    additional.add_argument(
         "--user-deactivate", action="store_true", help="replay account deactivation"
     )
     additional.add_argument(
@@ -487,6 +490,7 @@ def main() -> None:
         or args.attachment_upload
         or args.realm_asset_writes
         or args.user_name_writes
+        or args.bigbluebutton_link
         or args.user_deactivate
         or args.user_reactivate
         or args.invite_resend
@@ -754,6 +758,12 @@ def main() -> None:
         from check_avatar_reset import exercise as exercise_avatar_reset
 
         flag, routes_map, check = CONFIG, AVATAR_RESET_MAP, exercise_avatar_reset
+    elif args.bigbluebutton_link:
+        from check_bigbluebutton_link import CONFIG
+        from check_bigbluebutton_link import MAP as BIGBLUEBUTTON_MAP
+        from check_bigbluebutton_link import exercise as exercise_bigbluebutton
+
+        flag, routes_map, check = CONFIG, BIGBLUEBUTTON_MAP, exercise_bigbluebutton
     elif args.user_deactivate:
         from check_user_deactivate import CONFIG
         from check_user_deactivate import MAP as USER_DEACTIVATE_MAP
