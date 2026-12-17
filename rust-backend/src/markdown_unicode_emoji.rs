@@ -30,7 +30,7 @@ fn character_class(ranges: &[(u32, u32)]) -> String {
     expression
 }
 
-static POSSIBLE_EMOJI: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static POSSIBLE_EMOJI: LazyLock<Regex> = LazyLock::new(|| {
     let regional = character_class(REGIONAL);
     let emoji = character_class(EMOJI);
     let modifier = character_class(MODIFIER);
@@ -64,26 +64,28 @@ fn text_presentation(syntax: &str) -> bool {
     }
 }
 
-pub(crate) fn find(data: &str, catalog: &UnicodeEmoji) -> Option<Match> {
-    for found in POSSIBLE_EMOJI.find_iter(data) {
-        let syntax = found.as_str();
-        if text_presentation(syntax) {
-            continue;
-        }
-        let codepoint = syntax
-            .chars()
-            .filter(|c| *c != '\u{fe0f}')
-            .map(|c| format!("{:04x}", u32::from(c)))
-            .collect::<Vec<_>>()
-            .join("-");
-        if let Some(name) = catalog.names.get(&codepoint) {
-            return Some(Match {
-                start: found.start(),
-                end: found.end(),
-                codepoint,
-                syntax: format!(":{name}:"),
-            });
-        }
+pub(crate) fn lookup(syntax: &str, catalog: &UnicodeEmoji) -> Option<(String, String)> {
+    if text_presentation(syntax) {
+        return None;
     }
-    None
+    let codepoint = syntax
+        .chars()
+        .filter(|c| *c != '\u{fe0f}')
+        .map(|c| format!("{:04x}", u32::from(c)))
+        .collect::<Vec<_>>()
+        .join("-");
+    let name = catalog.names.get(&codepoint)?;
+    Some((codepoint, format!(":{name}:")))
+}
+
+pub(crate) fn find(data: &str, catalog: &UnicodeEmoji) -> Option<Match> {
+    POSSIBLE_EMOJI.find_iter(data).find_map(|found| {
+        let (codepoint, syntax) = lookup(found.as_str(), catalog)?;
+        Some(Match {
+            start: found.start(),
+            end: found.end(),
+            codepoint,
+            syntax,
+        })
+    })
 }

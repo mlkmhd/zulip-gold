@@ -848,6 +848,19 @@ It preserves the absolute URL if only the scheme differs. A different
 host or port, or an absent entry, sends absolute links to Django.
 Root-relative links work with the default empty mapping.
 
+For Unicode emoji and shortcodes, set
+`ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE` to the deployment's
+`static/generated/emoji/emoji_codes.json` and grant the writer
+`SELECT` on `zulip.zerver_realmemoji`. Restart the listener when the
+catalog changes. For custom images use the
+[custom emoji upload root](#read-custom-emoji-through-rust) setting
+`ZULIP_RUST_EMOJI_URL_BASE`, which also enables the emoji read routes.
+If the root is unset, requests needing custom images go to Django.
+Rust looks up active custom names in the authenticated realm on each
+write. They override standard shortcodes. Unicode characters retain
+their standard names. Inline code preserves the original syntax.
+Ambiguous asterisk keycaps next to emphasis still go to Django.
+
 nginx forwards unsupported shapes to Django. Checks that depend on the
 account or locked job run after authentication and before charging quota
 or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-writes-reads-and-rollback)
@@ -859,6 +872,8 @@ DM group consisting of Hamlet, Cordelia and the first three other active
 humans by ID. They delete only the synthetic group and its recipient
 after each case. The fixture and uWSGI share a temporary Django
 file cache so policy changes invalidate cached user profiles.
+The emoji check requires the standard rocket shortcode to be available.
+It creates, deactivates and removes a synthetic custom override.
 For rollback, restore the original read map, test and reload nginx,
 then restart the listener with the write flags disabled.
 

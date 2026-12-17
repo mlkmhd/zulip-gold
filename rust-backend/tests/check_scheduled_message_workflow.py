@@ -1150,6 +1150,9 @@ def listener_settings(
     direct_writes: bool,
     channel_writes: bool,
 ) -> dict[str, str]:
+    from zerver.lib.emoji import emoji_codes_path
+    from zerver.lib.upload import get_public_upload_root_url
+
     secret = directory / "synthetic-secret"
     secret.write_text(settings.SECRET_KEY)
     secret.chmod(0o600)
@@ -1164,6 +1167,14 @@ def listener_settings(
         "ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES": "1",
         "ZULIP_RUST_SCHEDULED_DIRECT_WRITES": "1" if direct_writes else "0",
         "ZULIP_RUST_SCHEDULED_CHANNEL_WRITES": "1" if channel_writes else "0",
+        **(
+            {
+                "ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE": str(emoji_codes_path),
+                "ZULIP_RUST_EMOJI_URL_BASE": get_public_upload_root_url(),
+            }
+            if direct_writes
+            else {}
+        ),
         "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
         "ZULIP_RUST_SCHEDULED_REALM_URLS": json.dumps({owner.user.realm_id: owner.user.realm.url}),
     }
@@ -1314,13 +1325,14 @@ def check_accounting(
             is_realm_public=None,
         )
         try:
-            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota"
+            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket:"
             write("PATCH", detail, upstream, update, content=link)
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
             assert (
                 row.rendered_content
-                == f'<h3><a href="user_uploads/{file.path_id}">file</a></h3>\n<hr>\n<p>Quota</p>'
+                == f'<h3><a href="user_uploads/{file.path_id}">file</a></h3>\n<hr>\n<p>Quota '
+                '<span aria-label="rocket" class="emoji emoji-1f680" role="img" title="rocket">:rocket:</span></p>'
             )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
@@ -1424,7 +1436,9 @@ def exercise(
         wait_until(current)
 
     def direct_edits(upstream: str) -> list[ReadResult]:
-        from zerver.models import Attachment, RealmFilter, ScheduledMessage
+        from zerver.lib.upload import get_emoji_url
+        from zerver.models import Attachment, RealmEmoji, RealmFilter, ScheduledMessage
+        from zerver.models.realm_emoji import get_name_keyed_dict_for_active_realm_emoji
 
         fallback = (
             django_address if upstream == django_address else f"{upstream} : {django_address}"
@@ -1658,7 +1672,7 @@ def exercise(
             cancel(proxy, owner, events, id)
             attachment.owner = owner.user
             attachment.save(update_fields=["owner"])
-            caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___"
+            caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___\n🚀 :rocket: `:rocket:`"
             created = request(
                 proxy,
                 owner,
@@ -1679,16 +1693,58 @@ def exercise(
             row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             assert row.has_attachment and row.attachment_set.get() == attachment
             assert row.read_by_sender and row.content == caption
+            rocket = '<span aria-label="rocket" class="emoji emoji-1f680" role="img" title="rocket">:rocket:</span>'
             assert row.rendered_content == (
                 "<h2><strong><em>گزارش</em></strong> "
-                f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</h2>\n<hr>'
+                f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</h2>\n<hr>\n'
+                f"<p>{rocket} {rocket} <code>:rocket:</code></p>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
-            cancel(proxy, owner, events, id)
+            emoji_results = []
+            realm_id = owner.user.realm_id
+            assert "rocket" not in get_name_keyed_dict_for_active_realm_emoji(realm_id)
+            custom = RealmEmoji.objects.create(
+                realm=owner.user.realm,
+                author=owner.user,
+                name="rocket",
+                file_name="test.png",
+                is_animated=True,
+            )
+            try:
+                url = get_emoji_url("test.png", realm_id)
+                image = f'<img alt=":rocket:" class="emoji" src="{url}" title="rocket">'
+                for path, expected in ((WEB, image), (API, rocket)):
+                    if path == API:
+                        custom.deactivated = True
+                        custom.save(update_fields=["deactivated"])
+                    active = get_name_keyed_dict_for_active_realm_emoji(realm_id)
+                    assert ("rocket" in active) == (expected == image)
+                    content = "**:rocket:** 🚀 :unknown_emoji: `🚀`"
+                    response = request(
+                        proxy,
+                        owner,
+                        "PATCH",
+                        f"{path}/{id}",
+                        upstream,
+                        body=urlencode({"content": content}),
+                    )
+                    emoji_results.append(response)
+                    row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+                    assert row.content == content and not row.has_attachment
+                    assert not row.attachment_set.exists()
+                    assert (
+                        row.rendered_content
+                        == f"<p><strong>{expected}</strong> {rocket} :unknown_emoji: <code>🚀</code></p>"
+                    )
+                    announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            finally:
+                custom.delete()
+                cancel(proxy, owner, events, id)
         finally:
             attachment.delete()
         return [
             *invalid,
+            *emoji_results,
             denied,
             past,
             sent,
@@ -1797,7 +1853,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (122 if channel_writes else 64 if direct_writes else 16)
+    assert events.count == (126 if channel_writes else 68 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

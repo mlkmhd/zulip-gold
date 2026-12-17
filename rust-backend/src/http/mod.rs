@@ -61,6 +61,8 @@ pub mod realm_subdomain_response;
 mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_body;
+mod scheduled_emoji;
+pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_messages;
 mod scheduled_permissions;
 mod scheduled_recipients;
@@ -133,6 +135,7 @@ pub struct ScheduledWriteConfig {
     pub max_message_length: usize,
     pub channels: bool,
     pub realm_urls: Arc<HashMap<i32, String>>,
+    pub emoji: Option<Arc<ScheduledEmoji>>,
 }
 
 pub struct DraftWriteConfig {

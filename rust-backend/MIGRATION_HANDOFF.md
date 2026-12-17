@@ -13805,3 +13805,35 @@ build affected the first run, so the second used an idle build host.
 
 The Rust suite passed 349 tests with 17 ignored. Both Clippy runs,
 focused mypy, lint and all 311 serial Django tests passed.
+
+### Emoji in scheduled messages
+
+`ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE` enables the deployment's
+Unicode and shortcode catalog. The listener reuses the native Unicode
+property tables for regex 2026.9.29. It fetches active overrides for
+the authenticated realm and the names in the normalized message. A
+custom name supersedes its standard spelling while the corresponding
+Unicode character still uses the canonical name. The fixture toggled
+a synthetic rocket override with the Django cache primed and verified
+that the standard emoji returned immediately after deactivation.
+
+A renderer comparison using 3339 shortcodes, 1883 code points and mixed
+Markdown cases matched 6804 of 6806 inputs with two unsupported nested
+code cases delegated. An additional seeded 6000-input comparison first
+found 44 disagreements where keycap asterisks formed emphasis. After
+delegating ambiguous pairs, all 1479 supported combinations matched.
+These counts precede the separate deployment linkifier check.
+
+The isolated rehearsal passed 417 TLS requests with 126 owner events,
+including both authentication methods, attachment removal, code spans,
+API and browser edits, and rollback. Redis recorded one charge and one
+activity record per request across 45 requests, with owner events for
+the 24 successes. Both Clippy configurations, focused Python lint and
+type checks, 352 Rust tests (17 ignored) and 311 serial Django tests
+passed.
+
+Local medians over 24 warmed samples per route were 16.60 ms in Rust
+and 28.85 ms in Django for API creation with a heading, rocket, shortcode
+and absolute CSV upload link. Browser edits with a flag, custom emoji
+and repeated upload link took 15.08 ms and 32.33 ms respectively.
+The benchmark asserted upstream selection and owner event delivery.

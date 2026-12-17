@@ -29,8 +29,9 @@ The [scheduled-message rescheduling pilot](README.md#reschedule-scheduled-messag
 handles timestamp-only edits. The [scheduled DM pilot](README.md#schedule-direct-messages-through-rust-http)
 and [channel extension](README.md#schedule-channel-messages-through-rust-http)
 also create messages and change text, topics, document links and recipients.
-The pilots cover headings, horizontal rules, realm-local document URLs
-and DM group creation or rollback on policy rejection.
+The pilots cover headings, horizontal rules, Unicode and custom emoji,
+realm-local document URLs and DM group creation or rollback on policy
+rejection.
 The remaining Markdown, permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction

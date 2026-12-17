@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use super::scheduled_emoji::Emoji;
 use crate::{
     draft_text::MESSAGE_TRUNCATION_SUFFIX,
     markdown_code::escape_code,
@@ -16,9 +17,9 @@ fn word_char(ch: char) -> bool {
         || (('\u{0600}'..='\u{06ff}').contains(&ch) && ch.is_alphanumeric())
 }
 
-// Keep potential domains, emoji shortcodes, HTML tags and entities on
+// Keep potential domains, HTML tags and entities on
 // the Django path. Text accepted here still needs HTML escaping.
-fn text(html: &mut String, input: &str) -> Option<()> {
+pub(super) fn plain(html: &mut String, input: &str) -> Option<()> {
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
@@ -34,7 +35,7 @@ fn text(html: &mut String, input: &str) -> Option<()> {
     Some(())
 }
 
-fn emphasis<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
+fn emphasis<'a>(emoji: &Emoji<'_>, html: &mut String, input: &'a str) -> Option<&'a str> {
     let (kind, open, close) = if input.starts_with("***") {
         ("strong,em", "<strong><em>", "</em></strong>")
     } else if input.starts_with("**") {
@@ -56,12 +57,13 @@ fn emphasis<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
         return None;
     }
     html.push_str(open);
-    text(html, span.text)?;
+    emoji.text(html, span.text)?;
     html.push_str(close);
     Some(span.after)
 }
 
 fn inline(
+    emoji: &Emoji<'_>,
     html: &mut String,
     uploads: &mut BTreeSet<String>,
     mut line: &str,
@@ -77,9 +79,15 @@ fn inline(
     }
     // Consume a complete span at a time. Never feed code, URLs or the
     // generated HTML back through the inline parser.
-    while let Some(start) = line.find(['*', '~', '`', '[']) {
+    // Two asterisks can delimit emphasis even when part of keycaps.
+    // Leave ambiguous pairs to Django's full inline pattern ordering.
+    let keycap = line.contains("*️⃣") || line.contains("*⃣");
+    if keycap && line.matches('*').nth(1).is_some() {
+        return None;
+    }
+    while let Some(start) = line.find(|c| matches!(c, '~' | '`' | '[') || (!keycap && c == '*')) {
         let (before, token) = line.split_at(start);
-        text(html, before)?;
+        emoji.text(html, before)?;
         if let Some(rest) = token.strip_prefix('`') {
             let (code, after) = rest.split_once('`')?;
             if code.is_empty() || code.chars().any(char::is_control) || after.starts_with('`') {
@@ -104,11 +112,11 @@ fn inline(
                 }
                 line = after;
             } else {
-                line = emphasis(html, token)?;
+                line = emphasis(emoji, html, token)?;
             }
         }
     }
-    text(html, line)
+    emoji.text(html, line)
 }
 
 fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, String)> {
@@ -217,11 +225,11 @@ impl Body {
         let content = crate::draft_text::normalize_body(raw, max_length)
             .ok()?
             .into_owned();
-        Self::render(content, realm_url)
+        Self::render(content, realm_url, &Emoji::default())
     }
 
-    pub fn render(content: String, realm_url: Option<&str>) -> Option<Self> {
-        let (html, uploads, markers) = Self::render_blocks(&content, realm_url)?;
+    pub fn render(content: String, realm_url: Option<&str>, emoji: &Emoji<'_>) -> Option<Self> {
+        let (html, uploads, markers) = Self::render_blocks(&content, realm_url, emoji)?;
         Some(Self {
             content,
             html,
@@ -233,6 +241,7 @@ impl Body {
     fn render_blocks(
         content: &str,
         realm_url: Option<&str>,
+        emoji: &Emoji<'_>,
     ) -> Option<(String, BTreeSet<String>, Markers)> {
         let mut html = String::new();
         let mut uploads = BTreeSet::new();
@@ -279,7 +288,7 @@ impl Body {
                     let level = heading.level;
                     html.push_str(&format!("<h{level}>"));
                     markers.record(heading.text);
-                    inline(&mut html, &mut uploads, heading.text, realm_url)?;
+                    inline(emoji, &mut html, &mut uploads, heading.text, realm_url)?;
                     html.push_str(&format!("</h{level}>"));
                 } else {
                     html.push_str("<hr>");
@@ -292,7 +301,7 @@ impl Body {
             html.push_str(if paragraph { "<br>\n" } else { "<p>" });
             paragraph = true;
             markers.record(line);
-            inline(&mut html, &mut uploads, line, realm_url)?;
+            inline(emoji, &mut html, &mut uploads, line, realm_url)?;
         }
         if paragraph {
             html.push_str("</p>");
