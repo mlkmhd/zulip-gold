@@ -1431,6 +1431,112 @@ def attachment_access(
     return responses
 
 
+def pending_thumbnail_edits(
+    proxy: PrivateReadProxy, owner: Actor, peer: Actor, events: Events, when: int, upstream: str
+) -> list[ReadResult]:
+    from zerver.models import Attachment, ImageAttachment, ScheduledMessage
+
+    realm = owner.user.realm
+    path = f"{realm.id}/synthetic/{secrets.token_hex(6)}/example.png"
+    url = f"/user_uploads/{path}"
+    link = f"[عکس]({url})"
+    channel = events.channel
+    assert channel.queue_declare(queue="thumbnail", durable=True).method.message_count == 0
+    file = Attachment.objects.create(
+        realm=realm,
+        owner=owner.user,
+        path_id=path,
+        is_realm_public=False,
+        file_name="example.png",
+        size=5,
+    )
+    image = ImageAttachment.objects.create(
+        realm=realm,
+        path_id=path,
+        content_type="image/png",
+        original_width_px=240,
+        original_height_px=120,
+        frames=1,
+    )
+
+    def thumbnail() -> bool:
+        method, properties, payload = channel.basic_get("thumbnail", auto_ack=False)
+        if method is None:
+            return False
+        assert properties is not None and properties.delivery_mode == 2
+        assert not method.redelivered and method.delivery_tag is not None
+        assert payload is not None and json.loads(payload) == {"id": image.id, "path_id": path}
+        channel.basic_ack(method.delivery_tag)
+        return True
+
+    try:
+        created = request(
+            proxy,
+            owner,
+            "POST",
+            API,
+            upstream,
+            body=urlencode(
+                {
+                    "type": "direct",
+                    "to": json.dumps([peer.id]),
+                    "content": link,
+                    "scheduled_delivery_timestamp": when,
+                }
+            ),
+        )
+        job_id = json.loads(created[1])["scheduled_message_id"]
+        try:
+            job = ScheduledMessage.objects.get(id=job_id, sender=owner.user)
+            assert job.has_attachment and job.attachment_set.get() == file
+            expected = f'<p><a href="{url}">عکس</a></p>'
+            if settings.INLINE_IMAGE_PREVIEW and realm.inline_image_preview:
+                expected += (
+                    f'\n<div class="message_inline_image"><a href="{url}" title="عکس">'
+                    '<img class="image-loading-placeholder" data-original-content-type="image/png" '
+                    'data-original-dimensions="240x120" src="/static/images/loading/loader-black.svg"></a></div>'
+                )
+            assert job.rendered_content == expected
+            wait_until(thumbnail)
+            assert not thumbnail()
+            announce(events, {"op": "add", "scheduled_messages": [job.to_dict()]})
+            rejected = request(
+                proxy,
+                owner,
+                "PATCH",
+                f"{API}/{job_id}",
+                upstream,
+                body=urlencode({"content": link, "scheduled_delivery_timestamp": 1}),
+                status=400,
+            )
+            events.assert_empty()
+            assert not thumbnail()
+            # Preview discovery scans the source. Code suppresses the claim,
+            # and repeated references still enqueue just one job per image.
+            code = f"`{link}` `{link}`"
+            edited = request(
+                proxy,
+                owner,
+                "PATCH",
+                f"{WEB}/{job_id}",
+                upstream,
+                body=urlencode({"content": code}),
+            )
+            job = ScheduledMessage.objects.get(id=job_id, sender=owner.user)
+            assert job.content == code and not job.has_attachment
+            assert not job.attachment_set.exists()
+            assert job.rendered_content == f"<p><code>{link}</code> <code>{link}</code></p>"
+            wait_until(thumbnail)
+            assert not thumbnail()
+            announce(events, {"op": "update", "scheduled_message": job.to_dict()})
+            return [rejected, edited]
+        finally:
+            cancel(proxy, owner, events, job_id)
+    finally:
+        image.delete()
+        file.delete()
+
+
 def listener_settings(
     directory: Path,
     broker: PrivateActivity,
@@ -1458,6 +1564,9 @@ def listener_settings(
         **(
             {
                 "ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE": str(emoji_codes_path),
+                "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW": str(
+                    int(settings.INLINE_IMAGE_PREVIEW)
+                ),
                 "ZULIP_RUST_CROSS_REALM_BOT_EMAILS": json.dumps(
                     sorted(settings.CROSS_REALM_BOT_EMAILS)
                 ),
@@ -2247,6 +2356,10 @@ def exercise(
     ready(django_address)
     proxy.assert_untrusted_tls_rejected(owner.host, API)
     reference_edits = direct_edits(django_address) if direct_writes else []
+    if direct_writes:
+        reference_edits.extend(
+            pending_thumbnail_edits(proxy, owner, peer, events, when, django_address)
+        )
     if channel_writes:
         reference_edits.extend(channel_edits(proxy, owner, peer, events, when, django_address))
         reference_edits.extend(bot_channel_edits(proxy, owner, events, when, django_address))
@@ -2264,6 +2377,7 @@ def exercise(
         ready(rust)
         if direct_writes:
             edits = direct_edits(rust)
+            edits.extend(pending_thumbnail_edits(proxy, owner, peer, events, when, rust))
             if channel_writes:
                 edits.extend(channel_edits(proxy, owner, peer, events, when, rust))
                 edits.extend(bot_channel_edits(proxy, owner, events, when, rust))
@@ -2307,7 +2421,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (150 if channel_writes else 90 if direct_writes else 16)
+    assert events.count == (156 if channel_writes else 96 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

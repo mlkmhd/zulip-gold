@@ -465,6 +465,9 @@ async fn user_read_router(
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
             scheduled_writes: if enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")? {
                 Some(ScheduledWriteConfig {
+                    inline_image_preview: optional_switch(
+                        "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW",
+                    )?,
                     max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
                     channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
                     cross_realm_bot_emails: optional_env("ZULIP_RUST_CROSS_REALM_BOT_EMAILS")?
@@ -554,9 +557,14 @@ fn optional_env(name: &str) -> Result<Option<String>, env::VarError> {
 }
 
 fn enabled(name: &str) -> Result<bool, Box<dyn Error>> {
+    Ok(optional_switch(name)?.unwrap_or(false))
+}
+
+fn optional_switch(name: &str) -> Result<Option<bool>, Box<dyn Error>> {
     match optional_env(name)?.as_deref() {
-        None | Some("0") => Ok(false),
-        Some("1") => Ok(true),
+        None => Ok(None),
+        Some("0") => Ok(Some(false)),
+        Some("1") => Ok(Some(true)),
         Some(_) => Err(format!("{name} must be 0 or 1").into()),
     }
 }

@@ -14129,3 +14129,30 @@ using absolute download URLs in lists checked the upstream, attachment,
 HTML and owner events. Over 24 warmed samples per route, API creation
 took a median 15.45 ms in Rust and 28.36 ms in Django. Session edits
 took 14.39 ms and 31.62 ms respectively.
+
+### Pending thumbnail jobs in scheduled writes
+
+The HTTP writer looks up image metadata in the authenticated realm.
+Standalone links get a loading placeholder when both preview settings
+allow one. A pending upload found twice in inline code still queues
+one job and does not claim an attachment. The writer schedules each
+thumbnail before the insert on creation and after commit on edits.
+Existing thumbnails, mixed link layouts and an absent preview setting
+still require Django for preview rendering.
+
+The isolated replay verified the HTML, attachment relation, owner
+event and durable thumbnail payload. It also checked that a rejected
+edit produced no jobs. Channel mode covered 471 requests and 156
+private events. Direct-only mode covered 313 requests and 96 events.
+With the preview setting omitted, both image writes used Django
+(313 requests and 96 events overall). With previews disabled in the
+realm, Rust omitted the placeholder and still queued the work
+(312 requests and 96 events). The accounting run recorded 51 Redis
+charges and 51 activities for 51 requests with 24 owner events.
+
+Both Clippy configurations, focused type and lint checks, 371 Rust
+tests (17 ignored) and 311 serial Django tests passed. Over 24 warmed
+samples per implementation, median API creation was 19.21 ms in Rust
+and 28.51 ms in Django. Session edits putting the link inside code
+took 17.18 ms and 54.61 ms respectively. The benchmark checked the
+actual upstream, persisted image, thumbnail queue and owner events.

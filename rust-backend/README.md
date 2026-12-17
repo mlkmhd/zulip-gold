@@ -899,6 +899,25 @@ It preserves the absolute URL if only the scheme differs. A different
 host or port, or an absent entry, sends absolute links to Django.
 Root-relative links work with the default empty mapping.
 
+The scheduled writer needs `SELECT` on `zulip.zerver_imageattachment`
+to check upload metadata, even for links in code or with document
+extensions. To enable pending thumbnails, set
+`ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW` to `1` or `0` to match Django's
+`INLINE_IMAGE_PREVIEW`. Either value requires permission to declare
+and publish to the durable RabbitMQ `thumbnail` queue. Without the
+setting, messages matching image metadata go to Django.
+
+When both the site and realm allow inline previews, a standalone
+root-relative image link with a pending thumbnail gets a loading
+placeholder containing its original dimensions and optional MIME type.
+Layouts requiring other placement or an existing thumbnail still go
+to Django. Discovery scans the Markdown source before rendering, so
+even a link inside code can queue work without claiming the file.
+Each pending image queues once per render in image ID order. Creation
+publishes before saving the scheduled message. Edits publish after
+commit, before the owner event. More than 16 matching image rows
+require Django.
+
 For Unicode emoji and shortcodes, set
 `ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE` to the deployment's
 `static/generated/emoji/emoji_codes.json` and grant the writer

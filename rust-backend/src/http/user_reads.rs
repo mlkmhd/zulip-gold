@@ -788,6 +788,10 @@ impl UserReads {
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
+                    settings
+                        .scheduled_writes
+                        .as_ref()
+                        .is_some_and(|s| s.inline_image_preview.is_some()),
                 )
                 .await?,
             ),
@@ -2190,7 +2194,7 @@ async fn respond_with_target(
                     Preparation::BadHeader(_) => None,
                     _ => input.timestamp.map(delivery_time).transpose()?,
                 };
-                let prepared = match require_scheduled_write(prepared)?.resolve(input.id.is_none()).await? {
+                let mut prepared = match require_scheduled_write(prepared)?.resolve(input.id.is_none()).await? {
                     Resolution::Ready(write) => write,
                     Resolution::Denied(reason) => return Err(ApiError::ScheduledBadRequest(reason)),
                     Resolution::MissingRecipient => return Err(ApiError::DatabaseUnavailable),
@@ -2198,10 +2202,23 @@ async fn respond_with_target(
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
                 let queue = activity.notification_queue(realm_id, user_id).await
                     .ok_or(ApiError::NotificationUnavailable)?;
+                // Creation renders before entering the save transaction.
+                // Edits render inside it and enqueue thumbnails on commit.
+                let thumbnails = std::mem::take(&mut prepared.thumbnails);
+                let thumbnail_error = |error| {
+                    eprintln!("Could not confirm scheduled message thumbnail: {error}");
+                    ApiError::NotificationUnavailable
+                };
+                if input.id.is_none() {
+                    activity.enqueue_thumbnails(&thumbnails).await.map_err(thumbnail_error)?;
+                }
                 let (id, job) = prepared
                     .save(input, client_id.expect("scheduled write client"), delivery)
                     .await?;
                 drop(scheduled_writer);
+                if input.id.is_some() {
+                    activity.enqueue_thumbnails(&thumbnails).await.map_err(thumbnail_error)?;
+                }
                 let (event, fields) = if input.id.is_some() {
                     (serde_json::json!({
                         "type": "scheduled_messages", "op": "update", "scheduled_message": job,

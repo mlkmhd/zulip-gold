@@ -183,12 +183,22 @@ fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, S
     }
     let host = realm_url.and_then(|origin| origin.split_once("://").map(|(_, host)| host));
     let path = local_upload_path(url, host)?;
+    let extension = path.rsplit_once('.')?.1;
+    // For root-relative uploads Django checks ImageAttachment instead
+    // of guessing from the extension. The writer loads those rows before
+    // accepting the body. Absolute links have different preview rules.
+    let image = url.starts_with("/user_uploads/")
+        && path.contains('/')
+        && matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "bmp" | "gif" | "jpe" | "jpeg" | "jpg" | "png" | "webp"
+        );
     // URL syntax and previews outside this set need the full renderer.
     if !valid_escapes(url)
         || !path
             .chars()
             .all(|c| word_char(c) || matches!(c, '/' | '_' | '.' | '-' | '~' | '%'))
-        || !document_extension(path.rsplit_once('.')?.1)
+        || !(image || document_extension(extension))
         || label.trim().is_empty()
         || label.trim() != label
         || !label

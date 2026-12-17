@@ -10,6 +10,7 @@ use super::{
     scheduled_body::Body,
     scheduled_messages,
     scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
+    scheduled_previews::{self, Thumbnail},
     scheduled_recipients::invalid_user,
 };
 use crate::{
@@ -228,6 +229,7 @@ impl ScheduledWrite {
                 return Ok(Preparation::Ready(Prepared {
                     transaction,
                     body: None,
+                    thumbnails: Vec::new(),
                     sender,
                     realm,
                     destination: Destination::Resolved(Resolved {
@@ -329,7 +331,7 @@ impl ScheduledWrite {
         };
         // Absolute upload links use the authenticated realm's canonical
         // origin. The proxy host and its TLS scheme may be different.
-        let Some(body) = Body::render_with_language(
+        let Some(mut body) = Body::render_with_language(
             content,
             self.config.realm_urls.get(&realm).map(String::as_str),
             &emoji,
@@ -348,6 +350,16 @@ impl ScheduledWrite {
                 return Ok(Preparation::Delegate);
             }
         }
+        let Some(thumbnails) = scheduled_previews::prepare(
+            &transaction,
+            realm,
+            &mut body,
+            self.config.inline_image_preview,
+        )
+        .await?
+        else {
+            return Ok(Preparation::Delegate);
+        };
         let destination = match target {
             Target::Direct(mut members) => {
                 let requested = match &self.target {
@@ -440,6 +452,7 @@ impl ScheduledWrite {
         Ok(Preparation::Ready(Prepared {
             transaction,
             body: self.content.is_some().then_some(body),
+            thumbnails,
             destination,
             sender,
             realm,
@@ -464,6 +477,7 @@ pub(super) enum Preparation<'a> {
 
 pub(super) struct Prepared<'a, D = Destination> {
     transaction: Transaction<'a>,
+    pub thumbnails: Vec<Thumbnail>,
     body: Option<Body>,
     destination: D,
     sender: i32,
@@ -519,6 +533,7 @@ impl<'a> Prepared<'a> {
             sender: self.sender,
             realm: self.realm,
             body: self.body,
+            thumbnails: self.thumbnails,
         }))
     }
 }
@@ -597,6 +612,7 @@ mod tests {
 
     fn config(channels: bool) -> ScheduledWriteConfig {
         ScheduledWriteConfig {
+            inline_image_preview: None,
             max_message_length: 10000,
             channels,
             cross_realm_bot_emails: None,

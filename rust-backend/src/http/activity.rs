@@ -78,6 +78,7 @@ impl ActivityPublisher {
     pub(super) async fn connect(
         settings: super::ActivityConfig<'_>,
         publishes_events: bool,
+        publishes_thumbnails: bool,
     ) -> Result<Self, Box<dyn Error>> {
         if settings.shards == 0 {
             return Err("ZULIP_RUST_USER_ACTIVITY_SHARDS must be positive".into());
@@ -95,6 +96,9 @@ impl ActivityPublisher {
             } else {
                 queues.insert(DEFAULT_QUEUE.to_owned());
             }
+        }
+        if publishes_thumbnails {
+            queues.insert("thumbnail".to_owned());
         }
         let connection = timeout(
             BROKER_TIMEOUT,
@@ -177,6 +181,17 @@ impl ActivityPublisher {
             }),
         )
         .await
+    }
+
+    pub(super) async fn enqueue_thumbnails(
+        &self,
+        jobs: &[super::scheduled_previews::Thumbnail],
+    ) -> Result<(), ActivityError> {
+        for job in jobs {
+            self.publish("thumbnail", serde_json::to_value(job)?)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn publish(&self, queue: &str, event: serde_json::Value) -> Result<(), ActivityError> {

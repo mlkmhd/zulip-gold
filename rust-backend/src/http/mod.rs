@@ -65,6 +65,7 @@ mod scheduled_emoji;
 pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_messages;
 mod scheduled_permissions;
+mod scheduled_previews;
 mod scheduled_recipients;
 mod scheduled_write;
 mod session;
@@ -133,6 +134,7 @@ pub struct UserReadConfig<'a> {
 #[derive(Clone)]
 pub struct ScheduledWriteConfig {
     pub max_message_length: usize,
+    pub inline_image_preview: Option<bool>,
     pub channels: bool,
     pub cross_realm_bot_emails: Option<Arc<HashSet<String>>>,
     pub realm_urls: Arc<HashMap<i32, String>>,

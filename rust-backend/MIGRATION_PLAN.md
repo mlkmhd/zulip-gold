@@ -38,6 +38,9 @@ The DM pilot checks guest visibility before reporting inactive recipients.
 It can also resolve cross-realm recipients using Django's configured bot list.
 The channel pilot handles repeated bot requests during the owner alert
 interval. Sending a new alert still requires Django.
+The writer can requeue pending thumbnails and display a loading
+placeholder for standalone local image links. Other preview layouts and
+existing inline thumbnails still require Django.
 The remaining Markdown, permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction
