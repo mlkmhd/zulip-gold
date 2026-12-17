@@ -552,7 +552,7 @@ impl<'a> Prepared<'a> {
             return Ok(None);
         };
         if create {
-            let mut writer = database.independent_writer().await?;
+            let mut writer = database.independent_client().await?;
             let tx = writer.transaction().await?;
             let notification = alert.write(&tx, activity).await?;
             tx.commit().await?;

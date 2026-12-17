@@ -6,7 +6,7 @@ use axum::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tokio_postgres::{Client, Error};
+use tokio_postgres::{Client, Error, Row};
 
 use crate::{
     markdown_autolinks::default_matcher, markdown_reply_links, markdown_topic_links,
@@ -25,7 +25,7 @@ pub(super) const PATH: &str = "/api/v1/messages/{id}";
 pub(super) const SESSION_PATH: &str = "/json/messages/{id}";
 pub(super) const FIELDS: &[&str] = &["client", "apply_markdown", "allow_empty_topic_name"];
 
-const PAYLOAD: &str = "
+pub(super) const PAYLOAD: &str = "
     SELECT m.id, m.realm_id, m.sender_id, m.content, m.subject, m.rendered_content,
            m.rendered_content_version, m.last_edit_time IS NOT NULL AS edited, m.edit_history,
            trunc(extract(epoch FROM m.date_sent))::bigint AS timestamp, c.name AS client,
@@ -82,7 +82,7 @@ pub(super) struct Selection {
 
 #[derive(Serialize)]
 pub(super) struct Payload {
-    message: Value,
+    pub message: Value,
     raw_content: String,
 }
 
@@ -106,6 +106,14 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 }
 
 impl Selection {
+    pub fn for_row(id: i64, rendered: bool, empty_topic: bool) -> Self {
+        Self {
+            id,
+            rendered,
+            empty_topic,
+        }
+    }
+
     pub fn from_query(id: i64, query: Option<&str>) -> Option<Self> {
         let form = Form::from_query(query).ok()?;
         Some(Self {
@@ -136,6 +144,17 @@ impl Selection {
         else {
             return Ok(Outcome::Missing);
         };
+        self.format_row(&row, realm, client, avatars, true)
+    }
+
+    pub fn format_row(
+        self,
+        row: &Row,
+        realm: i32,
+        client: &str,
+        avatars: &ProfileReadRehearsal,
+        client_gravatar: bool,
+    ) -> Result<Outcome, Error> {
         let sender: i32 = row.try_get("sender_id")?;
         let sender_realm: i32 = row.try_get("sender_realm")?;
         let version = row.try_get::<_, Option<i32>>("rendered_content_version")?;
@@ -209,7 +228,8 @@ impl Selection {
             source: row.try_get("avatar_source")?,
             version: row.try_get("avatar_version")?,
             delivery_email: row.try_get("delivery_email")?,
-            may_use_client_gravatar: row.try_get::<_, i16>("email_address_visibility")? == 1,
+            may_use_client_gravatar: client_gravatar
+                && row.try_get::<_, i16>("email_address_visibility")? == 1,
         };
         let avatar = match resolve_runtime_avatar(avatar_input, avatars) {
             Some(AvatarResult::ClientGravatar) => None,

@@ -328,6 +328,7 @@ def main() -> None:
     additional.add_argument(
         "--narrow-matches", action="store_true", help="replay message narrow matches"
     )
+    additional.add_argument("--message-fetch", action="store_true", help="replay message pages")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -364,6 +365,7 @@ def main() -> None:
         or args.default_channels
         or args.message_interactions
         or args.narrow_matches
+        or args.message_fetch
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -510,6 +512,15 @@ def main() -> None:
             "ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS",
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
+        )
+    elif args.message_fetch:
+        from check_message_fetch_reads import MAP as MESSAGE_FETCH_MAP
+        from check_message_fetch_reads import exercise as exercise_message_fetch
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_MESSAGE_FETCH_READ",
+            MESSAGE_FETCH_MAP,
+            exercise_message_fetch,
         )
     elif args.narrow_matches:
         from check_narrow_matches import MAP as NARROW_MATCH_MAP

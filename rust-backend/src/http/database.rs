@@ -66,9 +66,8 @@ impl Database {
         }))
     }
 
-    // A bot owner notification on creation commits independently while
-    // the scheduling transaction still owns the shared writer.
-    pub(super) async fn independent_writer(&self) -> io::Result<Client> {
+    // A transaction on this connection does not hold the shared writer.
+    pub(super) async fn independent_client(&self) -> io::Result<Client> {
         Self::open(&self.config, self.read_only).await
     }
 

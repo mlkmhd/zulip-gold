@@ -2183,6 +2183,24 @@ to Django before accounting. Include `bot-reads-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Read message pages through Rust
+
+Set `ZULIP_RUST_MESSAGE_FETCH_READ=1` for `GET` and `HEAD` on
+`/api/v1/messages` and the signed-session web alias. The listener serves
+explicit message IDs and numeric, oldest or newest anchors for the
+caller's unfiltered receipt history. It reads the window and renders
+the response in one repeatable-read snapshot. The organization cutoff
+and the found and history-limited fields follow Django.
+
+Configure the own-profile or peer-profile avatar bundle and the
+PostgreSQL, Redis and RabbitMQ services. Anonymous, narrowed and
+otherwise unsupported requests go to Django before accounting.
+Include `message-fetch-read-map.conf` and `message-fetch-read-routes.conf`
+for the verified staging host. Run
+`check_realm_domain_writes.py --message-fetch` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Match messages against a narrow through Rust
 
 Set `ZULIP_RUST_MESSAGE_NARROW_MATCHES=1` for `GET` and `HEAD` on

@@ -48,6 +48,7 @@ use super::{
     invitation_write::{self, Kind as InviteKind},
     linkifiers,
     locale::Locales,
+    message_fetch_read,
     message_flag_write::{self, Change as MessageFlagChange},
     message_history,
     message_interaction_write::{self, Change as MessageInteraction, Target as InteractionTarget},
@@ -148,6 +149,7 @@ enum Endpoint {
     MessageHistory(Option<i64>, bool),
     ReadMessage(ReadMessageSelection),
     NarrowMatches,
+    FetchMessages,
     ExportConsents,
     RealmExports,
     InvitationList,
@@ -314,6 +316,7 @@ impl Endpoint {
             Self::MessageHistory(..) => "get_message_edit_history",
             Self::ReadMessage(_) => "json_fetch_raw_message",
             Self::NarrowMatches => "messages_in_narrow_backend",
+            Self::FetchMessages => "get_messages_backend",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
             Self::InvitationList => "get_user_invites",
@@ -520,6 +523,7 @@ impl Endpoint {
             | Self::MessageHistory(..)
             | Self::ReadMessage(_)
             | Self::NarrowMatches
+            | Self::FetchMessages
             | Self::Bots
             | Self::BotKey(_) => {
                 unreachable!("endpoint prepares its response before accounting")
@@ -1421,6 +1425,40 @@ impl UserReads {
             _ => return Ok(None),
         };
         Ok(Some(result))
+    }
+
+    async fn prepare_message_fetch(
+        &self,
+        user: i32,
+        realm: i32,
+        client: &str,
+        query: Option<&str>,
+    ) -> Result<Option<serde_json::Value>, ApiError> {
+        let avatars = self
+            .own_profile_rehearsal
+            .as_deref()
+            .or(self.peer_profile_rehearsal.as_deref());
+        let (Some(avatars), Some(selection)) =
+            (avatars, message_fetch_read::Selection::from_query(query))
+        else {
+            return Ok(None);
+        };
+        let mut reader = self
+            .database
+            .independent_client()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = reader
+            .build_transaction()
+            .read_only(true)
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        let results = selection
+            .read(&transaction, user, realm, client, avatars)
+            .await?;
+        transaction.commit().await?;
+        Ok(results)
     }
 
     async fn prepare_message_render(
@@ -2559,6 +2597,23 @@ pub(super) async fn get_message_history(
     };
     let endpoint = Endpoint::MessageHistory(id.parse().ok(), allow_empty);
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn get_message_page(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::FetchMessages),
+    )
+    .await
 }
 
 pub(super) async fn get_message_matches(
@@ -4342,6 +4397,7 @@ async fn respond_with_target(
         let mut history = None;
         let mut message = None;
         let mut matches = None;
+        let mut page = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -4354,7 +4410,7 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
-                    if matches!(endpoint, Endpoint::ReadMessage(_)) {
+                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages) {
                         delegate = true;
                         return Ok(String::new());
                     }
@@ -4432,6 +4488,13 @@ async fn respond_with_target(
             if matches!(bots, Some(bot_reads::Outcome::Delegate)) {
                 delegate = true;
                 return Ok(String::new());
+            }
+            if matches!(endpoint, Endpoint::FetchMessages) {
+                page = state.prepare_message_fetch(user.id, user.realm_id, &request_client, uri.query()).await?;
+                if page.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if matches!(endpoint, Endpoint::NarrowMatches) {
                 if let Some(selection) = narrow_matches::Selection::from_query(uri.query()) {
@@ -4592,6 +4655,13 @@ async fn respond_with_target(
                 delegate = true;
                 return Ok(String::new());
             }
+            if matches!(endpoint, Endpoint::FetchMessages) {
+                page = state.prepare_message_fetch(user.id, user.realm_id, &request_client, uri.query()).await?;
+                if page.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if matches!(endpoint, Endpoint::NarrowMatches) {
                 if let Some(selection) = narrow_matches::Selection::from_query(uri.query()) {
                     matches = selection.read(&database, user.id, user.realm_id, &request_client).await?;
@@ -4713,6 +4783,13 @@ async fn respond_with_target(
                 Outcome::Delegate => unreachable!("delegated before accounting"),
             };
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"));
+        }
+        if let Some(page) = page {
+            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+            let extra = ignored_parameters(&form, message_fetch_read::FIELDS);
+            let page = serde_json::to_string(&page).expect("message page serializes");
+            let fields = &page[1..page.len() - 1];
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
         }
         if let Some(messages) = matches {
             let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
@@ -5539,6 +5616,7 @@ async fn respond_with_target(
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::ReadMessage(_) => read_message::django_fallback(browser),
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
+            Endpoint::FetchMessages => message_fetch_read::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
@@ -5892,6 +5970,7 @@ fn error_response(
             | Endpoint::MessageHistory(..)
             | Endpoint::ReadMessage(_)
             | Endpoint::NarrowMatches
+            | Endpoint::FetchMessages
             | Endpoint::ExportConsents
             | Endpoint::RealmExports
             | Endpoint::InvitationList

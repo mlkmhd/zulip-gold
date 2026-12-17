@@ -193,6 +193,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_RENDER")? {
                 return Err("Message rendering requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_MESSAGE_FETCH_READ")? {
+                return Err("Message fetch requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")? {
                 return Err("Message narrow matching requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -648,6 +651,7 @@ async fn user_read_router(
             message_history_read_pilot: enabled("ZULIP_RUST_MESSAGE_HISTORY")?,
             message_read_one: enabled("ZULIP_RUST_MESSAGE_READ_ONE")?,
             message_narrow_matches: enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")?,
+            message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
             local_export_origins: optional_env("ZULIP_RUST_LOCAL_EXPORT_ORIGINS")?

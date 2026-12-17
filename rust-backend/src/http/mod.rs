@@ -49,6 +49,7 @@ mod invitation_write;
 mod linkifiers;
 mod locale;
 mod message_access;
+mod message_fetch_read;
 mod message_flag_write;
 mod message_history;
 mod message_interaction_write;
@@ -156,6 +157,7 @@ pub struct UserReadConfig<'a> {
     pub message_history_read_pilot: bool,
     pub message_read_one: bool,
     pub message_narrow_matches: bool,
+    pub message_fetch_read: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
@@ -394,6 +396,7 @@ pub async fn router_with_user_reads(
     let message_history_read_pilot = config.message_history_read_pilot;
     let message_read_one = config.message_read_one;
     let message_narrow_matches = config.message_narrow_matches;
+    let message_fetch_read = config.message_fetch_read;
     let bot_read_pilot = config.bot_read_pilot;
     let reminder_writes = config
         .scheduled_writes
@@ -750,6 +753,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_history::PATH, history.clone());
         if browser_enabled {
             routes = routes.route(message_history::SESSION_PATH, history);
+        }
+    }
+    if message_fetch_read {
+        let fetch = get(user_reads::get_message_page);
+        routes = routes.route(message_fetch_read::PATH, fetch.clone());
+        if browser_enabled {
+            routes = routes.route(message_fetch_read::SESSION_PATH, fetch);
         }
     }
     if message_narrow_matches {

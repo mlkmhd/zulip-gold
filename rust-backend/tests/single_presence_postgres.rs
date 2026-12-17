@@ -201,6 +201,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         message_history_read_pilot: false,
         message_read_one: false,
         message_narrow_matches: false,
+        message_fetch_read: false,
         bot_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),
