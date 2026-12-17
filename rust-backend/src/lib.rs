@@ -191,7 +191,7 @@ mod memcached;
 #[cfg(feature = "python")]
 mod mention_data;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod message_topic;
 
 #[cfg(feature = "python")]

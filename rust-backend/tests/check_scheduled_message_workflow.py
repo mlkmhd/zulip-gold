@@ -326,6 +326,144 @@ def check_dm_permissions(
     return results
 
 
+def channel_edits(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    when: int,
+    upstream: str,
+) -> list[ReadResult]:
+    from zerver.models import Attachment, Message, NamedUserGroup, ScheduledMessage, Stream
+    from zerver.models.groups import SystemGroups
+
+    public = Stream.objects.get(realm=owner.user.realm, name="Denmark")
+    private = Stream.objects.get(realm=owner.user.realm, name="core team")
+    fallback = (
+        proxy.django_address
+        if upstream == proxy.django_address
+        else f"{upstream} : {proxy.django_address}"
+    )
+    result = request(
+        proxy,
+        owner,
+        "POST",
+        API,
+        upstream,
+        body=urlencode(
+            {
+                "type": "channel",
+                "to": public.id,
+                "topic": " (no topic) ",
+                "content": "Channel **message**",
+                "scheduled_delivery_timestamp": when,
+            }
+        ),
+    )
+    id = json.loads(result[1])["scheduled_message_id"]
+    row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+    assert row.stream_id == public.id and row.recipient_id == public.recipient_id
+    assert (
+        row.topic_name() == "" and row.rendered_content == "<p>Channel <strong>message</strong></p>"
+    )
+    announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+    responses = []
+
+    def update(path: str, **fields: str | int) -> None:
+        response = request(proxy, owner, "PATCH", f"{path}/{id}", upstream, body=urlencode(fields))
+        assert json.loads(response[1]) == OK
+        responses.append(response)
+        row.refresh_from_db()
+        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+
+    def denied(reason: str) -> None:
+        before = row.to_dict()
+        response = request(
+            proxy,
+            owner,
+            "PATCH",
+            f"{API}/{id}",
+            upstream,
+            body=urlencode({"topic": "Synthetic new topic", "content": "Denied"}),
+            status=400,
+        )
+        assert json.loads(response[1])["msg"] == reason
+        row.refresh_from_db()
+        assert row.to_dict() == before
+        events.assert_empty()
+        responses.append(response)
+
+    try:
+        original = (public.can_send_message_group_id, public.can_create_topic_group_id)
+        groups = dict(
+            NamedUserGroup.objects.filter(realm_for_sharding=public.realm).values_list("name", "id")
+        )
+        try:
+            public.can_send_message_group_id = groups[SystemGroups.NOBODY]
+            public.save(update_fields=["can_send_message_group"])
+            denied("You do not have permission to post in this channel.")
+            public.can_send_message_group_id = groups["hamletcharacters"]
+            public.can_create_topic_group_id = groups[SystemGroups.NOBODY]
+            public.save(update_fields=["can_send_message_group", "can_create_topic_group"])
+            denied("You do not have permission to create new topics in this channel.")
+        finally:
+            public.can_send_message_group_id, public.can_create_topic_group_id = original
+            public.save(update_fields=["can_send_message_group", "can_create_topic_group"])
+        attachment = Attachment.objects.create(
+            realm=owner.user.realm,
+            owner=owner.user,
+            file_name="doc.pdf",
+            size=9,
+            path_id=f"{owner.user.realm_id}/synthetic/{id}/doc.pdf",
+            is_realm_public=False,
+        )
+        try:
+            update(API, content=f"[report](/user_uploads/{attachment.path_id})")
+            attachment.refresh_from_db()
+            assert row.has_attachment and row.attachment_set.get() == attachment
+            assert attachment.is_realm_public is False
+            update(WEB, content="No document")
+            assert not row.has_attachment and not row.attachment_set.exists()
+        finally:
+            attachment.delete()
+        update(WEB, subject=" (no topic) ")
+        assert row.topic_name() == "(no topic)"
+        update(API, topic="آ" * 61, content="Another message")
+        assert row.topic_name() == "آ" * 57 + "..." and row.content == "Another message"
+        invalid = request(
+            proxy,
+            owner,
+            "PATCH",
+            f"{WEB}/{id}",
+            fallback,
+            body=urlencode({"topic": "bad\x07topic"}),
+            status=400,
+        )
+        assert json.loads(invalid[1])["msg"] == "Invalid character in topic, at position 4!"
+        events.assert_empty()
+        responses.append(invalid)
+        update(
+            WEB,
+            type="stream",
+            to=private.id,
+            topic="Private",
+            scheduled_delivery_timestamp=when + 60,
+        )
+        assert row.stream_id == private.id and row.recipient_id == private.recipient_id
+        assert row.topic_name() == "Private" and row.scheduled_timestamp.timestamp() == when + 60
+        update(API, type="direct", to=json.dumps([peer.id]))
+        assert row.stream_id is None and row.topic_name() == Message.DM_TOPIC
+        assert row.to_dict()["to"] == [peer.id]
+        update(WEB, topic="Ignored")
+        assert row.topic_name() == Message.DM_TOPIC
+        update(API, type="channel", to=public.id, topic="Back", content="Moved")
+        assert row.stream_id == public.id and row.recipient_id == public.recipient_id
+        assert row.topic_name() == "Back" and row.content == "Moved"
+    finally:
+        cancel(proxy, owner, events, id)
+    return responses
+
+
 def exercise(
     proxy: PrivateReadProxy,
     directory: Path,
@@ -334,6 +472,7 @@ def exercise(
     events: Events,
     broker: PrivateActivity,
     direct_writes: bool,
+    channel_writes: bool,
 ) -> None:
     when = int(time()) + 86_400
     django_address = proxy.django_address
@@ -509,6 +648,8 @@ def exercise(
     ready(django_address)
     proxy.assert_untrusted_tls_rejected(owner.host, API)
     reference_edits = direct_edits(django_address) if direct_writes else []
+    if channel_writes:
+        reference_edits.extend(channel_edits(proxy, owner, peer, events, when, django_address))
     original, response, original_writes = compose(django_address)
     cancel(proxy, owner, events, original["scheduled_message_id"])
     snapshot(proxy, owner, [], django_address)
@@ -527,6 +668,7 @@ def exercise(
             **rust_activity_environment(broker),
             "ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES": "1",
             "ZULIP_RUST_SCHEDULED_DIRECT_WRITES": "1" if direct_writes else "0",
+            "ZULIP_RUST_SCHEDULED_CHANNEL_WRITES": "1" if channel_writes else "0",
             "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
         }
     ) as port:
@@ -534,9 +676,12 @@ def exercise(
         proxy.enable_routes((ROUTE,), port, upstreams_per_route=2)
         ready(rust)
         if direct_writes:
-            for actual, expected in zip(direct_edits(rust), reference_edits, strict=True):
+            edits = direct_edits(rust)
+            if channel_writes:
+                edits.extend(channel_edits(proxy, owner, peer, events, when, rust))
+            for actual, expected in zip(edits, reference_edits, strict=True):
                 assert actual[:2] == expected[:2]
-                compare_read_headers(actual, expected, "scheduled DM edits")
+                compare_read_headers(actual, expected, "scheduled edits")
         revised, responses, writes = compose(rust)
         same_card(responses, response, same_id=False)
         for index, (actual, expected) in enumerate(zip(writes, original_writes, strict=True)):
@@ -572,7 +717,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (40 if direct_writes else 16)
+    assert events.count == (60 if channel_writes else 40 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -583,9 +728,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
     parser.add_argument("--direct-writes", action="store_true")
+    parser.add_argument("--channel-writes", action="store_true")
     for name in ("nginx", "uwsgi", "venv", "openssl", "rabbitmq-server", "epmd"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
+    if args.channel_writes:
+        args.direct_writes = True
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
     if socket.if_nameindex() != [(1, "lo")]:
@@ -647,6 +795,7 @@ def main() -> None:
                 Events(channel, owner),
                 broker,
                 args.direct_writes,
+                args.channel_writes,
             )
 
 

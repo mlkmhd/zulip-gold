@@ -1,4 +1,3 @@
-#[cfg(feature = "python")]
 pub(crate) const RECURSIVE_GROUP_IDS_SQL: &str = "
     WITH RECURSIVE member_groups(id) AS (
         SELECT m.user_group_id FROM zulip.zerver_usergroupmembership AS m
@@ -26,7 +25,6 @@ pub(crate) const HAS_ACTIVE_MEMBER_SQL: &str = "
     )
 ";
 
-#[cfg(feature = "python")]
 pub(crate) const CHANNEL_TOPIC_EXISTS_SQL: &str = "
     SELECT EXISTS (
         SELECT 1 FROM zulip.zerver_message

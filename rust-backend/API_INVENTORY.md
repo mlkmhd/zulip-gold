@@ -71,8 +71,8 @@
 | `GET /api/v1/channel_folders` و alias وب با `HEAD` متناظر                                                             | پوشه‌های سازمان با فیلتر بایگانی و ترتیب نمایش از PostgreSQL                                          | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/get_stream_id` و alias وب با `HEAD` متناظر                                                               | شناسهٔ کانال مجاز همان سازمان از نام، Basic/نشست، سهمیه و فعالیت                                      | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/users/me/{stream_id}/topics` با `HEAD` متناظر                                                            | تاریخچهٔ موضوع‌های مجاز با Basic Auth، سهمیه و فعالیت؛ alias وب در Django                             | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
-| `POST /api/v1/scheduled_messages` و `POST /api/v1/reminders` و aliasهای وب                                            | ایجاد پیام مستقیم ساده در HTTP و درج گروهی در تراکنش Django                                           | Rust آزمایشی برای پیام مستقیم و Django برای یادآور                                | Django               |
-| `PATCH /api/v1/scheduled_messages/{scheduled_message_id}` و alias وب                                                  | تغییر زمان و ویرایش پیام مستقیم ساده                                                                  | Rust آزمایشی برای تغییر زمان و پیام مستقیم ساده                                   | Django               |
+| `POST /api/v1/scheduled_messages` و `POST /api/v1/reminders` و aliasهای وب                                            | ایجاد پیام ساده در HTTP و درج گروهی در تراکنش Django                                                  | Rust آزمایشی برای پیام ساده و Django برای یادآور                                  | Django               |
+| `PATCH /api/v1/scheduled_messages/{scheduled_message_id}` و alias وب                                                  | تغییر زمان و ویرایش پیام ساده                                                                         | Rust آزمایشی برای تغییر زمان و پیام ساده                                          | Django               |
 | worker تحویل پیام‌های زمان‌بندی‌شده و یادآوری‌ها                                                                      | انتخاب و قفل کار آماده و ثبت نتیجه در PostgreSQL                                                      | پردازش Django با افزونهٔ اختیاری Rust                                             | Django               |
 | `GET /api/v1/scheduled_messages` و alias وب با `HEAD` متناظر                                                          | پیام‌های زمان‌بندی‌شدهٔ ارسال‌نشدهٔ کاربر از PostgreSQL                                               | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/reminders` و alias وب با `HEAD` متناظر                                                                   | یادآوری‌های تحویل‌نشدهٔ کاربر از PostgreSQL                                                           | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
@@ -456,8 +456,10 @@ Python هستند. برای سابقهٔ
 
 پایلوت HTTP در هر دو مسیر API و مرورگر می‌تواند زمان ارسال را تغییر دهد.
 برای پیام‌های مستقیم ساده، ایجاد و ویرایش متن، تغییر گیرنده و مدیریت
-پیوند یک فایل محلی هم در Rust اجرا می‌شود. در حالت‌های پشتیبانی‌نشده،
-از جمله ارسال به کانال، nginx درخواست را با همان متد و بدنه به Django
+پیوند یک فایل محلی هم در Rust اجرا می‌شود. با فعال کردن
+[پشتیبانی کانال](README.md#schedule-channel-messages-through-rust-http)
+می‌توان موضوع را ویرایش کرد و پیام را بین کانال و گفتگوی مستقیم جابه‌جا کرد.
+در حالت‌های پشتیبانی‌نشده، nginx درخواست را با همان متد و بدنه به Django
 می‌فرستد. در نتیجه `POST` و `PATCH` هنوز در شمار عملیات مستقل نیستند.
 [شرایط فعال‌سازی و بازگشت](README.md#schedule-direct-messages-through-rust-http)
 
@@ -645,7 +647,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/saved_snippets/{saved_snippet_id}`             | `delete-saved-snippet`                 | `zerver.views.saved_snippets.delete_saved_snippet`                             | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/saved_snippets/{saved_snippet_id}`             | `edit-saved-snippet`                   | `zerver.views.saved_snippets.edit_saved_snippet`                               | Rust اختیاری                   |
 | `GET`    | `/api/v1/scheduled_messages`                            | `get-scheduled-messages`               | `zerver.views.scheduled_messages.fetch_scheduled_messages`                     | Rust اختیاری                   |
-| `POST`   | `/api/v1/scheduled_messages`                            | `create-scheduled-message`             | `zerver.views.scheduled_messages.create_scheduled_message_backend`             | Rust آزمایشی برای پیام مستقیم  |
+| `POST`   | `/api/v1/scheduled_messages`                            | `create-scheduled-message`             | `zerver.views.scheduled_messages.create_scheduled_message_backend`             | Rust آزمایشی برای پیام ساده    |
 | `DELETE` | `/api/v1/scheduled_messages/{scheduled_message_id}`     | `delete-scheduled-message`             | `zerver.views.scheduled_messages.delete_scheduled_messages`                    | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/scheduled_messages/{scheduled_message_id}`     | `update-scheduled-message`             | `zerver.views.scheduled_messages.update_scheduled_message_backend`             | Rust آزمایشی برای زمان و پیام  |
 | `GET`    | `/api/v1/server_settings`                               | `get-server-settings`                  | `zerver.views.auth.api_get_server_settings`                                    | Rust اختیاری                   |
@@ -849,8 +851,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/remove_client_device`                          | `POST`                   | Django                                                          |
 | `/json/saved_snippets`                                | `GET`, `POST`            | Rust اختیاری                                                    |
 | `/json/saved_snippets/{saved_snippet_id}`             | `DELETE`, `PATCH`        | Rust اختیاری                                                    |
-| `/json/scheduled_messages`                            | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` آزمایشی برای پیام مستقیم ساده     |
-| `/json/scheduled_messages/{scheduled_message_id}`     | `DELETE`, `PATCH`        | `DELETE` در Rust اختیاری، `PATCH` آزمایشی برای زمان و ویرایش DM |
+| `/json/scheduled_messages`                            | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` آزمایشی برای پیام ساده            |
+| `/json/scheduled_messages/{scheduled_message_id}`     | `DELETE`, `PATCH`        | `DELETE` در Rust اختیاری، `PATCH` آزمایشی برای زمان، متن و مقصد |
 | `/json/self-hosted-billing`                           | `GET`                    | Django (مخصوص وب)                                               |
 | `/json/settings`                                      | `PATCH`                  | Django                                                          |
 | `/json/settings/display`                              | `PATCH`                  | Django                                                          |

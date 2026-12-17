@@ -152,7 +152,7 @@ async fn verify_tcp(root: &Path) {
         reminder_deletes: false,
         scheduled_message_deletes: false,
         scheduled_message_reschedules: false,
-        scheduled_direct_max_length: None,
+        scheduled_writes: None,
         bot_storage_deletes: false,
         bot_storage_size_limit: None,
         navigation_view_posts: false,

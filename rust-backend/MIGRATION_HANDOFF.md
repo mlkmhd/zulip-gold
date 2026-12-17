@@ -13517,3 +13517,20 @@ policy. The fixture used a shared private Django file cache to test
 permission changes between requests. With that cache and the expanded
 checks, 24 warmed samples per route gave medians of 18.03 ms for Django
 and 12.90 ms for Rust on POST, and 21.83 ms and 13.71 ms on PATCH.
+
+### Channel scheduling over Rust HTTP
+
+The [optional channel extension](README.md#schedule-channel-messages-through-rust-http)
+passed 176 private TLS requests with 60 owner events including the DM
+replay. The test checked public and private channel routing, topic
+aliases, Persian truncation, invalid character positions, both directions
+of a move between a DM and a channel, and the sender's stored channel,
+recipient and time. Denials for posting and creating topics left the
+job unchanged. Scheduling a PDF in a public channel did not make the
+file public. The following edit removed the link.
+
+Over the private TLS proxy, 24 warmed samples per route gave medians
+of 26.75 ms for Django and 11.20 ms for Rust on channel creation and
+33.30 ms and 11.64 ms on a browser content and topic edit. These are
+local sequential measurements with Redis rate limiting disabled.
+The two write operations remain partial pilots.

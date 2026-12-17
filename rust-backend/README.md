@@ -820,6 +820,25 @@ file cache so policy changes invalidate cached user profiles.
 For rollback, restore the original read map, test and reload nginx,
 then restart the listener with the write flags disabled.
 
+## Schedule channel messages through Rust HTTP
+
+On the [scheduled DM pilot](#schedule-direct-messages-through-rust-http),
+add `ZULIP_RUST_SCHEDULED_CHANNEL_WRITES=1` to the listener. It uses
+the same map and rollback procedure. Run the private rehearsal with
+`--channel-writes` to include both channel and DM cases. The disposable
+fixture requires the Denmark and core team channels and the
+hamletcharacters group. It temporarily changes posting and topic
+creation permissions on Denmark.
+
+Use an integer channel ID and a topic for creation or a change to
+channel type. For content or recipient changes Rust checks channel
+access, group membership, existing topics and the effective topic
+policy. A topic-only edit follows Django's separate validation rules.
+The pilot can move a scheduled message between a channel and a DM.
+It retains the DM pilot's limits on Markdown and linkifiers. Requests
+that require a translated empty-topic label or a channel access error
+containing the channel name still go to Django.
+
 ### Rehearse reminder creation, cancellation, and read rollback
 
 Use the [same private Django and RabbitMQ fixture](#rehearse-draft-composition-and-rollback),

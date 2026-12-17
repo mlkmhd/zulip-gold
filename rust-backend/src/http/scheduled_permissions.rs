@@ -131,3 +131,95 @@ pub(super) async fn check(
         Decision::Denied("You do not have permission to initiate direct message conversations.")
     })
 }
+
+// Check both send and topic creation permissions. Delegate denials with
+// channel names or translated topic labels.
+pub(super) async fn channel(
+    tx: &Transaction<'_>,
+    sender: i32,
+    realm: i32,
+    stream: i64,
+    topic: &str,
+) -> Result<Option<(i32, Decision)>, Error> {
+    use crate::{
+        message_topic::channel_topic_policy_violation,
+        send_permissions::{CHANNEL_TOPIC_EXISTS_SQL, RECURSIVE_GROUP_IDS_SQL},
+    };
+
+    let Some(row) = tx.query_opt(
+        "SELECT s.recipient_id, s.topics_policy, r.topics_policy AS realm_policy,
+                s.can_send_message_group_id, s.can_create_topic_group_id,
+                s.can_subscribe_group_id, s.can_add_subscribers_group_id,
+                s.history_public_to_subscribers,
+                (NOT s.invite_only OR s.is_web_public OR u.can_forge_sender OR EXISTS (
+                     SELECT 1 FROM zulip.zerver_subscription sub
+                     WHERE sub.recipient_id = s.recipient_id AND sub.user_profile_id = u.id AND sub.active
+                )) AS accessible,
+                (SELECT usergroup_ptr_id FROM zulip.zerver_namedusergroup
+                 WHERE realm_id = r.id AND is_system_group AND name = 'role:everyone') AS everyone
+         FROM zulip.zerver_stream s
+         JOIN zulip.zerver_realm r ON r.id = s.realm_id
+         JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
+         WHERE s.id = $1 AND r.id = $2 AND u.id = $3
+           AND NOT s.deactivated AND NOT r.deactivated AND s.recipient_id IS NOT NULL
+           AND u.is_active AND NOT u.is_bot AND u.role <> 600
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_realmfilter WHERE realm_id = r.id)",
+        &[&stream, &realm, &sender],
+    ).await? else {
+        return Ok(None);
+    };
+    if channel_topic_policy_violation(
+        row.try_get("topics_policy")?,
+        row.try_get("realm_policy")?,
+        topic.is_empty(),
+    )
+    .is_some()
+    {
+        return Ok(None);
+    }
+    let recipient: i32 = row.try_get("recipient_id")?;
+    let everyone: i64 = row.try_get("everyone")?;
+    let send: i64 = row.try_get("can_send_message_group_id")?;
+    let create: i64 = row.try_get("can_create_topic_group_id")?;
+    let accessible: bool = row.try_get("accessible")?;
+    if accessible && send == everyone && create == everyone {
+        return Ok(Some((recipient, Decision::Allowed)));
+    }
+    let groups = tx
+        .query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&sender])
+        .await?
+        .iter()
+        .map(|g| g.try_get(0))
+        .collect::<Result<Vec<i64>, _>>()?;
+    if send != everyone && !groups.contains(&send) {
+        return Ok(Some((
+            recipient,
+            Decision::Denied("You do not have permission to post in this channel."),
+        )));
+    }
+    if !accessible
+        && (!row.try_get::<_, bool>("history_public_to_subscribers")?
+            || !(groups.contains(&row.try_get("can_subscribe_group_id")?)
+                || groups.contains(&row.try_get("can_add_subscribers_group_id")?)))
+    {
+        return Ok(None);
+    }
+    if create != everyone && !groups.contains(&create) {
+        let exists: bool = tx
+            .query_one(
+                &postgres_sql(CHANNEL_TOPIC_EXISTS_SQL),
+                &[&realm, &recipient, &topic],
+            )
+            .await?
+            .try_get(0)?;
+        if !exists {
+            return Ok(Some((
+                recipient,
+                Decision::Denied(
+                    "You do not have permission to create new topics in this channel.",
+                ),
+            )));
+        }
+    }
+    Ok(Some((recipient, Decision::Allowed)))
+}

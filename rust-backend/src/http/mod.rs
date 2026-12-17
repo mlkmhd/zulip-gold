@@ -55,9 +55,10 @@ pub mod realm_presence;
 pub mod realm_subdomain_response;
 mod saved_snippets;
 mod scheduled_attachments;
-mod scheduled_direct;
+mod scheduled_body;
 mod scheduled_messages;
 mod scheduled_permissions;
+mod scheduled_write;
 mod session;
 pub mod single_presence;
 mod subscribed_channels;
@@ -111,7 +112,7 @@ pub struct UserReadConfig<'a> {
     pub reminder_deletes: bool,
     pub scheduled_message_deletes: bool,
     pub scheduled_message_reschedules: bool,
-    pub scheduled_direct_max_length: Option<usize>,
+    pub scheduled_writes: Option<ScheduledWriteConfig>,
     pub bot_storage_deletes: bool,
     pub bot_storage_size_limit: Option<u64>,
     pub navigation_view_posts: bool,
@@ -119,6 +120,12 @@ pub struct UserReadConfig<'a> {
     pub session: Option<SessionConfig<'a>>,
     pub web_post_scheme: Option<WebPostScheme>,
     pub saved_snippet_max_content_length: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ScheduledWriteConfig {
+    pub max_message_length: usize,
+    pub channels: bool,
 }
 
 pub struct DraftWriteConfig {
@@ -257,9 +264,9 @@ pub async fn router_with_user_reads(
     let reminder_deletes = config.reminder_deletes;
     let dm_pin_writes = config.dm_pin_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
-    let scheduled_direct_writes = config.scheduled_direct_max_length.is_some();
+    let scheduled_writes_enabled = config.scheduled_writes.is_some();
     let scheduled_message_reschedules =
-        config.scheduled_message_reschedules || scheduled_direct_writes;
+        config.scheduled_message_reschedules || scheduled_writes_enabled;
     let bot_storage_deletes = config.bot_storage_deletes;
     let bot_storage_updates = config.bot_storage_size_limit.is_some();
     let navigation_view_posts = config.navigation_view_posts;
@@ -317,7 +324,7 @@ pub async fn router_with_user_reads(
         .post(user_reads::create_drafts)
         .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     let mut scheduled_route = get(user_reads::get);
-    if scheduled_direct_writes {
+    if scheduled_writes_enabled {
         scheduled_route = scheduled_route
             .post(user_reads::create_scheduled_message)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));

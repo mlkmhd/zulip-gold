@@ -29,6 +29,11 @@ pub(crate) fn normalize_channel_topic<'a>(
     if topic == empty_topic_fallback || topic == "(no topic)" {
         return Ok("");
     }
+    validate_topic(topic)?;
+    Ok(topic)
+}
+
+pub(crate) fn validate_topic(topic: &str) -> Result<(), usize> {
     for (index, character) in topic.chars().enumerate() {
         let code = character as u32;
         if character.is_control() || (0xfdd0..=0xfdef).contains(&code) || (code & 0xffff) >= 0xfffe
@@ -36,7 +41,7 @@ pub(crate) fn normalize_channel_topic<'a>(
             return Err(index + 1);
         }
     }
-    Ok(topic)
+    Ok(())
 }
 
 #[cfg(test)]

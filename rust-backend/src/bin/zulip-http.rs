@@ -6,8 +6,8 @@ use std::{
 };
 
 use _zulip_backend::http::{
-    ActivityConfig, ClientIpSource, DraftWriteConfig, RateLimitConfig, SessionConfig,
-    UserReadConfig, WebPostScheme, own_profile::ProfileReadRehearsal, router,
+    ActivityConfig, ClientIpSource, DraftWriteConfig, RateLimitConfig, ScheduledWriteConfig,
+    SessionConfig, UserReadConfig, WebPostScheme, own_profile::ProfileReadRehearsal, router,
     router_with_user_reads,
 };
 use axum::Router;
@@ -32,6 +32,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let cache_manifest = env::var_os("ZULIP_RUST_ALERT_WORD_CACHE_MANIFEST").map(PathBuf::from);
     let lowercase_file = env::var_os("ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE").map(PathBuf::from);
     let alert_word_posts = enabled("ZULIP_RUST_ALERT_WORD_POSTS")?;
+    if enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?
+        && !enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")?
+    {
+        return Err("Scheduled channel writes require ZULIP_RUST_SCHEDULED_DIRECT_WRITES".into());
+    }
     let draft_deletes = enabled("ZULIP_RUST_DRAFT_DELETES")?;
     let navigation_view_writes = NavigationViewWrites {
         posts: enabled("ZULIP_RUST_NAVIGATION_VIEW_POSTS")?,
@@ -458,8 +463,11 @@ async fn user_read_router(
             dm_pin_writes: enabled("ZULIP_RUST_DM_PIN_WRITES")?,
             reminder_deletes: enabled("ZULIP_RUST_REMINDER_DELETES")?,
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
-            scheduled_direct_max_length: if enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")? {
-                Some(env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?)
+            scheduled_writes: if enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")? {
+                Some(ScheduledWriteConfig {
+                    max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
+                    channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
+                })
             } else {
                 None
             },

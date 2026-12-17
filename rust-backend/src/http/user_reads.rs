@@ -18,7 +18,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio_postgres::Client;
 
 use super::{
-    DraftWriteConfig, UserReadConfig, WebPostScheme,
+    DraftWriteConfig, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
     alert_word_cache, alert_words, attachments, bot_storage, channel_details, channel_folders,
     channel_icon::{self, Selection as IconSelection},
@@ -41,8 +41,8 @@ use super::{
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domains, realm_emoji,
     saved_snippets::{self, SnippetEvent},
-    scheduled_direct::DirectWrite,
     scheduled_messages::{self, JobKind, RescheduleOutcome},
+    scheduled_write::ScheduledWrite,
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
@@ -113,7 +113,7 @@ enum WriteOperation<'a> {
     RemoveAlertWords,
     DeleteDraft(Option<i64>),
     DeleteScheduledJob(JobKind, Option<i64>),
-    ScheduleDirect(&'a DirectWrite),
+    ScheduleMessage(&'a ScheduledWrite),
     RescheduleMessage { id: i64, timestamp: i64 },
     DeleteBotStorage,
     UpdateBotStorage,
@@ -123,7 +123,7 @@ impl WriteOperation<'_> {
     fn is_post(self) -> bool {
         matches!(
             self,
-            Self::ScheduleDirect(DirectWrite { id: None, .. })
+            Self::ScheduleMessage(ScheduledWrite { id: None, .. })
                 | Self::CreateSnippet
                 | Self::CreateDrafts
                 | Self::SetDmPin
@@ -712,7 +712,7 @@ pub(super) struct UserReads {
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
     draft_writes: Option<Arc<DraftWriteConfig>>,
-    scheduled_direct_max_length: Option<usize>,
+    scheduled_writes: Option<ScheduledWriteConfig>,
 }
 
 impl UserReads {
@@ -767,7 +767,7 @@ impl UserReads {
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
-                        || settings.scheduled_direct_max_length.is_some()
+                        || settings.scheduled_writes.is_some()
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
@@ -796,7 +796,7 @@ impl UserReads {
                 return Err("Scheduled message DELETE requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.scheduled_message_reschedules
-                || settings.scheduled_direct_max_length.is_some() =>
+                || settings.scheduled_writes.is_some() =>
             {
                 return Err("Scheduled message rescheduling requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -829,7 +829,7 @@ impl UserReads {
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
-            scheduled_direct_max_length: settings.scheduled_direct_max_length,
+            scheduled_writes: settings.scheduled_writes,
         })
     }
 
@@ -1671,20 +1671,20 @@ async fn write_scheduled_message(
     let Some(form) = scheduled_messages::write_form(request).await else {
         return scheduled_messages::django_fallback(browser);
     };
-    let direct;
+    let scheduled;
     let write = if let Some(id) = id
         && let Some(timestamp) = scheduled_messages::reschedule_timestamp(&form)
     {
         WriteOperation::RescheduleMessage { id, timestamp }
     } else {
         let Some(input) = state
-            .scheduled_direct_max_length
-            .and_then(|limit| DirectWrite::from_form(&form, id, limit))
+            .scheduled_writes
+            .and_then(|config| ScheduledWrite::from_form(&form, id, config))
         else {
             return scheduled_messages::django_fallback(browser);
         };
-        direct = input;
-        WriteOperation::ScheduleDirect(&direct)
+        scheduled = input;
+        WriteOperation::ScheduleMessage(&scheduled)
     };
     respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
 }
@@ -1826,8 +1826,8 @@ async fn respond_with_target(
             Some(WriteOperation::RemoveAlertWords) => "remove_alert_words",
             Some(WriteOperation::DeleteDraft(_)) => "delete_draft",
             Some(WriteOperation::DeleteScheduledJob(kind, _)) => kind.delete_activity(),
-            Some(WriteOperation::ScheduleDirect(input)) if input.id.is_none() => "create_scheduled_message_backend",
-            Some(WriteOperation::ScheduleDirect(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
+            Some(WriteOperation::ScheduleMessage(input)) if input.id.is_none() => "create_scheduled_message_backend",
+            Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             None => endpoint.activity_name(),
@@ -1883,7 +1883,7 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
-            if let Some(WriteOperation::ScheduleDirect(input)) = write {
+            if let Some(WriteOperation::ScheduleMessage(input)) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared.is_none() {
@@ -1923,7 +1923,7 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
-            if let Some(WriteOperation::ScheduleDirect(input)) = write {
+            if let Some(WriteOperation::ScheduleMessage(input)) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared.is_none() {
@@ -2144,9 +2144,9 @@ async fn respond_with_target(
                     })?;
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
-            if let WriteOperation::ScheduleDirect(input) = write {
+            if let WriteOperation::ScheduleMessage(input) = write {
                 let delivery = input.timestamp.map(delivery_time).transpose()?;
-                let prepared = prepared.expect("scheduled DM validated before recording activity");
+                let prepared = prepared.expect("scheduled write validated before recording activity");
                 if let super::scheduled_permissions::Decision::Denied(reason) = prepared.decision {
                     return Err(ApiError::ScheduledPermissionDenied(reason));
                 }
@@ -2338,7 +2338,7 @@ async fn respond_with_target(
                 | WriteOperation::SetDmPin
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
-                | WriteOperation::ScheduleDirect(_)
+                | WriteOperation::ScheduleMessage(_)
                 | WriteOperation::RescheduleMessage { .. }
                 | WriteOperation::DeleteBotStorage
                 | WriteOperation::UpdateBotStorage => {
