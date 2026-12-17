@@ -745,6 +745,7 @@ async fn verify_private_http(
         message_history_read_pilot: false,
         message_read_one: false,
         message_content_writes: false,
+        message_delete_mobile_shards: None,
         message_narrow_matches: false,
         message_fetch_read: false,
         bot_read_pilot: false,

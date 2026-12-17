@@ -64,6 +64,7 @@ mod locale;
 mod message_access;
 mod message_alert_words;
 mod message_content_write;
+mod message_delete_write;
 mod message_fetch_read;
 mod message_flag_write;
 mod message_history;
@@ -178,6 +179,7 @@ pub struct UserReadConfig<'a> {
     pub message_history_read_pilot: bool,
     pub message_read_one: bool,
     pub message_content_writes: bool,
+    pub message_delete_mobile_shards: Option<NonZeroU32>,
     pub message_narrow_matches: bool,
     pub message_fetch_read: bool,
     pub bot_read_pilot: bool,
@@ -446,6 +448,7 @@ pub async fn router_with_user_reads(
     let message_history_read_pilot = config.message_history_read_pilot;
     let message_read_one = config.message_read_one;
     let message_content_writes = config.message_content_writes;
+    let message_delete_writes = config.message_delete_mobile_shards.is_some();
     let message_narrow_matches = config.message_narrow_matches;
     let message_fetch_read = config.message_fetch_read;
     let bot_read_pilot = config.bot_read_pilot;
@@ -491,6 +494,7 @@ pub async fn router_with_user_reads(
                 || multiuse_invite_writes
                 || message_flag_writes
                 || message_read_writes
+                || message_delete_writes
                 || muted_user_writes
                 || default_channels_writes
                 || message_interaction_writes
@@ -939,6 +943,14 @@ pub async fn router_with_user_reads(
     }
     if message_content_writes {
         let write = patch(user_reads::write_message_content)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(read_message::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(read_message::SESSION_PATH, write);
+        }
+    }
+    if message_delete_writes {
+        let write = delete(user_reads::write_message_delete)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         routes = routes.route(read_message::PATH, write.clone());
         if browser_enabled && web_writes_enabled {

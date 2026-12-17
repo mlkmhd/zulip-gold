@@ -2308,6 +2308,22 @@ verified staging host. Run `check_realm_domain_writes.py --read-message`
 with the [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Archive deleted messages through Rust
+
+Set `ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS` to Django's positive
+`MOBILE_NOTIFICATIONS_SHARDS` value to enable `DELETE` on
+`/api/v1/messages/{id}` and the signed-session web alias. The listener needs
+PostgreSQL and RabbitMQ. It verifies message access and deletion permissions,
+then archives the message, receipts, reactions and submessages in one
+transaction. It updates the channel's first-message pointer when necessary
+and publishes the push removals and deletion events after commit.
+
+Django handles messages with attachments, related scheduled jobs or email
+records, and unsupported cases. Select `message-delete-write-map.conf` with
+`message-read-one-routes.conf` in the private nginx fixture. Run
+`check_realm_domain_writes.py --message-delete` to check archive restoration,
+event order, permissions and rollback.
+
 ## Read message edit history through Rust
 
 Set `ZULIP_RUST_MESSAGE_HISTORY=1` for `GET` and `HEAD` on

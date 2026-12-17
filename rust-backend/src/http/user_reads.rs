@@ -58,7 +58,7 @@ use super::{
     linkifiers,
     locale::Locales,
     message_content_write::{self, Change as MessageContentChange},
-    message_fetch_read,
+    message_delete_write, message_fetch_read,
     message_flag_write::{self, Change as MessageFlagChange},
     message_history,
     message_interaction_write::{self, Change as MessageInteraction, Target as InteractionTarget},
@@ -147,6 +147,7 @@ enum Endpoint {
     MessageRender,
     SendMessage,
     MessageContentWrite,
+    MessageDeleteWrite,
     MessageFlags,
     MessageFlagsNarrow,
     MarkChannelRead,
@@ -231,6 +232,7 @@ enum WriteOperation<'a> {
     RenderMessage(&'a str),
     SendMessage(&'a message_send::Input),
     WriteMessageContent(&'a MessageContentChange),
+    WriteMessageDelete(i32),
     WriteMessageFlags(&'a MessageFlagChange),
     WriteMessageNarrowFlags(&'a MessageFlagChange, &'a message_fetch_read::FlagSelection),
     MarkChannelRead(&'a ChannelReadSelection),
@@ -354,6 +356,7 @@ impl Endpoint {
             Self::MessageRender => "render_message_backend",
             Self::SendMessage => "send_message_backend",
             Self::MessageContentWrite => "update_message_backend",
+            Self::MessageDeleteWrite => "delete_message_backend",
             Self::MessageFlags => "update_message_flags",
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
@@ -598,6 +601,7 @@ impl Endpoint {
             | Self::MessageRender
             | Self::SendMessage
             | Self::MessageContentWrite
+            | Self::MessageDeleteWrite
             | Self::MessageFlagsNarrow
             | Self::MessageFlags
             | Self::MarkChannelRead
@@ -970,6 +974,7 @@ pub(super) struct UserReads {
     presence_writes: Option<PresenceWritePolicy>,
     typing_channel_limit: Option<u32>,
     message_read_mobile_shards: Option<NonZeroU32>,
+    message_delete_mobile_shards: Option<NonZeroU32>,
     push_registration_mobile_shards: Option<NonZeroU32>,
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
@@ -1132,6 +1137,7 @@ impl UserReads {
                         || settings.multiuse_invite_default_minutes.is_some()
                         || settings.message_flag_writes
                         || settings.message_read_mobile_shards.is_some()
+                        || settings.message_delete_mobile_shards.is_some()
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -1247,6 +1253,9 @@ impl UserReads {
             None if settings.message_flag_writes => {
                 return Err("Message flag writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.message_delete_mobile_shards.is_some() => {
+                return Err("Message deletion requires ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.message_read_mobile_shards.is_some() => {
                 return Err("Message read writes require ZULIP_RUST_AMQP_URL".into());
             }
@@ -1291,6 +1300,7 @@ impl UserReads {
             presence_writes: settings.presence_writes,
             typing_channel_limit: settings.typing_channel_limit,
             message_read_mobile_shards: settings.message_read_mobile_shards,
+            message_delete_mobile_shards: settings.message_delete_mobile_shards,
             push_registration_mobile_shards: settings.push_registration_mobile_shards,
             locales,
             rate_limiter,
@@ -1922,8 +1932,13 @@ impl UserReads {
         let transaction = writer.transaction().await?;
         let push_updates = message_read_all::clear_existing_pushes(&transaction, user).await?;
         transaction.commit().await?;
-        self.notify_push_removal(publisher, user, push_updates)
-            .await?;
+        Self::notify_push_removal(
+            publisher,
+            user,
+            push_updates,
+            self.message_read_mobile_shards,
+        )
+        .await?;
 
         loop {
             if start.elapsed() >= Duration::from_secs(50) {
@@ -1960,20 +1975,23 @@ impl UserReads {
                 eprintln!("Could not confirm message read notification for user {user}: {error}");
                 ApiError::NotificationUnavailable
             })?;
-        self.notify_push_removal(publisher, user, updates.push_message_ids)
-            .await
+        Self::notify_push_removal(
+            publisher,
+            user,
+            updates.push_message_ids,
+            self.message_read_mobile_shards,
+        )
+        .await
     }
 
     async fn notify_push_removal(
-        &self,
         publisher: &ActivityPublisher,
         user: i32,
         message_ids: Vec<i32>,
+        shards: Option<NonZeroU32>,
     ) -> Result<(), ApiError> {
         if !message_ids.is_empty() {
-            let shards = self
-                .message_read_mobile_shards
-                .expect("mobile notifications configured");
+            let shards = shards.expect("mobile notifications configured");
             let queue = message_read_write::mobile_queue_name(user as u32 % shards, shards);
             let notice = serde_json::json!({
                 "type": "remove",
@@ -4570,6 +4588,34 @@ pub(super) async fn write_message_content(
     .await
 }
 
+pub(super) async fn write_message_delete(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (Ok(id), Ok(form)) = (id.parse(), Form::parse(request).await) else {
+        return read_message::django_fallback(browser);
+    };
+    if form.value("method").is_some() {
+        return read_message::django_fallback(browser);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteMessageDelete(id), Ok(form))),
+        Some(Endpoint::MessageDeleteWrite),
+    )
+    .await
+}
+
 pub(super) async fn send_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4959,7 +5005,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
-            Some(WriteOperation::WriteMessageContent(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
@@ -5062,6 +5108,7 @@ async fn respond_with_target(
         let mut prepared_group_deactivate = None;
         let mut prepared_group_create = None;
         let mut message_content_writer = None;
+        let mut prepared_message_delete = None;
         let mut prepared_message_content = None;
         let mut registration_writer = None;
         let mut prepared_push_registration = None;
@@ -5272,7 +5319,14 @@ async fn respond_with_target(
                 }
                 history = Some(result);
             }
-            if let Some(WriteOperation::WriteMessageContent(change)) = write {
+            if let Some(WriteOperation::WriteMessageDelete(id)) = write {
+                let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_message_delete = message_delete_write::prepare(writer.transaction().await?, user.id, user.realm_id, id).await?;
+                if prepared_message_delete.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteMessageContent(change)) = write {
                 let config = state.scheduled_writes.as_ref().expect("message content writes configured");
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
@@ -5546,7 +5600,14 @@ async fn respond_with_target(
                 }
                 history = Some(result);
             }
-            if let Some(WriteOperation::WriteMessageContent(change)) = write {
+            if let Some(WriteOperation::WriteMessageDelete(id)) = write {
+                let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_message_delete = message_delete_write::prepare(writer.transaction().await?, user.id, user.realm_id, id).await?;
+                if prepared_message_delete.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteMessageContent(change)) = write {
                 let config = state.scheduled_writes.as_ref().expect("message content writes configured");
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
@@ -5775,6 +5836,21 @@ async fn respond_with_target(
                     ApiError::NotificationUnavailable
                 })?;
                 let extra = ignored_parameters(&form, group_membership_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_message_delete {
+                let activity = state.activity.as_ref().expect("message deletion requires RabbitMQ");
+                prepared.transaction.commit().await?;
+                for user in prepared.push_users {
+                    UserReads::notify_push_removal(activity, user, vec![prepared.id], state.message_delete_mobile_shards).await?;
+                }
+                for event in prepared.events {
+                    activity.notify_event(realm_id, &prepared.recipients, event).await.map_err(|error| {
+                        eprintln!("Could not confirm message deletion event for realm {realm_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                let extra = ignored_parameters(&form, &["client"]);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let Some(prepared) = prepared_api_key {
@@ -6628,6 +6704,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmUserDefaults(_)
                 | WriteOperation::WriteDevice(_)
                 | WriteOperation::WriteMessageContent(_)
+                | WriteOperation::WriteMessageDelete(_)
                 | WriteOperation::WritePushToken(_)
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
@@ -6756,9 +6833,9 @@ async fn respond_with_target(
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
-            Endpoint::ReadMessage(_) | Endpoint::MessageContentWrite => {
-                read_message::django_fallback(browser)
-            }
+            Endpoint::ReadMessage(_)
+            | Endpoint::MessageContentWrite
+            | Endpoint::MessageDeleteWrite => read_message::django_fallback(browser),
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
             Endpoint::FetchMessages | Endpoint::SendMessage => {
                 message_fetch_read::django_fallback(browser)
@@ -7090,6 +7167,7 @@ fn error_response(
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
             | Endpoint::MessageContentWrite
+            | Endpoint::MessageDeleteWrite
             | Endpoint::PushTokenWrite
             | Endpoint::PushRegistrationWrite
             | Endpoint::RealmPlaygrounds

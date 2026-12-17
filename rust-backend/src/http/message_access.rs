@@ -1,3 +1,5 @@
+use tokio_postgres::{Error, Transaction};
+
 // SQL follows message.has_message_access for reads. The arguments are the
 // authenticated user ID, realm ID and message ID. A direct message requires
 // a receipt. Public history is available to non-guests. Restricted history
@@ -54,3 +56,33 @@ macro_rules! visible_message_query {
 
 pub(super) const VISIBLE_MESSAGE: &str = visible_message_query!("m.id = $3::bigint");
 pub(super) const VISIBLE_MESSAGES: &str = visible_message_query!("m.id = ANY($3::integer[])");
+
+pub(super) async fn message_viewers(
+    tx: &Transaction<'_>,
+    message: i32,
+    recipient: i32,
+    channel: bool,
+) -> Result<Vec<i32>, Error> {
+    tx.query(
+            "WITH received AS (
+                SELECT own.user_profile_id AS id, viewer.role FROM zulip.zerver_usermessage AS own
+                JOIN zulip.zerver_userprofile AS viewer ON viewer.id = own.user_profile_id
+                WHERE own.message_id = $1 AND NOT viewer.long_term_idle
+             ), channel AS (
+                SELECT invite_only, history_public_to_subscribers FROM zulip.zerver_stream
+                WHERE $3 AND recipient_id = $2
+             )
+             SELECT id FROM received WHERE NOT $3
+             UNION
+             SELECT sub.user_profile_id FROM zulip.zerver_subscription AS sub
+             JOIN zulip.zerver_userprofile AS viewer ON viewer.id = sub.user_profile_id
+             CROSS JOIN channel
+             WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active AND NOT viewer.long_term_idle
+               AND (channel.history_public_to_subscribers OR viewer.id IN (SELECT id FROM received))
+             UNION
+             SELECT id FROM received CROSS JOIN channel
+             WHERE channel.history_public_to_subscribers AND NOT channel.invite_only AND role <> 600
+             ORDER BY 1",
+            &[&message, &recipient, &channel],
+        ).await?.iter().map(|row| row.try_get(0)).collect()
+}

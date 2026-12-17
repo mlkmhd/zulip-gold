@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
 use super::{
-    ScheduledEmoji, emoji_request::EmojiRequest, form::Form, message_access::VISIBLE_MESSAGE,
+    ScheduledEmoji,
+    emoji_request::EmojiRequest,
+    form::Form,
+    message_access::{VISIBLE_MESSAGE, message_viewers},
 };
 
 pub(super) const REACTION_PATH: &str = "/api/v1/messages/{id}/reactions";
@@ -414,7 +417,13 @@ impl Prepared<'_> {
                 })
             }
         };
-        let mut recipients = self.viewers().await?;
+        let mut recipients = message_viewers(
+            &self.transaction,
+            self.message,
+            self.recipient,
+            self.channel,
+        )
+        .await?;
         let notifying_sender = if notify && recipients.contains(&self.sender) {
             recipients.retain(|id| *id != self.sender);
             Some(self.sender)
@@ -427,31 +436,6 @@ impl Prepared<'_> {
             notifying_sender,
             push,
         })
-    }
-
-    async fn viewers(&self) -> Result<Vec<i32>, Error> {
-        self.transaction.query(
-            "WITH received AS (
-                SELECT own.user_profile_id AS id, viewer.role FROM zulip.zerver_usermessage AS own
-                JOIN zulip.zerver_userprofile AS viewer ON viewer.id = own.user_profile_id
-                WHERE own.message_id = $1 AND NOT viewer.long_term_idle
-             ), channel AS (
-                SELECT invite_only, history_public_to_subscribers FROM zulip.zerver_stream
-                WHERE $3 AND recipient_id = $2
-             )
-             SELECT id FROM received WHERE NOT $3
-             UNION
-             SELECT sub.user_profile_id FROM zulip.zerver_subscription AS sub
-             JOIN zulip.zerver_userprofile AS viewer ON viewer.id = sub.user_profile_id
-             CROSS JOIN channel
-             WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active AND NOT viewer.long_term_idle
-               AND (channel.history_public_to_subscribers OR viewer.id IN (SELECT id FROM received))
-             UNION
-             SELECT id FROM received CROSS JOIN channel
-             WHERE channel.history_public_to_subscribers AND NOT channel.invite_only AND role <> 600
-             ORDER BY 1",
-            &[&self.message, &self.recipient, &self.channel],
-        ).await?.iter().map(|row| row.try_get(0)).collect()
     }
 
     pub async fn commit(self) -> Result<(), Error> {

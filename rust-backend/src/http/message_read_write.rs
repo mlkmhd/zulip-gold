@@ -17,7 +17,7 @@ pub(super) const TOPIC_PATH: &str = "/api/v1/mark_topic_as_read";
 pub(super) const TOPIC_SESSION_PATH: &str = "/json/mark_topic_as_read";
 
 const READ: i64 = 1;
-const ACTIVE_PUSH: i64 = 1 << 12;
+pub(super) const ACTIVE_PUSH: i64 = 1 << 12;
 
 pub(super) struct ChannelSelection {
     channel: i64,

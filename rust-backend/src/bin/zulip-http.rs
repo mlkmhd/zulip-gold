@@ -273,6 +273,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_MUTED_USER_CACHE_MANIFEST").is_some() {
                 return Err("Muted user writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS").is_some() {
+                return Err("Message deletion requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_API_KEY_CACHE_MANIFEST").is_some() {
                 return Err("API key rotation requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -704,6 +707,9 @@ async fn user_read_router(
             message_history_read_pilot: enabled("ZULIP_RUST_MESSAGE_HISTORY")?,
             message_read_one: enabled("ZULIP_RUST_MESSAGE_READ_ONE")?,
             message_content_writes: enabled("ZULIP_RUST_MESSAGE_CONTENT_WRITES")?,
+            message_delete_mobile_shards: optional_env("ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS")?
+                .map(|value| value.parse())
+                .transpose()?,
             message_narrow_matches: enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")?,
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
