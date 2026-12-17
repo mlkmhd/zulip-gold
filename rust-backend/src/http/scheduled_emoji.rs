@@ -388,7 +388,12 @@ mod tests {
             format!("<p>x(: (:<code>x</code>(: {smile}(:</p>")
         );
         assert!(Body::render("(:".into(), None, &Emoji::default()).is_none());
-        assert!(Body::render(":|\n:|".into(), None, &emoji).is_none());
+        assert!(
+            Body::render(":|\n:|".into(), None, &emoji)
+                .unwrap()
+                .html
+                .starts_with("<table>")
+        );
     }
 
     #[test]

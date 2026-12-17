@@ -13861,3 +13861,36 @@ route were 15.51 ms for Rust and 27.90 ms for Django on API creation.
 Session edits took 14.73 ms and 30.56 ms respectively. The benchmark
 included an absolute upload link, emoji and code, and verified the
 upstream, stored HTML, attachment and owner events.
+
+### Tables in scheduled messages
+
+The HTTP writer uses the Rust table parser shared with the Python
+bridge. It checks column count before padding ragged rows, keeps
+alignment out of linkifier checks and supplies only visible cells
+to inline rendering and attachment collection. A four-space or
+tab-indented table belongs to the code block parser. The initial
+implementation misclassified this case, so the table path now excludes
+it. A table with only a header and separator has an empty, unstyled
+body row, including when both lines consist of `:|`.
+
+For each emoticon setting, 4258 of 5172 ordinary table inputs, 991 of
+5487 mixed inputs and 454 of 1472 indentation cases ran natively. All
+matched the reference renderer. Rerunning the emoticon corpus now
+covers 4529 of 10439 inputs with zero differences per setting. The
+remaining cases delegated. These checks precede realm linkifier
+selection.
+
+The final channel and DM rehearsal passed 422 TLS requests and 130
+owner events. A browser edit moved a link past the last column and
+removed the existing claim. An API edit returned it to a visible cell
+and restored the claim. The test checked HTML, ownership, response
+parity and rollback. Redis charged all 45 accounting requests once
+each, with one activity record apiece and 24 successful write events.
+Both Clippy configurations, focused type and lint checks, 355 Rust
+tests (17 ignored) and 311 serial Django tests passed.
+
+The local benchmark checked upstream selection, HTML, attachments and
+private events over 24 warmed samples per route. Median API creation
+took 15.14 ms in Rust and 30.50 ms in Django for a table with an
+absolute CSV link, emoji and code. Browser edits with two rows and a
+repeated link took 14.82 ms and 33.98 ms respectively.

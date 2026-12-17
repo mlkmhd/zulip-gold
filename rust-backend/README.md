@@ -822,18 +822,23 @@ After visibility checks, bot senders and senders addressing only bots
 or themselves are exempt from the two DM policies. Adding another human
 recipient to a DM sent by a human restores the regular policy checks.
 The renderer accepts simple paragraphs, Markdown headings with one to
-six leading hashes and horizontal rules. It normalizes CRLF and CR for
-rendering and preserves the original internal line endings in storage.
+six leading hashes, horizontal rules and Markdown tables. It normalizes
+CRLF and CR for rendering and preserves internal line endings in storage.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
 Rust normalizes and truncates the text before
 collecting links. It ignores document syntax inside code spans. Nested
 markup and unsupported block syntax go to Django. More than 16 distinct
 document paths go to Django to bound sequential lookups in the writer.
+Tables can have outer pipes and per-column alignment. The renderer pads
+short rows, drops cells past the header width and ignores pipes inside
+inline code. Only visible cells contribute attachment links. To bound
+padding and output size, tables whose column count times input line
+count exceeds 4096 go to Django.
 For each custom linkifier, Rust checks for a mandatory `#` or `-`
-in the literal prefix of its pattern. Heading delimiters and horizontal
-rules are removed before this check. If a linkifier cannot be ruled
-out by the absence of that character in inline text, nginx passes the
+in the literal prefix of its pattern. Heading delimiters, horizontal
+rules and table separators are removed before this check. If a linkifier
+cannot be ruled out by the absence of that character in inline text, nginx passes the
 request to Django. This includes checks on the original message when
 editing only its recipients.
 For attachment changes, Rust checks access and updates the links in the

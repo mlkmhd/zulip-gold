@@ -173,7 +173,7 @@ mod markdown_prettify;
 #[cfg(feature = "python")]
 mod markdown_serialization;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_tables;
 
 #[cfg(feature = "python")]

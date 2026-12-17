@@ -7,6 +7,7 @@ use crate::{
     markdown_emphasis::find_emphasis,
     markdown_headings::parse_heading,
     markdown_horizontal_rules::parse_horizontal_rule,
+    markdown_tables::{check_table, plan_table},
     markdown_upload::local_upload_path,
     markdown_whitespace::{normalize_joined_whitespace, normalized_lines},
 };
@@ -212,6 +213,64 @@ fn excludes_linkifier(pattern: &str, markers: &Markers) -> bool {
     (required.contains('#') && !markers.hash) || (required.contains('-') && !markers.dash)
 }
 
+// A table's separator controls alignment and never reaches the inline
+// renderer. Only the cells retained by the block parser can claim files.
+fn table(
+    block: &str,
+    emoji: &Emoji<'_>,
+    html: &mut String,
+    uploads: &mut BTreeSet<String>,
+    markers: &mut Markers,
+    realm_url: Option<&str>,
+) -> Option<()> {
+    let (true, Some(border), Some(separator)) = check_table(block) else {
+        return None;
+    };
+    // A wide header followed by many short rows would otherwise expand
+    // quadratically when the parser pads each row to the header width.
+    if separator.len().checked_mul(block.lines().count())? > 4096
+        || block.contains("```")
+        || block.contains("~~~")
+    {
+        return None;
+    }
+    let separator: Vec<_> = separator.iter().map(String::as_str).collect();
+    let (align, header, rows) = plan_table(block, border != 0, &separator);
+    if !html.is_empty() {
+        html.push('\n');
+    }
+    html.push_str("<table>\n<thead>\n");
+    for (index, row) in std::iter::once(&header).chain(&rows).enumerate() {
+        let tag = if index == 0 { "th" } else { "td" };
+        html.push_str("<tr>\n");
+        for (alignment, cell) in align.iter().zip(row) {
+            html.push('<');
+            html.push_str(tag);
+            if let Some(alignment) = alignment {
+                html.push_str(&format!(" style=\"text-align: {alignment};\""));
+            }
+            html.push('>');
+            markers.record(cell);
+            inline(emoji, html, uploads, cell, realm_url)?;
+            html.push_str(&format!("</{tag}>\n"));
+        }
+        html.push_str("</tr>\n");
+        if index == 0 {
+            html.push_str("</thead>\n<tbody>\n");
+        }
+    }
+    if rows.is_empty() {
+        // Python-Markdown adds one unstyled empty row for a header-only table.
+        html.push_str("<tr>\n");
+        for _ in &header {
+            html.push_str("<td></td>\n");
+        }
+        html.push_str("</tr>\n");
+    }
+    html.push_str("</tbody>\n</table>");
+    Some(())
+}
+
 impl Body {
     pub fn unaffected_by(&self, pattern: &str) -> bool {
         excludes_linkifier(pattern, &self.markers)
@@ -261,14 +320,39 @@ impl Body {
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"))
             .peekable();
         while let Some(line) = lines.next() {
-            // Even two lines containing only :| can form a Markdown
-            // table. Its block parser runs before emoticon translation.
+            // Headings split blocks before tables. Even two lines
+            // containing only :| can form a table rather than emoji.
             if line.contains('|')
+                && parse_heading(line).is_none()
                 && lines.peek().is_some_and(|next| {
                     !next.is_empty() && next.bytes().all(|b| matches!(b, b'|' | b':' | b'-' | b' '))
                 })
             {
-                return None;
+                // Four leading spaces open an indented code block.
+                if paragraph || line.starts_with("    ") {
+                    return None;
+                }
+                let mut block = line.to_owned();
+                while let Some(row) = lines.next_if(|row| !row.is_empty() && !row.starts_with('#'))
+                {
+                    block.push('\n');
+                    block.push_str(row);
+                }
+                if lines
+                    .peek()
+                    .is_some_and(|row| row.starts_with('#') && parse_heading(row).is_none())
+                {
+                    return None;
+                }
+                table(
+                    &block,
+                    emoji,
+                    &mut html,
+                    &mut uploads,
+                    &mut markers,
+                    realm_url,
+                )?;
+                continue;
             }
             // A newline can be the whitespace separating an ATX marker
             // from its title, but a blank line ends the block.
@@ -324,6 +408,48 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aligns_table_cells_and_only_claims_visible_uploads() {
+        let body = Body::parse(
+            "## Files\n| Caption | File |\n| :- | -: |\n| **text** | [doc](/user_uploads/1/a.txt) | [hidden](/user_uploads/1/b.txt) |\n| `a|b` |\n\nEnd", 10000
+        ).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<h2>Files</h2>\n<table>\n<thead>\n<tr>\n",
+                "<th style=\"text-align: left;\">Caption</th>\n<th style=\"text-align: right;\">File</th>\n",
+                "</tr>\n</thead>\n<tbody>\n<tr>\n",
+                "<td style=\"text-align: left;\"><strong>text</strong></td>\n",
+                "<td style=\"text-align: right;\"><a href=\"/user_uploads/1/a.txt\">doc</a></td>\n",
+                "</tr>\n<tr>\n<td style=\"text-align: left;\"><code>a|b</code></td>\n",
+                "<td style=\"text-align: right;\"></td>\n</tr>\n</tbody>\n</table>\n<p>End</p>"
+            )
+        );
+        assert_eq!(body.uploads, BTreeSet::from(["1/a.txt".to_owned()]));
+        assert!(body.unaffected_by("BUG-[0-9]+"));
+        assert!(body.unaffected_by("#[0-9]+"));
+    }
+
+    #[test]
+    fn pads_header_only_tables_and_limits_expansion() {
+        assert!(Body::parse("\tA|B\n\t--|--\n\tx|y", 10000).is_none());
+        let body = Body::parse(":|\n:|", 10000).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<table>\n<thead>\n<tr>\n<th style=\"text-align: center;\">:</th>\n",
+                "</tr>\n</thead>\n<tbody>\n<tr>\n<td></td>\n</tr>\n</tbody>\n</table>"
+            )
+        );
+        let large = format!(
+            "{}x\n{}-{}",
+            "x|".repeat(100),
+            "-|".repeat(100),
+            "\nx".repeat(100)
+        );
+        assert!(Body::parse(&large, 10000).is_none());
+    }
 
     #[test]
     fn only_skips_linkifiers_when_a_required_marker_is_absent() {

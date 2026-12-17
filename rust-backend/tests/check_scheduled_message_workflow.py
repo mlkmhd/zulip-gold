@@ -1326,7 +1326,7 @@ def check_accounting(
         )
         try:
             assert not owner.user.translate_emoticons
-            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)"
+            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)\n\nA | B\n--|--\nx|y"
             write("PATCH", detail, upstream, update, content=link)
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
@@ -1334,6 +1334,8 @@ def check_accounting(
                 row.rendered_content
                 == f'<h3><a href="user_uploads/{file.path_id}">file</a></h3>\n<hr>\n<p>Quota '
                 '<span aria-label="rocket" class="emoji emoji-1f680" role="img" title="rocket">:rocket:</span> :)</p>'
+                "\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n"
+                "<tbody>\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</tbody>\n</table>"
             )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
@@ -1702,7 +1704,34 @@ def exercise(
                 f"<p>{rocket} {rocket} <code>:rocket:</code> &lt;3 (:</p>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
-            emoji_results = []
+            rendered_edits = []
+            # Only links in visible cells should survive the table parser.
+            document = f"[فایل](/user_uploads/{attachment.path_id})"
+            for path, visible in ((WEB, False), (API, True)):
+                last = document if visible else f"none | {document}"
+                table = f"| Item | File |\n| :-- | --: |\n| `a|b` | {last} |"
+                response = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{path}/{id}",
+                    upstream,
+                    body=urlencode({"content": table}),
+                )
+                rendered_edits.append(response)
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+                assert row.content == table and row.has_attachment == visible
+                assert list(row.attachment_set.all()) == ([attachment] if visible else [])
+                cell = (
+                    f'<a href="/user_uploads/{attachment.path_id}">فایل</a>' if visible else "none"
+                )
+                assert row.rendered_content == (
+                    '<table>\n<thead>\n<tr>\n<th style="text-align: left;">Item</th>\n'
+                    '<th style="text-align: right;">File</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n'
+                    '<td style="text-align: left;"><code>a|b</code></td>\n'
+                    f'<td style="text-align: right;">{cell}</td>\n</tr>\n</tbody>\n</table>'
+                )
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             realm_id = owner.user.realm_id
             assert "rocket" not in get_name_keyed_dict_for_active_realm_emoji(realm_id)
             custom = RealmEmoji.objects.create(
@@ -1734,7 +1763,7 @@ def exercise(
                         upstream,
                         body=urlencode({"content": content}),
                     )
-                    emoji_results.append(response)
+                    rendered_edits.append(response)
                     row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                     assert row.content == content and not row.has_attachment
                     assert not row.attachment_set.exists()
@@ -1752,7 +1781,7 @@ def exercise(
             attachment.delete()
         return [
             *invalid,
-            *emoji_results,
+            *rendered_edits,
             denied,
             past,
             sent,
@@ -1861,7 +1890,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (126 if channel_writes else 68 if direct_writes else 16)
+    assert events.count == (130 if channel_writes else 72 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
