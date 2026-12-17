@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::{collections::BTreeMap, net::SocketAddr};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -7,10 +7,11 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
-    direct_send::{DirectSend, write_receipts},
+    channel_send,
     dm_recipient::{find_group_recipient, group_recipient},
     form::Form,
     message_render::Snapshot,
+    persisted_send::{MessageWrite, write_receipts},
     scheduled_body::Body,
     scheduled_permissions::{self, Decision, DirectPolicy},
     scheduled_recipients::set_order,
@@ -35,7 +36,7 @@ pub(super) const FIELDS: &[&str] = &[
 pub struct MessageSendCache {
     address: SocketAddr,
     prefix: String,
-    offline_threshold_secs: Option<i32>,
+    pub(super) offline_threshold_secs: Option<i32>,
 }
 
 impl MessageSendCache {
@@ -57,7 +58,7 @@ impl MessageSendCache {
         Ok(())
     }
 
-    async fn warm(&self, id: i32, bytes: Vec<u8>) {
+    pub(super) async fn warm(&self, id: i32, bytes: Vec<u8>) {
         let address = self.address;
         let key = format!("{}message_dict:{id}", self.prefix);
         match tokio::task::spawn_blocking(move || memcached::set_bytes(address, &key, &bytes)).await
@@ -69,9 +70,14 @@ impl MessageSendCache {
     }
 }
 
+enum Target {
+    Direct(Vec<i32>),
+    Channel(channel_send::Target),
+}
+
 pub(super) struct Input {
     content: String,
-    recipients: Vec<i32>,
+    target: Target,
     read: Option<bool>,
     local_id: Option<String>,
     queue_id: Option<String>,
@@ -79,22 +85,22 @@ pub(super) struct Input {
 
 impl Input {
     pub fn from_form(form: &Form, limit: usize) -> Option<Self> {
-        if !matches!(form.value("type")?, "direct" | "private")
-            || [
-                "method",
-                "sender",
-                "forged",
-                "time",
-                "widget_content",
-                "topic",
-                "subject",
-            ]
+        if ["method", "sender", "forged", "time", "widget_content"]
             .iter()
             .any(|field| form.value(field).is_some())
         {
             return None;
         }
-        let recipients = serde_json::from_str::<Vec<i32>>(form.value("to")?).ok()?;
+        let target = match form.value("type")? {
+            "direct" | "private" => {
+                if form.value("topic").is_some() || form.value("subject").is_some() {
+                    return None;
+                }
+                Target::Direct(serde_json::from_str::<Vec<i32>>(form.value("to")?).ok()?)
+            }
+            "channel" | "stream" => Target::Channel(channel_send::Target::from_form(form)?),
+            _ => return None,
+        };
         let read = form.json_bool("read_by_sender").ok()?;
         let content = normalize_body(form.value("content")?, limit).ok()?;
         if content.contains(['@', '\x02', '\x03']) {
@@ -102,7 +108,7 @@ impl Input {
         }
         Some(Self {
             content: content.into_owned(),
-            recipients,
+            target,
             read,
             local_id: form.value("local_id").map(str::to_owned),
             queue_id: form.value("queue_id").map(str::to_owned),
@@ -116,10 +122,54 @@ impl Input {
         sender: i32,
         realm: i32,
     ) -> Result<Option<Prepared<'tx>>, Error> {
-        if self.recipients.is_empty() {
+        let outcome = match &self.target {
+            Target::Direct(recipients) => self
+                .prepare_direct(transaction, config, sender, realm, recipients)
+                .await?
+                .map(Prepared::Direct),
+            Target::Channel(target) => target
+                .prepare(transaction, config, sender, realm, &self.content)
+                .await?
+                .map(Prepared::Channel),
+        };
+        Ok(outcome)
+    }
+
+    pub fn fields(&self) -> &'static [&'static str] {
+        match &self.target {
+            Target::Direct(_) => FIELDS,
+            Target::Channel(target) => target.fields(),
+        }
+    }
+
+    pub fn read_by_sender(&self, client: &str) -> bool {
+        self.read
+            .unwrap_or_else(|| default_read_by_sender(&client.to_lowercase(), false))
+    }
+
+    pub fn add_local_fields(&self, event: &mut Value) {
+        for (field, value) in [
+            ("local_id", self.local_id.as_deref()),
+            ("sender_queue_id", self.queue_id.as_deref()),
+        ] {
+            if let Some(value) = value {
+                event[field] = Value::String(value.to_owned());
+            }
+        }
+    }
+
+    async fn prepare_direct<'tx>(
+        &self,
+        transaction: Transaction<'tx>,
+        config: &ScheduledWriteConfig,
+        sender: i32,
+        realm: i32,
+        recipients: &[i32],
+    ) -> Result<Option<PreparedDirect<'tx>>, Error> {
+        if recipients.is_empty() {
             return Ok(None);
         }
-        let mut members = self.recipients.clone();
+        let mut members = recipients.to_vec();
         members.push(sender);
         members.sort_unstable();
         members.dedup();
@@ -163,7 +213,7 @@ impl Input {
                 sender,
                 realm,
                 &members,
-                Some(&self.recipients),
+                Some(recipients),
                 None,
             )
             .await?;
@@ -185,19 +235,12 @@ impl Input {
                 _ => return Ok(None),
             }
         }
-        let Some(snapshot) =
-            Snapshot::load(&transaction, config, realm, sender, &self.content).await?
+        let Some(body) =
+            render_body(&transaction, config, realm, sender, &self.content, origin).await?
         else {
             return Ok(None);
         };
-        let rules = snapshot.rules()?;
-        let Some(body) = snapshot.render(self.content.clone(), Some(origin), &rules) else {
-            return Ok(None);
-        };
-        if !body.uploads.is_empty() || body.html.contains("<img ") || body.html.contains("<a ") {
-            return Ok(None);
-        }
-        Ok(Some(Prepared {
+        Ok(Some(PreparedDirect {
             transaction,
             origin: origin.clone(),
             body,
@@ -208,7 +251,49 @@ impl Input {
     }
 }
 
-pub(super) struct Prepared<'a> {
+pub(super) async fn render_body(
+    tx: &Transaction<'_>,
+    config: &ScheduledWriteConfig,
+    realm: i32,
+    sender: i32,
+    content: &str,
+    origin: &str,
+) -> Result<Option<Body>, Error> {
+    let Some(snapshot) = Snapshot::load(tx, config, realm, sender, content).await? else {
+        return Ok(None);
+    };
+    let rules = snapshot.rules()?;
+    Ok(snapshot
+        .render(content.to_owned(), Some(origin), &rules)
+        .filter(|body| {
+            body.uploads.is_empty() && !body.html.contains("<img ") && !body.html.contains("<a ")
+        }))
+}
+
+pub(super) enum Prepared<'a> {
+    Direct(PreparedDirect<'a>),
+    Channel(channel_send::Prepared<'a>),
+}
+
+impl Prepared<'_> {
+    pub async fn send(
+        self,
+        input: &Input,
+        client: (i32, &str),
+        cache: &MessageSendCache,
+        activity: &ActivityPublisher,
+    ) -> Result<(i32, String, String), Box<dyn std::error::Error + Send + Sync>> {
+        match self {
+            Self::Direct(prepared) => {
+                let (id, url) = prepared.send(input, client, cache, activity).await?;
+                Ok((id, url.clone(), url))
+            }
+            Self::Channel(prepared) => prepared.send(input, client, cache, activity).await,
+        }
+    }
+}
+
+pub(super) struct PreparedDirect<'a> {
     transaction: Transaction<'a>,
     origin: String,
     body: Body,
@@ -217,8 +302,8 @@ pub(super) struct Prepared<'a> {
     sender_index: usize,
 }
 
-impl Prepared<'_> {
-    pub async fn send(
+impl PreparedDirect<'_> {
+    async fn send(
         self,
         input: &Input,
         client: (i32, &str),
@@ -243,7 +328,7 @@ impl Prepared<'_> {
         let recipient = group_recipient(&self.transaction, &self.members)
             .await?
             .ok_or("missing DM recipient")?;
-        let cached = DirectSend {
+        let cached = MessageWrite {
             sender: user,
             sender_realm: realm,
             realm,
@@ -252,17 +337,14 @@ impl Prepared<'_> {
             client: client.0,
             client_name: client.1,
         }
-        .insert(&self.transaction)
+        .direct(&self.transaction)
         .await?;
         let id = cached.id;
         let mut muted: Vec<i32> = profile.try_get("muted")?;
-        if input
-            .read
-            .unwrap_or_else(|| default_read_by_sender(&client.1.to_lowercase(), false))
-        {
+        if input.read_by_sender(client.1) {
             muted.push(user);
         }
-        write_receipts(&self.transaction, id, &self.members, &muted).await?;
+        write_receipts(&self.transaction, id, &self.members, &muted, true).await?;
         let bytes = serde_json::to_vec(&cached)?;
         let selected = |field: &str, value: bool| -> Result<Vec<i32>, Error> {
             let mut selected = Vec::new();
@@ -278,7 +360,7 @@ impl Prepared<'_> {
             .await?;
         let host = self.origin.split_once("://").expect("validated origin").1;
         let mut event = json!({
-            "message": id, "message_dict": cached.wide(profile, &self.profiles)?,
+            "message": id, "message_dict": cached.wide_direct(profile, &self.profiles)?,
             "type": "message", "realm_host": host, "presence_idle_user_ids": idle,
             "online_push_user_ids": selected("online", true)?,
             "dm_mention_push_disabled_user_ids": selected("push", false)?,
@@ -292,32 +374,10 @@ impl Prepared<'_> {
             "all_bot_user_ids": [], "push_device_registered_user_ids": selected("device", true)?,
             "disable_external_notifications": false,
         });
-        for (field, value) in [
-            ("local_id", input.local_id.as_deref()),
-            ("sender_queue_id", input.queue_id.as_deref()),
-        ] {
-            if let Some(value) = value {
-                event[field] = Value::String(value.to_owned());
-            }
-        }
+        input.add_local_fields(&mut event);
         cache.warm(id, bytes).await;
         self.transaction.commit().await?;
-        for (queue, recipients) in queues {
-            let users = recipients
-                .into_iter()
-                .map(|id| {
-                    let flags = if muted.contains(&id) {
-                        &["read"][..]
-                    } else {
-                        &[]
-                    };
-                    json!({"id": id, "flags": flags, "mentioned_user_group_id": null})
-                })
-                .collect::<Vec<_>>();
-            activity
-                .publish(queue, json!({"event": event, "users": users}))
-                .await?;
-        }
+        publish(activity, queues, event, &muted).await?;
         let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
         Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
     }
@@ -342,20 +402,52 @@ impl Prepared<'_> {
                 eligible.push(member);
             }
         }
-        if eligible.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.transaction
-            .query(
-                "SELECT uid FROM unnest($1::integer[]) uid WHERE NOT EXISTS (
+        presence_idle(&self.transaction, &eligible, threshold).await
+    }
+}
+
+pub(super) async fn publish(
+    activity: &ActivityPublisher,
+    queues: BTreeMap<&str, Vec<i32>>,
+    event: Value,
+    muted: &[i32],
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    for (queue, recipients) in queues {
+        let users = recipients
+            .into_iter()
+            .map(|id| {
+                let flags = if muted.contains(&id) {
+                    &["read"][..]
+                } else {
+                    &[]
+                };
+                json!({"id": id, "flags": flags, "mentioned_user_group_id": null})
+            })
+            .collect::<Vec<_>>();
+        activity
+            .publish(queue, json!({"event": event, "users": users}))
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn presence_idle(
+    tx: &Transaction<'_>,
+    eligible: &[i32],
+    threshold: i32,
+) -> Result<Vec<i32>, Error> {
+    if eligible.is_empty() {
+        return Ok(Vec::new());
+    }
+    tx.query(
+        "SELECT uid FROM unnest($1::integer[]) uid WHERE NOT EXISTS (
                  SELECT 1 FROM zulip.zerver_userpresence p WHERE p.user_profile_id = uid
                  AND p.last_active_time >= statement_timestamp() - $2::integer * interval '1 second'
              ) ORDER BY uid",
-                &[&eligible, &threshold],
-            )
-            .await?
-            .iter()
-            .map(|row| row.try_get(0))
-            .collect()
-    }
+        &[&eligible, &threshold],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
 }

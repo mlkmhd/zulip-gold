@@ -1,5 +1,5 @@
 # ruff: noqa: INP001
-"""Compare direct sends, stored messages, cache entries and Tornado deliveries."""
+"""Compare immediate sends, stored messages, cache entries and Tornado deliveries."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from statistics import median
 from time import perf_counter, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 from check_draft_workflow import Actor, Events
@@ -18,6 +18,9 @@ from read_proxy_fixture import PrivateReadProxy, wait_until
 from read_quota_fixture import QuotaCounter
 
 from zerver.lib.test_rust_http import rust_http_service
+
+if TYPE_CHECKING:
+    from zerver.models import Stream
 
 API = "/api/v1"
 WEB = "/json"
@@ -59,6 +62,9 @@ def exercise(
     from django.utils.timezone import now
 
     from zerver.lib.cache import cache_delete, cache_get, to_dict_cache_key_id
+    from zerver.lib.streams import create_stream_if_needed
+    from zerver.lib.topic_link_util import get_message_link_label
+    from zerver.lib.url_encoding import encode_channel, encode_hash_component
     from zerver.lib.user_groups import SystemGroups
     from zerver.models import (
         AlertWord,
@@ -66,9 +72,11 @@ def exercise(
         MutedUser,
         NamedUserGroup,
         Recipient,
+        Subscription,
         UserMessage,
         UserPresence,
         UserProfile,
+        UserTopic,
     )
     from zerver.models.alert_words import flush_realm_alert_words
     from zerver.models.clients import get_client
@@ -89,6 +97,8 @@ def exercise(
     email_notify = third.enable_offline_email_notifications
     third_presence = UserPresence.objects.filter(user_profile=third)
     original_presence = third_presence.first()
+    auto_follow = sender.user.automatically_follow_topics_policy
+    channels: list[Stream] = []
 
     def set_presence(online: bool) -> None:
         UserPresence.objects.update_or_create(
@@ -126,6 +136,8 @@ def exercise(
         status: int = 200,
         local: bool = False,
         idle: list[int] | None = None,
+        channel: Stream | None = None,
+        topic: str = "",
     ) -> float:
         nonlocal requests
         path = f"{base}/messages?extra=1"
@@ -137,6 +149,10 @@ def exercise(
         }
         if requested is not None:
             payload["to"] = json.dumps(requested)
+        if channel is not None:
+            payload.update(
+                type="channel" if base == API else "stream", to=str(channel.id), topic=topic
+            )
         if sender_read is not None:
             payload["read_by_sender"] = sender_read
         if local:
@@ -180,18 +196,33 @@ def exercise(
         row = Message.objects.select_related("recipient", "sending_client").get(id=id)
         assert row.sender_id == sender.id and row.realm_id == sender.user.realm_id
         assert row.content == content.rstrip().lstrip("\n")
-        assert row.recipient.type == Recipient.DIRECT_MESSAGE_GROUP
         assert row.sending_client.name == stored_client
-        assert row.subject == Message.DM_TOPIC and row.rendered_content_version == 1
-        assert not row.is_channel_message and not row.has_attachment and not row.has_image
+        assert row.rendered_content_version == 1
+        assert not row.has_attachment and not row.has_image
         assert since <= row.date_sent.timestamp() <= time()
         url = body.pop("message_url")
-        assert body.pop("message_link") == url
-        users = sorted({sender.id, *(requested or [])})
-        slug = ",".join(map(str, users))
-        if len(users) >= 3:
-            slug += "-group"
-        assert url == f"{sender.user.realm.url}/#narrow/dm/{slug}/near/{id}"
+        link = body.pop("message_link")
+        if channel is None:
+            assert row.recipient.type == Recipient.DIRECT_MESSAGE_GROUP
+            assert row.subject == Message.DM_TOPIC and not row.is_channel_message
+            users = sorted({sender.id, *(requested or [])})
+            slug = ",".join(map(str, users))
+            if len(users) >= 3:
+                slug += "-group"
+            assert url == f"{realm.url}/#narrow/dm/{slug}/near/{id}"
+            assert link == url
+        else:
+            assert row.recipient_id == channel.recipient_id and row.is_channel_message
+            assert row.subject == topic
+            users = sorted([sender.id, peer.id, third.id])
+            slug = encode_channel(channel.id, channel.name)
+            assert (
+                url
+                == f"{realm.url}/#narrow/channel/{slug}/topic/{encode_hash_component(topic)}/near/{id}"
+            )
+            assert link == f"[{get_message_link_label(channel.name, topic, id)}]({url})"
+            channel.refresh_from_db(fields=["first_message_id"])
+            assert channel.first_message_id is not None and channel.first_message_id <= id
         assert body == {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
 
         packet = events.next()
@@ -216,7 +247,9 @@ def exercise(
         for recipient in packet["users"]:
             uid = recipient["id"]
             read = expected_read if uid == sender.id else muted.filter(user_profile_id=uid).exists()
-            expected_flags = int(UserMessage.flags.is_private) | int(read)
+            expected_flags = (int(UserMessage.flags.is_private) if channel is None else 0) | int(
+                read
+            )
             assert flags.get(user_profile_id=uid)[1] == expected_flags
             assert recipient["flags"] == (["read"] if read else [])
         cached = cache_get(recorded[id])
@@ -268,18 +301,106 @@ def exercise(
         request(WEB, fallback, "A disallowed conversation.", requested=[peer.id], status=400)
         realm.direct_message_permission_group_id = permission_group
         realm.save(update_fields=["direct_message_permission_group"])
+        public, private = channels
+        request(
+            API, upstream, "First public channel message.", channel=public, topic="Planning [one]"
+        )
+        request(
+            WEB, upstream, "Second public channel message.", channel=public, topic="Planning [one]"
+        )
+        request(
+            WEB,
+            upstream,
+            "A private channel message.",
+            channel=private,
+            topic="Planning > two",
+            local=True,
+        )
+        request(API, upstream, "A channel message without a topic.", channel=public)
+        subscription = Subscription.objects.filter(
+            recipient_id=public.recipient_id, user_profile=third
+        )
+        subscription.update(email_notifications=True)
+        set_presence(False)
+        try:
+            request(
+                WEB,
+                upstream,
+                "An idle channel recipient.",
+                channel=public,
+                topic="Planning [one]",
+                idle=[third.id],
+            )
+            muted_topic = UserTopic.objects.create(
+                stream=public,
+                recipient_id=public.recipient_id,
+                user_profile=third,
+                topic_name="Planning [one]",
+                visibility_policy=UserTopic.VisibilityPolicy.MUTED,
+            )
+            try:
+                request(
+                    WEB,
+                    upstream,
+                    "A muted channel topic.",
+                    channel=public,
+                    topic="Planning [one]",
+                    idle=[],
+                )
+            finally:
+                muted_topic.delete()
+        finally:
+            subscription.update(email_notifications=None)
+            set_presence(True)
+        public.can_send_message_group_id = nobody.id
+        public.save(update_fields=["can_send_message_group"])
+        try:
+            request(WEB, fallback, "A disallowed channel message.", channel=public, status=400)
+        finally:
+            public.can_send_message_group_id = everyone.id
+            public.save(update_fields=["can_send_message_group"])
         return median(
             request(API, upstream, "Warm self message.", requested=[sender.id]) for _ in range(4)
         )
 
+    everyone = NamedUserGroup.objects.get(
+        realm=realm, name=SystemGroups.EVERYONE, is_system_group=True
+    )
     try:
         alerts.delete()
         MutedUser.objects.get_or_create(user_profile=peer.user, muted_user=sender.user)
         UserProfile.objects.filter(id=third.id).update(enable_offline_email_notifications=True)
+        sender.user.automatically_follow_topics_policy = (
+            UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_NEVER
+        )
+        sender.user.save(update_fields=["automatically_follow_topics_policy"])
+        for invite_only, name in [
+            (False, "Stage three public sends"),
+            (True, "Stage three private sends"),
+        ]:
+            channel, created = create_stream_if_needed(
+                realm, name, invite_only=invite_only, can_send_message_group=everyone
+            )
+            assert created
+            channels.append(channel)
+            Subscription.objects.bulk_create(
+                [
+                    Subscription(
+                        user_profile_id=member,
+                        recipient_id=channel.recipient_id,
+                        active=True,
+                        is_user_active=True,
+                    )
+                    for member in [sender.id, peer.id, third.id]
+                ]
+            )
         set_presence(True)
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, bodies = bodies, []
+        for channel in channels:
+            channel.first_message_id = None
+            channel.save(update_fields=["first_message_id"])
         with rust_http_service(environment) as port:
             upstream = f"127.0.0.1:{port}"
             proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
@@ -299,9 +420,7 @@ def exercise(
         print(
             f"{requests} send TLS requests, {requests} quota charges and activities, {len(recorded)} message events and cache entries"
         )
-        print(
-            f"Median warmed direct message POST: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms"
-        )
+        print(f"Median warmed message POST: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
     finally:
         for key in recorded.values():
             cache_delete(key)
@@ -316,6 +435,12 @@ def exercise(
             third_presence.delete()
         else:
             third_presence.update(last_active_time=original_presence.last_active_time)
+        sender.user.automatically_follow_topics_policy = auto_follow
+        sender.user.save(update_fields=["automatically_follow_topics_policy"])
+        for channel in channels:
+            recipient = channel.recipient_id
+            channel.delete()
+            Recipient.objects.filter(id=recipient).delete()
         realm.direct_message_initiator_group_id = initiator_group
         realm.direct_message_permission_group_id = permission_group
         realm.save(

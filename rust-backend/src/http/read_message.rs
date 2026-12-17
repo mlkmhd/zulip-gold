@@ -380,7 +380,7 @@ fn apply_edit_history(
     Some(())
 }
 
-fn topic_links(
+pub(super) fn topic_links(
     topic: &str,
     rows: &[(String, String)],
 ) -> Option<Vec<markdown_topic_links::Payload>> {

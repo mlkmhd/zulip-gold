@@ -26,13 +26,13 @@ pub mod channel_icon;
 mod channel_id;
 mod channel_members;
 mod channel_metadata;
+mod channel_send;
 mod channel_topics;
 mod compatibility;
 mod csrf;
 mod custom_profile_fields;
 mod database;
 mod default_channels_write;
-mod direct_send;
 mod dm_pin;
 mod dm_recipient;
 mod draft_writes;
@@ -68,6 +68,7 @@ pub mod own_profile;
 #[doc(hidden)]
 pub mod own_profile_presentation;
 pub mod peer_profile_card;
+mod persisted_send;
 mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
@@ -397,7 +398,7 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.render_preview);
-    let direct_message_sends = config
+    let message_sends = config
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.send_cache.is_some());
@@ -451,7 +452,7 @@ pub async fn router_with_user_reads(
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
                 || message_render_pilot
-                || direct_message_sends
+                || message_sends
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -770,9 +771,9 @@ pub async fn router_with_user_reads(
             routes = routes.route(message_history::SESSION_PATH, history);
         }
     }
-    if direct_message_sends {
-        let send = post(user_reads::send_direct_message)
-            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    if message_sends {
+        let send =
+            post(user_reads::send_message).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         routes = routes.route(message_fetch_read::PATH, send.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, send);

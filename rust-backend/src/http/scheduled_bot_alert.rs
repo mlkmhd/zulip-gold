@@ -10,9 +10,9 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
-    direct_send::{CachedMessage, DirectSend, write_receipts},
     dm_recipient::group_recipient,
     locale::Locales,
+    persisted_send::{CachedMessage, MessageWrite, write_receipts},
     scheduled_body::{Body, Linkifiers},
     scheduled_recipients::set_order,
 };
@@ -230,7 +230,7 @@ impl BotAlert {
 
     fn event(&self, cached: &CachedMessage<'_>) -> Result<Value, SendError> {
         let [sender, owner] = self.members;
-        let message = cached.wide(self.profile(sender), &self.profiles)?;
+        let message = cached.wide_direct(self.profile(sender), &self.profiles)?;
         let selected = |field: &str, enabled: bool| {
             set_order(&self.members)
                 .filter(|&id| self.profile(id).get::<_, bool>(field) == enabled)
@@ -277,7 +277,7 @@ impl BotAlert {
         let recipient = group_recipient(tx, &ids)
             .await?
             .ok_or("missing DM recipient")?;
-        let cached = DirectSend {
+        let cached = MessageWrite {
             sender,
             sender_realm: self.profile(sender).try_get("realm_id")?,
             realm: self.realm,
@@ -286,12 +286,12 @@ impl BotAlert {
             client: self.client,
             client_name: "Internal",
         }
-        .insert(tx)
+        .direct(tx)
         .await?;
         let id = cached.id;
         let event = self.event(&cached)?;
         let bytes = serde_json::to_vec(&cached)?;
-        write_receipts(tx, id, &self.members, &self.muted).await?;
+        write_receipts(tx, id, &self.members, &self.muted, true).await?;
         tx.execute(
             "UPDATE zulip.zerver_userprofile SET last_reminder=clock_timestamp() WHERE id=$1",
             &[&self.bot],

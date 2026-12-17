@@ -1,0 +1,412 @@
+use serde_json::json;
+use tokio_postgres::{Error, Row, Transaction};
+
+use super::{
+    ScheduledWriteConfig,
+    activity::ActivityPublisher,
+    form::Form,
+    message_send::{Input, MessageSendCache, render_body},
+    persisted_send::{MessageWrite, write_receipts},
+    read_message::topic_links,
+    scheduled_body::Body,
+    scheduled_permissions::{self, Decision},
+    scheduled_recipients::set_order,
+};
+use crate::{
+    draft_text::normalize_topic,
+    markdown_topic_links::Payload,
+    message_topic::normalize_channel_topic,
+    reminder_context::append_topic_link_label,
+    url_fragments::{encode_channel, encode_hash_component},
+};
+
+const EMPTY_TOPIC_NAME: &str = "general chat";
+const FIELDS_TOPIC: &[&str] = &[
+    "client",
+    "type",
+    "to",
+    "content",
+    "read_by_sender",
+    "local_id",
+    "queue_id",
+    "topic",
+];
+const FIELDS_SUBJECT: &[&str] = &[
+    "client",
+    "type",
+    "to",
+    "content",
+    "read_by_sender",
+    "local_id",
+    "queue_id",
+    "subject",
+];
+
+type SendError = Box<dyn std::error::Error + Send + Sync>;
+
+pub(super) struct Target {
+    stream: i64,
+    topic: String,
+    legacy_subject: bool,
+}
+
+impl Target {
+    pub fn from_form(form: &Form) -> Option<Self> {
+        let address: serde_json::Value = serde_json::from_str(form.value("to")?).ok()?;
+        let stream = match &address {
+            serde_json::Value::Array(items) => {
+                let [item] = items.as_slice() else {
+                    return None;
+                };
+                item.as_i64()?
+            }
+            value => value.as_i64()?,
+        };
+        let (raw, legacy_subject) = match (form.value("topic"), form.value("subject")) {
+            (Some(topic), None) => (topic, false),
+            (None, Some(topic)) => (topic, true),
+            _ => return None,
+        };
+        let normalized = normalize_channel_topic(raw, EMPTY_TOPIC_NAME).ok()?;
+        let topic = normalize_topic(normalized, 60)?.into_owned();
+        Some(Self {
+            stream,
+            topic,
+            legacy_subject,
+        })
+    }
+
+    pub fn fields(&self) -> &'static [&'static str] {
+        if self.legacy_subject {
+            FIELDS_SUBJECT
+        } else {
+            FIELDS_TOPIC
+        }
+    }
+
+    pub async fn prepare<'tx>(
+        &self,
+        tx: Transaction<'tx>,
+        config: &ScheduledWriteConfig,
+        sender: i32,
+        realm: i32,
+        content: &str,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
+        let Some(origin) = config.realm_urls.get(&realm) else {
+            return Ok(None);
+        };
+        let Some(threshold) = config
+            .send_cache
+            .as_ref()
+            .and_then(|cache| cache.offline_threshold_secs)
+        else {
+            return Ok(None);
+        };
+        let Some(channel) = tx.query_opt(
+            "SELECT name, invite_only, is_web_public, history_public_to_subscribers, recipient_id
+             FROM zulip.zerver_stream WHERE id = $1 AND realm_id = $2 AND NOT deactivated",
+            &[&self.stream, &realm],
+        ).await? else {
+            return Ok(None);
+        };
+        let recipient: Option<i32> = channel.try_get("recipient_id")?;
+        let Some(recipient) = recipient else {
+            return Ok(None);
+        };
+        let profiles = tx.query(
+            "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
+                    u.avatar_source, u.avatar_version, u.email_address_visibility,
+                    u.is_mirror_dummy, u.is_bot, u.is_active, u.role, u.long_term_idle,
+                    u.enable_online_push_notifications AS online,
+                    u.enable_offline_email_notifications AS email_notify,
+                    u.enable_offline_push_notifications AS push,
+                    u.automatically_follow_topics_policy AS auto_follow,
+                    u.automatically_unmute_topics_in_muted_streams_policy AS auto_unmute,
+                    (EXISTS (SELECT 1 FROM zulip.zerver_device WHERE user_id = u.id AND push_token_id IS NOT NULL)
+                     OR EXISTS (SELECT 1 FROM zulip.zerver_pushdevicetoken WHERE user_id = u.id)) AS device,
+                    EXISTS (SELECT 1 FROM zulip.zerver_alertword WHERE user_profile_id = u.id) AS has_alerts,
+                    CASE WHEN u.id = $1 THEN
+                        ARRAY(SELECT user_profile_id FROM zulip.zerver_muteduser WHERE muted_user_id = u.id)
+                    END AS muted,
+                    sub.is_muted, COALESCE(t.visibility_policy, 0::smallint) AS visibility,
+                    COALESCE(sub.push_notifications, u.enable_stream_push_notifications) AS channel_push,
+                    COALESCE(sub.email_notifications, u.enable_stream_email_notifications) AS channel_email,
+                    u.enable_followed_topic_push_notifications AS followed_push,
+                    u.enable_followed_topic_email_notifications AS followed_email
+             FROM zulip.zerver_subscription sub
+             JOIN zulip.zerver_userprofile u ON u.id = sub.user_profile_id
+             JOIN zulip.zerver_realm r ON r.id = u.realm_id
+             LEFT JOIN zulip.zerver_usertopic t ON t.user_profile_id = u.id AND t.stream_id = $3
+               AND upper(t.topic_name) = upper($4::text)
+             WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active
+             ORDER BY u.id",
+            &[&sender, &recipient, &self.stream, &self.topic],
+        ).await?;
+        let mut members = Vec::with_capacity(profiles.len());
+        for profile in &profiles {
+            if profile.try_get::<_, i32>("realm_id")? != realm
+                || !profile.try_get::<_, bool>("is_active")?
+                || profile.try_get::<_, bool>("is_bot")?
+                || profile.try_get::<_, bool>("is_mirror_dummy")?
+                || profile.try_get::<_, bool>("long_term_idle")?
+                || profile.try_get::<_, bool>("has_alerts")?
+            {
+                return Ok(None);
+            }
+            members.push(profile.try_get::<_, i32>("id")?);
+        }
+        let Ok(sender_index) = members.binary_search(&sender) else {
+            return Ok(None);
+        };
+        let profile = &profiles[sender_index];
+        if profile.try_get::<_, i16>("role")? == 600
+            || !matches!(
+                scheduled_permissions::channel(
+                    &tx,
+                    sender,
+                    realm,
+                    self.stream,
+                    &self.topic,
+                    &mut None
+                )
+                .await?,
+                Decision::Checked(_)
+            )
+        {
+            return Ok(None);
+        }
+        let public = !channel.try_get::<_, bool>("invite_only")?;
+        let web_public = channel.try_get::<_, bool>("is_web_public")?;
+        let shared_history =
+            public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
+        if changes_topic_visibility(&tx, profile, recipient, realm, &self.topic, shared_history)
+            .await?
+        {
+            return Ok(None);
+        }
+        let Some(body) = render_body(&tx, config, realm, sender, content, origin).await? else {
+            return Ok(None);
+        };
+        let filters = tx.query(
+            r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter WHERE realm_id=$1 ORDER BY "order""#,
+            &[&realm],
+        ).await?.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect::<Result<Vec<_>, Error>>()?;
+        let Some(links) = topic_links(&self.topic, &filters) else {
+            return Ok(None);
+        };
+        Ok(Some(Prepared {
+            tx,
+            sender_index,
+            members,
+            profiles,
+            body,
+            origin: origin.clone(),
+            channel_name: channel.try_get("name")?,
+            public,
+            web_public,
+            realm,
+            stream: self.stream,
+            recipient,
+            topic: self.topic.clone(),
+            links,
+            threshold,
+        }))
+    }
+}
+
+async fn changes_topic_visibility(
+    tx: &Transaction<'_>,
+    sender: &Row,
+    recipient: i32,
+    realm: i32,
+    topic: &str,
+    shared_history: bool,
+) -> Result<bool, Error> {
+    let visibility: i16 = sender.try_get("visibility")?;
+    if visibility == 3 {
+        return Ok(false);
+    }
+    let follow: i16 = sender.try_get("auto_follow")?;
+    let unmute: i16 = sender.try_get("auto_unmute")?;
+    let muted: bool = sender.try_get("is_muted")?;
+    if matches!(follow, 1 | 2) || (muted && visibility != 2 && matches!(unmute, 1 | 2)) {
+        return Ok(true);
+    }
+    if visibility != 0 || (follow != 3 && !(muted && unmute == 3)) {
+        return Ok(false);
+    }
+    let sender_id: i32 = sender.try_get("id")?;
+    let history: bool = tx
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM zulip.zerver_message m
+           WHERE m.recipient_id = $1 AND m.realm_id = $2 AND m.is_channel_message
+             AND upper(m.subject) = upper($3::text)
+             AND ($4 OR EXISTS (SELECT 1 FROM zulip.zerver_usermessage um
+                  WHERE um.message_id = m.id AND um.user_profile_id = $5)))",
+            &[&recipient, &realm, &topic, &shared_history, &sender_id],
+        )
+        .await?
+        .try_get(0)?;
+    Ok(!history)
+}
+
+pub(super) struct Prepared<'a> {
+    tx: Transaction<'a>,
+    sender_index: usize,
+    members: Vec<i32>,
+    profiles: Vec<Row>,
+    body: Body,
+    origin: String,
+    channel_name: String,
+    public: bool,
+    web_public: bool,
+    realm: i32,
+    stream: i64,
+    recipient: i32,
+    topic: String,
+    links: Vec<Payload>,
+    threshold: i32,
+}
+
+impl Prepared<'_> {
+    pub async fn send(
+        self,
+        input: &Input,
+        client: (i32, &str),
+        cache: &MessageSendCache,
+        activity: &ActivityPublisher,
+    ) -> Result<(i32, String, String), SendError> {
+        let sender = self.members[self.sender_index];
+        let profile = &self.profiles[self.sender_index];
+        let others: Vec<_> = self
+            .members
+            .iter()
+            .copied()
+            .filter(|id| *id != sender)
+            .collect();
+        let ordered: Vec<_> = std::iter::once(sender).chain(set_order(&others)).collect();
+        let queues = activity
+            .notification_queues(self.realm, &ordered)
+            .await
+            .ok_or("no channel queues")?;
+        let cached = MessageWrite {
+            sender,
+            sender_realm: self.realm,
+            realm: self.realm,
+            recipient: self.recipient,
+            body: &self.body,
+            client: client.0,
+            client_name: client.1,
+        }
+        .channel(&self.tx, &self.topic, self.links)
+        .await?;
+        let id = cached.id;
+        let mut muted: Vec<i32> = profile.try_get("muted")?;
+        if input.read_by_sender(client.1) {
+            muted.push(sender);
+        }
+        write_receipts(&self.tx, id, &self.members, &muted, false).await?;
+        self.tx.execute(
+            "UPDATE zulip.zerver_stream SET first_message_id = $2 WHERE id = $1 AND first_message_id IS NULL",
+            &[&self.stream, &id],
+        ).await?;
+        let mut eligible = Vec::new();
+        let mut channel_push = Vec::new();
+        let mut channel_email = Vec::new();
+        let mut followed_push = Vec::new();
+        let mut followed_email = Vec::new();
+        let mut online = Vec::new();
+        let mut push_disabled = Vec::new();
+        let mut email_disabled = Vec::new();
+        let mut devices = Vec::new();
+        for (&member, profile) in self.members.iter().zip(&self.profiles) {
+            let visibility: i16 = profile.try_get("visibility")?;
+            let enabled =
+                visibility != 1 && (!profile.try_get::<_, bool>("is_muted")? || visibility == 2);
+            let stream_push = enabled && profile.try_get::<_, bool>("channel_push")?;
+            let stream_email = enabled && profile.try_get::<_, bool>("channel_email")?;
+            let topic_push = visibility == 3 && profile.try_get::<_, bool>("followed_push")?;
+            let topic_email = visibility == 3 && profile.try_get::<_, bool>("followed_email")?;
+            let device: bool = profile.try_get("device")?;
+            for (enabled, users) in [
+                (stream_push, &mut channel_push),
+                (stream_email, &mut channel_email),
+                (topic_push, &mut followed_push),
+                (topic_email, &mut followed_email),
+                (profile.try_get("online")?, &mut online),
+                (!profile.try_get::<_, bool>("push")?, &mut push_disabled),
+                (
+                    !profile.try_get::<_, bool>("email_notify")?,
+                    &mut email_disabled,
+                ),
+                (device, &mut devices),
+            ] {
+                if enabled {
+                    users.push(member);
+                }
+            }
+            if member != sender
+                && !muted.contains(&member)
+                && (stream_email || topic_email || (device && (stream_push || topic_push)))
+            {
+                eligible.push(member);
+            }
+        }
+        let idle = super::message_send::presence_idle(&self.tx, &eligible, self.threshold).await?;
+        let bytes = serde_json::to_vec(&cached)?;
+        let order = |ids: &[i32]| set_order(ids).collect::<Vec<_>>();
+        let host = self.origin.split_once("://").expect("validated origin").1;
+        let mut event = json!({
+            "message": id, "message_dict": cached.wide_channel(profile, &self.channel_name)?,
+            "type": "message", "realm_host": host, "presence_idle_user_ids": idle,
+            "online_push_user_ids": order(&online),
+            "dm_mention_push_disabled_user_ids": order(&push_disabled),
+            "dm_mention_email_disabled_user_ids": order(&email_disabled),
+            "stream_push_user_ids": order(&channel_push), "stream_email_user_ids": order(&channel_email),
+            "topic_wildcard_mention_user_ids": [], "stream_wildcard_mention_user_ids": [],
+            "followed_topic_push_user_ids": order(&followed_push), "followed_topic_email_user_ids": order(&followed_email),
+            "topic_wildcard_mention_in_followed_topic_user_ids": [],
+            "stream_wildcard_mention_in_followed_topic_user_ids": [],
+            "muted_sender_user_ids": order(&muted), "all_bot_user_ids": [],
+            "push_device_registered_user_ids": order(&devices), "disable_external_notifications": false,
+        });
+        if self.public {
+            event["realm_id"] = json!(self.realm);
+            event["stream_name"] = json!(self.channel_name);
+            let guests: Vec<i32> = self.tx.query(
+                "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active AND role = 600 ORDER BY id",
+                &[&self.realm],
+            ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
+            event["realm_guest_user_ids"] = json!(order(&guests));
+        } else {
+            event["invite_only"] = json!(true);
+        }
+        if self.web_public {
+            event["is_web_public"] = json!(true);
+        }
+        input.add_local_fields(&mut event);
+        let url = format!(
+            "{}/#narrow/{}/topic/{}/near/{id}",
+            self.origin,
+            encode_channel(self.stream, &self.channel_name, true),
+            encode_hash_component(&self.topic)
+        );
+        let displayed_topic = if self.topic.is_empty() {
+            EMPTY_TOPIC_NAME
+        } else {
+            &self.topic
+        };
+        let mut caption = b"[#".to_vec();
+        append_topic_link_label(&mut caption, self.channel_name.as_bytes());
+        caption.extend_from_slice(b" > ");
+        append_topic_link_label(&mut caption, displayed_topic.as_bytes());
+        caption.extend_from_slice(" @ 💬](".as_bytes());
+        caption.extend_from_slice(url.as_bytes());
+        caption.push(b')');
+        let link = String::from_utf8(caption).expect("message link preserves valid UTF-8");
+        cache.warm(id, bytes).await;
+        self.tx.commit().await?;
+        super::message_send::publish(activity, queues, event, &muted).await?;
+        Ok((id, url, link))
+    }
+}

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::{scheduled_body::Body, scheduled_recipients::set_order};
+use crate::markdown_topic_links::Payload;
 
 type EncodeError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -11,19 +12,20 @@ pub(super) async fn write_receipts(
     message: i32,
     members: &[i32],
     read_users: &[i32],
+    private: bool,
 ) -> Result<(), Error> {
     let order: Vec<_> = set_order(members).collect();
     tx.execute(
         "INSERT INTO zulip.zerver_usermessage(user_profile_id,message_id,flags)
-         SELECT uid, $2, 2048 + (uid = ANY($3::integer[]))::integer
+         SELECT uid, $2, $4::integer + (uid = ANY($3::integer[]))::integer
          FROM unnest($1::integer[]) uid",
-        &[&order, &message, &read_users],
+        &[&order, &message, &read_users, &(2048 * i32::from(private))],
     )
     .await?;
     Ok(())
 }
 
-pub(super) struct DirectSend<'a> {
+pub(super) struct MessageWrite<'a> {
     pub sender: i32,
     pub sender_realm: i32,
     pub realm: i32,
@@ -33,15 +35,34 @@ pub(super) struct DirectSend<'a> {
     pub client_name: &'a str,
 }
 
-impl<'a> DirectSend<'a> {
-    pub async fn insert(self, tx: &Transaction<'_>) -> Result<CachedMessage<'a>, Error> {
+impl<'a> MessageWrite<'a> {
+    pub async fn direct(self, tx: &Transaction<'_>) -> Result<CachedMessage<'a>, Error> {
+        self.insert(tx, "\x07", None).await
+    }
+
+    pub async fn channel(
+        self,
+        tx: &Transaction<'_>,
+        topic: &'a str,
+        links: Vec<Payload>,
+    ) -> Result<CachedMessage<'a>, Error> {
+        self.insert(tx, topic, Some(links)).await
+    }
+
+    async fn insert(
+        self,
+        tx: &Transaction<'_>,
+        topic: &'a str,
+        links: Option<Vec<Payload>>,
+    ) -> Result<CachedMessage<'a>, Error> {
+        let channel = links.is_some();
         let message = tx
             .query_one(
                 "INSERT INTO zulip.zerver_message
              (sender_id, recipient_id, realm_id, type, subject, content, rendered_content,
               rendered_content_version, date_sent, sending_client_id,
               has_attachment, has_image, has_link, is_channel_message)
-             VALUES ($1,$2,$3,1,chr(7),$4,$5,1,clock_timestamp(),$6,false,false,$7,false)
+             VALUES ($1,$2,$3,1,$8,$4,$5,1,clock_timestamp(),$6,false,false,$7,$9)
              RETURNING id, floor(extract(epoch from date_sent))::bigint,
                        (SELECT type_id FROM zulip.zerver_recipient WHERE id = $2)",
                 &[
@@ -52,6 +73,8 @@ impl<'a> DirectSend<'a> {
                     &self.body.html,
                     &self.client,
                     &self.body.html.contains("<a "),
+                    &topic,
+                    &channel,
                 ],
             )
             .await?;
@@ -60,13 +83,13 @@ impl<'a> DirectSend<'a> {
             sender_id: self.sender,
             content: &self.body.content,
             recipient_type_id: message.try_get(2)?,
-            recipient_type: 3,
+            recipient_type: if channel { 2 } else { 3 },
             recipient_id: self.recipient,
             timestamp: message.try_get(1)?,
             client: self.client_name,
-            subject: "",
+            subject: if channel { topic } else { "" },
             sender_realm_id: self.sender_realm,
-            topic_links: [],
+            topic_links: links.unwrap_or_default(),
             rendered_content: &self.body.html,
             is_me_message: self.body.content.starts_with("/me "),
             reactions: [],
@@ -89,7 +112,7 @@ pub(super) struct CachedMessage<'a> {
     client: &'a str,
     subject: &'a str,
     sender_realm_id: i32,
-    topic_links: [(); 0],
+    topic_links: Vec<Payload>,
     rendered_content: &'a str,
     is_me_message: bool,
     reactions: [(); 0],
@@ -97,7 +120,7 @@ pub(super) struct CachedMessage<'a> {
 }
 
 impl CachedMessage<'_> {
-    pub fn wide(&self, sender: &Row, recipients: &[Row]) -> Result<Value, EncodeError> {
+    fn hydrate_sender(&self, sender: &Row) -> Result<Value, EncodeError> {
         let mut message = serde_json::to_value(self)?;
         for column in ["full_name", "email", "delivery_email", "avatar_source"] {
             message[format!("sender_{column}")] = json!(sender.try_get::<_, &str>(column)?);
@@ -107,11 +130,26 @@ impl CachedMessage<'_> {
         message["sender_email_address_visibility"] =
             json!(sender.try_get::<_, i16>("email_address_visibility")?);
         message["sender_is_mirror_dummy"] = json!(sender.try_get::<_, bool>("is_mirror_dummy")?);
+        Ok(message)
+    }
+
+    pub fn wide_direct(&self, sender: &Row, recipients: &[Row]) -> Result<Value, EncodeError> {
+        let mut message = self.hydrate_sender(sender)?;
         message["type"] = json!("private");
         message["display_recipient"] = Value::Array(recipients.iter().map(|u| json!({
             "id":u.get::<_,i32>("id"), "email":u.get::<_, &str>("email"),
             "full_name":u.get::<_, &str>("full_name"), "is_mirror_dummy":u.get::<_,bool>("is_mirror_dummy"),
         })).collect());
+        Ok(message)
+    }
+}
+
+impl CachedMessage<'_> {
+    pub fn wide_channel(&self, sender: &Row, name: &str) -> Result<Value, EncodeError> {
+        let mut message = self.hydrate_sender(sender)?;
+        message["type"] = json!("stream");
+        message["display_recipient"] = json!(name);
+        message["stream_id"] = json!(self.recipient_type_id);
         Ok(message)
     }
 }

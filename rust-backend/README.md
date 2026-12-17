@@ -2211,7 +2211,7 @@ for the verified staging host. Run
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
-## Send direct messages through Rust
+## Send messages through Rust
 
 Configure `ZULIP_RUST_MESSAGE_SEND_CACHE` with a JSON object containing
 the loopback Memcached `address` and the active Django cache `prefix`.
@@ -2227,8 +2227,15 @@ organization. The listener checks the permission to send or initiate a
 conversation, commits the message and receipts together, and sends the
 private event to the recipients' Tornado queues. Presence, mutes and
 notification settings determine whether an idle recipient is eligible for
-notifications. Requests involving guests, bots, alert words, unsupported
-Markdown or special sending options go to Django.
+notifications.
+
+With `offline_threshold_secs` set, the listener also accepts numeric
+channel IDs with a topic and an active sender subscription. It checks
+posting and topic permissions, updates the first message pointer and
+returns Django's channel link and Markdown label. It publishes only to
+authorized subscribers and includes the public-channel event fields when
+appropriate. Requests involving alert words, unsupported Markdown or
+automatic topic visibility changes go to Django.
 
 Include `message-send-map.conf` and `message-fetch-read-routes.conf`.
 To stage both reading and sending, use one map for `GET`, `HEAD` and
