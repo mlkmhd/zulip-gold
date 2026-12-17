@@ -1885,6 +1885,49 @@ def attachment_access(
             edit(None, claimed=False)
             edit(other_url, claimed=False)
             UserMessage.objects.create(user_profile=owner.user, message=message)
+            # Mix a receipt-backed claim, owned files, a cached public
+            # file, a private file and a missing path in one edit.
+            stem = f"{realm.id}/synthetic/{secrets.token_hex(6)}"
+            files = Attachment.objects.bulk_create(
+                [
+                    Attachment(
+                        realm=realm,
+                        owner=owner.user if index < 20 else peer.user,
+                        file_name=f"{index}.txt",
+                        size=6,
+                        path_id=f"{stem}/{index}.txt",
+                        is_realm_public=True if index == 20 else None,
+                    )
+                    for index in range(22)
+                ]
+            )
+            try:
+                paths = [item.path_id for item in files] + [
+                    file.path_id,
+                    file.path_id,
+                    f"{stem}/missing.txt",
+                ]
+                content = " ".join(f"[text](/user_uploads/{path_id})" for path_id in paths)
+                reply = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{API}/{job_id}",
+                    upstream,
+                    body=urlencode({"content": content}),
+                )
+                assert json.loads(reply[1]) == OK
+                responses.append(reply)
+                row = ScheduledMessage.objects.get(id=job_id, sender=owner.user)
+                assert row.has_attachment and set(row.attachment_set.all()) == {*files[:21], file}
+                assert row.rendered_content.count("<a ") == len(paths)
+                assert not Attachment.objects.filter(
+                    id__in=[item.id for item in files], is_realm_public=None
+                ).exists()
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+                edit(None, claimed=False)
+            finally:
+                Attachment.objects.filter(id__in=[item.id for item in files]).delete()
             edit(f"/{path}", claimed=True)
             edit(None, claimed=False)
             subscriptions.update(active=False)
@@ -3075,7 +3118,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (224 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (228 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

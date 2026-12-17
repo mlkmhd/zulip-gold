@@ -6,16 +6,19 @@ pub(crate) const LINK_SQL: &str = "
     ON CONFLICT DO NOTHING
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const LOOK_UP_ATTACHMENT_SQL: &str = "
     SELECT id, owner_id, realm_id, is_realm_public
     FROM zulip.zerver_attachment WHERE path_id = %s
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const RELOAD_ATTACHMENT_SQL: &str = "
     SELECT id, owner_id, realm_id, is_realm_public
     FROM zulip.zerver_attachment WHERE id = %s
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const LINK_EXISTING_SQL: &str = "
     WITH attachment AS MATERIALIZED (
         SELECT id FROM zulip.zerver_attachment

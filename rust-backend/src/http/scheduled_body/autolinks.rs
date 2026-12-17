@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use crate::markdown_autolinks::{Matcher, Spec};
 use crate::markdown_links::{self, Policy};
 
-use super::{Inline, MAX_UPLOADS, document_extension, word_char};
+use super::{Inline, document_extension, word_char};
 
 // The reference matcher sorts by descending TLD length. Verify this snapshot
 // against the pinned tlds package in tests/check_autolink_parity.py.
@@ -112,7 +112,7 @@ fn anchor(
         }
         if parts.path.starts_with("/user_uploads/") {
             // Require a known realm and the same path grammar as explicit
-            // document links, including the attachment lookup limit.
+            // document links.
             let origin = realm_url?;
             let host = origin.split_once("://")?.1;
             let path = crate::markdown_upload::local_upload_path(href, Some(host))?;
@@ -120,9 +120,6 @@ fn anchor(
                 return None;
             }
             uploads.insert(path.to_owned());
-            if uploads.len() > MAX_UPLOADS {
-                return None;
-            }
         }
         if (parts.path.starts_with("/user_uploads/")
             || (parts.path == "/" && !parts.fragment.is_empty()))

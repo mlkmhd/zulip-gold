@@ -1,4 +1,9 @@
-pub(crate) const REFRESH_REALM_PUBLIC_SQL: &str = "
+// Keep the realm visibility calculation identical for single-file
+// Django calls and batched scheduled writes.
+macro_rules! refresh_query {
+    ($selector:literal) => {
+        concat!(
+            "
     UPDATE zulip.zerver_attachment AS attachment
     SET is_realm_public = EXISTS (
         SELECT 1 FROM zulip.zerver_attachment_messages AS link
@@ -7,14 +12,30 @@ pub(crate) const REFRESH_REALM_PUBLIC_SQL: &str = "
         WHERE link.attachment_id = attachment.id AND message.realm_id = %s
           AND NOT channel.invite_only
     )
-    WHERE attachment.id = %s AND attachment.is_realm_public IS NULL
-";
+    WHERE ",
+            $selector,
+            " AND attachment.is_realm_public IS NULL
+"
+        )
+    };
+}
 
-pub(crate) const MESSAGE_ACCESS_SQL: &str = "
-    WITH RECURSIVE actor AS (
-        SELECT %s::bigint AS attachment_id, %s::integer AS id,
-               %s::boolean AS is_guest, %s::smallint AS channel_type
-    ), linked_messages AS (
+#[cfg(feature = "python")]
+pub(crate) const REFRESH_REALM_PUBLIC_SQL: &str = refresh_query!("attachment.id = %s");
+
+#[cfg(feature = "http")]
+pub(crate) const REFRESH_SCHEDULED_UPLOADS_SQL: &str =
+    refresh_query!("attachment.path_id = ANY(%s::text[])");
+
+// The subquery must see exactly one file at a time. A receipt on
+// one upload cannot grant access to another file in the same batch.
+macro_rules! message_access {
+    ($actor:literal) => {
+        concat!(
+            "
+    WITH RECURSIVE actor AS (",
+            $actor,
+            "), linked_messages AS (
         SELECT message.id, message.is_channel_message, message.recipient_id,
                recipient.type_id AS channel_id
         FROM zulip.zerver_attachment_messages AS link
@@ -68,4 +89,38 @@ pub(crate) const MESSAGE_ACCESS_SQL: &str = "
             )
         )
     )
-";
+"
+        )
+    };
+}
+
+#[cfg(feature = "python")]
+pub(crate) const MESSAGE_ACCESS_SQL: &str = message_access!(
+    "SELECT %s::bigint AS attachment_id, %s::integer AS id,
+            %s::boolean AS is_guest, %s::smallint AS channel_type"
+);
+
+#[cfg(feature = "http")]
+pub(crate) const CLAIM_SCHEDULED_UPLOADS_SQL: &str = concat!(
+    "WITH allowed AS MATERIALIZED (
+        SELECT file.id, file.path_id FROM zulip.zerver_attachment AS file
+        JOIN zulip.zerver_userprofile AS sender ON sender.id = $1 AND sender.realm_id = $2
+        WHERE file.path_id = ANY($3::text[])
+          AND CASE
+            WHEN file.owner_id = sender.id THEN true
+            WHEN sender.role <> 600 AND file.realm_id = sender.realm_id AND file.is_realm_public THEN true
+            ELSE (",
+    message_access!(
+        "SELECT file.id AS attachment_id, sender.id, sender.role = 600 AS is_guest,
+                2::smallint AS channel_type"
+    ),
+    ") END
+        ORDER BY file.id FOR KEY SHARE OF file
+    ), linked AS (
+        INSERT INTO zulip.zerver_attachment_scheduled_messages
+            (attachment_id, scheduledmessage_id)
+        SELECT id, $4 FROM allowed
+        ON CONFLICT DO NOTHING
+    )
+    SELECT path_id FROM allowed"
+);

@@ -14575,3 +14575,28 @@ with a fenced quote took 16.33 ms in Rust and 36.88 ms in Django.
 A session edit to a spoiler took 17.00 ms and 43.43 ms respectively.
 The benchmark checked routing, saved text and HTML, ignored parameters
 and owner events.
+
+### Batched scheduled attachment claims
+
+The writer refreshes missing realm visibility values in one statement
+and inserts authorized links in another. The latter uses the existing
+message access predicate correlated to each file and locks permitted
+rows in ID order. Existing links remain valid without a fresh claim.
+The 16-document limit is gone. The separate image query limit remained
+in place during this test.
+
+The isolated test mixed 20 owned files, a public file, a file with
+a private receipt, a duplicate, a denied file and a missing path.
+Both backends rendered 25 links, claimed exactly the same 22 files
+and refreshed the visibility cache. Removing all files cleared the
+relations and attachment flag. The workflow checked 641 requests,
+228 owner events and rollback. Accounting checked 57 charges and
+activities on 57 requests, including 24 owner events. Both Clippy
+configurations, focused type and lint checks, 410 Rust tests
+(17 ignored) and 320 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with 24 files took 18.09 ms in Rust and 51.83 ms in Django. Replacing
+all 24 files via a session edit took 18.40 ms and 101.11 ms respectively.
+The benchmark checked routing, saved text, HTML, the complete set of
+attachment relations, ignored parameters and owner events.

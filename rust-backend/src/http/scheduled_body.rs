@@ -24,7 +24,6 @@ mod list;
 pub(super) use linkifiers::Linkifiers;
 
 const MAX_NESTING: usize = 16;
-const MAX_UPLOADS: usize = 16;
 
 // Python-Markdown emits only the attribute name when the escaped value
 // equals the name. These labels and URLs contain no stashed entities.
@@ -219,10 +218,6 @@ fn inline(
                 if let Some((path, anchor)) = document(link, realm_url, explicit) {
                     html.push_str(&anchor);
                     uploads.insert(path.to_owned());
-                    // Bound sequential attachment lookups on the shared writer.
-                    if uploads.len() > MAX_UPLOADS {
-                        return None;
-                    }
                     line = after;
                 } else if !explicit {
                     line = autolinks::named(html, uploads, token, realm_url)?;
@@ -1007,9 +1002,6 @@ impl Body {
                 html.push_str(&inner);
                 html.push_str("\n</blockquote>");
                 uploads.extend(files);
-                if uploads.len() > MAX_UPLOADS {
-                    return None;
-                }
                 if used.denied_group.is_some() {
                     return None;
                 }
@@ -1338,22 +1330,13 @@ mod tests {
     }
 
     #[test]
-    fn quoted_blocks_share_the_document_limit() {
-        let links = (0..MAX_UPLOADS)
+    fn quoted_documents_are_deduplicated_across_the_whole_message() {
+        let links = (0..64)
             .map(|n| format!("> [f](/user_uploads/1/{n}.txt)"))
             .collect::<Vec<_>>()
             .join("\n\n");
-        assert_eq!(
-            Body::parse(&links, 10000).unwrap().uploads.len(),
-            MAX_UPLOADS
-        );
-        assert!(
-            Body::parse(
-                &format!("{links}\n\n> [f](/user_uploads/1/last.txt)"),
-                10000
-            )
-            .is_none()
-        );
+        let text = format!("{links}\n\n[f](/user_uploads/1/0.txt)");
+        assert_eq!(Body::parse(&text, 10000).unwrap().uploads.len(), 64);
     }
 
     #[test]

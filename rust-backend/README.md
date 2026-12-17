@@ -883,9 +883,13 @@ preserving encoded spaces and non-ASCII bytes. A suffix that could
 trigger a video preview, such as `?name=video.mp4`, still goes to Django.
 Rust normalizes and truncates the text before
 collecting links. It ignores document syntax inside code spans. Nested
-inline markup and unsupported block syntax go to Django. More than 16 distinct
-document paths across all blocks, including quotes, go to Django to
-bound sequential lookups in the writer.
+inline markup and unsupported block syntax go to Django. The writer
+deduplicates visible upload paths across all blocks. It refreshes
+unknown realm visibility in one query and claims authorized files in
+another, checking receipts and group permissions separately for each
+private file. Existing links remain attached without another claim.
+Document batches are bounded by message length. The separate limit on
+image preview rows still applies.
 Tables can have outer pipes and per-column alignment. The renderer pads
 short rows, drops cells past the header width and ignores pipes inside
 inline code. Only visible cells contribute attachment links. To bound

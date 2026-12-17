@@ -54,6 +54,8 @@ ready thumbnails for local links in paragraphs and explicit Markdown
 images. It handles repeated links, quoted paragraphs and mixed text.
 Root-relative uploads support explicit audio embeds by stored MIME
 type and automatic video previews by URL extension.
+The writer batches upload visibility refreshes and attachment claims
+while checking private file access separately for each attachment.
 Automatic previews in lists, tables and headings use Django's traversal
 order, placement rules and 24 distinct unquoted URL limit.
 The remaining Markdown, permission and upload cases still depend on Django.
