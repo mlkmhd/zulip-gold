@@ -13700,3 +13700,30 @@ requests and 96 owner events. The Rust suite passed 345 tests with
 17 ignored. The serial Django run passed 311 tests. Both modified
 Python fixtures passed focused mypy and lint checks. Repository-wide
 mypy reported 60 errors in 13 other files unchanged from `64dc0f51d2`.
+
+### Absolute document links in scheduled writes
+
+The listener reads optional canonical realm URLs from
+`ZULIP_RUST_SCHEDULED_REALM_URLS`. For supported documents it rewrites
+a matching origin to a relative href. The other HTTP scheme on the
+same host and port preserves the absolute href and the same upload ID.
+A port mismatch or lookalike hostname used the Django fallback and
+left the file unclaimed. Image previews, percent escapes and query
+strings still require Django.
+
+The private rehearsal passed 326 TLS requests and 120 owner events,
+including rollback. It used a peer's Persian-named CSV in a private
+channel. Both handlers retained a previously attached file after a
+history restriction, denied a new claim, then granted access with a
+receipt and subscription. After unsubscribe the receipt only sufficed
+with a group grant. Moving the source message to a public channel
+repopulated the visibility cache without granting web access. The
+accounting rehearsal checked 33 Redis charges and activity records
+and 24 events, including recipient-only edits with an absolute link.
+
+Over 24 warmed sequential TLS samples with rate limiting disabled,
+median API creation took 29.37 ms in Django and 13.31 ms in Rust.
+Median session edits took 30.37 ms in Django and 12.62 ms in Rust.
+Each sample checked the attachment row and owner events. Rust passed
+346 tests with 17 ignored. Both Clippy configurations, focused mypy
+and lint passed. The serial Django suite passed 311 tests.

@@ -58,7 +58,12 @@ fn emphasis<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
     Some(span.after)
 }
 
-fn inline(html: &mut String, uploads: &mut BTreeSet<String>, mut line: &str) -> Option<()> {
+fn inline(
+    html: &mut String,
+    uploads: &mut BTreeSet<String>,
+    mut line: &str,
+    realm_url: Option<&str>,
+) -> Option<()> {
     if line == MESSAGE_TRUNCATION_SUFFIX.trim_start() {
         html.push_str(line);
         return Some(());
@@ -87,7 +92,7 @@ fn inline(html: &mut String, uploads: &mut BTreeSet<String>, mut line: &str) -> 
             }
             if token.starts_with('[') {
                 let (link, after) = token.split_at(token.find(')')? + 1);
-                let (path, anchor) = document(link)?;
+                let (path, anchor) = document(link, realm_url)?;
                 html.push_str(&anchor);
                 uploads.insert(path.to_owned());
                 // Bound sequential attachment lookups on the shared writer.
@@ -103,17 +108,39 @@ fn inline(html: &mut String, uploads: &mut BTreeSet<String>, mut line: &str) -> 
     text(html, line)
 }
 
-fn document(content: &str) -> Option<(&str, String)> {
+fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, String)> {
     let (label, url) = content
         .strip_prefix('[')?
         .strip_suffix(')')?
         .split_once("](")?;
-    // Restrict uploads to simple, local document links without previews.
-    let path = local_upload_path(url, None)?;
-    if url.strip_prefix("/user_uploads/") != Some(path)
-        || !path.is_ascii()
-        || path.contains('%')
-        || !(path.ends_with(".txt") || path.ends_with(".pdf"))
+    // The local path extractor also accepts bare user_uploads/ links,
+    // but sanitize_url treats that spelling as an external hostname.
+    if url.starts_with("user_uploads/") {
+        return None;
+    }
+    let host = realm_url.and_then(|origin| origin.split_once("://").map(|(_, host)| host));
+    let path = local_upload_path(url, host)?;
+    // URL syntax and previews outside this set need the full renderer.
+    if url.contains(['?', '#', '%'])
+        || !path
+            .chars()
+            .all(|c| word_char(c) || matches!(c, '/' | '_' | '.' | '-' | '~'))
+        || !matches!(
+            path.rsplit_once('.')?.1.to_ascii_lowercase().as_str(),
+            "txt"
+                | "pdf"
+                | "md"
+                | "csv"
+                | "tsv"
+                | "json"
+                | "zip"
+                | "docx"
+                | "xlsx"
+                | "pptx"
+                | "odt"
+                | "ods"
+                | "log"
+        )
         || label.trim().is_empty()
         || label.trim() != label
         || !label
@@ -122,7 +149,13 @@ fn document(content: &str) -> Option<(&str, String)> {
     {
         return None;
     }
-    Some((path, format!("<a href=\"{url}\">{label}</a>")))
+    // Matching the host is enough to claim a file. Only a matching
+    // scheme *and* host result in a relative href.
+    let href = realm_url
+        .and_then(|origin| url.strip_prefix(origin))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(url);
+    Some((path, format!("<a href=\"{href}\">{label}</a>")))
 }
 
 pub(super) struct Body {
@@ -157,7 +190,12 @@ impl Body {
         excludes_linkifier(pattern, &self.content)
     }
 
-    pub fn parse(raw: &str, max_length: usize) -> Option<Self> {
+    #[cfg(test)]
+    fn parse(raw: &str, max_length: usize) -> Option<Self> {
+        Self::parse_for_realm(raw, max_length, None)
+    }
+
+    pub fn parse_for_realm(raw: &str, max_length: usize, realm_url: Option<&str>) -> Option<Self> {
         let content = normalize_body(raw, max_length).ok()?.into_owned();
         let mut html = String::new();
         let mut uploads = BTreeSet::new();
@@ -172,7 +210,7 @@ impl Body {
             }
             html.push_str(if paragraph { "<br>\n" } else { "<p>" });
             paragraph = true;
-            inline(&mut html, &mut uploads, line)?;
+            inline(&mut html, &mut uploads, line, realm_url)?;
         }
         html.push_str("</p>");
         Some(Self {
@@ -207,6 +245,33 @@ mod tests {
             "abc",
         ] {
             assert!(!excludes_linkifier(pattern, "abc"), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn claims_only_same_host_uploads_and_rewrites_only_the_canonical_origin() {
+        fn render(text: &str) -> Option<Body> {
+            Body::parse_for_realm(text, 500, Some("https://chat.example:443"))
+        }
+        let body = render("[گزارش](https://chat.example:443/user_uploads/1/گزارش.CSV) [copy](http://chat.example:443/user_uploads/1/گزارش.CSV)").unwrap();
+        assert_eq!(body.uploads, BTreeSet::from(["1/گزارش.CSV".to_owned()]));
+        assert_eq!(
+            body.html,
+            r#"<p><a href="user_uploads/1/گزارش.CSV">گزارش</a> <a href="http://chat.example:443/user_uploads/1/گزارش.CSV">copy</a></p>"#
+        );
+        for prefix in [
+            "https://chat.example/",
+            "https://chat.example:444/",
+            "https://chat.example:443@other.example/",
+            "//chat.example:443/",
+            "",
+            "https://chat.example.invalid:443/",
+            "https://chat.example:443//",
+        ] {
+            assert!(
+                render(&format!("[file]({prefix}user_uploads/1/data.xlsx)")).is_none(),
+                "{prefix}"
+            );
         }
     }
 

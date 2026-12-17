@@ -1,4 +1,9 @@
-use std::{collections::HashSet, error::Error, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    path::Path,
+    sync::Arc,
+};
 
 use axum::{
     Extension, Router,
@@ -122,10 +127,11 @@ pub struct UserReadConfig<'a> {
     pub saved_snippet_max_content_length: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ScheduledWriteConfig {
     pub max_message_length: usize,
     pub channels: bool,
+    pub realm_urls: Arc<HashMap<i32, String>>,
 }
 
 pub struct DraftWriteConfig {

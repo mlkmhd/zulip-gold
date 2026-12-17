@@ -735,6 +735,22 @@ impl UserReads {
         {
             return Err("ZULIP_RUST_EMOJI_URL_BASE must be a URL prefix ending in /".into());
         }
+        if let Some(config) = &settings.scheduled_writes {
+            for origin in config.realm_urls.values() {
+                let Some(("https" | "http", host)) = origin.split_once("://") else {
+                    return Err(
+                        "Expected HTTP(S) origins in ZULIP_RUST_SCHEDULED_REALM_URLS".into(),
+                    );
+                };
+                let authority: Authority = host.parse()?;
+                if host.contains('@')
+                    || !authority.host().split('.').all(valid_label)
+                    || (host.contains(':') && authority.port_u16().is_none())
+                {
+                    return Err("Invalid scheduled message realm host".into());
+                }
+            }
+        }
         let alert_word_lowercase = settings
             .alert_word_lowercase_file
             .map(UnicodeLowercase::load)
@@ -1681,6 +1697,7 @@ async fn write_scheduled_message(
     } else {
         let Some(input) = state
             .scheduled_writes
+            .clone()
             .and_then(|config| ScheduledWrite::from_form(&form, id, config))
         else {
             return scheduled_messages::django_fallback(browser);

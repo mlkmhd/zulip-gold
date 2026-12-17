@@ -467,6 +467,12 @@ async fn user_read_router(
                 Some(ScheduledWriteConfig {
                     max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
                     channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
+                    realm_urls: serde_json::from_str::<std::collections::HashMap<i32, String>>(
+                        optional_env("ZULIP_RUST_SCHEDULED_REALM_URLS")?
+                            .as_deref()
+                            .unwrap_or("{}"),
+                    )?
+                    .into(),
                 })
             } else {
                 None

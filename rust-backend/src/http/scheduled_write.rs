@@ -48,7 +48,7 @@ pub(super) struct ScheduledWrite {
     explicit_type: Option<&'static str>,
     topic: Option<String>,
     read_by_sender: Option<bool>,
-    body: Option<Body>,
+    content: Option<String>,
     config: ScheduledWriteConfig,
 }
 
@@ -122,8 +122,8 @@ impl ScheduledWrite {
             }
             None => None,
         };
-        let body = match form.value("content") {
-            Some(content) => Some(Body::parse(content, config.max_message_length)?),
+        let content = match form.value("content") {
+            Some(content) => Some(content.to_owned()),
             None if id.is_some() => None,
             None => return None,
         };
@@ -134,7 +134,7 @@ impl ScheduledWrite {
             explicit_type,
             topic,
             read_by_sender,
-            body,
+            content,
             config,
         })
     }
@@ -144,7 +144,7 @@ impl ScheduledWrite {
             self.explicit_type,
             self.target.is_some(),
             self.topic.is_some(),
-            self.body.is_some(),
+            self.content.is_some(),
             self.timestamp.is_some(),
         )
         .expect("type checked while parsing")
@@ -197,7 +197,7 @@ impl ScheduledWrite {
         {
             return Ok(Preparation::BadHeader(reason));
         }
-        let mut previous_body = None;
+        let mut previous_content: Option<String> = None;
         let mut target = self.target.clone();
         let mut topic = self.topic.clone();
         if let Some(id) = self.id {
@@ -229,7 +229,7 @@ impl ScheduledWrite {
             let previous_topic: String = job.try_get("subject")?;
             // A topic-only edit bypasses check_message in Django. It neither
             // maps legacy empty-topic aliases nor changes a direct message.
-            if target.is_none() && self.body.is_none() {
+            if target.is_none() && self.content.is_none() {
                 let topic = if kind == STREAM {
                     let Some(raw) = topic else {
                         return Ok(Preparation::Delegate);
@@ -243,6 +243,7 @@ impl ScheduledWrite {
                 };
                 return Ok(Preparation::Ready(Prepared {
                     transaction,
+                    body: None,
                     sender,
                     realm,
                     destination: Destination::Resolved {
@@ -252,9 +253,8 @@ impl ScheduledWrite {
                     },
                 }));
             }
-            if self.body.is_none() {
-                previous_body =
-                    Body::parse(job.try_get("content")?, self.config.max_message_length);
+            if self.content.is_none() {
+                previous_content = Some(job.try_get("content")?);
             }
             if target.is_none() {
                 target = Some(if kind == STREAM {
@@ -277,7 +277,18 @@ impl ScheduledWrite {
         } else if let Some(reason) = self.recipient_error(None) {
             return Ok(Preparation::Rejected(reason));
         }
-        let Some(body) = self.body.as_ref().or(previous_body.as_ref()) else {
+        // Absolute upload links use the authenticated realm's canonical
+        // origin. The proxy host and its TLS scheme may be different.
+        let raw = self
+            .content
+            .as_deref()
+            .or(previous_content.as_deref())
+            .expect("content supplied by request or locked job");
+        let Some(body) = Body::parse_for_realm(
+            raw,
+            self.config.max_message_length,
+            self.config.realm_urls.get(&realm).map(String::as_str),
+        ) else {
             return Ok(Preparation::Delegate);
         };
         for rule in transaction
@@ -352,6 +363,7 @@ impl ScheduledWrite {
         };
         Ok(Preparation::Ready(Prepared {
             transaction,
+            body: self.content.is_some().then_some(body),
             destination,
             sender,
             realm,
@@ -374,6 +386,7 @@ pub(super) enum Preparation<'a> {
 
 pub(super) struct Prepared<'a> {
     transaction: Transaction<'a>,
+    body: Option<Body>,
     destination: Destination,
     sender: i32,
     realm: i32,
@@ -401,7 +414,7 @@ impl Prepared<'_> {
             } => (recipient, stream, topic, false),
         };
         let id = if let Some(id) = request.id {
-            let (content, rendered) = request
+            let (content, rendered) = self
                 .body
                 .as_ref()
                 .map(|body| (Some(&body.content), Some(&body.html)))
@@ -419,7 +432,7 @@ impl Prepared<'_> {
             ).await?;
             id
         } else {
-            let body = request.body.as_ref().expect("creation requires content");
+            let body = self.body.as_ref().expect("creation requires content");
             let read = match request.read_by_sender {
                 Some(value) => value,
                 None if self_dm => false,
@@ -443,7 +456,7 @@ impl Prepared<'_> {
                 &[&self.sender, &recipient, &self.realm, &client, &body.content, &body.html, &delivery, &read, &topic, &stream],
             ).await?.try_get(0)?
         };
-        if let Some(body) = &request.body
+        if let Some(body) = &self.body
             && (request.id.is_some() || !body.uploads.is_empty())
         {
             scheduled_attachments::sync(&tx, id, self.sender, self.realm, &body.uploads).await?;
@@ -466,6 +479,7 @@ mod tests {
             ScheduledWriteConfig {
                 max_message_length: 10000,
                 channels,
+                realm_urls: Default::default(),
             },
         )
     }

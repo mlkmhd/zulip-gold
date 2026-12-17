@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import socket
 import tempfile
 from contextlib import nullcontext
@@ -898,9 +899,160 @@ def channel_edits(
     return responses
 
 
+def attachment_access(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    when: int,
+    upstream: str,
+) -> list[ReadResult]:
+    from django.utils.timezone import now
+
+    from zerver.models import (
+        Attachment,
+        Client,
+        Message,
+        NamedUserGroup,
+        ScheduledMessage,
+        Stream,
+        Subscription,
+        UserMessage,
+    )
+
+    realm = owner.user.realm
+    private = Stream.objects.get(
+        realm=realm, name="core team", invite_only=True, history_public_to_subscribers=True
+    )
+    public = Stream.objects.get(realm=realm, name="Denmark", invite_only=False)
+    assert private.recipient and public.recipient
+    subscription = Subscription.objects.get(
+        user_profile=owner.user, recipient=private.recipient, active=True
+    )
+    stream = Stream.objects.filter(id=private.id)
+    subscriptions = Subscription.objects.filter(id=subscription.id)
+    original = private.can_add_subscribers_group_id
+    group = NamedUserGroup.objects.get(realm_for_sharding=realm, name="hamletcharacters")
+    file = Attachment.objects.create(
+        realm=realm,
+        owner=peer.user,
+        file_name="گزارش.csv",
+        size=13,
+        path_id=f"{realm.id}/synthetic/{secrets.token_hex(6)}/گزارش.csv",
+        is_realm_public=None,
+        is_web_public=False,
+    )
+    path = f"user_uploads/{file.path_id}"
+    link = f"[گزارش]({realm.url}/{path})"
+    other_scheme = "https" if realm.url.startswith("http:") else "http"
+    other_url = f"{other_scheme}://{realm.host}/{path}"
+    message = Message.objects.create(
+        realm=realm,
+        sender=peer.user,
+        recipient=private.recipient,
+        sending_client=Client.objects.get(name="website"),
+        subject="Synthetic file",
+        content=link,
+        date_sent=now(),
+        is_channel_message=True,
+    )
+    responses: list[ReadResult] = []
+    fallback = (
+        upstream if upstream == proxy.django_address else f"{upstream} : {proxy.django_address}"
+    )
+
+    job_id: int
+
+    def check(
+        content: str,
+        href: str | None,
+        *,
+        claimed: bool,
+        public_file: bool = False,
+        add: bool = False,
+    ) -> None:
+        row = ScheduledMessage.objects.get(id=job_id, sender=owner.user)
+        assert row.content == content and row.has_attachment == claimed
+        assert list(row.attachment_set.all()) == ([file] if claimed else [])
+        if href:
+            assert row.rendered_content == f'<p><a href="{href}">گزارش</a></p>', (
+                row.rendered_content
+            )
+        file.refresh_from_db()
+        assert file.is_realm_public is public_file and file.is_web_public is False
+        if add:
+            announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+        else:
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+
+    def edit(
+        url: str | None, *, claimed: bool, public_file: bool = False, foreign: bool = False
+    ) -> None:
+        content = f"[گزارش]({url})" if url else "Removed"
+        response = request(
+            proxy,
+            owner,
+            "PATCH",
+            f"{WEB}/{job_id}",
+            fallback if foreign else upstream,
+            body=urlencode({"content": content}),
+        )
+        assert json.loads(response[1]) == OK
+        responses.append(response)
+        check(content, url, claimed=claimed, public_file=public_file)
+
+    try:
+        file.messages.add(message)
+        result = request(
+            proxy,
+            owner,
+            "POST",
+            API,
+            upstream,
+            body=urlencode(
+                {
+                    "type": "direct",
+                    "to": json.dumps([peer.id]),
+                    "content": link,
+                    "scheduled_delivery_timestamp": when,
+                }
+            ),
+        )
+        job_id = json.loads(result[1])["scheduled_message_id"]
+        try:
+            check(link, path, claimed=True, add=True)
+            # Retain an existing link even when a fresh claim would fail.
+            stream.update(history_public_to_subscribers=False)
+            edit(other_url, claimed=True)
+            edit(None, claimed=False)
+            edit(other_url, claimed=False)
+            UserMessage.objects.create(user_profile=owner.user, message=message)
+            edit(f"/{path}", claimed=True)
+            edit(None, claimed=False)
+            subscriptions.update(active=False)
+            edit(other_url, claimed=False)
+            stream.update(can_add_subscribers_group=group)
+            edit(other_url, claimed=True)
+            for origin in (f"{realm.url}.invalid", f"{realm.url}:65534"):
+                edit(f"{origin}/{path}", claimed=False, foreign=True)
+            stream.update(can_add_subscribers_group_id=original)
+            Message.objects.filter(id=message.id).update(recipient=public.recipient)
+            Attachment.objects.filter(id=file.id).update(is_realm_public=None)
+            edit(other_url, claimed=True, public_file=True)
+        finally:
+            cancel(proxy, owner, events, job_id)
+    finally:
+        subscriptions.update(active=True)
+        stream.update(history_public_to_subscribers=True, can_add_subscribers_group_id=original)
+        file.delete()
+        message.delete()
+    return responses
+
+
 def listener_settings(
     directory: Path,
     broker: PrivateActivity,
+    owner: Actor,
     direct_writes: bool,
     channel_writes: bool,
 ) -> dict[str, str]:
@@ -919,6 +1071,7 @@ def listener_settings(
         "ZULIP_RUST_SCHEDULED_DIRECT_WRITES": "1" if direct_writes else "0",
         "ZULIP_RUST_SCHEDULED_CHANNEL_WRITES": "1" if channel_writes else "0",
         "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
+        "ZULIP_RUST_SCHEDULED_REALM_URLS": json.dumps({owner.user.realm_id: owner.user.realm.url}),
     }
 
 
@@ -931,7 +1084,7 @@ def check_accounting(
     counter: QuotaCounter,
     listener: dict[str, str],
 ) -> None:
-    from zerver.models import Client, RealmFilter, ScheduledMessage, Stream, UserProfile
+    from zerver.models import Attachment, Client, RealmFilter, ScheduledMessage, Stream, UserProfile
 
     check_channels = listener["ZULIP_RUST_SCHEDULED_CHANNEL_WRITES"] == "1"
     bot = UserProfile.objects.get(
@@ -1011,14 +1164,27 @@ def check_accounting(
         write("PATCH", detail, upstream, update, status=400, type="private")
         write("PATCH", f"{API}/{id}", upstream, update, status=400, to="[]")
         events.assert_empty()
-        write("PATCH", detail, upstream, update, content=EDITED)
-        row.refresh_from_db()
-        assert row.content == EDITED
-        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
-        write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
-        row.refresh_from_db()
-        assert row.to_dict()["to"] == [bot.id] and row.content == EDITED
-        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        file = Attachment.objects.create(
+            realm=owner.user.realm,
+            owner=owner.user,
+            file_name="quota.csv",
+            size=5,
+            path_id=f"{owner.user.realm_id}/synthetic/{id}/quota.csv",
+            is_realm_public=None,
+        )
+        try:
+            link = f"[file]({owner.user.realm.url}/user_uploads/{file.path_id})"
+            write("PATCH", detail, upstream, update, content=link)
+            row.refresh_from_db()
+            assert row.content == link and row.attachment_set.get() == file
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
+            row.refresh_from_db()
+            assert row.to_dict()["to"] == [bot.id] and row.content == link
+            assert row.attachment_set.get() == file
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        finally:
+            file.delete()
         rule = RealmFilter.objects.create(
             realm=owner.user.realm,
             pattern="Ticket (?P<id>[0-9]+)",
@@ -1415,12 +1581,13 @@ def exercise(
         reference_edits.extend(channel_edits(proxy, owner, peer, events, when, django_address))
         reference_edits.extend(bot_channel_edits(proxy, owner, events, when, django_address))
         reference_edits.extend(guest_edits(proxy, owner, events, when, django_address))
+        reference_edits.extend(attachment_access(proxy, owner, peer, events, when, django_address))
     original, response, original_writes = compose(django_address)
     cancel(proxy, owner, events, original["scheduled_message_id"])
     snapshot(proxy, owner, [], django_address)
 
     with rust_http_service(
-        listener_settings(directory, broker, direct_writes, channel_writes)
+        listener_settings(directory, broker, owner, direct_writes, channel_writes)
     ) as port:
         rust = f"127.0.0.1:{port}"
         proxy.enable_routes((ROUTE,), port, upstreams_per_route=2)
@@ -1431,6 +1598,7 @@ def exercise(
                 edits.extend(channel_edits(proxy, owner, peer, events, when, rust))
                 edits.extend(bot_channel_edits(proxy, owner, events, when, rust))
                 edits.extend(guest_edits(proxy, owner, events, when, rust))
+                edits.extend(attachment_access(proxy, owner, peer, events, when, rust))
             for actual, expected in zip(edits, reference_edits, strict=True):
                 assert actual[:2] == expected[:2]
                 compare_read_headers(actual, expected, "scheduled edits")
@@ -1469,7 +1637,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (96 if channel_writes else 62 if direct_writes else 16)
+    assert events.count == (120 if channel_writes else 62 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -1555,7 +1723,7 @@ def main() -> None:
                     ActivityObserver(channel, broker.shards),
                     QuotaCounter(db, quota, owner.id),
                     {
-                        **listener_settings(directory, broker, True, args.channel_writes),
+                        **listener_settings(directory, broker, owner, True, args.channel_writes),
                         **rust_quota_environment(quota),
                     },
                 )

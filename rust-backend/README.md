@@ -815,7 +815,8 @@ or themselves are exempt from the two DM policies. Adding another human
 recipient to a DM sent by a human restores the regular policy checks.
 The renderer accepts simple paragraphs separated by blank lines.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
-links to PDF or text files. Rust normalizes and truncates the text before
+links to PDF, plain text, CSV, JSON, ZIP and common office documents.
+Rust normalizes and truncates the text before
 collecting links. It ignores document syntax inside code spans. Nested
 markup and unsupported block syntax go to Django. More than 16 distinct
 document paths go to Django to bound sequential lookups in the writer.
@@ -827,6 +828,14 @@ editing only its recipients.
 For attachment changes, Rust checks access and updates the links in the
 scheduled message transaction. It publishes the owner's event after commit.
 An error confirming publication can occur after the message is saved.
+
+For absolute document links, set `ZULIP_RUST_SCHEDULED_REALM_URLS` to a
+JSON object mapping numeric realm IDs to Django's canonical `Realm.url`
+values, for example `{"1":"https://chat.example.com"}`. Keep this mapping
+in sync with realm host changes. Rust uses the authenticated realm ID.
+It preserves the absolute URL if only the scheme differs. A different
+host or port, or an absent entry, sends absolute links to Django.
+Root-relative links work with the default empty mapping.
 
 nginx forwards unsupported shapes to Django. Checks that depend on the
 account or locked job run after authentication and before charging quota
@@ -857,6 +866,10 @@ For the bot cases, the generic bot's owner must be an organization
 owner subscribed to core team. The bot itself must be unsubscribed.
 The rehearsal temporarily changes the channel's posting and topic
 creation groups and the bot's last reminder time.
+The attachment cases also temporarily change the core team history
+setting, subscriber management group and Hamlet's active subscription.
+They check a private upload before and after a receipt, a group grant
+and a move to a public channel, then restore the fixture.
 
 Use an integer channel ID and a topic for creation or a change to
 channel type. For content or recipient changes Rust checks channel

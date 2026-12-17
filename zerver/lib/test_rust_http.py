@@ -44,6 +44,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES", None)
     env.pop("ZULIP_RUST_SCHEDULED_DIRECT_WRITES", None)
     env.pop("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES", None)
+    env.pop("ZULIP_RUST_SCHEDULED_REALM_URLS", None)
     env.pop("ZULIP_RUST_BOT_STORAGE_DELETES", None)
     env.pop("ZULIP_RUST_BOT_STORAGE_UPDATES", None)
     env.pop("ZULIP_RUST_NAVIGATION_VIEW_POSTS", None)
