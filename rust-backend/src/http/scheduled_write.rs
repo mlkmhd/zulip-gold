@@ -9,7 +9,7 @@ use super::{
     scheduled_attachments,
     scheduled_body::Body,
     scheduled_messages,
-    scheduled_permissions::{self, ChannelError, Decision, DirectPolicy},
+    scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
     scheduled_recipients::invalid_user,
 };
 use crate::{
@@ -359,18 +359,15 @@ impl ScheduledWrite {
         }
         let destination = match target {
             Target::Direct(mut members) => {
-                let explicit_sender = self.target.is_some() && members.contains(&sender);
+                let requested = match &self.target {
+                    Some(Target::Direct(ids)) => Some(ids.as_slice()),
+                    _ => None,
+                };
                 members.push(sender);
                 members.sort_unstable();
                 members.dedup();
-                match scheduled_permissions::check(
-                    &transaction,
-                    sender,
-                    realm,
-                    &members,
-                    explicit_sender,
-                )
-                .await?
+                match scheduled_permissions::check(&transaction, sender, realm, &members, requested)
+                    .await?
                 {
                     Decision::Delegate => {
                         if let Some(Target::Direct(ids)) = &self.target
@@ -380,7 +377,14 @@ impl ScheduledWrite {
                         }
                         return Ok(Preparation::Delegate);
                     }
-                    Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
+                    Decision::Denied(DirectError::Inaccessible) => {
+                        return Ok(Preparation::Rejected(
+                            "You do not have permission to access some of the recipients.",
+                        ));
+                    }
+                    Decision::Denied(DirectError::Deactivated(email)) => {
+                        return Ok(Preparation::DeactivatedUser(email));
+                    }
                     Decision::Checked(policy) => Destination::Direct(members, policy),
                 }
             }
@@ -443,6 +447,7 @@ pub(super) enum Preparation<'a> {
     NeedsTime,
     BadHeader(&'static str),
     InvalidUser(i32),
+    DeactivatedUser(String),
     Rejected(&'static str),
     ChannelError(ChannelError),
     Ready(Prepared<'a>),

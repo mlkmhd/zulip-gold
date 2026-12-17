@@ -339,6 +339,18 @@ def fresh_dm_group(owner: Actor, peer: Actor) -> Iterator[list[int]]:
             group.delete()
 
 
+@contextmanager
+def inactive_recipient(user: UserProfile) -> Iterator[None]:
+    from zerver.actions.users import change_user_is_active
+
+    assert user.is_active and not user.is_mirror_dummy
+    change_user_is_active(user, False)
+    try:
+        yield
+    finally:
+        change_user_is_active(user, True)
+
+
 def check_dm_permissions(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -350,7 +362,7 @@ def check_dm_permissions(
 ) -> list[ReadResult]:
     from django.utils.timezone import now
 
-    from zerver.models import Message, NamedUserGroup, ScheduledMessage, Subscription
+    from zerver.models import Message, NamedUserGroup, ScheduledMessage, Subscription, UserProfile
     from zerver.models.groups import SystemGroups
     from zerver.models.recipients import get_direct_message_group
 
@@ -439,6 +451,58 @@ def check_dm_permissions(
 
     try:
         policy(groups[SystemGroups.NOBODY], groups[SystemGroups.NOBODY])
+        # Visibility and account status precede group creation and DM policy.
+        with fresh_dm_group(owner, peer) as members, inactive_recipient(peer.user):
+            inactive = f"'{peer.user.email}' is no longer using Zulip."
+            attempt("Retained recipient", inactive)
+            jobs = ScheduledMessage.objects.filter(sender=owner.user).order_by("id")
+            before = list(jobs.values())
+            other = UserProfile.objects.get(
+                id=next(uid for uid in members if uid not in {owner.id, peer.id})
+            )
+            with inactive_recipient(other):
+                first = next(uid for uid in set(members) if uid in {peer.id, other.id})
+                email = peer.user.email if first == peer.id else other.email
+                reply = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{WEB}/{id}",
+                    upstream,
+                    body=urlencode({"to": json.dumps(members)}),
+                    status=400,
+                )
+                assert json.loads(reply[1])["msg"] == f"'{email}' is no longer using Zulip."
+                results.append(reply)
+                assert get_direct_message_group(members) is None
+                assert list(jobs.values()) == before
+                events.assert_empty()
+            for path, target, content, expected in (
+                (WEB, members, "Inactive", inactive),
+                (API, members, "", "Message must not be empty"),
+                (API, [*members, 999999999], "Missing", "Invalid user ID 999999999"),
+            ):
+                reply = request(
+                    proxy,
+                    owner,
+                    "POST",
+                    path,
+                    upstream,
+                    body=urlencode(
+                        {
+                            "type": "direct",
+                            "to": json.dumps(target),
+                            "content": content,
+                            "scheduled_delivery_timestamp": when,
+                        }
+                    ),
+                    status=400,
+                )
+                assert json.loads(reply[1])["msg"] == expected
+                results.append(reply)
+                assert get_direct_message_group(members) is None
+                assert list(jobs.values()) == before
+                events.assert_empty()
         denied_new_group("Direct messages are disabled in this organization.")
         results.extend(bot_edits(proxy, owner, peer, events, when, upstream))
         attempt("Disabled", "Direct messages are disabled in this organization.")
@@ -514,6 +578,26 @@ def guest_edits(
             )
             assert get_direct_message_group([guest.id, hidden.id]) is None
             notices.assert_empty()
+            with inactive_recipient(hidden):
+                inactive_denied = request(
+                    proxy,
+                    guest,
+                    "POST",
+                    WEB,
+                    upstream,
+                    body=urlencode(
+                        {
+                            "type": "direct",
+                            "to": json.dumps([hidden.id]),
+                            "content": INITIAL,
+                            "scheduled_delivery_timestamp": when,
+                        }
+                    ),
+                    status=400,
+                )
+                assert json.loads(inactive_denied[1]) == json.loads(denied[1])
+                assert get_direct_message_group([guest.id, hidden.id]) is None
+                notices.assert_empty()
             job = create(proxy, guest, owner, notices, when, upstream)
             id = job["scheduled_message_id"]
             attachment = Attachment.objects.create(
@@ -575,7 +659,7 @@ def guest_edits(
                 attachment.delete()
                 cancel(proxy, guest, notices, id)
             events.count += notices.count
-            return [denied, document, not_subscribed, moved]
+            return [denied, inactive_denied, document, not_subscribed, moved]
     finally:
         realm.can_access_all_users_group_id = original
         realm.save(update_fields=["can_access_all_users_group"])
@@ -1279,6 +1363,10 @@ def check_accounting(
         write("PATCH", detail, upstream, update, status=400, type="private")
         write("PATCH", f"{API}/{id}", upstream, update, status=400, to="[]")
         write("PATCH", detail, upstream, update, status=400, content="\n ")
+        with inactive_recipient(peer.user):
+            reply = write("PATCH", detail, upstream, update, status=400, content="Inactive")
+            assert json.loads(reply[1])["msg"] == f"'{peer.user.email}' is no longer using Zulip."
+            events.assert_empty()
         write(
             "PATCH",
             f"{API}/{id}",
@@ -1403,7 +1491,7 @@ def check_accounting(
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
     successes = 24 if check_channels else 15
-    requests = successes + (21 if check_channels else 18)
+    requests = successes + (24 if check_channels else 21)
     counter.verify_total(requests)
     assert events.count == successes
     assert activity.count == requests

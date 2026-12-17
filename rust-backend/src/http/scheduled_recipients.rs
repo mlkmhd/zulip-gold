@@ -1,8 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use tokio_postgres::{Error, Transaction};
 
 use super::scheduled_write::Preparation;
+
+// Bound time spent probing colliding user-supplied integers.
+const MAX_SET_ORDER_IDS: usize = 1024;
 
 // extract_direct_message_recipient_ids returns list(set(ids)). The first
 // missing ID in that order is observable in the API error. Reproduce
@@ -46,6 +49,23 @@ fn set_order(ids: &[i32]) -> impl Iterator<Item = i32> {
     table.into_iter().flatten()
 }
 
+// An edit retaining the conversation uses display-recipient order
+// (ascending user ID). Explicit IDs use Python's integer set order.
+pub(super) fn first_inactive(
+    requested: Option<&[i32]>,
+    mut inactive: BTreeMap<i32, String>,
+) -> Option<String> {
+    match requested {
+        Some(ids) if inactive.len() > 1 => {
+            if ids.len() > MAX_SET_ORDER_IDS {
+                return None;
+            }
+            set_order(ids).find_map(|id| inactive.remove(&id))
+        }
+        _ => inactive.pop_first().map(|(_, email)| email),
+    }
+}
+
 // Run only on a failed lookup or invalid body. A user from another
 // realm may be an allowed cross-realm bot, which Django must resolve.
 pub(super) async fn invalid_user<'a>(
@@ -72,8 +92,7 @@ pub(super) async fn invalid_user<'a>(
     Ok(match missing.len() {
         0 => None,
         1 => missing.into_iter().next().map(Preparation::InvalidUser),
-        // Bound time spent probing colliding user-supplied integers.
-        _ if ids.len() > 1024 => Some(Preparation::Delegate),
+        _ if ids.len() > MAX_SET_ORDER_IDS => Some(Preparation::Delegate),
         _ => set_order(ids)
             .find(|id| missing.contains(id))
             .map(Preparation::InvalidUser),
@@ -83,6 +102,17 @@ pub(super) async fn invalid_user<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_display_and_explicit_recipient_order() {
+        let users = BTreeMap::from([(6, "six".to_owned()), (8, "eight".to_owned())]);
+        assert_eq!(first_inactive(None, users.clone()).as_deref(), Some("six"));
+        assert_eq!(
+            first_inactive(Some(&[6, 8, 6]), users.clone()).as_deref(),
+            Some("eight")
+        );
+        assert_eq!(first_inactive(Some(&[6; 1025]), users), None);
+    }
 
     #[test]
     fn matches_integer_set_order_after_collisions_and_growth() {

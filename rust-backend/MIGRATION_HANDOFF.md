@@ -13955,3 +13955,28 @@ private notifications with an absolute upload link repeated inside
 a fence. Across 24 warmed samples per route, median creation times
 were 18.15 ms for Rust and 40.96 ms for Django. Browser edits took
 17.39 ms and 43.05 ms respectively.
+
+### Inactive scheduled DM recipients
+
+The direct writer now checks inactive accounts in the authenticated
+realm after guest visibility and before creating a conversation.
+Django uses the recipient's public email for this error. The fixture
+disabled and restored users with `change_user_is_active` so subscription
+activity and channel counts changed with the account status. It tested
+a retained recipient, multiple inactive recipients, a missing ID, an
+empty body, disabled direct messages and a guest who cannot see the
+inactive recipient. Guest denial was identical to the active case.
+
+The rehearsal verified the exact error, unchanged scheduled rows,
+absence of new groups, empty event queues on failures, reactivation
+and rollback across 436 TLS requests and 134 owner events. In the
+separate accounting replay, 48 requests produced 48 Redis charges and
+48 activity messages. Only the 24 successful writes had owner events.
+Both Clippy configurations, 360 Rust tests (17 ignored), focused lint
+and type checks and 311 serial Django tests passed.
+
+On the local fixture, rejecting a new five-person DM took a median
+5.77 ms in Rust versus 4.41 ms in Django. Rejecting a session edit
+retaining the inactive recipient took 6.89 ms versus 9.18 ms. Each
+median covers 24 warmed samples with upstream and error checks. The
+group creation rejection was slower in Rust in this run.

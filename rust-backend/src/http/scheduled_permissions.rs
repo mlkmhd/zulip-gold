@@ -89,15 +89,21 @@ impl DirectPolicy {
     }
 }
 
+pub(super) enum DirectError {
+    Inaccessible,
+    Deactivated(String),
+}
+
 pub(super) async fn check(
     tx: &Transaction<'_>,
     sender: i32,
     realm: i32,
     members: &[i32],
-    explicit_sender: bool,
-) -> Result<Decision<DirectPolicy>, Error> {
+    requested: Option<&[i32]>,
+) -> Result<Decision<DirectPolicy, DirectError>, Error> {
     let people = tx.query(
         "SELECT u.id, u.role, u.is_bot,
+                CASE WHEN NOT u.is_active AND NOT u.is_mirror_dummy THEN u.email END AS inactive_email,
                 statement_timestamp() - u.date_joined < r.waiting_period_threshold * interval '24 hours' AS provisional,
                 r.can_access_all_users_group_id AS visibility_id,
                 r.direct_message_permission_group_id AS permission_id,
@@ -112,9 +118,9 @@ pub(super) async fn check(
            ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
           AND initiator.is_system_group AND initiator.realm_id = r.id
          WHERE r.id = $1 AND NOT r.deactivated AND u.id = ANY($2)
-           AND u.is_active
+           AND (u.is_active OR u.id <> $3)
          ORDER BY u.id",
-        &[&realm, &members],
+        &[&realm, &members, &sender],
     ).await?;
     if people.len() != members.len() {
         return Ok(Decision::Delegate);
@@ -138,6 +144,7 @@ pub(super) async fn check(
         if !unrestricted {
             // Django checks the requested recipients. The sender added
             // for the group hash need not have an existing subscription.
+            let explicit_sender = requested.is_some_and(|ids| ids.contains(&sender));
             let recipients: Vec<_> = members
                 .iter()
                 .copied()
@@ -151,11 +158,25 @@ pub(super) async fn check(
                 .await?
                 .try_get(0)?;
             if inaccessible {
-                return Ok(Decision::Denied(
-                    "You do not have permission to access some of the recipients.",
-                ));
+                return Ok(Decision::Denied(DirectError::Inaccessible));
             }
         }
+    }
+    // Validate activity only after guest visibility. The error includes
+    // the recipient's public email and must never expose an invisible user.
+    let mut inactive = std::collections::BTreeMap::new();
+    for row in &people {
+        if let Some(email) = row.try_get::<_, Option<String>>("inactive_email")? {
+            inactive.insert(row.try_get::<_, i32>("id")?, email);
+        }
+    }
+    if !inactive.is_empty() {
+        return Ok(
+            match super::scheduled_recipients::first_inactive(requested, inactive) {
+                Some(email) => Decision::Denied(DirectError::Deactivated(email)),
+                None => Decision::Delegate,
+            },
+        );
     }
     // Bot senders and conversations with no other human are exempt
     // from both DM policies, after the recipient visibility check.

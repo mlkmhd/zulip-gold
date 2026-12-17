@@ -805,13 +805,18 @@ validating the delivery time. It checks the recipient shape after the
 delivery time and, for edits, after checking ownership and job state.
 Rust reports invalid user IDs and invalid topic characters before empty
 messages or null bytes. It checks channel existence after validating the
-body. For several missing IDs the first error follows CPython's integer
-set order. Such requests with more than 1024 input IDs go to Django,
-as do cross-realm recipients.
+body. If several requested IDs are missing or several accounts are
+inactive, the first error within that group follows CPython's integer
+set order. Such requests with more than 1024 explicit IDs go to Django,
+as do cross-realm recipients. Edits retaining the conversation use
+ascending recipient IDs.
 Malformed JSON and unknown message types still go to Django.
 For guests, Rust checks visibility through group membership or shared
-subscriptions before creating a conversation. Realm-wide file visibility
-alone does not authorize guest access. Rust checks the participants'
+subscriptions before checking account status. Only a visible, inactive
+recipient can produce the error containing the user's public email.
+Mirror dummy accounts are exempt from the activity check. Rejections
+at this stage leave no new group or subscriptions. Realm-wide file
+visibility alone does not authorize guest access. Rust checks the participants'
 send permissions, then the sender's right to initiate the conversation
 or the presence of a sent message. If either DM policy rejects a new
 conversation, a POST retains the group, recipient and subscriptions.
@@ -888,8 +893,9 @@ or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-
 with `--direct-writes` on an exclusive disposable database. It temporarily
 changes DM policies and the default code block language, toggles the
 sender's emoticon setting, and adds a ticket linkifier and a custom
-emoji in the synthetic realm. It restores
-these settings on exit. Start with emoticon translation off for Hamlet.
+emoji in the synthetic realm. It also temporarily deactivates test
+recipients with Django's account status helper. It restores these
+settings on exit. Start with emoticon translation off for Hamlet.
 Use a realm with one active generic bot and no
 pending messages for the bot. The group rejection cases need an unused
 DM group consisting of Hamlet, Cordelia and the first three other active
