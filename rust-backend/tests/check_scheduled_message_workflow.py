@@ -1627,6 +1627,14 @@ def pending_thumbnail_edits(
                 f'data-original-src="{url}" src="/static/images/loading/loader-black.svg"></p>',
                 pending=True,
             )
+            anchor = f'<a href="{url}">عکس</a>'
+            pending_preview = expected.removeprefix(f"<p>{anchor}</p>")
+            preview(
+                WEB,
+                f"# {link}\n\nNext",
+                f"<h1>{anchor}</h1>\n<p>Next</p>{pending_preview}",
+                pending=True,
+            )
             image.frames = 2
             image.content_type = "image/gif"
             image.thumbnail_metadata = [
@@ -1656,7 +1664,19 @@ def pending_thumbnail_edits(
                     f'src="/user_uploads/thumbnail/{path}/840x560-anim.webp"></a></div>'
                 )
             preview(WEB, link, animated)
-            anchor = f'<a href="{url}">عکس</a>'
+            auto = animated.removeprefix(f"<p>{anchor}</p>")
+            preview(
+                API,
+                f"- {link}\n  - {link}",
+                f"<ul>\n<li>{anchor}<ul>\n<li>{anchor}</li>\n</ul>\n{auto.lstrip()}</li>\n</ul>",
+            )
+            preview(
+                WEB,
+                f"|Name|File|\n|---|---|\n|Here|{link}|\n\nEnd",
+                "<table>\n<thead>\n<tr>\n<th>Name</th>\n<th>File</th>\n</tr>\n</thead>\n"
+                f"<tbody>\n<tr>\n<td>Here</td>\n<td>{anchor}</td>\n</tr>\n</tbody>\n"
+                f"</table>\n<p>End</p>{auto}",
+            )
             inline = (
                 '<img alt="عکس" class="inline-image" data-animated="true" '
                 'data-original-content-type="image/gif" data-original-dimensions="240x120" '
@@ -1664,7 +1684,7 @@ def pending_thumbnail_edits(
             )
             # A quoted link claims the file but does not generate a preview.
             # The first unquoted link adds one preview after its paragraph.
-            extra = animated.removeprefix(f"<p>{anchor}</p>") or "\n"
+            extra = auto or "\n"
             preview(
                 API,
                 f"> {link}\n\nSee {link} {link} !{link}\n\nNext !{link}",
@@ -2635,7 +2655,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (172 if channel_writes else 112 if direct_writes else 16)
+    assert events.count == (178 if channel_writes else 118 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

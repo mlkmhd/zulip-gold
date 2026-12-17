@@ -46,7 +46,8 @@ interval. Sending a new alert still requires Django.
 The writer can requeue pending thumbnails and display placeholders or
 ready thumbnails for local links in paragraphs and explicit Markdown
 images. It handles repeated links, quoted paragraphs and mixed text.
-Automatic previews in lists, tables and headings still require Django.
+Automatic previews in lists, tables and headings use Django's traversal
+order, placement rules and 24 distinct unquoted URL limit.
 The remaining Markdown, permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction

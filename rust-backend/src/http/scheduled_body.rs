@@ -320,6 +320,9 @@ pub(super) struct Body {
     pub content: String,
     pub html: String,
     pub uploads: BTreeSet<String>,
+    // The final indented code block regains its trailing newline when
+    // an automatic preview is appended to the root.
+    pub ends_in_indented_code: bool,
     // Block markers disappear before Django applies inline linkifiers.
     markers: Markers,
 }
@@ -585,12 +588,18 @@ impl Body {
         emoji: &Emoji<'_>,
         language: &str,
     ) -> Option<Self> {
-        let (html, uploads, markers) = Self::render_blocks(&content, realm_url, emoji, language)?;
+        let (mut html, uploads, markers) =
+            Self::render_blocks(&content, realm_url, emoji, language)?;
+        let ends_in_indented_code = html.ends_with('\n');
+        if ends_in_indented_code {
+            html.pop();
+        }
         Some(Self {
             content,
             html,
             uploads,
             markers,
+            ends_in_indented_code,
         })
     }
 
@@ -644,9 +653,7 @@ impl Body {
                     code.push(row);
                 }
                 indented_code(&mut html, &code)?;
-                if depth != 0 || lines.peek().is_some() {
-                    html.push('\n');
-                }
+                html.push('\n');
                 continue;
             }
             // Headings split blocks before tables. Even two lines

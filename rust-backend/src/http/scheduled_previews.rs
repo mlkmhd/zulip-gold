@@ -148,14 +148,23 @@ struct Image<'a> {
     metadata: &'a str,
 }
 
-// Match only tokens emitted by scheduled_body. Text and code are already
-// escaped and cannot introduce tags. A paragraph's previews follow its
-// closing tag, in link order, regardless of the database row order.
+// Match only tokens emitted by scheduled_body. Capture all links, since
+// even ordinary web URLs count toward the automatic preview limit.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"</?(?:p|blockquote|li)>|<(a|zulip-image) href="/user_uploads/([^"]+)">([^<]+)</(?:a|zulip-image)>"#)
+    Regex::new(r#"</?(?:p|blockquote|li|table)>|<(a|zulip-image) href="([^"]+)"(?: title(?:="[^"]*")?)?>([^<]*)</(?:a|zulip-image)>"#)
         .expect("valid scheduled upload token")
 });
 
+struct Link<'a> {
+    depth: usize,
+    slot: usize,
+    href: &'a str,
+    title: &'a str,
+}
+
+// Django walks the element tree breadth first. A shallower link wins
+// over an earlier duplicate. A URL needs at least one unquoted occurrence
+// to qualify, but its first occurrence in the walk determines placement.
 fn render_images(
     body: &mut Body,
     images: &HashMap<&str, Image<'_>>,
@@ -165,67 +174,132 @@ fn render_images(
     if images.is_empty() || (!automatic && !source.contains("<zulip-image ")) {
         return (!source.contains("<zulip-image ")).then_some(());
     }
-    let mut html = String::with_capacity(source.len());
-    let mut previews = String::new();
-    let mut seen = HashSet::new();
+    let mut links = Vec::new();
+    let mut unquoted = HashSet::new();
     let mut quotes = 0usize;
-    let mut lists = 0usize;
-    let mut paragraph = false;
+    let mut table = false;
+    let mut items = Vec::new();
+    let mut paragraph = None;
+    // Every paragraph and list item has an insertion point. Headings
+    // and table cells share the root slot at the end of the document.
+    let mut slots = vec![source.len()];
+    let mut edits = Vec::new();
     let mut rewritten = false;
-    let mut start = 0;
-    // Django suppresses automatic previews above 24 distinct, unquoted URLs.
-    // Use the full renderer if repeated links or quotes could affect the limit.
-    let many_links = source.matches("<a href=").nth(24).is_some();
     for token in TOKEN.captures_iter(source) {
         let span = token.get(0)?;
         match span.as_str() {
             "<blockquote>" => quotes += 1,
             "</blockquote>" => quotes = quotes.checked_sub(1)?,
-            "<li>" => lists += 1,
-            "</li>" => lists = lists.checked_sub(1)?,
-            "<p>" => paragraph = true,
+            "<table>" => table = true,
+            "</table>" => table = false,
+            "<li>" => {
+                items.push(slots.len());
+                slots.push(0);
+            }
+            "</li>" => slots[items.pop()?] = span.start(),
+            "<p>" => {
+                paragraph = Some(slots.len());
+                slots.push(0);
+            }
             "</p>" => {
-                paragraph = false;
-                if !previews.is_empty() {
-                    html.push_str(&source[start..span.end()]);
-                    html.push('\n');
-                    html.push_str(&previews);
-                    previews.clear();
-                    // The original paragraph's newline precedes the inserted
-                    // children. They have no trailing whitespace of their own.
-                    start = span.end() + usize::from(source[span.end()..].starts_with('\n'));
-                }
+                slots[paragraph.take()?] =
+                    span.end() + usize::from(source[span.end()..].starts_with('\n'))
             }
             _ => {
-                let path = token.get(2)?.as_str();
+                let href = token.get(2)?.as_str();
                 let title = token.get(3)?.as_str();
                 if &token[1] == "zulip-image" {
+                    let path = href.strip_prefix("/user_uploads/")?;
                     let data = images.get(path)?;
                     rewritten |= data.metadata != "[]";
-                    html.push_str(&source[start..span.start()]);
-                    html.push_str(&data.tag(path, Some(title))?);
-                    start = span.end();
-                } else if automatic
-                    && quotes == 0
-                    && let Some(data) = images.get(path)
-                {
-                    // List items have different insertion points and tree
-                    // traversal order. Do not select a duplicate out of order.
-                    if !paragraph || lists > 0 || many_links {
-                        return None;
+                    edits.push((span.range(), data.tag(path, Some(title))?));
+                } else if automatic {
+                    if quotes == 0 {
+                        unquoted.insert(href);
                     }
-                    if seen.insert(path) {
-                        rewritten |= data.metadata != "[]";
-                        let image = data.tag(path, None)?;
-                        let title = attribute("title", title);
-                        previews.push_str(&format!(r#"<div class="message_inline_image"><a href="/user_uploads/{path}" {title}>{image}</a></div>"#));
-                    }
+                    // A table cell is four levels below its container.
+                    // Each list item adds a list and a li element.
+                    let depth = quotes
+                        + 2 * items.len()
+                        + if table {
+                            4
+                        } else {
+                            usize::from(paragraph.is_some() || items.is_empty())
+                        };
+                    let slot = paragraph.or_else(|| items.last().copied()).unwrap_or(0);
+                    links.push(Link {
+                        depth,
+                        slot,
+                        href,
+                        title,
+                    });
                 }
             }
         }
     }
+
+    if unquoted.len() <= 24 {
+        links.sort_by_key(|link| link.depth);
+        let last_links: HashSet<_> = links
+            .iter()
+            .filter(|link| link.slot != 0 && slots[link.slot] == source.len())
+            .map(|link| link.href)
+            .collect();
+        let mut trailing = Vec::new();
+        for Link {
+            slot, href, title, ..
+        } in links
+        {
+            if unquoted.remove(href)
+                && let Some(path) = href.strip_prefix("/user_uploads/")
+                && let Some(data) = images.get(path)
+            {
+                rewritten |= data.metadata != "[]";
+                let image = data.tag(path, None)?;
+                let title = attribute("title", title);
+                let preview = format!(
+                    r#"<div class="message_inline_image"><a href="{href}" {title}>{image}</a></div>"#
+                );
+                let at = slots[slot];
+                if at != source.len() {
+                    edits.push((at..at, preview));
+                } else if slot == 0 {
+                    trailing.push((href, preview));
+                } else {
+                    // After a final paragraph Django skips over previews
+                    // already appended to the root for URLs in this paragraph.
+                    let index = trailing
+                        .iter()
+                        .take_while(|(url, _)| last_links.contains(url))
+                        .count();
+                    trailing.insert(index, (href, preview));
+                }
+            }
+        }
+        if !trailing.is_empty() {
+            let end = source.len();
+            let mut suffix = if body.ends_in_indented_code {
+                "\n\n"
+            } else {
+                "\n"
+            }
+            .to_owned();
+            for (_, image) in trailing {
+                suffix.push_str(&image);
+            }
+            edits.push((end..end, suffix));
+        }
+    }
+    let mut html = String::with_capacity(source.len());
+    let mut start = 0;
+    edits.sort_by_key(|(span, _)| span.start);
+    for (span, replacement) in edits {
+        html.push_str(source.get(start..span.start)?);
+        html.push_str(&replacement);
+        start = span.end;
+    }
     html.push_str(&source[start..]);
-    if !previews.is_empty() || html.contains("<zulip-image ") {
+    if html.contains("<zulip-image ") {
         return None;
     }
     // rewrite_thumbnailed_images serializes the whole document with
@@ -412,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn previews_follow_paragraphs_and_use_first_unquoted_title() {
+    fn previews_follow_paragraphs_and_use_the_shallowest_title() {
         let path = "1/pic.txt";
         let a = "[a](/user_uploads/1/pic.txt)";
         let b = "[b](/user_uploads/1/pic.txt)";
@@ -424,6 +498,61 @@ mod tests {
         let mut quoted = body(&format!("> {b}"));
         render_image(&mut quoted, path, None, 1, 2, 1, "[]").unwrap();
         assert!(!quoted.html.contains("<img"));
+    }
+
+    #[test]
+    fn list_previews_are_local_and_shallower_duplicates_win() {
+        let path = "1/pic.txt";
+        let a = "[a](/user_uploads/1/pic.txt)";
+        let b = "[b](/user_uploads/1/pic.txt)";
+        let mut image = body(&format!("- {a}\n  - {b}"));
+        render_image(&mut image, path, None, 1, 2, 1, "[]").unwrap();
+        assert!(
+            image
+                .html
+                .contains("</ul>\n<div class=\"message_inline_image\">")
+        );
+        assert!(image.html.contains("title=\"a\""));
+        assert_eq!(image.html.matches("<img ").count(), 1);
+        let mut image = body(&format!("- {a}\n\n{b}"));
+        render_image(&mut image, path, None, 1, 2, 1, "[]").unwrap();
+        assert!(
+            image
+                .html
+                .contains("</p>\n<div class=\"message_inline_image\">")
+        );
+        assert!(image.html.contains("title=\"b\""));
+        assert_eq!(image.html.matches("<img ").count(), 1);
+    }
+
+    #[test]
+    fn heading_and_table_previews_follow_the_last_block() {
+        let path = "1/pic.txt";
+        let link = "[a](/user_uploads/1/pic.txt)";
+        for first in [format!("# {link}"), format!("|a|b|\n|-|-|\n|{link}|text|")] {
+            let mut image = body(&format!("{first}\n\n    code"));
+            render_image(&mut image, path, None, 1, 2, 1, "[]").unwrap();
+            assert!(
+                image
+                    .html
+                    .contains("</pre></div>\n\n<div class=\"message_inline_image\">")
+            );
+        }
+    }
+
+    #[test]
+    fn preview_limit_counts_distinct_unquoted_links() {
+        let path = "1/pic.txt";
+        for count in [23, 24] {
+            let mut text = String::from("> example.org\n\n[a](/user_uploads/1/pic.txt)");
+            for i in 0..count {
+                text.push_str(&format!(" [d](https://example.com/{i})"));
+            }
+            text.push_str(" [again](https://example.com/0)");
+            let mut image = body(&text);
+            render_image(&mut image, path, None, 1, 2, 1, "[]").unwrap();
+            assert_eq!(image.html.contains("<img "), count == 23);
+        }
     }
 
     #[test]

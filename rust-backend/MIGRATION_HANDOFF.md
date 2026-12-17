@@ -14327,3 +14327,28 @@ Rust and 24.82 ms in Django. Session edits with an invalid date and
 an ISO week date took 14.00 ms and 28.79 ms respectively. The
 benchmark verified the upstream, stored HTML, original content,
 ignored parameters and owner events.
+
+### Automatic upload previews in structured messages
+
+Headings and table cells append previews at the root. List items keep
+them inside the item. Rust now selects repeated links in breadth-first
+order, considers only URLs with an unquoted occurrence, and suppresses
+automatic previews above 24 distinct unquoted URLs. Explicit images
+are still rendered in place. Unsupported metadata still delegates.
+
+In a comparison of 5,208 generated layouts, all 5,096 accepted cases
+matched Django's HTML and attachment paths. The other 112 delegated.
+The replay covered pending headings, nested lists with a repeated
+animated image, a table followed by a paragraph, attachment ownership,
+rollback and exactly one thumbnail job for each pending render. It
+verified 573 HTTPS requests and 178 owner events. The accounting run
+verified 57 charges and activities on 57 authenticated requests with
+24 successful owner events.
+
+Both Clippy configurations, focused type and lint checks, 394 Rust
+tests (17 ignored) and 311 serial Django tests passed. Over 24 warmed
+requests per implementation the median API create with an image in a
+heading took 17.66 ms in Rust and 30.53 ms in Django. Session edits
+with nested lists took 16.55 ms and 33.91 ms respectively. The
+benchmark checked the upstream, preview placement, attachment links,
+owner events and empty thumbnail queue for ready images.
