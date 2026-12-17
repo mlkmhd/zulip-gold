@@ -285,6 +285,9 @@ def main() -> None:
     )
     additional.add_argument("--typing", action="store_true", help="replay typing notifications")
     additional.add_argument("--emoji", action="store_true", help="replay realm emoji deactivation")
+    additional.add_argument(
+        "--subscription-settings", action="store_true", help="replay subscription setting writes"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -321,6 +324,7 @@ def main() -> None:
         or args.profile_data
         or args.typing
         or args.emoji
+        or args.subscription_settings
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -413,6 +417,15 @@ def main() -> None:
         from check_realm_emoji_writes import exercise as exercise_emoji
 
         flag, routes_map, check = CACHE_FLAG, EMOJI_MAP, exercise_emoji
+    elif args.subscription_settings:
+        from check_subscription_writes import MAP as SUBSCRIPTION_MAP
+        from check_subscription_writes import exercise as exercise_subscriptions
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_SUBSCRIPTION_WRITES",
+            SUBSCRIPTION_MAP,
+            exercise_subscriptions,
+        )
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (

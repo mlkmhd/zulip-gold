@@ -1886,6 +1886,28 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update channel subscription settings through Rust
+
+Set `ZULIP_RUST_SUBSCRIPTION_WRITES=1` for
+`POST /api/v1/users/me/subscriptions/properties` and
+`PATCH /api/v1/users/me/subscriptions/{id}` and their web aliases.
+The listener verifies channel access and active subscription ownership,
+records old and new values in the audit log, and publishes subscription
+events to the account owner after commit. The `in_home_view` event
+precedes `is_muted`, matching the order expected by older clients.
+
+The bulk route validates the whole payload before writing. Each valid
+entry commits separately, so earlier changes survive a later channel
+access error. Unsupported form shapes go to Django before accounting.
+Configure PostgreSQL, Redis and RabbitMQ, plus signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the web aliases.
+
+Include `subscription-write-map.conf` and `subscription-write-routes.conf`
+for the verified staging host. Run
+`check_realm_domain_writes.py --subscription-settings` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Deactivate custom emoji through Rust
 
 Set `ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST` to a JSON file with the

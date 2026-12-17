@@ -67,6 +67,7 @@ use super::{
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
+    subscription_write::{self, Change as SubscriptionChange},
     typing_write::{self, Outcome as TypingOutcome, Typing},
     unicode_lowercase::UnicodeLowercase,
     user_directory::{self, DirectorySelection, UserIdsError},
@@ -116,6 +117,7 @@ enum Endpoint {
     PresencePing,
     Typing,
     OwnSubscriptions,
+    SubscriptionSettings,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
     ChannelMembers(Option<i64>),
@@ -149,6 +151,10 @@ enum WriteOperation<'a> {
     ProfileField(&'a ProfileFieldChange),
     ProfileData(&'a ProfileDataChange),
     DeactivateEmoji(&'a str),
+    WriteSubscriptions {
+        bulk: bool,
+        changes: &'a [SubscriptionChange],
+    },
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     UpdatePresence(PresenceUpdate),
@@ -164,8 +170,14 @@ enum WriteOperation<'a> {
     DeleteScheduledJob(JobKind, Option<i64>),
     ScheduleMessage(&'a ScheduledWrite),
     ScheduleReminder(&'a ReminderWrite),
-    InvalidSchedule { create: bool, error: ParameterError },
-    RescheduleMessage { id: i64, timestamp: i64 },
+    InvalidSchedule {
+        create: bool,
+        error: ParameterError,
+    },
+    RescheduleMessage {
+        id: i64,
+        timestamp: i64,
+    },
     DeleteBotStorage,
     UpdateBotStorage,
 }
@@ -190,6 +202,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::UpdatePresence(_)
                 | Self::WriteTyping(_)
+                | Self::WriteSubscriptions { bulk: true, .. }
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -241,6 +254,9 @@ impl Endpoint {
             Self::PresencePing => "update_active_status_backend",
             Self::Typing => unreachable!("typing writes select the activity name"),
             Self::OwnSubscriptions => "list_subscriptions_backend",
+            Self::SubscriptionSettings => {
+                unreachable!("subscription writes select the activity name")
+            }
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
             Self::ChannelMembers(_) => "get_subscribers_backend",
@@ -434,6 +450,7 @@ impl Endpoint {
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
             Self::RealmPlaygrounds
             | Self::ProfileData
+            | Self::SubscriptionSettings
             | Self::MessageRender
             | Self::PresencePing
             | Self::Typing
@@ -907,6 +924,7 @@ impl UserReads {
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
+                        || settings.subscription_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -969,6 +987,9 @@ impl UserReads {
             }
             None if settings.typing_channel_limit.is_some() => {
                 return Err("Typing writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.subscription_writes => {
+                return Err("Subscription setting writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -1513,6 +1534,60 @@ impl UserReads {
         Ok(())
     }
 
+    async fn update_subscription_settings(
+        &self,
+        changes: &[SubscriptionChange],
+        user: i32,
+        realm: i32,
+    ) -> Result<(), ApiError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let publisher = self
+            .activity
+            .as_ref()
+            .expect("subscription activity configured");
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        for change in changes {
+            // Django commits each entry separately, so earlier changes survive a later
+            // error accessing a channel in the same request.
+            let transaction = writer.transaction().await?;
+            let events = match change.apply(&transaction, user, realm).await? {
+                subscription_write::Outcome::MissingActor => {
+                    return Err(ApiError::MissingAuthentication);
+                }
+                subscription_write::Outcome::MissingChannel => {
+                    return Err(ApiError::InvalidChannelId);
+                }
+                subscription_write::Outcome::NotSubscribed => {
+                    return Err(ApiError::SubscriptionRequired(change.stream));
+                }
+                subscription_write::Outcome::Changed(events) => events,
+            };
+            let queue = publisher
+                .notification_queue(realm, user)
+                .await
+                .ok_or(ApiError::NotificationUnavailable)?;
+            transaction.commit().await?;
+            for event in events {
+                publisher
+                    .notify_user(queue, user, event)
+                    .await
+                    .map_err(|error| {
+                        eprintln!(
+                            "Could not confirm subscription notification for user {user}: {error}"
+                        );
+                        ApiError::NotificationUnavailable
+                    })?;
+            }
+        }
+        Ok(())
+    }
+
     async fn invalidate_realm_emoji_cache(&self, realm: i32) -> Result<(), ApiError> {
         let manifest = self
             .realm_emoji_cache_manifest
@@ -1655,6 +1730,7 @@ enum ApiError {
     RealmEmojiCacheUnavailable,
     RealmOwnerRequired,
     InvalidChannelId,
+    SubscriptionRequired(i64),
     InvalidTopicVisibilityPolicy,
     ChannelListMissingBotOwner,
     InvalidMessage,
@@ -2908,6 +2984,60 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_subscriptions(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    subscription_write_from_request(state, peer, request, None).await
+}
+
+pub(super) async fn write_subscription_detail(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return subscription_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    subscription_write_from_request(state, peer, request, Some(id)).await
+}
+
+async fn subscription_write_from_request(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    id: Option<i64>,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return subscription_write::django_fallback(browser);
+    };
+    let Some(changes) = SubscriptionChange::from_form(&form, id) else {
+        return subscription_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((
+            WriteOperation::WriteSubscriptions {
+                bulk: id.is_none(),
+                changes: &changes,
+            },
+            Ok(form),
+        )),
+        Some(Endpoint::SubscriptionSettings),
+    )
+    .await
+}
+
 pub(super) async fn deactivate_realm_emoji(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3377,6 +3507,8 @@ async fn respond_with_target(
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
             Some(WriteOperation::DeactivateEmoji(_)) => "delete_emoji",
+            Some(WriteOperation::WriteSubscriptions { bulk: true, .. }) => "update_subscription_properties_backend",
+            Some(WriteOperation::WriteSubscriptions { bulk: false, .. }) => "update_subscriptions_property",
             None => endpoint.activity_name(),
         };
         let form_client = if requested_write.is_some_and(WriteOperation::is_post) {
@@ -3681,6 +3813,18 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::WriteSubscriptions { bulk, changes } = write {
+                state.update_subscription_settings(changes, user_id, realm_id).await?;
+                let processed: &[_] = if bulk {
+                    &["client", "subscription_data"]
+                } else if form.has_query_client() {
+                    &["client", "property", "value"]
+                } else {
+                    &["property", "value"]
+                };
+                let extra = ignored_parameters(&form, processed);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(removal) = prepared_emoji {
                 let base = state.emoji_url_base.as_deref().expect("emoji URL configured");
                 let (event, recipients) = removal.apply(base).await?;
@@ -4240,6 +4384,7 @@ async fn respond_with_target(
                 | WriteOperation::ProfileData(_)
                 | WriteOperation::WriteTyping(_)
                 | WriteOperation::DeactivateEmoji(_)
+                | WriteOperation::WriteSubscriptions { .. }
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::UpdatePresence(_)
@@ -4666,6 +4811,7 @@ fn error_response(
             | Endpoint::PresencePing
             | Endpoint::Typing
             | Endpoint::OwnSubscriptions
+            | Endpoint::SubscriptionSettings
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)
             | Endpoint::ChannelMembers(_)
@@ -4756,6 +4902,11 @@ fn error_response(
         ApiError::InvalidChannelId => {
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid channel ID")
         }
+        ApiError::SubscriptionRequired(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Not subscribed to channel ID {channel_id}",
+        ),
         ApiError::PublicSubscribersUnavailable => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -5073,6 +5224,7 @@ fn error_response(
     let translated = locales.gettext(language, message);
     let message = match &error {
         ApiError::MissingProfileField(id) => translated.replace("{id}", &id.to_string()),
+        ApiError::SubscriptionRequired(id) => translated.replace("{channel_id}", &id.to_string()),
         ApiError::InvalidStatusEmoji(InvalidEmoji::Unknown(name)) => {
             translated.replace("{emoji_name}", name)
         }
@@ -5198,6 +5350,7 @@ fn error_response(
         | ApiError::InvalidNavigationView(_)
         | ApiError::InvalidChannelName(_)
         | ApiError::InvalidChannelId
+        | ApiError::SubscriptionRequired(_)
         | ApiError::ChannelListMissingBotOwner
         | ApiError::InvalidMessage
         | ApiError::MessageHistoryDisabled

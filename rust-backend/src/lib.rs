@@ -493,6 +493,9 @@ mod python_starred_message_replay;
 #[cfg(feature = "python")]
 mod python_subscription_replay;
 
+#[cfg(any(feature = "http", feature = "python"))]
+mod subscription_settings;
+
 #[cfg(feature = "python")]
 mod python_user_group_replay;
 

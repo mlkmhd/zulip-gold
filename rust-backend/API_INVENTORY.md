@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۸۳ از ۱۷۱ عملیات OpenAPI (۴۸٫۵٪)
-و ۸۴ از ۱۹۰ عملیات صریح وب (۴۴٫۲٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۸۵ از ۱۷۱ عملیات OpenAPI (۴۹٫۷٪)
+و ۸۶ از ۱۹۰ عملیات صریح وب (۴۵٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -41,6 +41,7 @@
 | `PATCH` و `DELETE /api/v1/users/me/profile_data` و alias وب                                                          | اعتبارسنجی سطح دسترسی، نوشتن و حذف گروهی مقادیر و اعلان به بینندگان پروفایل                            | Rust و nginx آزمایشی با واگذاری Markdown و ورودی پشتیبانی‌نشده به Django             | Django               |
 | `POST /api/v1/typing` و `POST /api/v1/messages/{message_id}/typing` و aliasهای وب                                     | اعلان تایپ پیام تازه و ویرایش، دسترسی و مهلت ویرایش، تنظیم دریافت و سقف اعضای کانال                      | Rust و nginx آزمایشی با واگذاری ورودی پشتیبانی‌نشده به Django                        | Django               |
 | `DELETE /api/v1/realm/emoji/{emoji_name}` و alias وب                                                                  | غیرفعال‌کردن با مجوز نویسنده یا مدیر، ممیزی، پاک‌سازی کش و رویداد سازمان                               | Rust و nginx آزمایشی با واگذاری خطاهای اعتبارسنجی به Django                          | Django               |
+| `POST /api/v1/users/me/subscriptions/properties` و `PATCH /api/v1/users/me/subscriptions/{stream_id}` و aliasهای وب      | تنظیم اشتراک فعال، ثبت مقدار قدیم و جدید و اعلان خصوصی پس از هر commit                                | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
 | `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر                                                 | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ                            | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{user_id}` و نام مستعار وب با `HEAD` متناظر                                                        | پروفایل کاربر با شناسهٔ عددی، آواتار، کنترل دسترسی، Redis و RabbitMQ                                  | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{email}` و نام مستعار وب با `HEAD` متناظر                                                          | پروفایل کاربر با ایمیل و نام مستعار، آواتار، کنترل دسترسی، Redis و RabbitMQ                           | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
@@ -781,7 +782,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/messages/{message_id}/reactions`               | `add-reaction`                         | `zerver.views.reactions.add_reaction`                                          | Django                         |
 | `GET`    | `/api/v1/messages/{message_id}/read_receipts`           | `get-read-receipts`                    | `zerver.views.read_receipts.read_receipts`                                     | Rust اختیاری                   |
 | `POST`   | `/api/v1/messages/{message_id}/report`                  | `report-message`                       | `zerver.views.message_report.report_message_backend`                           | Django                         |
-| `POST`   | `/api/v1/messages/{message_id}/typing`                  | `set-typing-status-for-message-edit`   | `zerver.views.typing.send_message_edit_notification_backend`                   | Django                         |
+| `POST`   | `/api/v1/messages/{message_id}/typing`                  | `set-typing-status-for-message-edit`   | `zerver.views.typing.send_message_edit_notification_backend`                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/mobile_push/e2ee/test_notification`            | `e2ee-test-notify`                     | `zerver.views.push_notifications.send_e2ee_test_push_notification_api`         | Django                         |
 | `POST`   | `/api/v1/mobile_push/register`                          | `register-push-device`                 | `zerver.views.push_notifications.register_push_device`                         | Django                         |
 | `POST`   | `/api/v1/mobile_push/test_notification`                 | `test-notify`                          | `zerver.views.push_notifications.send_test_push_notification_api`              | Django                         |
@@ -796,7 +797,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/realm/domains/{domain}`                        | `delete-realm-domain`                  | `zerver.views.realm_domains.delete_realm_domain`                               | Rust آزمایشی با واگذاری       |
 | `PATCH`  | `/api/v1/realm/domains/{domain}`                        | `patch-realm-domain`                   | `zerver.views.realm_domains.patch_realm_domain`                                | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/realm/emoji`                                   | `get-custom-emoji`                     | `zerver.views.realm_emoji.list_emoji`                                          | Rust اختیاری                   |
-| `DELETE` | `/api/v1/realm/emoji/{emoji_name}`                      | `deactivate-custom-emoji`              | `zerver.views.realm_emoji.delete_emoji`                                        | Django                         |
+| `DELETE` | `/api/v1/realm/emoji/{emoji_name}`                      | `deactivate-custom-emoji`              | `zerver.views.realm_emoji.delete_emoji`                                        | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/realm/emoji/{emoji_name}`                      | `upload-custom-emoji`                  | `zerver.views.realm_emoji.upload_emoji`                                        | Django                         |
 | `POST`   | `/api/v1/realm/filters`                                 | `add-linkifier`                        | `zerver.views.realm_linkifiers.create_linkifier`                               | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/realm/filters/{filter_id}`                     | `remove-linkifier`                     | `zerver.views.realm_linkifiers.delete_linkifier`                               | Rust اختیاری                   |
@@ -842,7 +843,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/streams/{stream_id}/icon`                      | `upload-channel-picture`               | `zerver.views.channel_icon.upload_channel_icon`                                | Django                         |
 | `GET`    | `/api/v1/streams/{stream_id}/members`                   | `get-subscribers`                      | `zerver.views.streams.get_subscribers_backend`                                 | Rust اختیاری                   |
 | `GET`    | `/api/v1/thumbnail/status/{realm_id_str}/{filename}`    | `check-thumbnail-status`               | `zerver.views.thumbnail.check_thumbnail_status`                                | Django                         |
-| `POST`   | `/api/v1/typing`                                        | `set-typing-status`                    | `zerver.views.typing.send_notification_backend`                                | Django                         |
+| `POST`   | `/api/v1/typing`                                        | `set-typing-status`                    | `zerver.views.typing.send_notification_backend`                                | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/user_groups`                                   | `get-user-groups`                      | `zerver.views.user_groups.get_user_groups`                                     | Rust اختیاری                   |
 | `POST`   | `/api/v1/user_groups/create`                            | `create-user-group`                    | `zerver.views.user_groups.add_user_group`                                      | Django                         |
 | `PATCH`  | `/api/v1/user_groups/{user_group_id}`                   | `update-user-group`                    | `zerver.views.user_groups.edit_user_group`                                     | Django                         |
@@ -872,16 +873,16 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/users/me/dm_conversations/pin`                 | `update-dm-conversation-pin`           | `zerver.views.direct_message_groups.update_dm_conversation_pin`                | Rust اختیاری                   |
 | `DELETE` | `/api/v1/users/me/muted_users/{muted_user_id}`          | `unmute-user`                          | `zerver.views.muted_users.unmute_user`                                         | Django                         |
 | `POST`   | `/api/v1/users/me/muted_users/{muted_user_id}`          | `mute-user`                            | `zerver.views.muted_users.mute_user`                                           | Django                         |
-| `POST`   | `/api/v1/users/me/presence`                             | `update-presence`                      | `zerver.views.presence.update_active_status_backend`                           | Django                         |
-| `DELETE` | `/api/v1/users/me/profile_data`                         | `remove-profile-data`                  | `zerver.views.custom_profile_fields.remove_user_custom_profile_data`           | Django                         |
-| `PATCH`  | `/api/v1/users/me/profile_data`                         | `update-profile-data`                  | `zerver.views.custom_profile_fields.update_user_custom_profile_data`           | Django                         |
+| `POST`   | `/api/v1/users/me/presence`                             | `update-presence`                      | `zerver.views.presence.update_active_status_backend`                           | Rust آزمایشی با واگذاری به Django |
+| `DELETE` | `/api/v1/users/me/profile_data`                         | `remove-profile-data`                  | `zerver.views.custom_profile_fields.remove_user_custom_profile_data`           | Rust آزمایشی با واگذاری به Django |
+| `PATCH`  | `/api/v1/users/me/profile_data`                         | `update-profile-data`                  | `zerver.views.custom_profile_fields.update_user_custom_profile_data`           | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/users/me/status`                               | `update-status`                        | `zerver.views.presence.update_user_status_backend`                             | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/users/me/subscriptions`                        | `unsubscribe`                          | `zerver.views.streams.remove_subscriptions_backend`                            | Django                         |
 | `GET`    | `/api/v1/users/me/subscriptions`                        | `get-subscriptions`                    | `zerver.views.streams.list_subscriptions_backend`                              | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/me/subscriptions`                        | `subscribe`                            | `zerver.views.streams.add_subscriptions_backend`                               | Django                         |
 | `PATCH`  | `/api/v1/users/me/subscriptions/muted_topics`           | `mute-topic`                           | `zerver.views.user_topics.update_muted_topic`                                  | Rust اختیاری                   |
-| `POST`   | `/api/v1/users/me/subscriptions/properties`             | `update-subscription-settings`         | `zerver.views.streams.update_subscription_properties_backend`                  | Django                         |
-| `PATCH`  | `/api/v1/users/me/subscriptions/{stream_id}`            | `update-subscription-property`         | `zerver.views.streams.update_subscriptions_property`                           | Django                         |
+| `POST`   | `/api/v1/users/me/subscriptions/properties`             | `update-subscription-settings`         | `zerver.views.streams.update_subscription_properties_backend`                  | Rust آزمایشی با واگذاری به Django |
+| `PATCH`  | `/api/v1/users/me/subscriptions/{stream_id}`            | `update-subscription-property`         | `zerver.views.streams.update_subscriptions_property`                           | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/users/me/{stream_id}/topics`                   | `get-stream-topics`                    | `zerver.views.streams.get_topics_backend`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/users/{email}`                                 | `get-user-by-email`                    | `zerver.views.users.get_user_by_email`                                         | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/users/{email}`                                 | `update-user-by-email`                 | `zerver.views.users.update_user_by_email_api`                                  | Django                         |
@@ -997,7 +998,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/{message_id}/reactions`               | `DELETE`, `POST`         | Django                                                          |
 | `/json/messages/{message_id}/read_receipts`           | `GET`                    | Rust اختیاری                                                    |
 | `/json/messages/{message_id}/report`                  | `POST`                   | Django                                                          |
-| `/json/messages/{message_id}/typing`                  | `POST`                   | Django                                                          |
+| `/json/messages/{message_id}/typing`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mobile_push/e2ee/test_notification`            | `POST`                   | Django                                                          |
 | `/json/mobile_push/register`                          | `POST`                   | Django                                                          |
 | `/json/mobile_push/test_notification`                 | `POST`                   | Django                                                          |
@@ -1008,7 +1009,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/domains`                                 | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |
 | `/json/realm/domains/{domain}`                        | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/emoji`                                   | `GET`                    | Rust اختیاری                                                    |
-| `/json/realm/emoji/{emoji_name}`                      | `DELETE`, `POST`         | Django                                                          |
+| `/json/realm/emoji/{emoji_name}`                      | `DELETE`, `POST`         | DELETE در Rust آزمایشی با واگذاری، POST در Django |
 | `/json/realm/filters`                                 | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/filters/{filter_id}`                     | `DELETE`, `PATCH`        | Rust اختیاری، ویرایش با واگذاری                                 |
 | `/json/realm/icon`                                    | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `DELETE` و `POST` در Django              |
@@ -1046,7 +1047,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/streams/{stream_id}/members`                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/submessage`                                    | `POST`                   | Django                                                          |
 | `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Django                                                          |
-| `/json/typing`                                        | `POST`                   | Django                                                          |
+| `/json/typing`                                        | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/user_groups`                                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/user_groups/create`                            | `POST`                   | Django                                                          |
 | `/json/user_groups/{user_group_id}`                   | `PATCH`                  | Django                                                          |
@@ -1066,13 +1067,13 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/dm_conversations/pin`                 | `POST`                   | Rust اختیاری                                                    |
 | `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/onboarding_steps`                     | `POST`                   | Django                                                          |
-| `/json/users/me/presence`                             | `POST`                   | Django                                                          |
-| `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Django                                                          |
+| `/json/users/me/presence`                             | `POST`                   | Rust آزمایشی با واگذاری به Django |
+| `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/status`                               | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/users/me/subscriptions`                        | `DELETE`, `GET`, `POST`  | GET: Rust اختیاری؛ POST/DELETE: Django                          |
 | `/json/users/me/subscriptions/muted_topics`           | `PATCH`                  | Rust اختیاری                                                    |
-| `/json/users/me/subscriptions/properties`             | `POST`                   | Django                                                          |
-| `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Django                                                          |
+| `/json/users/me/subscriptions/properties`             | `POST`                   | Rust آزمایشی با واگذاری به Django |
+| `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/{stream_id}/topics`                   | `GET`                    | Django                                                          |
 | `/json/users/{email}`                                 | `GET`, `PATCH`           | GET: Rust اختیاری؛ PATCH: Django                                |
 | `/json/users/{user_id_or_email}/presence`             | `GET`                    | Rust اختیاری                                                    |

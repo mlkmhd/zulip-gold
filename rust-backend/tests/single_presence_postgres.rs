@@ -190,6 +190,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         user_status_emoji: None,
         presence_writes: None,
         subscription_status_read_pilot: false,
+        subscription_writes: false,
         subscribed_channels_read_pilot: false,
         channel_members_read_pilot: false,
         channel_details_read_pilot: false,

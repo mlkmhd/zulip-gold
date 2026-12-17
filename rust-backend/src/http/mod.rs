@@ -96,6 +96,7 @@ mod session;
 pub mod single_presence;
 mod subscribed_channels;
 mod subscription_status;
+mod subscription_write;
 mod tornado_routing;
 mod typing_write;
 mod unicode_lowercase;
@@ -132,6 +133,7 @@ pub struct UserReadConfig<'a> {
     pub realm_presence_rehearsal: Option<realm_presence::Rehearsal>,
     pub own_subscription_threshold: Option<i64>,
     pub subscription_status_read_pilot: bool,
+    pub subscription_writes: bool,
     pub subscribed_channels_read_pilot: bool,
     pub channel_members_read_pilot: bool,
     pub channel_details_read_pilot: bool,
@@ -282,6 +284,7 @@ pub async fn router_with_user_reads(
         return Err("User status read pilot requires signed Django sessions".into());
     }
     let subscription_status_read_pilot = config.subscription_status_read_pilot;
+    let subscription_writes = config.subscription_writes;
     if subscription_status_read_pilot && !browser_enabled {
         return Err("Subscription status read pilot requires signed Django sessions".into());
     }
@@ -386,6 +389,7 @@ pub async fn router_with_user_reads(
                 || realm_playground_writes
                 || linkifier_writes
                 || realm_emoji_writes
+                || subscription_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -553,6 +557,20 @@ pub async fn router_with_user_reads(
         routes = routes.route(realm_emoji_write::DETAIL_PATH, removal.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(realm_emoji_write::SESSION_DETAIL_PATH, removal);
+        }
+    }
+    if subscription_writes {
+        let bulk = post(user_reads::write_subscriptions)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let detail = patch(user_reads::write_subscription_detail)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(subscription_write::PATH, bulk.clone())
+            .route(subscription_write::DETAIL_PATH, detail.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(subscription_write::SESSION_PATH, bulk)
+                .route(subscription_write::SESSION_DETAIL_PATH, detail);
         }
     }
     if message_render_pilot {
