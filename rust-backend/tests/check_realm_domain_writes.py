@@ -375,6 +375,9 @@ def main() -> None:
     additional.add_argument(
         "--message-delete", action="store_true", help="replay reversible message deletion"
     )
+    additional.add_argument(
+        "--topic-delete", action="store_true", help="replay topic deletion"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -424,6 +427,7 @@ def main() -> None:
         or args.push_registration
         or args.message_edits
         or args.message_delete
+        or args.topic_delete
         or args.group_create
         or args.group_deactivate
         or args.group_subgroups
@@ -653,6 +657,12 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
         email_gateway_pattern = EMAIL_PATTERN
+    elif args.topic_delete:
+        from check_topic_delete_write import CONFIG
+        from check_topic_delete_write import MAP as TOPIC_DELETE_MAP
+        from check_topic_delete_write import exercise as exercise_topic_delete
+
+        flag, routes_map, check = CONFIG, TOPIC_DELETE_MAP, exercise_topic_delete
     elif args.message_delete:
         from check_message_delete_write import CONFIG
         from check_message_delete_write import MAP as MESSAGE_DELETE_MAP

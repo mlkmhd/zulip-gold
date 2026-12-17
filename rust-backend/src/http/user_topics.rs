@@ -220,30 +220,43 @@ impl<'a> TopicUpdate<'a> {
             return Ok(Outcome::Unchanged);
         }
 
-        let muted = transaction
-            .query(
-                "SELECT s.name, t.topic_name, TRUNC(EXTRACT(EPOCH FROM t.last_updated))::bigint
-             FROM zulip.zerver_usertopic AS t JOIN zulip.zerver_stream AS s ON s.id = t.stream_id
-             WHERE t.user_profile_id = $1 AND t.visibility_policy = 1 AND NOT s.deactivated",
-                &[&actor],
-            )
-            .await?;
-        let muted: Vec<(&str, &str, i64)> = muted
-            .iter()
-            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
-            .collect::<Result<_, Error>>()?;
-        let timestamp = now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("current time")
-            .as_secs();
-        Ok(Outcome::Changed([
-            json!({"type": "muted_topics", "muted_topics": muted}),
-            json!({
-                "type": "user_topic", "stream_id": stream, "topic_name": self.topic,
-                "last_updated": timestamp, "visibility_policy": self.policy,
-            }),
-        ]))
+        Ok(Outcome::Changed(
+            topic_events(transaction, actor, stream, self.topic, self.policy, now).await?,
+        ))
     }
+}
+
+pub(super) async fn topic_events(
+    transaction: &Transaction<'_>,
+    actor: i32,
+    stream: i64,
+    topic: &str,
+    policy: i16,
+    now: SystemTime,
+) -> Result<[Value; 2], Error> {
+    let muted = transaction
+        .query(
+            "SELECT s.name, t.topic_name, TRUNC(EXTRACT(EPOCH FROM t.last_updated))::bigint
+         FROM zulip.zerver_usertopic AS t JOIN zulip.zerver_stream AS s ON s.id = t.stream_id
+         WHERE t.user_profile_id = $1 AND t.visibility_policy = 1 AND NOT s.deactivated",
+            &[&actor],
+        )
+        .await?;
+    let muted: Vec<(&str, &str, i64)> = muted
+        .iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+        .collect::<Result<_, Error>>()?;
+    let timestamp = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("current time")
+        .as_secs();
+    Ok([
+        json!({"type": "muted_topics", "muted_topics": muted}),
+        json!({
+            "type": "user_topic", "stream_id": stream, "topic_name": topic,
+            "last_updated": timestamp, "visibility_policy": policy,
+        }),
+    ])
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

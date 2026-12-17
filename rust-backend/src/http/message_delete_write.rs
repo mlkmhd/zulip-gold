@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
@@ -26,10 +28,25 @@ const ARCHIVE_RELATED: [(&str, &str, &str); 3] = [
 
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
-    pub id: i32,
+    pub push_removals: BTreeMap<i32, Vec<i32>>,
+    pub events: Vec<Event>,
+}
+
+pub(super) struct Event {
     pub recipients: Vec<i32>,
-    pub push_users: Vec<i32>,
-    pub events: Vec<Value>,
+    pub payload: Value,
+}
+
+pub(super) struct Channel {
+    pub id: i64,
+    pub name: String,
+    pub first: Option<i32>,
+    pub topic_for_event: String,
+}
+
+pub(super) struct Archived {
+    pub push_removals: BTreeMap<i32, Vec<i32>>,
+    pub audience: Vec<i32>,
 }
 
 pub(super) async fn prepare<'a>(
@@ -49,11 +66,6 @@ pub(super) async fn prepare<'a>(
           LEFT JOIN zulip.zerver_stream channel ON m.is_channel_message AND channel.recipient_id=m.recipient_id
          WHERE m.realm_id=$2 AND NOT r.deactivated AND actor.role<>600
            AND (NOT m.is_channel_message OR NOT channel.deactivated)
-           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_attachment_messages link WHERE link.message_id=m.id)
-           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_scheduledmessage scheduled WHERE scheduled.delivered_message_id=m.id)
-           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_scheduledmessagenotificationemail reminder WHERE reminder.message_id=m.id)
-           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_missedmessageemailaddress missed WHERE missed.message_id=m.id)
-           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_onboardingusermessage onboarding WHERE onboarding.message_id=m.id)
            AND (
               EXISTS(SELECT 1 FROM member_groups g WHERE g.id IN (r.can_delete_any_message_group_id, channel.can_delete_any_message_group_id))
               OR ((m.sender_id=$1 OR sender.bot_owner_id=$1)
@@ -98,35 +110,78 @@ pub(super) async fn prepare<'a>(
         {
             return Ok(None);
         }
-        Some((
-            channel_id,
-            row.try_get::<_, String>("name")?,
-            row.try_get::<_, Option<i32>>("first_message_id")?,
-            topic.to_ascii_lowercase(),
-        ))
+        Some(Channel {
+            id: channel_id,
+            name: row.try_get("name")?,
+            first: row.try_get("first_message_id")?,
+            topic_for_event: topic.to_ascii_lowercase(),
+        })
     } else {
         None
     };
+    let ids = [id];
+    let Some(archived) = archive(&transaction, actor, realm, &ids, recipient, channel).await?
+    else {
+        return Ok(None);
+    };
+    let events = deletion_events(
+        &transaction,
+        realm,
+        recipient,
+        &ids,
+        channel_info,
+        archived.audience,
+    )
+    .await?;
+    Ok(Some(Prepared {
+        transaction,
+        push_removals: archived.push_removals,
+        events,
+    }))
+}
+
+pub(super) async fn archive(
+    transaction: &Transaction<'_>,
+    actor: i32,
+    realm: i32,
+    ids: &[i32],
+    recipient: i32,
+    channel: bool,
+) -> Result<Option<Archived>, Error> {
+    let ordinary: bool = transaction.query_one(
+        "SELECT TRUE
+           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_attachment_messages link WHERE link.message_id=ANY($1))
+           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_scheduledmessage scheduled WHERE scheduled.delivered_message_id=ANY($1))
+           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_scheduledmessagenotificationemail reminder WHERE reminder.message_id=ANY($1))
+           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_missedmessageemailaddress missed WHERE missed.message_id=ANY($1))
+           AND NOT EXISTS(SELECT 1 FROM zulip.zerver_onboardingusermessage onboarding WHERE onboarding.message_id=ANY($1))
+        ",
+        &[&ids],
+    ).await?.try_get(0)?;
+    if !ordinary {
+        return Ok(None);
+    }
     // Lock receipts before copying them to the archive. A concurrent flag update
     // must finish before the archive selects the saved flags.
-    transaction
-        .query(
-            "SELECT id FROM zulip.zerver_usermessage WHERE message_id=$1 ORDER BY id FOR UPDATE",
-            &[&id],
-        )
-        .await?;
-    let mut recipients = message_viewers(&transaction, id, recipient, channel).await?;
-    if channel && let Err(index) = recipients.binary_search(&actor) {
-        recipients.insert(index, actor);
+    transaction.query(
+        "SELECT id FROM zulip.zerver_usermessage WHERE message_id=ANY($1) ORDER BY id FOR UPDATE",
+        &[&ids],
+    ).await?;
+    let mut audience = message_viewers(transaction, ids, recipient, channel).await?;
+    if channel && let Err(i) = audience.binary_search(&actor) {
+        audience.insert(i, actor);
     }
-    let push_users = transaction.query(
-        "SELECT own.user_profile_id FROM zulip.zerver_usermessage AS own
-         WHERE own.message_id=$1 AND (own.flags & $2::bigint)<>0
+    let mut push_removals = BTreeMap::<i32, Vec<i32>>::new();
+    for row in transaction.query(
+        "SELECT own.user_profile_id, own.message_id FROM zulip.zerver_usermessage AS own
+         WHERE own.message_id=ANY($1) AND (own.flags & $2::bigint)<>0
            AND (EXISTS(SELECT 1 FROM zulip.zerver_pushdevicetoken legacy WHERE legacy.user_id=own.user_profile_id)
               OR EXISTS(SELECT 1 FROM zulip.zerver_device device WHERE device.user_id=own.user_profile_id AND device.push_token_id IS NOT NULL))
-         ORDER BY own.user_profile_id",
-        &[&id, &ACTIVE_PUSH],
-    ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
+         ORDER BY own.user_profile_id, own.message_id",
+        &[&ids, &ACTIVE_PUSH],
+    ).await? {
+        push_removals.entry(row.try_get(0)?).or_default().push(row.try_get(1)?);
+    }
     let archive: i64 = transaction
         .query_one(
             "INSERT INTO zulip.zerver_archivetransaction
@@ -145,9 +200,9 @@ pub(super) async fn prepare<'a>(
          SELECT id, type, subject, content, rendered_content, rendered_content_version, date_sent,
                 last_edit_time, edit_history, has_attachment, has_image, has_link, sender_id,
                 sending_client_id, realm_id, recipient_id, is_channel_message, $2
-         FROM zulip.zerver_message WHERE id=$1
+         FROM zulip.zerver_message WHERE id=ANY($1)
          ON CONFLICT (id) DO UPDATE SET archive_transaction_id=excluded.archive_transaction_id",
-            &[&id, &archive],
+            &[&ids, &archive],
         )
         .await?;
     for (live, archived, fields) in ARCHIVE_RELATED {
@@ -155,20 +210,20 @@ pub(super) async fn prepare<'a>(
             .execute(
                 &format!(
                     "INSERT INTO zulip.{archived} ({fields}) SELECT {fields} FROM zulip.{live}
-                      WHERE message_id=$1 ON CONFLICT (id) DO NOTHING"
+                      WHERE message_id=ANY($1) ON CONFLICT (id) DO NOTHING"
                 ),
-                &[&id],
+                &[&ids],
             )
             .await?;
         transaction
             .execute(
-                &format!("DELETE FROM zulip.{live} WHERE message_id=$1"),
-                &[&id],
+                &format!("DELETE FROM zulip.{live} WHERE message_id=ANY($1)"),
+                &[&ids],
             )
             .await?;
     }
     transaction
-        .execute("DELETE FROM zulip.zerver_message WHERE id=$1", &[&id])
+        .execute("DELETE FROM zulip.zerver_message WHERE id=ANY($1)", &[&ids])
         .await?;
     match transaction
         .batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
@@ -179,35 +234,51 @@ pub(super) async fn prepare<'a>(
         Err(error) if error.code() == Some(&SqlState::FOREIGN_KEY_VIOLATION) => return Ok(None),
         result => result?,
     }
+    Ok(Some(Archived {
+        push_removals,
+        audience,
+    }))
+}
+
+pub(super) async fn deletion_events(
+    tx: &Transaction<'_>,
+    realm: i32,
+    recipient: i32,
+    ids: &[i32],
+    channel: Option<Channel>,
+    audience: Vec<i32>,
+) -> Result<Vec<Event>, Error> {
     let mut events = Vec::new();
-    if let Some((channel_id, name, first, topic)) = channel_info {
-        if first == Some(id) {
-            let new: Option<i32> = transaction
+    if let Some(channel) = channel {
+        if channel
+            .first
+            .is_some_and(|first| ids.binary_search(&first).is_ok())
+        {
+            let new: Option<i32> = tx
                 .query_one(
                     "UPDATE zulip.zerver_stream SET first_message_id=(
                     SELECT min(id) FROM zulip.zerver_message WHERE realm_id=$2 AND recipient_id=$3
                  ) WHERE id=$1 RETURNING first_message_id",
-                    &[&channel_id, &realm, &recipient],
+                    &[&channel.id, &realm, &recipient],
                 )
                 .await?
                 .try_get(0)?;
-            events.push(
-                json!({"type":"stream", "op":"update", "stream_id":channel_id,
-                "name":name, "property":"first_message_id", "value":new}),
-            );
+            events.push(Event {
+                recipients: audience.clone(),
+                payload: json!({"type":"stream", "op":"update", "stream_id":channel.id,
+                    "name":channel.name, "property":"first_message_id", "value":new}),
+            });
         }
-        events.push(
-            json!({"type":"delete_message", "message_ids":[id], "message_type":"stream",
-            "stream_id":channel_id, "topic":topic}),
-        );
+        events.push(Event {
+            recipients: audience,
+            payload: json!({"type":"delete_message", "message_ids":ids, "message_type":"stream",
+                "stream_id":channel.id, "topic":channel.topic_for_event}),
+        });
     } else {
-        events.push(json!({"type":"delete_message", "message_ids":[id], "message_type":"private"}));
+        events.push(Event {
+            recipients: audience,
+            payload: json!({"type":"delete_message", "message_ids":ids, "message_type":"private"}),
+        });
     }
-    Ok(Some(Prepared {
-        transaction,
-        id,
-        recipients,
-        push_users,
-        events,
-    }))
+    Ok(events)
 }

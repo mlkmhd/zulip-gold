@@ -98,6 +98,7 @@ use super::{
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
     subscription_write::{self, Change as SubscriptionChange},
+    topic_delete_write::{self, Topic as TopicDelete},
     typing_write::{self, Outcome as TypingOutcome, Typing},
     unicode_lowercase::UnicodeLowercase,
     user_directory::{self, DirectorySelection, UserIdsError},
@@ -148,6 +149,7 @@ enum Endpoint {
     SendMessage,
     MessageContentWrite,
     MessageDeleteWrite,
+    TopicDeleteWrite,
     MessageFlags,
     MessageFlagsNarrow,
     MarkChannelRead,
@@ -233,6 +235,7 @@ enum WriteOperation<'a> {
     SendMessage(&'a message_send::Input),
     WriteMessageContent(&'a MessageContentChange),
     WriteMessageDelete(i32),
+    WriteTopicDelete(&'a TopicDelete),
     WriteMessageFlags(&'a MessageFlagChange),
     WriteMessageNarrowFlags(&'a MessageFlagChange, &'a message_fetch_read::FlagSelection),
     MarkChannelRead(&'a ChannelReadSelection),
@@ -294,6 +297,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::WriteTopicDelete(_)
                 | Self::WriteGroupSubgroups(_)
                 | Self::WriteGroupDeactivate(_)
                 | Self::WriteGroupCreate(_)
@@ -357,6 +361,7 @@ impl Endpoint {
             Self::SendMessage => "send_message_backend",
             Self::MessageContentWrite => "update_message_backend",
             Self::MessageDeleteWrite => "delete_message_backend",
+            Self::TopicDeleteWrite => "delete_in_topic",
             Self::MessageFlags => "update_message_flags",
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
@@ -602,6 +607,7 @@ impl Endpoint {
             | Self::SendMessage
             | Self::MessageContentWrite
             | Self::MessageDeleteWrite
+            | Self::TopicDeleteWrite
             | Self::MessageFlagsNarrow
             | Self::MessageFlags
             | Self::MarkChannelRead
@@ -4616,6 +4622,34 @@ pub(super) async fn write_message_delete(
     .await
 }
 
+pub(super) async fn write_topic_delete(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (Ok(id), Ok(form)) = (id.parse(), Form::parse(request).await) else {
+        return topic_delete_write::django_fallback(browser);
+    };
+    let Some(change) = TopicDelete::from_form(id, &form) else {
+        return topic_delete_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteTopicDelete(&change), Ok(form))),
+        Some(Endpoint::TopicDeleteWrite),
+    )
+    .await
+}
+
 pub(super) async fn send_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5005,7 +5039,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
-            Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_) | WriteOperation::WriteTopicDelete(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
@@ -5319,7 +5353,14 @@ async fn respond_with_target(
                 }
                 history = Some(result);
             }
-            if let Some(WriteOperation::WriteMessageDelete(id)) = write {
+            if let Some(WriteOperation::WriteTopicDelete(topic)) = write {
+                let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_message_delete = topic.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_message_delete.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteMessageDelete(id)) = write {
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_message_delete = message_delete_write::prepare(writer.transaction().await?, user.id, user.realm_id, id).await?;
                 if prepared_message_delete.is_none() {
@@ -5600,7 +5641,14 @@ async fn respond_with_target(
                 }
                 history = Some(result);
             }
-            if let Some(WriteOperation::WriteMessageDelete(id)) = write {
+            if let Some(WriteOperation::WriteTopicDelete(topic)) = write {
+                let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_message_delete = topic.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_message_delete.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteMessageDelete(id)) = write {
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_message_delete = message_delete_write::prepare(writer.transaction().await?, user.id, user.realm_id, id).await?;
                 if prepared_message_delete.is_none() {
@@ -5841,17 +5889,27 @@ async fn respond_with_target(
             if let Some(prepared) = prepared_message_delete {
                 let activity = state.activity.as_ref().expect("message deletion requires RabbitMQ");
                 prepared.transaction.commit().await?;
-                for user in prepared.push_users {
-                    UserReads::notify_push_removal(activity, user, vec![prepared.id], state.message_delete_mobile_shards).await?;
+                for (user, ids) in prepared.push_removals {
+                    UserReads::notify_push_removal(activity, user, ids, state.message_delete_mobile_shards).await?;
                 }
                 for event in prepared.events {
-                    activity.notify_event(realm_id, &prepared.recipients, event).await.map_err(|error| {
+                    activity.notify_event(realm_id, &event.recipients, event.payload).await.map_err(|error| {
                         eprintln!("Could not confirm message deletion event for realm {realm_id}: {error}");
                         ApiError::NotificationUnavailable
                     })?;
                 }
-                let extra = ignored_parameters(&form, &["client"]);
-                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+                let topic = matches!(write, WriteOperation::WriteTopicDelete(_));
+                let extra = ignored_parameters(&form, if topic {
+                    &["client", "topic_name"]
+                } else {
+                    &["client"]
+                });
+                let complete = if topic {
+                    ",\"complete\":true"
+                } else {
+                    ""
+                };
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{complete}{extra}}}\n"));
             }
             if let Some(prepared) = prepared_api_key {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
@@ -6705,6 +6763,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteDevice(_)
                 | WriteOperation::WriteMessageContent(_)
                 | WriteOperation::WriteMessageDelete(_)
+                | WriteOperation::WriteTopicDelete(_)
                 | WriteOperation::WritePushToken(_)
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
@@ -6842,6 +6901,7 @@ async fn respond_with_target(
             }
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
+            Endpoint::TopicDeleteWrite => topic_delete_write::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
@@ -7168,6 +7228,7 @@ fn error_response(
             | Endpoint::DeviceWrite
             | Endpoint::MessageContentWrite
             | Endpoint::MessageDeleteWrite
+            | Endpoint::TopicDeleteWrite
             | Endpoint::PushTokenWrite
             | Endpoint::PushRegistrationWrite
             | Endpoint::RealmPlaygrounds

@@ -2325,6 +2325,22 @@ records, and unsupported cases. Select `message-delete-write-map.conf` with
 `check_realm_domain_writes.py --message-delete` to check archive restoration,
 event order, permissions and rollback.
 
+## Archive messages in a topic through Rust
+
+`ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS` also enables `POST` on
+`/api/v1/streams/{id}/delete_topic` and the signed-session web alias. The
+writer checks the administrator's channel access and archives up to 100
+visible messages in a batch. For protected channel history, the writer
+checks the administrator's receipts and retains topic preferences for users
+who can still see a message in that topic. It publishes the message deletion
+and preference changes after commit.
+
+Django handles larger batches and messages with unsupported archive
+dependencies. Use `topic-delete-write-map.conf` and
+`topic-delete-write-routes.conf` in the private nginx fixture and run
+`check_realm_domain_writes.py --topic-delete` to check the archive, channel
+permissions, topic preferences and rollback.
+
 ## Read message edit history through Rust
 
 Set `ZULIP_RUST_MESSAGE_HISTORY=1` for `GET` and `HEAD` on

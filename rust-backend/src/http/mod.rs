@@ -130,6 +130,7 @@ pub mod single_presence;
 mod subscribed_channels;
 mod subscription_status;
 mod subscription_write;
+mod topic_delete_write;
 mod tornado_routing;
 mod typing_write;
 mod unicode_lowercase;
@@ -952,9 +953,15 @@ pub async fn router_with_user_reads(
     if message_delete_writes {
         let write = delete(user_reads::write_message_delete)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
-        routes = routes.route(read_message::PATH, write.clone());
+        let topic = post(user_reads::write_topic_delete)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(read_message::PATH, write.clone())
+            .route(topic_delete_write::PATH, topic.clone());
         if browser_enabled && web_writes_enabled {
-            routes = routes.route(read_message::SESSION_PATH, write);
+            routes = routes
+                .route(read_message::SESSION_PATH, write)
+                .route(topic_delete_write::SESSION_PATH, topic);
         }
     }
     if message_read_one {

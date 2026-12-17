@@ -419,7 +419,7 @@ impl Prepared<'_> {
         };
         let mut recipients = message_viewers(
             &self.transaction,
-            self.message,
+            &[self.message],
             self.recipient,
             self.channel,
         )

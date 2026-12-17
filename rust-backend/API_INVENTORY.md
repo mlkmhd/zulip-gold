@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۲۲ از ۱۷۱ عملیات OpenAPI (۷۱٫۳٪)
-و ۱۲۹ از ۱۹۰ عملیات صریح وب (۶۷٫۹٪). فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۲۶ از ۱۷۱ عملیات OpenAPI (۷۳٫۷٪) و ۱۳۳ از ۱۹۰ عملیات صریح
+وب (۷۰٫۰٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -850,10 +850,10 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/streams/{stream_id}`                           | `archive-stream`                       | `zerver.views.streams.deactivate_stream_backend`                               | Django                         |
 | `GET`    | `/api/v1/streams/{stream_id}`                           | `get-stream-by-id`                     | `zerver.views.streams.get_stream_backend`                                      | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/streams/{stream_id}`                           | `update-stream`                        | `zerver.views.streams.update_stream_backend`                                   | Django                         |
-| `POST`   | `/api/v1/streams/{stream_id}/delete_topic`              | `delete-topic`                         | `zerver.views.streams.delete_in_topic`                                         | Django                         |
+| `POST`   | `/api/v1/streams/{stream_id}/delete_topic`              | `delete-topic`                         | `zerver.views.streams.delete_in_topic`                                         | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/streams/{stream_id}/email_address`             | `get-stream-email-address`             | `zerver.views.streams.get_stream_email_address`                                | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/streams/{stream_id}/icon`                      | `delete-channel-picture`               | `zerver.views.channel_icon.delete_channel_icon`                                | Django                         |
-| `GET`    | `/api/v1/streams/{stream_id}/icon`                      | `get-channel-picture`                  | `zerver.views.channel_icon.serve_channel_icon`                                 | Django                         |
+| `GET`    | `/api/v1/streams/{stream_id}/icon`                      | `get-channel-picture`                  | `zerver.views.channel_icon.serve_channel_icon`                                 | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/streams/{stream_id}/icon`                      | `upload-channel-picture`               | `zerver.views.channel_icon.upload_channel_icon`                                | Django                         |
 | `GET`    | `/api/v1/streams/{stream_id}/members`                   | `get-subscribers`                      | `zerver.views.streams.get_subscribers_backend`                                 | Rust اختیاری                   |
 | `GET`    | `/api/v1/thumbnail/status/{realm_id_str}/{filename}`    | `check-thumbnail-status`               | `zerver.views.thumbnail.check_thumbnail_status`                                | Django                         |
@@ -1055,9 +1055,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/settings/web_ui_version`                       | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
 | `/json/streams`                                       | `GET`                    | Rust اختیاری                                                    |
 | `/json/streams/{stream_id}`                           | `DELETE`, `GET`, `PATCH` | GET: Rust اختیاری؛ DELETE/PATCH: Django                         |
-| `/json/streams/{stream_id}/delete_topic`              | `POST`                   | Django                                                          |
+| `/json/streams/{stream_id}/delete_topic`              | `POST`                   | Rust آزمایشی با واگذاری       |
 | `/json/streams/{stream_id}/email_address`             | `GET`                    | Rust آزمایشی با واگذاری                                        |
-| `/json/streams/{stream_id}/icon`                      | `DELETE`, `GET`, `POST`  | Django                                                          |
+| `/json/streams/{stream_id}/icon`                      | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری برای ذخیرهٔ محلی، `DELETE` و `POST` در Django |
 | `/json/streams/{stream_id}/members`                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/submessage`                                    | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Django                                                          |

@@ -59,7 +59,7 @@ pub(super) const VISIBLE_MESSAGES: &str = visible_message_query!("m.id = ANY($3:
 
 pub(super) async fn message_viewers(
     tx: &Transaction<'_>,
-    message: i32,
+    messages: &[i32],
     recipient: i32,
     channel: bool,
 ) -> Result<Vec<i32>, Error> {
@@ -67,7 +67,7 @@ pub(super) async fn message_viewers(
             "WITH received AS (
                 SELECT own.user_profile_id AS id, viewer.role FROM zulip.zerver_usermessage AS own
                 JOIN zulip.zerver_userprofile AS viewer ON viewer.id = own.user_profile_id
-                WHERE own.message_id = $1 AND NOT viewer.long_term_idle
+                WHERE own.message_id = ANY($1) AND NOT viewer.long_term_idle
              ), channel AS (
                 SELECT invite_only, history_public_to_subscribers FROM zulip.zerver_stream
                 WHERE $3 AND recipient_id = $2
@@ -83,6 +83,6 @@ pub(super) async fn message_viewers(
              SELECT id FROM received CROSS JOIN channel
              WHERE channel.history_public_to_subscribers AND NOT channel.invite_only AND role <> 600
              ORDER BY 1",
-            &[&message, &recipient, &channel],
+            &[&messages, &recipient, &channel],
         ).await?.iter().map(|row| row.try_get(0)).collect()
 }
