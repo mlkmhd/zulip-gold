@@ -776,6 +776,13 @@ async fn user_read_router(
             typing_channel_limit: optional_env("ZULIP_RUST_TYPING_CHANNEL_LIMIT")?
                 .map(|limit| limit.parse())
                 .transpose()?,
+            user_name_cache_manifest: env::var_os("ZULIP_RUST_USER_NAME_CACHE_MANIFEST")
+                .as_deref()
+                .map(Path::new),
+            avatar_reset_cache_manifest: env::var_os("ZULIP_RUST_AVATAR_RESET_CACHE_MANIFEST")
+                .as_deref()
+                .map(Path::new),
+            avatar_changes_disabled: enabled("ZULIP_RUST_AVATAR_CHANGES_DISABLED")?,
             realm_asset_cache_manifest: env::var_os("ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST")
                 .as_deref()
                 .map(Path::new),

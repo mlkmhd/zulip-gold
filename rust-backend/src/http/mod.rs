@@ -95,6 +95,7 @@ mod persisted_send;
 mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
+mod avatar_reset;
 mod local_storage;
 mod profile_field_write;
 #[doc(hidden)]
@@ -126,6 +127,7 @@ mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_channels;
 mod scheduled_emoji;
+mod user_name_write;
 pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_bot_alert;
 mod scheduled_mentions;
@@ -223,6 +225,9 @@ pub struct UserReadConfig<'a> {
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
+    pub user_name_cache_manifest: Option<&'a Path>,
+    pub avatar_reset_cache_manifest: Option<&'a Path>,
+    pub avatar_changes_disabled: bool,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub invitation_writes: bool,
     pub multiuse_invite_default_minutes: Option<i32>,
@@ -307,6 +312,11 @@ pub async fn router_with_user_reads(
     let browser_enabled = config.session.is_some();
     let realm_asset_reads = config.realm_asset_policy.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
+    let user_name_writes = config.user_name_cache_manifest.is_some();
+    let avatar_resets = config.avatar_reset_cache_manifest.is_some();
+    if avatar_resets && config.own_profile_rehearsal.is_none() {
+        return Err("Avatar resets require the profile presentation policy".into());
+    }
     if realm_asset_writes && !realm_asset_reads {
         return Err("Realm asset writes require the asset presentation policy".into());
     }
@@ -534,6 +544,8 @@ pub async fn router_with_user_reads(
                 || realm_export_writes
                 || realm_export_deletes
                 || realm_asset_writes
+                || user_name_writes
+                || avatar_resets
                 || attachment_deletes
                 || attachment_upload_limit.is_some()
                 || group_membership_writes
@@ -1317,6 +1329,22 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(realm_playgrounds::PATH, playgrounds_create.clone())
             .route(realm_playgrounds::DETAIL_PATH, playgrounds_delete.clone());
+    }
+    if user_name_writes {
+        let write = axum::routing::patch(user_reads::update_user_name)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(user_name_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(user_name_write::SESSION_PATH, write);
+        }
+    }
+    if avatar_resets {
+        let write = axum::routing::delete(user_reads::reset_avatar)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(avatar_reset::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(avatar_reset::SESSION_PATH, write);
+        }
     }
     if realm_asset_writes {
         let write = axum::routing::delete(user_reads::delete_realm_asset)

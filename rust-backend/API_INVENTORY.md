@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۳۸ از ۱۷۱ عملیات OpenAPI (۸۰٫۷٪) و ۱۴۷ از ۱۹۰ عملیات صریح
-وب (۷۷٫۴٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۴۱ از ۱۷۱ عملیات OpenAPI (۸۲٫۵٪) و ۱۵۰ از ۱۹۰ عملیات صریح
+وب (۷۸٫۹٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -54,6 +54,8 @@
 | `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر                                                 | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ                            | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{user_id}` و نام مستعار وب با `HEAD` متناظر                                                        | پروفایل کاربر با شناسهٔ عددی، آواتار، کنترل دسترسی، Redis و RabbitMQ                                  | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{email}` و نام مستعار وب با `HEAD` متناظر                                                          | پروفایل کاربر با ایمیل و نام مستعار، آواتار، کنترل دسترسی، Redis و RabbitMQ                           | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `PATCH /api/v1/users/{user_id}` و `PATCH /api/v1/users/{email}` و aliasهای وب | تغییر نام حساب مدیر، کاربر غیرفعال یا ربات عادی با کنترل دسترسی و رویداد پروفایل | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `DELETE /api/v1/users/me/avatar` و alias وب | بازنشانی آواتار حساب جاری به Gravatar یا تصویر ثابت، ممیزی و رویداد پروفایل | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/users` و نام مستعار وب با `HEAD` متناظر                                                                  | فهرست کاربران، فیلتر شناسه، نمای عمومی وب محدود، Redis و RabbitMQ                                     | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/me/alert_words` و `HEAD` متناظر                                                                    | Basic Auth، خواندن PostgreSQL، سهمیهٔ مشترک Redis و صف فعالیت RabbitMQ                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
 | `GET /json/users/me/alert_words` و `HEAD` متناظر                                                                      | نشست امضاشدهٔ Django، CSRF روش‌های امن، سهمیه و فعالیت                                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی با تنظیم نشست                          | Django               |
@@ -883,7 +885,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/users/me/api_key/regenerate`                   | `regenerate-api-key`                   | `zerver.views.user_settings.regenerate_api_key`                                | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/users/me/apns_device_token`                    | `remove-apns-token`                    | `zerver.views.push_notifications.remove_apns_device_token`                     | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/users/me/apns_device_token`                    | `add-apns-token`                       | `zerver.views.push_notifications.add_apns_device_token`                        | Rust آزمایشی با واگذاری       |
-| `DELETE` | `/api/v1/users/me/avatar`                               | `delete-avatar`                        | `zerver.views.user_settings.delete_avatar_backend`                             | Django                         |
+| `DELETE` | `/api/v1/users/me/avatar`                               | `delete-avatar`                        | `zerver.views.user_settings.delete_avatar_backend`                             | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/users/me/avatar`                               | `upload-avatar`                        | `zerver.views.user_settings.set_avatar_backend`                                | Django                         |
 | `POST`   | `/api/v1/users/me/dm_conversations/pin`                 | `update-dm-conversation-pin`           | `zerver.views.direct_message_groups.update_dm_conversation_pin`                | Rust اختیاری                   |
 | `DELETE` | `/api/v1/users/me/muted_users/{muted_user_id}`          | `unmute-user`                          | `zerver.views.muted_users.unmute_user`                                         | Rust آزمایشی با واگذاری به Django |
@@ -900,11 +902,11 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/users/me/subscriptions/{stream_id}`            | `update-subscription-property`         | `zerver.views.streams.update_subscriptions_property`                           | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/users/me/{stream_id}/topics`                   | `get-stream-topics`                    | `zerver.views.streams.get_topics_backend`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/users/{email}`                                 | `get-user-by-email`                    | `zerver.views.users.get_user_by_email`                                         | Rust اختیاری                   |
-| `PATCH`  | `/api/v1/users/{email}`                                 | `update-user-by-email`                 | `zerver.views.users.update_user_by_email_api`                                  | Django                         |
+| `PATCH`  | `/api/v1/users/{email}`                                 | `update-user-by-email`                 | `zerver.views.users.update_user_by_email_api`                                  | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/users/{user_id_or_email}/presence`             | `get-user-presence`                    | `zerver.views.presence.get_presence_backend`                                   | Rust اختیاری                   |
 | `DELETE` | `/api/v1/users/{user_id}`                               | `deactivate-user`                      | `zerver.views.users.deactivate_user_backend`                                   | Django                         |
 | `GET`    | `/api/v1/users/{user_id}`                               | `get-user`                             | `zerver.views.users.get_member_backend`                                        | Rust اختیاری                   |
-| `PATCH`  | `/api/v1/users/{user_id}`                               | `update-user`                          | `zerver.views.users.update_user_by_id_api`                                     | Django                         |
+| `PATCH`  | `/api/v1/users/{user_id}`                               | `update-user`                          | `zerver.views.users.update_user_by_id_api`                                     | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/users/{user_id}/channels`                      | `get-user-channels`                    | `zerver.views.users.get_subscribed_channels_backend`                           | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/{user_id}/reactivate`                    | `reactivate-user`                      | `zerver.views.users.reactivate_user_backend`                                   | Django                         |
 | `GET`    | `/api/v1/users/{user_id}/status`                        | `get-user-status`                      | `zerver.views.presence.get_status_backend`                                     | Rust اختیاری                   |
@@ -1078,7 +1080,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/alert_words`                          | `DELETE`, `GET`, `POST`  | Rust اختیاری                                                    |
 | `/json/users/me/android_gcm_reg_id`                   | `DELETE`, `POST`         | Rust آزمایشی با واگذاری                                        |
 | `/json/users/me/apns_device_token`                    | `DELETE`, `POST`         | Rust آزمایشی با واگذاری                                        |
-| `/json/users/me/avatar`                               | `DELETE`, `POST`         | Django                                                          |
+| `/json/users/me/avatar`                               | `DELETE`, `POST`         | DELETE: Rust آزمایشی با واگذاری؛ POST: Django                                                          |
 | `/json/users/me/dm_conversations/pin`                 | `POST`                   | Rust اختیاری                                                    |
 | `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/onboarding_steps`                     | `POST`                   | Django                                                          |
@@ -1090,9 +1092,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/subscriptions/properties`             | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/{stream_id}/topics`                   | `GET`                    | Django                                                          |
-| `/json/users/{email}`                                 | `GET`, `PATCH`           | GET: Rust اختیاری؛ PATCH: Django                                |
+| `/json/users/{email}`                                 | `GET`, `PATCH`           | GET: Rust اختیاری؛ PATCH: Rust آزمایشی با واگذاری                                |
 | `/json/users/{user_id_or_email}/presence`             | `GET`                    | Rust اختیاری                                                    |
-| `/json/users/{user_id}`                               | `DELETE`, `GET`, `PATCH` | GET: Rust اختیاری؛ PATCH/DELETE: Django                         |
+| `/json/users/{user_id}`                               | `DELETE`, `GET`, `PATCH` | GET: Rust اختیاری؛ PATCH: Rust آزمایشی با واگذاری؛ DELETE: Django                         |
 | `/json/users/{user_id}/channels`                      | `GET`                    | Rust اختیاری                                                    |
 | `/json/users/{user_id}/reactivate`                    | `POST`                   | Django                                                          |
 | `/json/users/{user_id}/status`                        | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |

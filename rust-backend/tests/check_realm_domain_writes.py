@@ -406,6 +406,10 @@ def main() -> None:
     additional.add_argument(
         "--realm-asset-writes", action="store_true", help="replay realm icon and logo resets"
     )
+    additional.add_argument(
+        "--user-name-writes", action="store_true", help="replay user name updates"
+    )
+    additional.add_argument("--avatar-reset", action="store_true", help="replay own avatar resets")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -467,6 +471,8 @@ def main() -> None:
         or args.attachment_delete
         or args.attachment_upload
         or args.realm_asset_writes
+        or args.user_name_writes
+        or args.avatar_reset
         or args.thumbnail_status
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
@@ -714,6 +720,20 @@ def main() -> None:
         from check_thumbnail_status_http import thumbnail_environment as cache_environment
 
         flag, routes_map, check = CONFIG, THUMBNAIL_STATUS_MAP, exercise_thumbnail_status
+    elif args.user_name_writes:
+        from check_user_name_write import CONFIG
+        from check_user_name_write import MAP as USER_NAME_WRITE_MAP
+        from check_user_name_write import exercise as exercise_user_name_writes
+        from check_user_name_write import name_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, USER_NAME_WRITE_MAP, exercise_user_name_writes
+    elif args.avatar_reset:
+        from check_avatar_reset import CONFIG
+        from check_avatar_reset import MAP as AVATAR_RESET_MAP
+        from check_avatar_reset import avatar_reset_environment as cache_environment
+        from check_avatar_reset import exercise as exercise_avatar_reset
+
+        flag, routes_map, check = CONFIG, AVATAR_RESET_MAP, exercise_avatar_reset
     elif args.realm_asset_writes:
         from check_realm_asset_write import CONFIG
         from check_realm_asset_write import MAP as REALM_ASSET_WRITE_MAP

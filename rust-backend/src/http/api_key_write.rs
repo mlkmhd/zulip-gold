@@ -44,6 +44,12 @@ impl CacheManifest {
         Ok(manifest)
     }
 
+    pub fn is_cross_realm_bot(&self, email: &str) -> bool {
+        self.cross_realm_bot_emails
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(email))
+    }
+
     pub async fn realm_profiles(
         &self,
         transaction: &Transaction<'_>,

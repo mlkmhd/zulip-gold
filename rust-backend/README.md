@@ -2903,6 +2903,28 @@ includes to restore Django routing. Run `tests/check_realm_domain_writes.py
 --channel-email` in the isolated staging fixture to compare response bodies,
 accounting, token creation and reuse, and rollback.
 
+## Update user names and reset avatars through Rust
+
+Set `ZULIP_RUST_USER_NAME_CACHE_MANIFEST` to enable name-only PATCH
+requests by user ID or public email address. Supported changes cover an
+administrator's own name, administrators changing inactive human
+accounts, and authorized changes to ordinary bots. Active human
+accounts that require a direct notification and requests with other
+account changes go to Django. Use `user-name-write-map.conf` with the
+peer-profile and peer-email route includes.
+
+Set `ZULIP_RUST_AVATAR_RESET_CACHE_MANIFEST` and
+`ZULIP_RUST_OWN_PROFILE_PILOT_DIR` to enable avatar DELETE. When the
+realm's default is a static image or Gravatar, Rust updates the avatar
+source, records the audit and notifies profile viewers. Requests that
+require a Jdenticon use Django. Match Django's
+`ZULIP_RUST_AVATAR_CHANGES_DISABLED` setting and use the
+`avatar-reset-map.conf` and `avatar-reset-routes.conf` includes.
+
+Run `check_realm_domain_writes.py --user-name-write` or
+`--avatar-reset` in an isolated staging fixture. Both replays compare
+the API and web aliases, accounting, audits, events, caches and rollback.
+
 ## Reset realm icons and logos through Rust
 
 Configure `ZULIP_RUST_REALM_ASSET_POLICY` and
