@@ -116,6 +116,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_API_JWT_CONFIG", None)
     env.pop("ZULIP_RUST_PASSWORD_API_KEY_CONFIG", None)
     env.pop("ZULIP_RUST_DEV_API_KEY_CONFIG", None)
+    env.pop("ZULIP_RUST_USER_CREATE_CONFIG", None)
     env.pop("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG", None)
     env.pop("ZULIP_RUST_USER_DEACTIVATE_SESSION_CACHE_PREFIX", None)
     env.pop("ZULIP_RUST_AVATAR_CHANGES_DISABLED", None)

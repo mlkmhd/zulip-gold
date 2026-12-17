@@ -334,6 +334,7 @@ def private_read_proxy(
     remote_registration_quota: bool = False,
     password_api_key_fixture: bool = False,
     dev_api_key_fixture: bool = False,
+    user_creation_fixture: bool = False,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -468,6 +469,15 @@ http {{
             "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
             "settings.SEND_LOGIN_EMAILS = False\n"
             "settings.TWO_FACTOR_AUTHENTICATION_ENABLED = False\n"
+        )
+    if user_creation_fixture:
+        quota_settings += (
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.DEVELOPMENT_LOG_EMAILS = False\n"
+            "settings.PASSWORD_MIN_LENGTH = 8\n"
+            "settings.PASSWORD_MAX_LENGTH = 100\n"
+            "settings.PASSWORD_MIN_GUESSES = 10000\n"
+            "settings.PASSWORD_HASHERS = ['django.contrib.auth.hashers.Argon2PasswordHasher']\n"
         )
     activity_settings = ""
     if activity is not None:

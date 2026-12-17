@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۵ از ۱۷۱ عملیات OpenAPI (۹۶٫۵٪) و ۱۷۹ از ۱۹۰ عملیات صریح
-وب (۹۴٫۲٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۰ از ۱۹۰ عملیات صریح
+وب (۹۴٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -66,6 +66,7 @@
 | `DELETE /api/v1/users/me/avatar` و alias وب | بازنشانی آواتار حساب جاری به Gravatar یا تصویر ثابت، ممیزی و رویداد پروفایل | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/avatar` و alias وب | ذخیرهٔ آواتار PNG و دو اندازهٔ خروجی با libvips، افزایش نسخه، ممیزی و رویداد پروفایل | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/users` و نام مستعار وب با `HEAD` متناظر                                                                  | فهرست کاربران، فیلتر شناسه، نمای عمومی وب محدود، Redis و RabbitMQ                                     | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
+| `POST /api/v1/users` و alias وب | ساخت حساب انسانی به درخواست مدیر مجاز، ثبت عضویت‌ها و ممیزی، ایمیل ثبت حساب و پیام خوش‌آمدگویی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/users/me/alert_words` و `HEAD` متناظر                                                                    | Basic Auth، خواندن PostgreSQL، سهمیهٔ مشترک Redis و صف فعالیت RabbitMQ                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
 | `GET /json/users/me/alert_words` و `HEAD` متناظر                                                                      | نشست امضاشدهٔ Django، CSRF روش‌های امن، سهمیه و فعالیت                                                | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی با تنظیم نشست                          | Django               |
 | `GET /api/v1/saved_snippets` و `HEAD` متناظر                                                                          | Basic Auth، خواندن PostgreSQL، سهمیهٔ Redis و صف فعالیت RabbitMQ                                      | Rust مستقیم، پروکسی توسعه یا nginx آزمایشی                                        | Django               |
@@ -900,7 +901,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/user_uploads`                                  | `upload-file`                          | `zerver.views.upload.upload_file_backend`                                      | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/user_uploads/{realm_id_str}/{filename}`        | `get-file-temporary-url`               | `zerver.views.upload.serve_file_url_backend`                                   | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/users`                                         | `get-users`                            | `zerver.views.users.get_members_backend`                                       | Rust اختیاری                   |
-| `POST`   | `/api/v1/users`                                         | `create-user`                          | `zerver.views.users.create_user_backend`                                       | Django                         |
+| `POST`   | `/api/v1/users`                                         | `create-user`                          | `zerver.views.users.create_user_backend`                                       | Rust آزمایشی با واگذاری به Django |
 | `DELETE` | `/api/v1/users/me`                                      | `deactivate-own-user`                  | `zerver.views.users.deactivate_user_own_backend`                               | Rust آزمایشی با واگذاری                         |
 | `GET`    | `/api/v1/users/me`                                      | `get-own-user`                         | `zerver.views.users.get_profile_backend`                                       | Rust اختیاری                   |
 | `DELETE` | `/api/v1/users/me/alert_words`                          | `remove-alert-words`                   | `zerver.views.alert_words.remove_alert_words`                                  | Rust اختیاری                   |
@@ -1101,7 +1102,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/user_topics`                                   | `POST`                   | Rust اختیاری                                                    |
 | `/json/user_uploads`                                  | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/user_uploads/{realm_id_str}/{filename}`        | `GET`                    | Rust آزمایشی با واگذاری به Django                                                          |
-| `/json/users`                                         | `GET`, `POST`            | GET: Rust اختیاری؛ POST: Django                                 |
+| `/json/users`                                         | `GET`, `POST`            | GET: Rust اختیاری. POST: Rust آزمایشی با واگذاری به Django |
 | `/json/users/me`                                      | `DELETE`, `GET`          | GET: Rust اختیاری؛ DELETE: Rust آزمایشی با واگذاری                               |
 | `/json/users/me/alert_words`                          | `DELETE`, `GET`, `POST`  | Rust اختیاری                                                    |
 | `/json/users/me/android_gcm_reg_id`                   | `DELETE`, `POST`         | Rust آزمایشی با واگذاری                                        |

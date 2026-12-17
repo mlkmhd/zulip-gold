@@ -185,7 +185,13 @@ pub(super) async fn prepare<'channel, 'direct>(
          </div><div class=\"spoiler-content\" aria-hidden=\"true\">\n<p>{content}</p>\n</div></div>"
     );
     let Some(channel) = channel_send::Target::internal_report(moderation_id, topic)
-        .prepare_report(channel, config, bot, realm, Body::from_report(text, html))
+        .prepare_report(
+            channel,
+            config,
+            bot,
+            realm,
+            Body::without_uploads(text, html),
+        )
         .await?
     else {
         return Ok(None);
@@ -194,7 +200,7 @@ pub(super) async fn prepare<'channel, 'direct>(
     let text = format!("You reported [a message]({origin}/{needle}) for {lower_reason}.");
     let html =
         format!("<p>You reported <a href=\"{needle}\">a message</a> for {lower_reason}.</p>");
-    let body = Body::from_report(text.clone(), html);
+    let body = Body::without_uploads(text.clone(), html);
     let confirmation_input = message_send::Input::internal_direct(text, actor);
     let Some(confirmation) = confirmation_input
         .prepare_direct(

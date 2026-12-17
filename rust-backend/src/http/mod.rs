@@ -151,6 +151,8 @@ mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_channels;
 mod scheduled_emoji;
+pub mod user_create;
+mod user_create_profile;
 mod user_deactivate;
 mod user_name_write;
 mod user_reactivate;
@@ -240,6 +242,7 @@ pub struct UserReadConfig<'a> {
     pub api_jwt_policy: Option<api_jwt::Policy>,
     pub password_api_key_policy: Option<password_api_key::Policy>,
     pub dev_api_key_policy: Option<dev_api_key::Policy>,
+    pub user_create_policy: Option<user_create::Policy>,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
     pub group_subgroups_writes: bool,
@@ -650,6 +653,10 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.welcome_bot.is_some());
+    let user_creates = config.user_create_policy.is_some();
+    if user_creates && !message_sends {
+        return Err("User creation requires native message sending".into());
+    }
     let message_reports = config
         .scheduled_writes
         .as_ref()
@@ -746,6 +753,7 @@ pub async fn router_with_user_reads(
                 || scheduled_message_reschedules
                 || message_render_pilot
                 || message_sends
+                || user_creates
                 || video_call_writes
                 || oauth_video_call_writes
                 || event_register
@@ -1229,6 +1237,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_fetch_read::PATH, send.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, send);
+        }
+    }
+    if user_creates {
+        let create =
+            post(user_reads::create_user).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route("/api/v1/users", create.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route("/json/users", create);
         }
     }
     if message_reports {

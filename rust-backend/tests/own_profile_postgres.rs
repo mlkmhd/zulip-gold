@@ -765,6 +765,7 @@ async fn verify_private_http(
         api_jwt_policy: None,
         password_api_key_policy: None,
         dev_api_key_policy: None,
+        user_create_policy: None,
         push_registration_mobile_shards: None,
         group_metadata_writes: false,
         group_subgroups_writes: false,

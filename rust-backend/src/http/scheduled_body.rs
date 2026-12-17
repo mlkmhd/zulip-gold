@@ -778,7 +778,7 @@ fn join_paragraph_code<'line, 'source>(
 }
 
 impl Body {
-    pub(super) fn from_report(content: String, html: String) -> Self {
+    pub(super) fn without_uploads(content: String, html: String) -> Self {
         Self {
             content,
             html,

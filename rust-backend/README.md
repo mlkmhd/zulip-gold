@@ -2758,6 +2758,31 @@ staged proxy. Private source messages, unsupported markup, and realms
 with custom linkifiers use Django. Run
 `check_realm_domain_writes.py --message-report` to compare both aliases.
 
+## Create ordinary user accounts through Rust
+
+`POST /api/v1/users` and `POST /json/users` can create a human account
+when an active administrator has explicit permission to create users.
+The pilot takes English organizations with public email visibility,
+ordinary account defaults, built-in Argon2id, and the standard welcome
+message. It records the account, memberships, audit entries, onboarding
+step and starred welcome message in a single transaction, then delivers
+user and group events, the queued registration email and the message event.
+Custom signup, billing, LDAP and unsupported validation rules use Django.
+
+Set `ZULIP_RUST_USER_CREATE_CONFIG` to a private JSON policy file populated
+from the effective Django settings. The fixture function
+`create_user_environment` in `tests/check_user_create.py` shows the required
+keys. Supply the native message-send configuration, the profile cache
+manifest, and the existing video preview settings. Enable signed Django
+sessions and CSRF validation to stage the browser route.
+
+Use `user-directory-routes.conf` with `user-create-map.conf` for account
+creation, `user-directory-create-map.conf` for listing and creation, or
+`user-directory-map.conf` for listing only. Switch maps or remove the
+route include and reload nginx to roll back. Run
+`check_realm_domain_writes.py --user-create` in the private TLS fixture to
+compare both aliases and observe membership and email delivery envelopes.
+
 ## Send test notifications through the remote push bouncer
 
 Set `ZULIP_RUST_PUSH_TEST_CONFIG` on installations using the remote push

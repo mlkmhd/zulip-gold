@@ -336,6 +336,7 @@ def main() -> None:
     )
     additional.add_argument("--welcome-message", action="store_true")
     additional.add_argument("--message-report", action="store_true")
+    additional.add_argument("--user-create", action="store_true")
     additional.add_argument("--onboarding-write", action="store_true")
     additional.add_argument("--zcommand", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
@@ -525,6 +526,7 @@ def main() -> None:
         or args.attachment_upload
         or args.realm_asset_writes
         or args.user_name_writes
+        or args.user_create
         or args.bigbluebutton_link
         or args.video_call_create
         or args.oauth_video_call
@@ -1009,6 +1011,13 @@ def main() -> None:
         from check_onboarding_write import onboarding_environment as cache_environment
 
         flag, routes_map, check = ONBOARDING_CONFIG, ONBOARDING_MAP, exercise_onboarding
+    elif args.user_create:
+        from check_user_create import CONFIG
+        from check_user_create import MAP as CREATE_USER_MAP
+        from check_user_create import create_user_environment as cache_environment
+        from check_user_create import exercise as exercise_user_create
+
+        flag, routes_map, check = CONFIG, CREATE_USER_MAP, exercise_user_create
     elif args.message_report:
         from check_message_report import CONFIG
         from check_message_report import MAP as REPORT_MAP
@@ -1182,12 +1191,13 @@ def main() -> None:
                 activity=broker,
                 shared_test_cache=True,
                 closed_realm_creation=args.invite_resend or args.invite_create,
-                disable_billing=args.invite_create or args.realm_deactivate,
-                enqueue_email=args.realm_deactivate,
+                disable_billing=args.invite_create or args.realm_deactivate or args.user_create,
+                enqueue_email=args.realm_deactivate or args.user_create,
                 loopback_service_settings=loopback_settings,
                 jwt_keys=jwt_keys,
                 password_api_key_fixture=args.password_api_key,
                 dev_api_key_fixture=args.dev_api_key,
+                user_creation_fixture=args.user_create,
                 remote_registration_quota=args.remote_push_registration,
                 event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,

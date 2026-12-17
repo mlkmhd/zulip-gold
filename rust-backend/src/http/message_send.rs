@@ -81,6 +81,7 @@ pub(super) enum DirectMode {
     User,
     Welcome,
     Report(Body),
+    Onboarding(Body, Box<super::user_create::CreatedEffects>),
 }
 
 enum Target {
@@ -207,7 +208,8 @@ impl Input {
         mode: DirectMode,
     ) -> Result<Option<PreparedDirect<'tx>>, Error> {
         let internal = !matches!(mode, DirectMode::User);
-        let disable_external_notifications = matches!(mode, DirectMode::Welcome);
+        let disable_external_notifications =
+            matches!(mode, DirectMode::Welcome | DirectMode::Onboarding(..));
         if recipients.is_empty() {
             return Ok(None);
         }
@@ -281,15 +283,16 @@ impl Input {
                 _ => return Ok(None),
             }
         }
-        let body = match mode {
-            DirectMode::Report(body) => body,
+        let (body, effects) = match mode {
+            DirectMode::Report(body) => (body, None),
+            DirectMode::Onboarding(body, effects) => (body, Some(effects)),
             _ => {
                 let Some(body) =
                     render_body(&transaction, config, realm, sender, &self.content, origin).await?
                 else {
                     return Ok(None);
                 };
-                body
+                (body, None)
             }
         };
         let Some(alerts) =
@@ -302,6 +305,7 @@ impl Input {
             realm,
             internal,
             disable_external_notifications,
+            effects,
             transaction,
             origin: origin.clone(),
             body,
@@ -428,6 +432,7 @@ pub(super) struct PreparedDirect<'a> {
     realm: i32,
     internal: bool,
     disable_external_notifications: bool,
+    effects: Option<Box<super::user_create::CreatedEffects>>,
     alerts: Vec<i32>,
     transaction: Transaction<'a>,
     origin: String,
@@ -460,6 +465,15 @@ impl PreparedDirect<'_> {
             .notification_queues(realm, &ordered)
             .await
             .ok_or("no message recipient queues")?;
+        let account_queues = match self.effects.as_deref() {
+            Some(effects) => Some(
+                activity
+                    .notification_queues(realm, &effects.recipients)
+                    .await
+                    .ok_or("no account creation queues")?,
+            ),
+            None => None,
+        };
         let recipient = group_recipient(&self.transaction, &self.members)
             .await?
             .ok_or("missing DM recipient")?;
@@ -488,6 +502,15 @@ impl PreparedDirect<'_> {
             true,
         )
         .await?;
+        if let Some(effects) = self.effects.as_deref() {
+            self.transaction
+                .execute(
+                    "UPDATE zulip.zerver_usermessage SET flags=flags | 2
+                 WHERE message_id=$1 AND user_profile_id=$2",
+                    &[&id, &effects.target],
+                )
+                .await?;
+        }
         let bytes = serde_json::to_vec(&cached)?;
         let selected = |field: &str, value: bool| -> Result<Vec<i32>, Error> {
             let mut selected = Vec::new();
@@ -524,6 +547,15 @@ impl PreparedDirect<'_> {
         input.add_local_fields(&mut event);
         cache.warm(id, bytes).await;
         self.transaction.commit().await?;
+        if let (Some(effects), Some(queues)) = (self.effects, account_queues) {
+            effects.cache.invalidate(&effects.cache_manifest).await?;
+            for event in effects.events {
+                activity.notify_queues(queues.clone(), event).await?;
+            }
+            activity
+                .publish(super::user_create::QUEUE, effects.email)
+                .await?;
+        }
         publish(activity, queues, event, &muted, &self.alerts).await?;
         let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
         Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))

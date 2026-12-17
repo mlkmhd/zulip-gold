@@ -31,6 +31,8 @@ use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::realm_emoji_upload;
 use super::realm_settings_write::{self, Change as RealmSettingsChange};
+use super::user_create;
+use super::user_create_profile::Identity as NewAccount;
 use super::user_deactivate::{self, Target as DeactivationTarget};
 use super::user_name_write::{self, Change as UserNameChange};
 use super::user_reactivate;
@@ -188,6 +190,7 @@ enum Endpoint {
     SendMessage,
     WelcomeMessage,
     MessageReport,
+    UserCreate,
     MessageContentWrite,
     MessageDeleteWrite,
     TopicDeleteWrite,
@@ -316,6 +319,7 @@ enum WriteOperation<'a> {
     SendMessage(&'a message_send::Input),
     SendWelcomeMessage(&'a str),
     MessageReport(&'a message_report::Input),
+    UserCreate(&'a NewAccount),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
     OAuthVideoCall(&'a oauth_video_call::Input),
     RegisterEvents(&'a event_register::Input),
@@ -394,6 +398,7 @@ impl WriteOperation<'_> {
                 | Self::SendMessage(_)
                 | Self::SendWelcomeMessage(_)
                 | Self::MessageReport(_)
+                | Self::UserCreate(_)
                 | Self::CreateVideoCall(..)
                 | Self::OAuthVideoCall(_)
                 | Self::RegisterEvents(_)
@@ -486,6 +491,7 @@ impl Endpoint {
             Self::SendMessage => "send_message_backend",
             Self::WelcomeMessage => "send_test_welcome_bot_custom_message",
             Self::MessageReport => "report_message_backend",
+            Self::UserCreate => "create_user_backend",
             Self::MessageContentWrite => "update_message_backend",
             Self::MessageDeleteWrite => "delete_message_backend",
             Self::TopicDeleteWrite => "delete_in_topic",
@@ -788,6 +794,7 @@ impl Endpoint {
             | Self::SendMessage
             | Self::WelcomeMessage
             | Self::MessageReport
+            | Self::UserCreate
             | Self::MessageContentWrite
             | Self::MessageDeleteWrite
             | Self::TopicDeleteWrite
@@ -1215,6 +1222,7 @@ pub(super) struct UserReads {
     api_jwt_policy: Option<Arc<api_jwt::Policy>>,
     password_api_key_policy: Option<Arc<password_api_key::Policy>>,
     dev_api_key_policy: Option<Arc<dev_api_key::Policy>>,
+    user_create_policy: Option<Arc<user_create::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1402,7 +1410,10 @@ impl UserReads {
                     settings.presence_writes.is_some(),
                     settings.message_read_mobile_shards,
                     settings.realm_export_queue,
-                    settings.invite_resend_policy.is_some(),
+                    (
+                        settings.invite_resend_policy.is_some(),
+                        settings.user_create_policy.is_some(),
+                    ),
                 )
                 .await?,
             ),
@@ -1474,6 +1485,9 @@ impl UserReads {
             }
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.user_create_policy.is_some() => {
+                return Err("Account creation requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.dev_api_key_policy.is_some() => {
                 return Err("Development API-key exchange requires ZULIP_RUST_AMQP_URL".into());
@@ -1708,6 +1722,7 @@ impl UserReads {
             api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
             password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
             dev_api_key_policy: settings.dev_api_key_policy.map(Arc::new),
+            user_create_policy: settings.user_create_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -6272,6 +6287,34 @@ pub(super) async fn send_message(
     .await
 }
 
+pub(super) async fn create_user(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return user_create::django_fallback(browser);
+    };
+    let policy = state
+        .user_create_policy
+        .as_ref()
+        .expect("account creation configured");
+    let Some(account) = policy.input(&form) else {
+        return user_create::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::UserCreate(&account), Ok(form))),
+        Some(Endpoint::UserCreate),
+    )
+    .await
+}
+
 pub(super) async fn report_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -6781,7 +6824,7 @@ async fn respond_with_target(
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
-            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_)) => endpoint.activity_name(),
+            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_) | WriteOperation::UserCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_) | WriteOperation::WriteMessageNarrowFlags(..)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
@@ -6832,6 +6875,8 @@ async fn respond_with_target(
         let mut report_writer = None;
         let mut confirmation_writer = None;
         let mut prepared_report = None;
+        let mut create_user_writer = None;
+        let mut prepared_user_create = None;
         let mut prepared_oauth = None;
         let mut typing_notice = None;
         let mut history = None;
@@ -7233,6 +7278,18 @@ async fn respond_with_target(
                 let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
                 if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::UserCreate(input)) = write {
+                let config = state.scheduled_writes.as_ref().expect("account creation configured");
+                let policy = state.user_create_policy.as_ref().expect("account creation policy configured");
+                let writer = create_user_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_user_create = user_create::prepare(
+                    writer.transaction().await?, (user.id, user.realm_id), input, config, policy,
+                ).await?;
+                if prepared_user_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7784,6 +7841,18 @@ async fn respond_with_target(
                 let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
                 if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::UserCreate(input)) = write {
+                let config = state.scheduled_writes.as_ref().expect("account creation configured");
+                let policy = state.user_create_policy.as_ref().expect("account creation policy configured");
+                let writer = create_user_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_user_create = user_create::prepare(
+                    writer.transaction().await?, (user.id, user.realm_id), input, config, policy,
+                ).await?;
+                if prepared_user_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -8659,6 +8728,17 @@ async fn respond_with_target(
                 })?;
                 let extra = ignored_parameters(&form, message_content_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"detached_uploads\":[]{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_user_create {
+                let config = state.scheduled_writes.as_ref().expect("account creation configured");
+                let policy = state.user_create_policy.as_ref().expect("account creation policy configured");
+                let activity = state.activity.as_ref().expect("account creation requires RabbitMQ");
+                let target = prepared.create(policy, config, activity).await.map_err(|error| {
+                    eprintln!("Account creation failed for actor {user_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, user_create::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"user_id\":{target}{extra}}}\n"));
             }
             if let Some(prepared) = prepared_report {
                 let config = state.scheduled_writes.as_ref().expect("message reports configured");
@@ -9607,6 +9687,7 @@ async fn respond_with_target(
                 | WriteOperation::SendMessage(_)
                 | WriteOperation::SendWelcomeMessage(_)
                 | WriteOperation::MessageReport(_)
+                | WriteOperation::UserCreate(_)
                 | WriteOperation::CreateVideoCall(..)
                 | WriteOperation::OAuthVideoCall(_)
                 | WriteOperation::RegisterEvents(_)
@@ -9765,6 +9846,7 @@ async fn respond_with_target(
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
             Endpoint::WelcomeMessage => welcome_message::django_fallback(browser),
             Endpoint::MessageReport => message_report::django_fallback(browser),
+            Endpoint::UserCreate => user_create::django_fallback(browser),
             Endpoint::FetchMessages | Endpoint::SendMessage => {
                 message_fetch_read::django_fallback(browser)
             }
@@ -10167,6 +10249,7 @@ fn error_response(
             | Endpoint::SendMessage
             | Endpoint::WelcomeMessage
             | Endpoint::MessageReport
+            | Endpoint::UserCreate
             | Endpoint::MessageFlags
             | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead

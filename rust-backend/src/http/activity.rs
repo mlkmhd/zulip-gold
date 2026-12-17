@@ -85,7 +85,7 @@ impl ActivityPublisher {
         publishes_activity_intervals: bool,
         mobile_notifications: Option<NonZeroU32>,
         realm_export_queue: Option<&str>,
-        publishes_invitation_email: bool,
+        (publishes_invitation_email, publishes_account_email): (bool, bool),
     ) -> Result<Self, Box<dyn Error>> {
         if settings.shards == 0 {
             return Err("ZULIP_RUST_USER_ACTIVITY_SHARDS must be positive".into());
@@ -116,6 +116,9 @@ impl ActivityPublisher {
         queues.extend(realm_export_queue.map(str::to_owned));
         if publishes_invitation_email {
             queues.insert(super::invite_resend::QUEUE.to_owned());
+        }
+        if publishes_account_email {
+            queues.insert(super::user_create::QUEUE.to_owned());
         }
         let connection = timeout(
             BROKER_TIMEOUT,
