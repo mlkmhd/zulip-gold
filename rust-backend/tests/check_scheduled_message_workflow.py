@@ -1963,6 +1963,7 @@ def exercise(
             caption += "\n\n\t<h1> & :rocket:\n    **literal**"
             caption += "\n```text\n:smile: & <x>  \n```"
             caption += "\n> **سلام**\n>> :rocket:\ncontinued"
+            caption += "\n\n۲. **اول**\n۳. دوم\n- Top\n  + :rocket:\n- End"
             created = request(
                 proxy,
                 owner,
@@ -1993,65 +1994,80 @@ def exercise(
                 '\n\n<div class="codehilite" data-code-language="Text only"><pre><span></span><code>:smile: &amp; &lt;x&gt;\n</code></pre></div>'
                 "\n<blockquote>\n<p><strong>سلام</strong></p>\n"
                 f"<blockquote>\n<p>{rocket}<br>\ncontinued</p>\n</blockquote>\n</blockquote>"
+                '\n<ol start="۲">\n<li><strong>اول</strong></li>\n<li>دوم</li>\n</ol>'
+                f"\n<ul>\n<li>Top<ul>\n<li>{rocket}</li>\n</ul>\n</li>\n<li>End</li>\n</ul>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
-            rendered_edits = []
+            rendered_edits: list[ReadResult] = []
             document = f"[فایل](/user_uploads/{attachment.path_id})"
-            for path, visible in ((WEB, False), (API, True)):
-                text = document if visible else f"`{document}`"
-                quote = f"Intro\n> ## فایل\n>\n>> {text}\n\n> End"
+
+            def check_document(path: str, visible: bool, source: str, html: str) -> None:
                 response = request(
                     proxy,
                     owner,
                     "PATCH",
                     f"{path}/{id}",
                     upstream,
-                    body=urlencode({"content": quote}),
+                    body=urlencode({"content": source}),
                 )
                 rendered_edits.append(response)
                 row = ScheduledMessage.objects.get(id=id, sender=owner.user)
-                assert row.content == quote and row.has_attachment == visible
+                assert row.content == source and row.has_attachment == visible
                 assert list(row.attachment_set.all()) == ([attachment] if visible else [])
+                assert row.rendered_content == html
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+
+            for path, visible in ((WEB, False), (API, True)):
+                text = document if visible else f"`{document}`"
+                quote = f"Intro\n> ## فایل\n>\n>> {text}\n\n> End"
                 quoted = (
                     f'<a href="/user_uploads/{attachment.path_id}">فایل</a>'
                     if visible
                     else f"<code>{document}</code>"
                 )
-                assert row.rendered_content == (
+                check_document(
+                    path,
+                    visible,
+                    quote,
                     "<p>Intro</p>\n<blockquote>\n<h2>فایل</h2>\n"
                     f"<blockquote>\n<p>{quoted}</p>\n</blockquote>\n</blockquote>\n"
-                    "<blockquote>\n<p>End</p>\n</blockquote>"
+                    "<blockquote>\n<p>End</p>\n</blockquote>",
                 )
-                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            for path, visible in ((WEB, False), (API, True)):
+                text = document if visible else f"`{document}`"
+                items = f"Files\n1. First\n  3. {text}\n2. Next\n\n3. Last"
+                item = (
+                    f'<a href="/user_uploads/{attachment.path_id}">فایل</a>'
+                    if visible
+                    else f"<code>{document}</code>"
+                )
+                check_document(
+                    path,
+                    visible,
+                    items,
+                    '<p>Files</p>\n<ol>\n<li>First<ol start="3">\n'
+                    f"<li>{item}</li>\n</ol>\n</li>\n<li>\n<p>Next</p>\n</li>\n"
+                    "<li>\n<p>Last</p>\n</li>\n</ol>",
+                )
             # Only links in visible cells should survive the table parser.
             for path, visible in ((WEB, False), (API, True)):
                 last = document if visible else f"none | {document}"
                 table = f"| Item | File |\n| :-- | --: |\n| `a|b` | {last} |"
                 table += f"\n\n    {document}\n    :rocket: & <x>"
-                response = request(
-                    proxy,
-                    owner,
-                    "PATCH",
-                    f"{path}/{id}",
-                    upstream,
-                    body=urlencode({"content": table}),
-                )
-                rendered_edits.append(response)
-                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
-                assert row.content == table and row.has_attachment == visible
-                assert list(row.attachment_set.all()) == ([attachment] if visible else [])
                 cell = (
                     f'<a href="/user_uploads/{attachment.path_id}">فایل</a>' if visible else "none"
                 )
-                assert row.rendered_content == (
+                check_document(
+                    path,
+                    visible,
+                    table,
                     '<table>\n<thead>\n<tr>\n<th style="text-align: left;">Item</th>\n'
                     '<th style="text-align: right;">File</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n'
                     '<td style="text-align: left;"><code>a|b</code></td>\n'
                     f'<td style="text-align: right;">{cell}</td>\n</tr>\n</tbody>\n</table>'
                     f'\n<div class="codehilite"><pre><span></span><code>{document}\n'
-                    ":rocket: &amp; &lt;x&gt;\n</code></pre></div>"
+                    ":rocket: &amp; &lt;x&gt;\n</code></pre></div>",
                 )
-                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             realm_id = owner.user.realm_id
             assert "rocket" not in get_name_keyed_dict_for_active_realm_emoji(realm_id)
             realm = owner.user.realm
@@ -2241,7 +2257,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (146 if channel_writes else 86 if direct_writes else 16)
+    assert events.count == (150 if channel_writes else 90 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

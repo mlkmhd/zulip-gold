@@ -140,7 +140,7 @@ pub mod markdown_tex_syntax;
 #[cfg(feature = "native-markdown")]
 pub mod markdown_code_header;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod markdown_list_blocks;
 
 #[cfg(feature = "python")]

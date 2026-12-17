@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use self::list::{List, list_kind};
 use super::scheduled_emoji::Emoji;
 use crate::{
     draft_text::MESSAGE_TRUNCATION_SUFFIX,
@@ -15,6 +16,10 @@ use crate::{
     markdown_upload::local_upload_path,
     markdown_whitespace::{normalize_joined_whitespace, normalized_lines},
 };
+
+mod list;
+
+const MAX_NESTING: usize = 16;
 
 fn word_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric()
@@ -409,6 +414,14 @@ fn table(
     Some(())
 }
 
+// Hash headings, rules and fences have priority over lists and quotes.
+fn continues_block(row: &str) -> bool {
+    !row.is_empty()
+        && !row.starts_with('#')
+        && parse_horizontal_rule(row).is_none()
+        && parse_fence_line(row).is_none()
+}
+
 impl Body {
     pub fn unaffected_by(&self, pattern: &str) -> bool {
         excludes_linkifier(pattern, &self.markers)
@@ -572,19 +585,30 @@ impl Body {
                 }
                 continue;
             }
+            if let Some(ordered) = list_kind(line) {
+                if paragraph {
+                    return None;
+                }
+                if !html.is_empty() {
+                    html.push('\n');
+                }
+                List::read(line, ordered, depth, &mut lines)?.render(
+                    emoji,
+                    &mut html,
+                    &mut uploads,
+                    &mut markers,
+                    realm_url,
+                )?;
+                continue;
+            }
             if line.trim_start_matches(' ').starts_with('>') && split_quote(line).is_some() {
-                if depth >= 16 {
+                if depth >= MAX_NESTING {
                     return None;
                 }
                 // A quote absorbs unmarked continuations until the next
                 // block. Headings and rules split the outer block first.
                 let mut quoted = vec![strip_quote_marker(line)];
-                while let Some(row) = lines.next_if(|row| {
-                    !row.is_empty()
-                        && !row.starts_with('#')
-                        && parse_horizontal_rule(row).is_none()
-                        && parse_fence_line(row).is_none()
-                }) {
+                while let Some(row) = lines.next_if(|row| continues_block(row)) {
                     quoted.push(strip_quote_marker(row));
                 }
                 // A final empty marker can leave a trailing hard break.
@@ -950,15 +974,15 @@ mod tests {
             "<script>",
             "a.b",
             "#heading",
-            "* item",
+            "* item\n  1. nested",
             "[file](/user_uploads/x)",
             "a\n####### b",
             "`hello` <b>",
             "```code",
             "`a``b`",
             "a &amp; b",
-            "۱. مثال",
-            "1. example",
+            "۱. @**مثال**",
+            "1. example\n\n    indented",
             "> ```\n> x\n> ```",
             "text ![image](/user_uploads/1/a.txt)",
             "[doc](/user_uploads/1/a.txt) <script>",

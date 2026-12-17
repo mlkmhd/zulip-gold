@@ -14053,3 +14053,30 @@ benchmark checked the upstream, nested quotes, emoji, attachment and
 events over 24 warmed samples per route. The median for API creation
 was 16.15 ms in Rust and 30.18 ms in Django. Session edits took
 15.57 ms and 32.81 ms respectively.
+
+### Lists in scheduled message bodies
+
+The scheduled renderer now uses the list separator and item parser
+for numbered lists and bullets. It preserves the original start
+number, separates different list types and wraps items on either
+side of a blank line. Nested lists of the same type share the quote
+depth limit. Indented paragraphs after a list and nested changes of
+list type still require Django.
+
+The isolated differential compared HTML and potential upload paths.
+All 9,301 inputs Rust accepted out of 25,803 generated cases matched
+Django. The TLS replay created Persian numbered items and nested
+bullets, then toggled a nested document link between visible text
+and code. It checked the saved source, HTML, attachment relation,
+responses, event delivery and rollback. Channel mode covered 461
+requests and 150 private events. Direct-only mode covered 304 requests
+and 90 events. The accounting run recorded one Redis charge and one
+activity per request for 51 requests with 24 successful owner events.
+
+Both Clippy configurations, focused type and lint checks, 365 Rust
+tests (17 ignored) and 311 serial Django tests passed. A local
+benchmark checked upstream selection, attachment, list structure,
+emoji and events with 24 warmed samples per route. API creation took
+a median 16.87 ms in Rust and 31.31 ms in Django. Session edits took
+16.03 ms and 32.69 ms respectively. The Rust test run overlapped the
+start of the benchmark, so these timings are indicative.

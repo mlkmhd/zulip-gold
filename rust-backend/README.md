@@ -841,7 +841,7 @@ Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
 Rust normalizes and truncates the text before
 collecting links. It ignores document syntax inside code spans. Nested
-markup and unsupported block syntax go to Django. More than 16 distinct
+inline markup and unsupported block syntax go to Django. More than 16 distinct
 document paths go to Django to bound sequential lookups in the writer.
 Tables can have outer pipes and per-column alignment. The renderer pads
 short rows, drops cells past the header width and ignores pipes inside
@@ -862,6 +862,12 @@ marker can continue the previous quote. Blank lines between quotes
 start new blocks. Document links in a quote can claim attachments,
 while code in the quote preserves the link as text. Quoted mentions,
 ambiguous empty markers and deeper nesting still go to Django.
+Ordered lists preserve the initial number, including Persian digits
+and leading zeros. Unordered lists can mix `*`, `+` and `-` markers.
+Rust handles continuation lines, blank lines between items and nested
+lists of the same type. Lists and quotes share a 16-level nesting
+limit. A nested change of list type or a separate indented paragraph
+following a list still requires Django.
 For each custom linkifier, Rust checks for a mandatory `#` or `-`
 in the literal prefix of its pattern. Heading delimiters, horizontal
 rules and table separators are removed before this check. If a linkifier
