@@ -53,6 +53,7 @@ mod message_history;
 mod message_read_all;
 mod message_read_write;
 mod message_render;
+mod message_unread_details;
 mod navigation_views;
 #[doc(hidden)]
 pub mod own_profile;

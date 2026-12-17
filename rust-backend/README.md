@@ -1939,7 +1939,11 @@ creating historical receipts and sends the owner an `update_message_flags`
 event after commit. Set `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` to
 Django's mobile shard count to add the `read` flag by message ID.
 That operation updates read statistics and clears push notifications
-for the changed messages. Unsupported flags and invalid forms go to Django.
+for the changed messages. To remove the `read` flag, also configure
+`ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE` with Django's lowercase table.
+The listener skips unsubscribed channels and supplies conversation, topic
+visibility and mention details in the owner's event. Unsupported flags
+and invalid forms go to Django.
 
 Use the staging `message-flags-write-map.conf` and
 `message-flags-write-routes.conf` for the verified host with PostgreSQL,

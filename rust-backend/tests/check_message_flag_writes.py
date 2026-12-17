@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from statistics import median
 from time import perf_counter, time
 from urllib.parse import urlencode
@@ -37,13 +38,36 @@ def exercise(
     from zerver.lib.queue import mobile_notifications_queue_name
     from zerver.lib.streams import create_stream_if_needed
     from zerver.lib.user_message import DEFAULT_HISTORICAL_FLAGS
-    from zerver.models import Message, NamedUserGroup, PushDeviceToken, Recipient, UserMessage
+    from zerver.management.commands.export_rust_alert_word_cache import (
+        lowercase_tables,
+        publish_json,
+    )
+    from zerver.models import (
+        Message,
+        NamedUserGroup,
+        PushDeviceToken,
+        Recipient,
+        Subscription,
+        UserMessage,
+        UserTopic,
+    )
     from zerver.models.clients import get_client
+    from zerver.models.recipients import (
+        get_direct_message_group,
+        get_or_create_direct_message_group,
+    )
 
     realm = admin.user.realm
     client = get_client("website")
     nobody = NamedUserGroup.objects.get(realm=realm, name="role:nobody", is_system_group=True)
     public, _ = create_stream_if_needed(realm, "Stage three flag history")
+    unsubscribed, _ = create_stream_if_needed(realm, "Stage three flag unsubscribed")
+    original_group = get_direct_message_group([admin.id, member.id])
+    direct_group = get_or_create_direct_message_group([admin.id, member.id])
+    lowercase = Path(environment["ZULIP_RUST_DJANGO_SECRET_KEY_FILE"]).with_name(
+        "flag-lowercase.json"
+    )
+    publish_json(lowercase, lowercase_tables())
     restricted, _ = create_stream_if_needed(
         realm,
         "Stage three flag private history",
@@ -77,14 +101,16 @@ def exercise(
             "messages_read_interactions::hour": interactions,
         }
 
-    def message(recipient: int | None) -> Message:
+    def message(
+        recipient: int | None, *, topic: str = "Flag proof", channel: bool = True
+    ) -> Message:
         assert recipient is not None
         return Message.objects.create(
             sender=admin.user,
             realm=realm,
             recipient_id=recipient,
-            is_channel_message=True,
-            subject="Flag proof",
+            is_channel_message=channel,
+            subject=topic,
             content="Original flag fixture message",
             rendered_content="<p>Original flag fixture message</p>",
             date_sent=timezone_now(),
@@ -96,7 +122,22 @@ def exercise(
     hidden = message(restricted.recipient_id)
     unregistered = message(public.recipient_id)
     registered = message(public.recipient_id)
-    all_ids = [first.id, history.id, hidden.id, unregistered.id, registered.id]
+    historic = message(public.recipient_id, topic="AΣ")
+    ignored_message = message(unsubscribed.recipient_id)
+    dm = message(direct_group.recipient_id, channel=False, topic="")
+    all_ids = [
+        item.id
+        for item in (
+            first,
+            history,
+            hidden,
+            unregistered,
+            registered,
+            historic,
+            ignored_message,
+            dm,
+        )
+    ]
     rows = UserMessage.objects.filter(user_profile=member.user, message_id__in=all_ids)
 
     def request(
@@ -108,6 +149,8 @@ def exercise(
         *,
         status: int = 200,
         changed: list[int] | None = None,
+        details: dict[str, object] | None = None,
+        ignored: list[int] | None = None,
     ) -> float:
         auth = member.basic if path == API else member.web
         counter = counters[member.id]
@@ -138,20 +181,23 @@ def exercise(
                 "result": "success",
                 "msg": "",
                 "messages": ids,
-                "ignored_because_not_subscribed_channels": [],
+                "ignored_because_not_subscribed_channels": ignored or [],
                 "ignored_parameters_unsupported": ["extra"],
             }
         if changed is not None:
             notice = events.next()
             assert notice["users"] == [member.id]
-            assert notice["event"] == {
+            expected: dict[str, object] = {
                 "type": "update_message_flags",
                 "op": op,
                 "operation": op,
                 "flag": flag,
                 "messages": changed,
                 "all": False,
-            }, notice["event"]
+            }
+            if details is not None:
+                expected["message_details"] = details
+            assert notice["event"] == expected, notice["event"]
             events.count += 1
         return duration
 
@@ -260,6 +306,67 @@ def exercise(
             verify_stats(3, 2)
         finally:
             token.delete()
+        subscription = Subscription.objects.create(
+            user_profile=member.user,
+            recipient_id=public.recipient_id,
+            active=True,
+            is_user_active=True,
+            is_muted=True,
+        )
+        topic = UserTopic.objects.create(
+            user_profile=member.user,
+            stream=public,
+            recipient_id=public.recipient_id,
+            topic_name="aς",
+            visibility_policy=UserTopic.VisibilityPolicy.FOLLOWED,
+        )
+        private_mask = int(UserMessage.flags.is_private)
+        UserMessage.objects.create(user_profile=member.user, message=dm, flags=read | private_mask)
+        try:
+            request(
+                API,
+                upstream,
+                "read",
+                "remove",
+                [first.id, historic.id, ignored_message.id, dm.id, first.id],
+                changed=[first.id, historic.id, dm.id, first.id],
+                ignored=[unsubscribed.id],
+                details={
+                    str(first.id): {
+                        "type": "stream",
+                        "stream_id": public.id,
+                        "topic": "Flag proof",
+                        "unmuted_stream_msg": False,
+                        "mentioned": True,
+                    },
+                    str(historic.id): {
+                        "type": "stream",
+                        "stream_id": public.id,
+                        "topic": "AΣ",
+                        "unmuted_stream_msg": True,
+                    },
+                    str(dm.id): {"type": "private", "user_ids": [admin.id]},
+                },
+            )
+            assert int(rows.get(message=historic).flags) == DEFAULT_HISTORICAL_FLAGS & ~read
+            assert int(rows.get(message=dm).flags) == private_mask
+            assert not rows.filter(message=ignored_message).exists()
+            request(
+                WEB,
+                upstream,
+                "read",
+                "remove",
+                [first.id, dm.id, ignored_message.id],
+                changed=[],
+                details={},
+                ignored=[unsubscribed.id],
+            )
+            request(API, upstream, "read", "remove", [0, registered.id], status=400)
+            assert int(rows.get(message=registered).flags) == read | push
+            verify_stats(3, 2)
+        finally:
+            topic.delete()
+            subscription.delete()
         events.assert_empty()
         return median(timings[2:])
 
@@ -271,6 +378,7 @@ def exercise(
             {
                 **environment,
                 "ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS": str(settings.MOBILE_NOTIFICATIONS_SHARDS),
+                "ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE": str(lowercase),
             }
         ) as port:
             upstream = f"127.0.0.1:{port}"
@@ -284,10 +392,10 @@ def exercise(
         proxy.disable_route(ROUTES)
         ready()
         request(WEB, proxy.django_address, "hide_link_previews", "remove", [], changed=[])
-        counters[member.id].verify_total(35)
+        counters[member.id].verify_total(41)
         events.assert_empty()
         activity.assert_empty()
-        assert events.count == 29
+        assert events.count == 33
         print(
             f"{proxy.requests} flag TLS requests, {activity.count} quota charges and activities, "
             f"{events.count} ordered owner events and two push removals"
@@ -299,7 +407,11 @@ def exercise(
     finally:
         restore_stats()
         Message.objects.filter(id__in=all_ids).delete()
-        recipients = [public.recipient_id, restricted.recipient_id]
+        recipients = [public.recipient_id, restricted.recipient_id, unsubscribed.recipient_id]
         public.delete()
         restricted.delete()
+        unsubscribed.delete()
+        if original_group is None:
+            recipients.append(direct_group.recipient_id)
+            direct_group.delete()
         Recipient.objects.filter(id__in=recipients).delete()

@@ -1709,7 +1709,7 @@ impl UserReads {
         change: &MessageFlagChange,
         user: i32,
         realm: i32,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Vec<i32>, ApiError> {
         let publisher = self
             .activity
             .as_ref()
@@ -1724,12 +1724,21 @@ impl UserReads {
             .await
             .map_err(ApiError::database_unavailable)?;
         let transaction = writer.transaction().await?;
-        let updates = match change.apply(&transaction, user, realm).await? {
+        let (updates, ignored) = match change
+            .apply(
+                &transaction,
+                user,
+                realm,
+                self.channel_topics_lowercase.as_deref(),
+            )
+            .await?
+        {
             message_flag_write::Outcome::InvalidMessage => return Err(ApiError::InvalidMessage),
-            message_flag_write::Outcome::Updated(updates) => updates,
+            message_flag_write::Outcome::Updated(updates, ignored) => (updates, ignored),
         };
         transaction.commit().await?;
-        self.notify_read(publisher, queue, user, updates).await
+        self.notify_read(publisher, queue, user, updates).await?;
+        Ok(ignored)
     }
 
     async fn update_subscription_settings(
@@ -3362,9 +3371,11 @@ pub(super) async fn write_message_flags(
     let Ok(form) = Form::parse(request).await else {
         return message_flag_write::django_fallback(browser);
     };
-    let Some(change) =
-        MessageFlagChange::from_form(&form, state.message_read_mobile_shards.is_some())
-    else {
+    let Some(change) = MessageFlagChange::from_form(
+        &form,
+        state.message_read_mobile_shards.is_some(),
+        state.channel_topics_lowercase.is_some(),
+    ) else {
         return message_flag_write::django_fallback(browser);
     };
     respond(
@@ -4398,10 +4409,11 @@ async fn respond_with_target(
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let WriteOperation::WriteMessageFlags(change) = write {
-                state.update_message_flags(change, user_id, realm_id).await?;
+                let ignored = state.update_message_flags(change, user_id, realm_id).await?;
+                let ignored = serde_json::to_string(&ignored).expect("channel IDs serialize");
                 let ids = serde_json::to_string(&change.requested).expect("message IDs serialize");
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
-                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":[]{extra}}}\n"));
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":{ignored}{extra}}}\n"));
             }
             if let Some(removal) = prepared_invitation {
                 let (event, recipients) = removal.apply().await?;

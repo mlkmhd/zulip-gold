@@ -11,6 +11,9 @@ use super::{
     form::Form,
     message_access::VISIBLE_MESSAGES,
     message_read_write::{self, Delivery},
+    message_unread_details,
+    scheduled_recipients::set_order,
+    unicode_lowercase::UnicodeLowercase,
 };
 
 pub(super) const PATH: &str = "/api/v1/messages/flags";
@@ -27,7 +30,7 @@ pub(super) struct Change {
 
 pub(super) enum Outcome {
     InvalidMessage,
-    Updated(Delivery),
+    Updated(Delivery, Vec<i32>),
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
@@ -44,7 +47,7 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 }
 
 impl Change {
-    pub fn from_form(form: &Form, read_enabled: bool) -> Option<Self> {
+    pub fn from_form(form: &Form, read_enabled: bool, unread_enabled: bool) -> Option<Self> {
         if form.post_value("method").is_some() {
             return None;
         }
@@ -54,7 +57,7 @@ impl Change {
             _ => return None,
         };
         let (flag, mask) = match form.value("flag")? {
-            "read" if read_enabled && add => ("read", 1),
+            "read" if (add && read_enabled) || (!add && unread_enabled) => ("read", 1),
             "starred" => ("starred", 1 << 1),
             "collapsed" => ("collapsed", 1 << 2),
             "hide_link_previews" => ("hide_link_previews", 1 << 13),
@@ -74,21 +77,35 @@ impl Change {
         transaction: &Transaction<'_>,
         user: i32,
         realm: i32,
+        lowercase: Option<&UnicodeLowercase>,
     ) -> Result<Outcome, Error> {
+        let removing_read = self.flag == "read" && !self.add;
+        let (ignored, ignored_channels) = if removing_read {
+            self.unsubscribed(transaction, user).await?
+        } else {
+            (BTreeSet::new(), Vec::new())
+        };
+        let subscribed = (!ignored.is_empty()).then(|| {
+            self.requested
+                .iter()
+                .copied()
+                .filter(|id| !ignored.contains(id))
+                .collect::<Vec<_>>()
+        });
+        let requested = subscribed.as_deref().unwrap_or(&self.requested);
         let rows = transaction
             .query(
                 "SELECT message_id, flags::bigint FROM zulip.zerver_usermessage
              WHERE user_profile_id = $1 AND message_id = ANY($2)
              ORDER BY message_id FOR NO KEY UPDATE",
-                &[&user, &self.requested],
+                &[&user, &requested],
             )
             .await?;
         let flags = rows
             .iter()
             .map(|row| Ok((row.try_get::<_, i32>(0)?, row.try_get::<_, i64>(1)?)))
             .collect::<Result<BTreeMap<_, _>, Error>>()?;
-        let messages: Vec<_> = self
-            .requested
+        let messages: Vec<_> = requested
             .iter()
             .copied()
             .filter(|id| {
@@ -96,11 +113,17 @@ impl Change {
                 (value & self.mask != 0) != self.add
             })
             .collect();
-        if self.flag == "read" {
+        if self.flag == "read" && self.add {
             return Ok(Outcome::Updated(
                 message_read_write::mark_read(transaction, user, realm, &messages).await?,
+                ignored_channels,
             ));
         }
+        let (set, clear) = if self.add {
+            (self.mask, 0)
+        } else {
+            (0, self.mask)
+        };
         let absent = messages
             .iter()
             .copied()
@@ -119,11 +142,12 @@ impl Change {
             }
             transaction.execute(
                 "INSERT INTO zulip.zerver_usermessage AS present (user_profile_id, message_id, flags)
-                 SELECT $1, id, $3::bigint | $4::bigint FROM unnest($2::integer[]) AS wanted(id)
+                 SELECT $1, id, ($3::bigint | $4::bigint) & ~$5::bigint
+                 FROM unnest($2::integer[]) AS wanted(id)
                  ORDER BY id
                  ON CONFLICT (user_profile_id, message_id) DO UPDATE
-                 SET flags = present.flags | $4::bigint",
-                &[&user, &absent, &READ_HISTORY, &self.mask],
+                 SET flags = (present.flags | $4::bigint) & ~$5::bigint",
+                &[&user, &absent, &READ_HISTORY, &set, &clear],
             ).await?;
         }
         let existing = messages
@@ -132,24 +156,58 @@ impl Change {
             .filter(|id| flags.contains_key(id))
             .collect::<Vec<_>>();
         if !existing.is_empty() {
-            let query = if self.add {
-                "UPDATE zulip.zerver_usermessage SET flags = flags | $3::bigint
-                 WHERE user_profile_id = $1 AND message_id = ANY($2)"
-            } else {
-                "UPDATE zulip.zerver_usermessage SET flags = flags & ~$3::bigint
-                 WHERE user_profile_id = $1 AND message_id = ANY($2)"
-            };
             transaction
-                .execute(query, &[&user, &existing, &self.mask])
+                .execute(
+                    "UPDATE zulip.zerver_usermessage SET flags = (flags | $3::bigint) & ~$4::bigint
+                    WHERE user_profile_id = $1 AND message_id = ANY($2)",
+                    &[&user, &existing, &set, &clear],
+                )
                 .await?;
         }
         let op = if self.add { "add" } else { "remove" };
-        Ok(Outcome::Updated(Delivery {
-            event: json!({
-                "type": "update_message_flags", "op": op, "operation": op,
-                "flag": self.flag, "messages": messages, "all": false,
-            }),
-            push_message_ids: Vec::new(),
-        }))
+        let mut event = json!({
+            "type": "update_message_flags", "op": op, "operation": op,
+            "flag": self.flag, "messages": messages, "all": false,
+        });
+        if removing_read {
+            let lowercase = lowercase.expect("unread topic comparisons configured");
+            event["message_details"] =
+                message_unread_details::collect(transaction, user, realm, &messages, lowercase)
+                    .await?
+                    .into();
+        }
+        Ok(Outcome::Updated(
+            Delivery {
+                event,
+                push_message_ids: Vec::new(),
+            },
+            ignored_channels,
+        ))
+    }
+
+    async fn unsubscribed(
+        &self,
+        transaction: &Transaction<'_>,
+        user: i32,
+    ) -> Result<(BTreeSet<i32>, Vec<i32>), Error> {
+        let rows = transaction
+            .query(
+                "SELECT m.id, rec.type_id FROM zulip.zerver_message AS m
+                 JOIN zulip.zerver_recipient AS rec ON rec.id = m.recipient_id
+                 WHERE m.id = ANY($2) AND rec.type = 2 AND NOT EXISTS (
+                     SELECT 1 FROM zulip.zerver_subscription AS sub
+                     WHERE sub.user_profile_id = $1 AND sub.recipient_id = rec.id AND sub.active
+                 )
+                 ORDER BY m.id",
+                &[&user, &self.requested],
+            )
+            .await?;
+        let mut ignored = BTreeSet::new();
+        let mut channels = Vec::new();
+        for row in rows {
+            ignored.insert(row.try_get(0)?);
+            channels.push(row.try_get(1)?);
+        }
+        Ok((ignored, set_order(&channels).collect()))
     }
 }
