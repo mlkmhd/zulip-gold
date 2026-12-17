@@ -94,9 +94,8 @@ pub(super) async fn prepare<'tx>(
     let tx = &write.transaction;
     let row = match tx
         .query_opt(
-            "SELECT path_id FROM zulip.zerver_attachment a
+            "SELECT path_id,content_type FROM zulip.zerver_attachment a
          WHERE a.id=$1 AND a.owner_id=$2 AND a.realm_id=$3
-           AND COALESCE(a.content_type,'') NOT ILIKE 'image/%'
          FOR UPDATE OF a NOWAIT",
             &[&id, &actor, &realm],
         )
@@ -110,15 +109,46 @@ pub(super) async fn prepare<'tx>(
         return Ok(None);
     };
     let path: String = row.try_get(0)?;
+    let content_type: Option<String> = row.try_get(1)?;
+    let supported_image = matches!(content_type.as_deref(), Some("image/png" | "image/jpeg"));
+    if content_type.is_some_and(|mime| mime.to_ascii_lowercase().starts_with("image/"))
+        && !supported_image
+    {
+        return Ok(None);
+    }
     let claimed: bool = tx.query_one(
         "SELECT EXISTS(SELECT 1 FROM zulip.zerver_attachment_messages WHERE attachment_id=$1)
-             OR EXISTS(SELECT 1 FROM zulip.zerver_attachment_scheduled_messages WHERE attachment_id=$1)
-             OR EXISTS(SELECT 1 FROM zulip.zerver_imageattachment WHERE path_id=$2)",
-        &[&id, &path],
+             OR EXISTS(SELECT 1 FROM zulip.zerver_attachment_scheduled_messages WHERE attachment_id=$1)",
+        &[&id],
     ).await?.try_get(0)?;
     if claimed || !supported_path(&path, realm) {
         return Ok(None);
     }
+    // The thumbnail worker takes this same row lock before it opens the
+    // source file. A queued job will find the image row gone after commit.
+    let image_row = match tx
+        .query_opt(
+            "SELECT id,realm_id,thumbnail_metadata='[]'::jsonb AS pending
+         FROM zulip.zerver_imageattachment WHERE path_id=$1 FOR UPDATE NOWAIT",
+            &[&path],
+        )
+        .await
+    {
+        Ok(row) => row,
+        Err(error) if error.code() == Some(&SqlState::LOCK_NOT_AVAILABLE) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let image_id = match image_row {
+        Some(image)
+            if supported_image
+                && image.try_get::<_, i32>("realm_id")? == realm
+                && image.try_get::<_, bool>("pending")? =>
+        {
+            Some(image.try_get::<_, i64>("id")?)
+        }
+        Some(_) => return Ok(None),
+        None => None,
+    };
     let Ok(Ok((file, metadata))) = tokio::task::spawn_blocking(move || -> io::Result<_> {
         if !storage
             .root
@@ -135,6 +165,13 @@ pub(super) async fn prepare<'tx>(
     else {
         return Ok(None);
     };
+    if let Some(image_id) = image_id {
+        tx.execute(
+            "DELETE FROM zulip.zerver_imageattachment WHERE id=$1",
+            &[&image_id],
+        )
+        .await?;
+    }
     tx.execute("DELETE FROM zulip.zerver_attachment WHERE id=$1", &[&id])
         .await?;
     let usage = realm_upload_usage(tx, realm).await?;

@@ -68,7 +68,9 @@ def exercise(
     charges = dict.fromkeys(counters, 0)
     errors: list[dict[str, object]] = []
 
-    def upload(*, on_disk: bool = True, image: bool = False) -> tuple[Attachment, Path]:
+    def upload(
+        *, on_disk: bool = True, image: bool = False, thumbnail_ready: bool = False
+    ) -> tuple[Attachment, Path]:
         token = uuid4().hex[:24]
         filename = "synthetic.png" if image else "synthetic.txt"
         path_id = f"{realm.id}/aa/{token}/{filename}"
@@ -98,9 +100,10 @@ def exercise(
                 frames=1,
                 thumbnail_metadata=[],
             )
-            thumbnail = root / "files" / "thumbnail" / path_id
-            thumbnail.mkdir(parents=True)
-            (thumbnail / "840x560.webp").write_bytes(b"synthetic thumbnail")
+            if thumbnail_ready:
+                thumbnail = root / "files" / "thumbnail" / path_id
+                thumbnail.mkdir(parents=True)
+                (thumbnail / "840x560.webp").write_bytes(b"synthetic thumbnail")
         return item, path
 
     def ready(item: Attachment) -> None:
@@ -171,11 +174,22 @@ def exercise(
         missing, absent = upload(on_disk=False)
         timings.append(request(missing, upstream, alias="/json"))
         assert not absent.exists()
-        image, image_path = upload(image=True)
+        image, image_path = upload(image=True, thumbnail_ready=True)
         request(image, fallback, alias="/json")
         assert not image_path.exists()
         assert not (root / "files" / "thumbnail" / image.path_id).exists()
         assert not ImageAttachment.objects.filter(path_id=image.path_id).exists()
+        pending, pending_path = upload(image=True)
+        request(pending, upstream)
+        assert (
+            not pending_path.exists()
+            and not pending_path.with_name(pending_path.name + ".info").exists()
+        )
+        assert not ImageAttachment.objects.filter(path_id=pending.path_id).exists()
+        absent_image, absent_image_path = upload(on_disk=False, image=True)
+        request(absent_image, upstream, alias="/json")
+        assert not absent_image_path.exists()
+        assert not ImageAttachment.objects.filter(path_id=absent_image.path_id).exists()
         for number in range(4):
             test, proof = upload()
             alias = "/json" if number % 2 else "/api/v1"
