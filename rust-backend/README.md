@@ -2045,6 +2045,22 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Issue temporary attachment URLs through Rust
+
+Enable `ZULIP_RUST_ATTACHMENT_URLS=1` with the Django signing secret for
+GET and HEAD on `/api/v1/user_uploads/{realm_id}/{filename}` and the
+`/json/` alias. The listener refreshes missing attachment visibility data,
+checks owner, realm, channel and direct-message access, and signs the
+existing temporary URL format. Django's download handler accepts the URL.
+The endpoint records normal activity without using the per-user API quota.
+Requests with a legacy query API key, unsupported filename shapes and
+attachment access errors go to Django.
+
+Use `attachment-url-map.conf`, `attachment-url-routes.conf` and
+`check_realm_domain_writes.py --attachment-urls` in private staging to
+verify both aliases, session and Basic authentication, Django token
+validation, Redis quota and rollback.
+
 ## Update or archive channels through Rust
 
 Enable `ZULIP_RUST_CHANNEL_MUTATION_WRITES=1` for `PATCH` and `DELETE`

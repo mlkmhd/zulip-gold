@@ -385,6 +385,9 @@ def main() -> None:
         action="store_true",
         help="replay channel metadata updates and archive",
     )
+    additional.add_argument(
+        "--attachment-urls", action="store_true", help="replay temporary attachment URLs"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -442,6 +445,7 @@ def main() -> None:
         or args.own_subscription_writes
         or args.channel_create
         or args.channel_mutations
+        or args.attachment_urls
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -667,6 +671,12 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
         email_gateway_pattern = EMAIL_PATTERN
+    elif args.attachment_urls:
+        from check_attachment_url import CONFIG
+        from check_attachment_url import MAP as ATTACHMENT_URL_MAP
+        from check_attachment_url import exercise as exercise_attachment_urls
+
+        flag, routes_map, check = CONFIG, ATTACHMENT_URL_MAP, exercise_attachment_urls
     elif args.channel_mutations:
         from check_channel_mutation_write import CONFIG
         from check_channel_mutation_write import MAP as CHANNEL_MUTATION_MAP

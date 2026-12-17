@@ -28,7 +28,7 @@ use super::{
     activity::{ActivityPublisher, client_name},
     alert_words,
     api_key_write::{self, Target as ApiKeyTarget},
-    attachments, bot_reads, bot_storage,
+    attachment_url, attachments, bot_reads, bot_storage,
     channel_create_write::{self, Change as ChannelCreateChange},
     channel_details,
     channel_email::{self, ChannelEmailConfig},
@@ -128,6 +128,7 @@ enum Endpoint {
     SavedSnippets,
     Drafts,
     Attachments,
+    AttachmentUrl,
     BotStorage,
     Bots,
     BotKey(Option<i32>),
@@ -350,6 +351,7 @@ impl Endpoint {
             Self::SavedSnippets => "get_saved_snippets",
             Self::Drafts => "fetch_drafts",
             Self::Attachments => "list_by_user",
+            Self::AttachmentUrl => "serve_file_url_backend",
             Self::BotStorage => "get_storage",
             Self::Bots => "get_bots_backend",
             Self::BotKey(_) => "get_bot_api_key",
@@ -608,6 +610,7 @@ impl Endpoint {
                 unreachable!("asset reads return a separate response")
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
+            Self::AttachmentUrl => unreachable!("attachment URLs are signed after checking access"),
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::RealmUserDefaults
@@ -3779,6 +3782,27 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn get_attachment_url(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let browser = uri.path().starts_with("/json/");
+    if Form::from_query(uri.query()).map_or(true, |form| form.value("api_key").is_some()) {
+        return attachment_url::django_fallback(browser);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::AttachmentUrl),
+    )
+    .await
+}
+
 pub(super) async fn write_channel_mutation(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5130,7 +5154,17 @@ async fn respond_with_target(
         "/api/v1/users" | "/json/users" => Endpoint::UserDirectory,
         _ => Endpoint::AlertWords,
     });
-    let browser_session = if uri.path().starts_with("/json/") {
+    let attachment = if matches!(endpoint, Endpoint::AttachmentUrl) {
+        let Some(selection) = attachment_url::Selection::from_uri_path(uri.path()) else {
+            return attachment_url::django_fallback(uri.path().starts_with("/json/"));
+        };
+        Some(selection)
+    } else {
+        None
+    };
+    let browser_session = if uri.path().starts_with("/json/")
+        && !(attachment.is_some() && headers.contains_key(header::AUTHORIZATION))
+    {
         state.sessions.as_deref()
     } else {
         None
@@ -5269,6 +5303,8 @@ async fn respond_with_target(
         let mut matches = None;
         let mut page = None;
         let mut flag_window = None;
+        let mut attachment_writer = None;
+        let mut prepared_attachment = None;
         let mut email_writer = None;
         let mut channel_email = None;
         let mut group_writer = None;
@@ -5610,10 +5646,18 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
-            // The browser dispatcher checks the quota before account state and activity.
-            state
-                .limit(user.id, &user.rate_limits, &mut rate_limit)
-                .await?;
+            if let Some(attachment) = &attachment {
+                let writer = attachment_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let tx = writer.transaction().await?;
+                if !attachment.check_access(&tx, user.id, user.realm_id).await? {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                prepared_attachment = Some(tx);
+            } else {
+                // The browser dispatcher checks the quota before account state and activity.
+                state.limit(user.id, &user.rate_limits, &mut rate_limit).await?;
+            }
             if user.realm_deactivated {
                 return Err(ApiError::DeactivatedRealm);
             }
@@ -5921,12 +5965,21 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
+            if let Some(attachment) = &attachment {
+                let writer = attachment_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let tx = writer.transaction().await?;
+                if !attachment.check_access(&tx, user.id, user.realm_id).await? {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                prepared_attachment = Some(tx);
+            }
             let client = &request_client;
             // Basic Auth records activity before the quota check.
             let client_id = state
                 .record_activity(&database, user.id, activity_name, client)
                 .await?;
-            if !state.rate_limiter.as_ref().is_some_and(|limiter| {
+            if attachment.is_none() && !state.rate_limiter.as_ref().is_some_and(|limiter| {
                 limiter.exempts_internal_client(
                     client,
                     peer.map(|Extension(ConnectInfo(address))| address.ip()),
@@ -5939,6 +5992,13 @@ async fn respond_with_target(
             }
             (database, user.id, user.realm_id, user.is_bot, client_id)
         };
+        if let (Some(attachment), Some(tx)) = (attachment, prepared_attachment) {
+            let sessions = state.sessions.as_deref().expect("upload signing is configured");
+            let url = attachment.sign(sessions, SystemTime::now()).ok_or(ApiError::DatabaseUnavailable)?;
+            tx.commit().await?;
+            let url = serde_json::to_string(&url).expect("signed upload URL serializes");
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"url\":{url}}}\n"));
+        }
         if let Some(bots) = bots {
             use bot_reads::Outcome;
             let fields = match bots {
@@ -7120,6 +7180,9 @@ async fn respond_with_target(
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
+            Endpoint::AttachmentUrl => {
+                attachment_url::django_fallback(uri.path().starts_with("/json/"))
+            }
             Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::Typing => typing_write::django_fallback(browser),
@@ -7453,6 +7516,7 @@ fn error_response(
             ),
             Endpoint::Drafts
             | Endpoint::Attachments
+            | Endpoint::AttachmentUrl
             | Endpoint::BotStorage
             | Endpoint::Bots
             | Endpoint::BotKey(_)

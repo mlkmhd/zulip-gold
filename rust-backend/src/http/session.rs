@@ -18,6 +18,7 @@ use tokio_postgres::Client;
 
 use super::{SessionConfig, csrf, database::Database};
 
+const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
 const MAX_SESSION_BYTES: usize = 1024 * 1024;
@@ -26,6 +27,7 @@ type Sha256Mac = Hmac<Sha256>;
 
 pub(super) struct Sessions {
     signing_key: [u8; 32],
+    upload_key: [u8; 32],
     auth_key: [u8; 32],
     backends: HashSet<String>,
     cookie_name: String,
@@ -72,11 +74,20 @@ impl Sessions {
         }
         Ok(Self {
             signing_key: derive_key(SESSION_SALT, secret),
+            upload_key: derive_key(UPLOAD_SALT, secret),
             auth_key: derive_key(AUTH_SALT, secret),
             backends,
             cookie_name: config.cookie_name.to_owned(),
             csrf_cookie_name: config.csrf_cookie_name.to_owned(),
         })
+    }
+
+    pub(super) fn sign_upload(&self, value: &str) -> String {
+        URL_SAFE_NO_PAD.encode(
+            mac(&self.upload_key, value.as_bytes())
+                .finalize()
+                .into_bytes(),
+        )
     }
 
     pub(super) async fn lookup(

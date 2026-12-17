@@ -94,7 +94,7 @@ macro_rules! message_access {
     };
 }
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 pub(crate) const MESSAGE_ACCESS_SQL: &str = message_access!(
     "SELECT %s::bigint AS attachment_id, %s::integer AS id,
             %s::boolean AS is_guest, %s::smallint AS channel_type"

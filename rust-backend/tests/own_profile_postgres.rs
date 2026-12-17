@@ -763,6 +763,7 @@ async fn verify_private_http(
         group_create_writes: false,
         channel_create_writes: false,
         channel_mutation_writes: false,
+        attachment_urls: false,
         group_membership_writes: false,
         realm_playground_writes: false,
         channel_folder_writes: false,

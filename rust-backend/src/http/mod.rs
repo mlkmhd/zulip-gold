@@ -17,6 +17,7 @@ pub use rate_limit::ClientIpSource;
 mod activity;
 pub mod alert_words;
 mod api_key_write;
+mod attachment_url;
 mod attachments;
 mod bot_reads;
 mod bot_storage;
@@ -201,6 +202,7 @@ pub struct UserReadConfig<'a> {
     pub group_create_writes: bool,
     pub channel_create_writes: bool,
     pub channel_mutation_writes: bool,
+    pub attachment_urls: bool,
     pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
@@ -410,6 +412,10 @@ pub async fn router_with_user_reads(
     let group_create_writes = config.group_create_writes;
     let channel_create_writes = config.channel_create_writes;
     let channel_mutation_writes = config.channel_mutation_writes;
+    let attachment_urls = config.attachment_urls;
+    if attachment_urls && !browser_enabled {
+        return Err("Temporary attachment URLs require the Django signing secret".into());
+    }
     let group_membership_writes = config.group_membership_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
@@ -496,6 +502,7 @@ pub async fn router_with_user_reads(
                 || group_create_writes
                 || channel_create_writes
                 || channel_mutation_writes
+                || attachment_urls
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -1090,6 +1097,12 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(single_presence::PATH, read.clone())
             .route(single_presence::SESSION_PATH, read);
+    }
+    if attachment_urls {
+        let read = get(user_reads::get_attachment_url);
+        routes = routes
+            .route(attachment_url::PATH, read.clone())
+            .route(attachment_url::SESSION_PATH, read);
     }
     if channel_mutation_writes {
         let details = axum::routing::patch(user_reads::write_channel_mutation)
