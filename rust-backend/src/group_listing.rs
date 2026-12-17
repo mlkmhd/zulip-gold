@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, error::Error, io::ErrorKind};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_postgres::{GenericClient, Row};
 
 use crate::group_membership::group_members;
@@ -28,15 +28,16 @@ const MEMBERSHIPS: &str = "
       FROM zulip.zerver_groupgroupmembership AS g
      WHERE g.supergroup_id = ANY($1)";
 
-#[derive(Serialize, Debug)]
-struct DirectMembership {
-    direct_members: Vec<i64>,
-    direct_subgroups: Vec<i64>,
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectMembership {
+    pub direct_members: Vec<i64>,
+    pub direct_subgroups: Vec<i64>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
-enum GroupSetting {
+pub(crate) enum GroupSetting {
     Named(i64),
     Inline(DirectMembership),
 }

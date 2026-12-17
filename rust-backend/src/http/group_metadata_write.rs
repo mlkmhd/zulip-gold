@@ -9,12 +9,15 @@ use crate::{
     group_listing::load_user_group_for_reactivation, send_permissions::RECURSIVE_GROUP_IDS_SQL,
 };
 
-use super::{database::postgres_sql, form::Form};
+use super::{database::postgres_sql, form::Form, group_permission_write, realm_write::RealmWrite};
 
 pub(super) const PATH: &str = "/api/v1/user_groups/{id}";
 pub(super) const SESSION_PATH: &str = "/json/user_groups/{id}";
-pub(super) const FIELDS: &[&str] = &["client", "name", "description", "deactivated"];
-const PERMISSION_SETTINGS: &[&str] = &[
+pub(super) const FIELDS: &[&str] = &[
+    "client",
+    "name",
+    "description",
+    "deactivated",
     "can_add_members_group",
     "can_join_group",
     "can_leave_group",
@@ -28,6 +31,7 @@ pub(super) struct Change {
     name: Option<String>,
     description: Option<String>,
     reactivate: bool,
+    permissions: Vec<(&'static str, group_permission_write::Change)>,
 }
 
 pub(super) struct Prepared<'a> {
@@ -49,17 +53,23 @@ pub(super) fn supported_name(name: &str) -> bool {
 
 impl Change {
     pub fn from_form(id: i64, form: &Form) -> Option<Self> {
-        if form.value("method").is_some()
-            || PERMISSION_SETTINGS
-                .iter()
-                .any(|field| form.value(field).is_some())
-        {
+        if form.value("method").is_some() {
             return None;
         }
         let name = form.value("name");
         let description = form.value("description");
         let deactivated = form.json_bool("deactivated").ok()?;
-        if name.is_none() && description.is_none() && deactivated.is_none() {
+        let mut permissions = Vec::new();
+        for &setting in group_permission_write::SETTINGS {
+            if let Some(raw) = form.value(setting) {
+                permissions.push((setting, serde_json::from_str(raw).ok()?));
+            }
+        }
+        if name.is_none()
+            && description.is_none()
+            && deactivated.is_none()
+            && permissions.is_empty()
+        {
             return None;
         }
         if name.is_some_and(|name| !supported_name(name))
@@ -72,6 +82,7 @@ impl Change {
             name: name.map(str::to_owned),
             description: description.map(str::to_owned),
             reactivate: deactivated == Some(false),
+            permissions,
         })
     }
 
@@ -81,6 +92,11 @@ impl Change {
         actor: i32,
         realm: i32,
     ) -> Result<Option<Prepared<'a>>, Box<dyn std::error::Error + Send + Sync>> {
+        let write = RealmWrite::lock(transaction, actor, realm).await?;
+        if !write.has_actor() {
+            return Ok(None);
+        }
+        let transaction = write.transaction;
         let Some(row) = transaction.query_opt(
             "SELECT g.name, g.description, g.deactivated, g.can_manage_group_id, r.can_manage_all_groups_id
              FROM zulip.zerver_namedusergroup AS g
@@ -170,6 +186,21 @@ impl Change {
             events.push(
                 json!({"type":"user_group", "op":"add", "group":group, "for_reactivation":true}),
             );
+        }
+        match group_permission_write::apply(
+            &transaction,
+            self.id,
+            realm,
+            actor,
+            &self.permissions,
+            &mut events,
+        )
+        .await
+        {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(error) if error.code() == Some(&SqlState::LOCK_NOT_AVAILABLE) => return Ok(None),
+            Err(error) => return Err(error.into()),
         }
         let recipients = if events.is_empty() {
             Vec::new()

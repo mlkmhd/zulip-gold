@@ -1,5 +1,5 @@
 # ruff: noqa: INP001
-"""Compare group metadata updates, reactivation and ordered events over private TLS."""
+"""Compare group metadata, permissions, reactivation and ordered events over private TLS."""
 
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ def exercise(
     administrators = get_system_user_group_by_name(SystemGroups.ADMINISTRATORS, realm.id)
     owners = get_system_user_group_by_name(SystemGroups.OWNERS, realm.id)
     original_management = realm.can_manage_all_groups_id
+    original_workplace = realm.workplace_users_group_id
     groups: list[NamedUserGroup] = []
     responses: list[dict[str, object]] = []
     reactivation_payloads: list[dict[str, object]] = []
@@ -107,7 +108,12 @@ def exercise(
             AuditLogEventType.USER_GROUP_DESCRIPTION_CHANGED,
         ],
     )
+    permission_audits = RealmAuditLog.objects.filter(
+        modified_user_group=target,
+        event_type=AuditLogEventType.USER_GROUP_GROUP_BASED_SETTING_CHANGED,
+    )
     last_audit_id = 0
+    last_permission_audit = 0
 
     def url(base: str, id: int) -> str:
         return f"{base}/user_groups/{id}"
@@ -217,6 +223,90 @@ def exercise(
         events.count += 2
         events.assert_empty()
 
+    def expect_permissions(*changes: tuple[str, object, object]) -> None:
+        nonlocal last_permission_audit
+        rows = list(permission_audits.filter(id__gt=last_permission_audit).order_by("id"))
+        assert len(rows) == len(changes)
+        for row, (field, old, new) in zip(rows, changes, strict=True):
+            last_permission_audit = row.id
+            assert row.acting_user_id == member.id
+            assert row.extra_data == {"property": field, "1": old, "2": new}
+            notice = events.next()
+            assert set(notice["users"]) == recipients
+            assert notice["event"] == {
+                "type": "user_group",
+                "op": "update",
+                "group_id": target.id,
+                "data": {field: new},
+            }
+            events.count += 1
+        events.assert_empty()
+
+    def compare_permissions(upstream: str, fallback: str) -> None:
+        inline = {"direct_members": [member.id], "direct_subgroups": [sub.id]}
+        member_only = {"direct_members": [member.id], "direct_subgroups": []}
+        empty = {"direct_members": [], "direct_subgroups": []}
+        only_manager = {"direct_members": [], "direct_subgroups": [manager.id]}
+        request(
+            API,
+            upstream,
+            {
+                "can_remove_members_group": json.dumps({"new": administrators.id}),
+                "can_join_group": json.dumps({"old": empty, "new": inline}),
+            },
+        )
+        expect_permissions(
+            ("can_join_group", nobody.id, inline),
+            ("can_remove_members_group", nobody.id, administrators.id),
+        )
+        target.refresh_from_db()
+        original_inline = target.can_join_group_id
+        assert target.can_remove_members_group_id == administrators.id
+        assert list(target.can_join_group.direct_members.values_list("id", flat=True)) == [
+            member.id
+        ]
+        assert list(target.can_join_group.direct_subgroups.values_list("id", flat=True)) == [sub.id]
+        request(WEB, upstream, {"can_join_group": json.dumps({"old": inline, "new": inline})})
+        expect_permissions()
+        request(
+            WEB,
+            fallback,
+            {
+                "description": "Changed then reverted",
+                "can_join_group": json.dumps({"old": nobody.id, "new": member_only}),
+            },
+            status=400,
+        )
+        expect_permissions()
+        expect()
+        request(WEB, upstream, {"can_join_group": json.dumps({"old": inline, "new": member_only})})
+        expect_permissions(("can_join_group", inline, member_only))
+        target.refresh_from_db()
+        assert target.can_join_group_id == original_inline
+        request(
+            API,
+            upstream,
+            {
+                "can_join_group": json.dumps({"old": member_only, "new": only_manager}),
+                "can_remove_members_group": json.dumps({"old": administrators.id, "new": empty}),
+            },
+        )
+        expect_permissions(
+            ("can_join_group", member_only, manager.id),
+            ("can_remove_members_group", administrators.id, nobody.id),
+        )
+        assert not UserGroup.objects.filter(id=original_inline).exists()
+        realm.workplace_users_group = target
+        realm.save(update_fields=["workplace_users_group"])
+        request(WEB, fallback, {"can_join_group": json.dumps({"new": member_only})}, status=400)
+        expect_permissions()
+        request(WEB, upstream, {"can_join_group": json.dumps({"old": only_manager, "new": empty})})
+        expect_permissions(("can_join_group", manager.id, nobody.id))
+        realm.workplace_users_group_id = original_workplace
+        realm.save(update_fields=["workplace_users_group"])
+        target.refresh_from_db()
+        assert target.can_join_group_id == target.can_remove_members_group_id == nobody.id
+
     def ready() -> None:
         consecutive = 0
 
@@ -278,6 +368,7 @@ def exercise(
         expect_reactivation(member, "Deactivated name", "Admin update", before_reactivation)
         request(WEB, fallback, {"deactivated": "123"}, status=400)
         events.assert_empty()
+        compare_permissions(upstream, fallback)
         timings: list[float] = []
         old = "Admin update"
         for index in range(6):
@@ -322,7 +413,8 @@ def exercise(
         print(f"Median group description PATCH: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
     finally:
         realm.can_manage_all_groups_id = original_management
-        realm.save(update_fields=["can_manage_all_groups"])
+        realm.workplace_users_group_id = original_workplace
+        realm.save(update_fields=["can_manage_all_groups", "workplace_users_group"])
         RealmAuditLog.objects.filter(modified_user_group__in=groups).delete()
         for row in reversed(groups):
             row.delete()

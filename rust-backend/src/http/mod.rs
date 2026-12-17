@@ -53,6 +53,7 @@ pub mod group_detail_request;
 pub mod group_listing_request;
 mod group_membership_write;
 mod group_metadata_write;
+mod group_permission_write;
 mod group_subgroups_write;
 #[doc(hidden)]
 pub mod invitation_reads;

@@ -2513,7 +2513,10 @@ management group. It saves the changes with each field's audit entry and
 publishes the name and description events in order to active realm users.
 It also reactivates groups with `deactivated=false`, publishing the update
 followed by the restored group with its direct memberships and permission
-settings. Permission-setting changes and unsupported requests go to Django.
+settings. Permission changes accept named groups or inline member and subgroup
+lists. Rust checks the optional previous value, validates the workplace
+group restriction, and saves each change with its audit entry and event.
+Validation failures and unsupported requests go to Django.
 
 Use the private nginx `group-metadata-write-map.conf` and
 `group-metadata-write-routes.conf` includes together. Run
