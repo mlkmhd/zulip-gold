@@ -13,26 +13,53 @@ use super::{
 pub(super) const PATH: &str = "/api/v1/realm";
 pub(super) const SESSION_PATH: &str = "/json/realm";
 // Django walks the endpoint parameters in definition order. Use this order for audits and events.
-const BOOLEAN_SETTINGS: &[&str] = &[
-    "allow_message_editing",
-    "avatar_changes_disabled",
-    "digest_emails_enabled",
-    "email_changes_disabled",
-    "enable_guest_user_dm_warning",
-    "enable_guest_user_indicator",
-    "enable_read_receipts",
-    "enable_reaction_notifications",
-    "enable_spectator_access",
-    "inline_image_preview",
-    "inline_url_embed_preview",
-    "message_content_allowed_in_email_notifications",
-    "name_changes_disabled",
-    "require_unique_names",
-    "send_channel_events_messages",
-    "send_welcome_emails",
+#[derive(Clone, Copy)]
+enum Kind {
+    Bool,
+    Text(usize),
+    Avatar,
+    SmallInt(&'static [i16]),
+}
+
+const SETTINGS: &[(&str, Kind)] = &[
+    ("allow_message_editing", Kind::Bool),
+    ("avatar_changes_disabled", Kind::Bool),
+    ("default_avatar_source", Kind::Avatar),
+    ("default_code_block_language", Kind::Text(usize::MAX)),
+    ("digest_emails_enabled", Kind::Bool),
+    ("digest_weekday", Kind::SmallInt(&[0, 1, 2, 3, 4, 5, 6])),
+    ("disallow_disposable_email_addresses", Kind::Bool),
+    ("email_changes_disabled", Kind::Bool),
+    ("emails_restricted_to_domains", Kind::Bool),
+    ("enable_guest_user_dm_warning", Kind::Bool),
+    ("enable_guest_user_indicator", Kind::Bool),
+    ("enable_read_receipts", Kind::Bool),
+    ("enable_reaction_notifications", Kind::Bool),
+    ("enable_spectator_access", Kind::Bool),
+    ("expire_saved_messages", Kind::Bool),
+    ("gif_rating_policy", Kind::SmallInt(&[0, 1, 2, 3, 4])),
+    ("media_preview_size", Kind::SmallInt(&[100, 150, 200])),
+    ("inline_image_preview", Kind::Bool),
+    ("inline_url_embed_preview", Kind::Bool),
+    ("invite_required", Kind::Bool),
+    ("message_content_allowed_in_email_notifications", Kind::Bool),
+    ("name", Kind::Text(40)),
+    ("name_changes_disabled", Kind::Bool),
+    ("require_e2ee_push_notifications", Kind::Bool),
+    ("require_unique_names", Kind::Bool),
+    ("send_channel_events_messages", Kind::Bool),
+    ("send_welcome_emails", Kind::Bool),
+    ("want_advertise_in_communities_directory", Kind::Bool),
+    ("welcome_message_custom_text", Kind::Text(8000)),
 ];
 
-pub(super) struct Change(Vec<(&'static str, bool)>);
+enum SettingValue {
+    Bool(bool),
+    Text(String),
+    SmallInt(i16),
+}
+
+pub(super) struct Change(Vec<(&'static str, SettingValue)>);
 
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
@@ -44,16 +71,39 @@ pub(super) struct Prepared<'a> {
 
 impl Change {
     pub fn from_form(form: &Form) -> Option<Self> {
-        let mut accepted = BOOLEAN_SETTINGS.to_vec();
+        let mut accepted = SETTINGS.iter().map(|&(name, _)| name).collect::<Vec<_>>();
         accepted.push("client");
         if !form.ignored_parameters(&accepted).is_empty() {
             return None;
         }
         let mut values = Vec::new();
-        for &name in BOOLEAN_SETTINGS {
-            if let Some(value) = form.json_bool(name).ok()? {
-                values.push((name, value));
-            }
+        for &(name, kind) in SETTINGS {
+            let Some(raw) = form.value(name) else {
+                continue;
+            };
+            let value = match kind {
+                Kind::Bool => SettingValue::Bool(form.json_bool(name).ok()??),
+                Kind::Text(max) => {
+                    if raw.contains('\0') || raw.chars().count() > max {
+                        return None;
+                    }
+                    SettingValue::Text(raw.to_owned())
+                }
+                Kind::Avatar => {
+                    if !matches!(raw, "G" | "J") {
+                        return None;
+                    }
+                    SettingValue::Text(raw.to_owned())
+                }
+                Kind::SmallInt(allowed) => {
+                    let value: i16 = serde_json::from_str(raw).ok()?;
+                    if !allowed.contains(&value) {
+                        return None;
+                    }
+                    SettingValue::SmallInt(value)
+                }
+            };
+            values.push((name, value));
         }
         (!values.is_empty()).then_some(Self(values))
     }
@@ -70,33 +120,66 @@ impl Change {
             return Ok(None);
         }
         let tx = &write.transaction;
-        let fields = BOOLEAN_SETTINGS.join(", ");
-        let row = tx
-            .query_one(
-                &format!("SELECT plan_type,{fields} FROM zulip.zerver_realm WHERE id=$1"),
-                &[&realm],
-            )
-            .await?;
-        if self.0.contains(&("enable_spectator_access", true))
-            && row.try_get::<_, i16>("plan_type")? == 2
-        {
-            return Ok(None);
+        let fields = self
+            .0
+            .iter()
+            .map(|&(name, _)| name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let row = tx.query_one(
+            &format!("SELECT plan_type,demo_organization_scheduled_deletion_date IS NOT NULL AS is_demo,{fields}
+                      FROM zulip.zerver_realm WHERE id=$1"), &[&realm],
+        ).await?;
+        for (name, value) in &self.0 {
+            let owner_only = matches!(
+                *name,
+                "invite_required"
+                    | "emails_restricted_to_domains"
+                    | "disallow_disposable_email_addresses"
+            );
+            let needs_plan = *name == "expire_saved_messages"
+                || *name == "enable_spectator_access" && matches!(value, SettingValue::Bool(true));
+            if owner_only && !write.is_owner()
+                || needs_plan && row.try_get::<_, i16>("plan_type")? == 2
+                || *name == "invite_required" && row.try_get::<_, bool>("is_demo")?
+            {
+                return Ok(None);
+            }
         }
         let Some((cache, recipients)) = manifest.realm_profiles(tx, realm).await? else {
             return Ok(None);
         };
         let mut events = Vec::new();
         let mut changed = Map::new();
-        for &(name, value) in &self.0 {
-            let previous: bool = row.try_get(name)?;
-            if previous == value {
-                continue;
-            }
-            tx.execute(
-                &format!("UPDATE zulip.zerver_realm SET {name}=$2 WHERE id=$1"),
-                &[&realm, &value],
-            )
-            .await?;
+        for (name, setting) in &self.0 {
+            let name = *name;
+            let statement = format!("UPDATE zulip.zerver_realm SET {name}=$2 WHERE id=$1");
+            let (previous, value, response) = match setting {
+                SettingValue::Bool(value) => {
+                    let previous: bool = row.try_get(name)?;
+                    if previous == *value {
+                        continue;
+                    }
+                    tx.execute(&statement, &[&realm, value]).await?;
+                    (json!(previous), json!(value), json!(value))
+                }
+                SettingValue::Text(value) => {
+                    let previous: &str = row.try_get(name)?;
+                    if previous == value {
+                        continue;
+                    }
+                    tx.execute(&statement, &[&realm, value]).await?;
+                    (json!(previous), json!(value), json!("updated"))
+                }
+                SettingValue::SmallInt(value) => {
+                    let previous: i16 = row.try_get(name)?;
+                    if previous == *value {
+                        continue;
+                    }
+                    tx.execute(&statement, &[&realm, value]).await?;
+                    (json!(previous), json!(value), json!(value))
+                }
+            };
             if name == "enable_spectator_access" {
                 tx.execute(
                     "UPDATE zulip.zerver_attachment SET is_web_public=NULL WHERE realm_id=$1",
@@ -117,7 +200,7 @@ impl Change {
             } else {
                 json!({"type":"realm", "op":"update", "property":name, "value":value})
             });
-            changed.insert(name.to_owned(), json!(value));
+            changed.insert(name.to_owned(), response);
         }
         Ok(Some(Prepared {
             transaction: write.transaction,

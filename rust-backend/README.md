@@ -3006,15 +3006,18 @@ together. Run `check_realm_domain_writes.py --bot-settings-write` in a
 private fixture to rehearse both aliases, cache refresh, event audiences,
 audits and routing rollback.
 
-## Update boolean organization settings through Rust
+## Update organization settings through Rust
 
 Set `ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST` to opt in to
-`PATCH /api/v1/realm` and `PATCH /json/realm` for basic boolean
-settings. The listener applies the administrator and plan checks,
+`PATCH /api/v1/realm` and `PATCH /json/realm` for supported boolean, text and numeric settings. The listener applies the
+administrator, owner and plan checks,
 records old and new values in the audit log, refreshes cached active
 profiles and publishes realm events in Django's field order. Changes
 to spectator access also invalidate the visibility of live and
-archived attachments. Requests containing other settings go to Django.
+archived attachments. Supported strings include the organization name,
+default code language and welcome message. Digest weekday, GIF rating and
+media preview size use Django's allowed values. Django handles requests
+containing other settings.
 
 Enable `realm-settings-write-map.conf` and
 `realm-settings-write-routes.conf` together for private staging.

@@ -47,7 +47,21 @@ def exercise(
     realm = admin.user.realm
     client = get_client("website")
     recipients = set(active_user_ids(realm.id))
-    fields = ["allow_message_editing", "enable_read_receipts", "enable_spectator_access"]
+    fields = [
+        "allow_message_editing",
+        "default_avatar_source",
+        "default_code_block_language",
+        "digest_weekday",
+        "emails_restricted_to_domains",
+        "enable_read_receipts",
+        "enable_spectator_access",
+        "expire_saved_messages",
+        "gif_rating_policy",
+        "media_preview_size",
+        "name",
+        "require_e2ee_push_notifications",
+        "welcome_message_custom_text",
+    ]
     originals = {name: getattr(realm, name) for name in fields}
     plan = realm.plan_type
     audit_ids: list[int] = []
@@ -82,7 +96,7 @@ def exercise(
 
     def request(
         upstream: str,
-        values: dict[str, bool],
+        values: dict[str, bool | int | str],
         *,
         alias: str = API,
         actor: Actor = admin,
@@ -107,7 +121,12 @@ def exercise(
             actor.host,
             {**headers, **FORM},
             f"{alias}?client=website" + ("&extra=1" if extra else ""),
-            body=urlencode({key: json.dumps(value) for key, value in values.items()}),
+            body=urlencode(
+                {
+                    key: value if isinstance(value, str) else json.dumps(value)
+                    for key, value in values.items()
+                }
+            ),
         )
         elapsed = (perf_counter() - start) * 1000
         assert (response[0], peer) == (status, upstream), (response[0], peer, response[1])
@@ -123,7 +142,14 @@ def exercise(
             realm.refresh_from_db()
             assert {key: getattr(realm, key) for key in original} == original
             return elapsed
-        expected = {"result": "success", "msg": "", **changed}
+        expected = {
+            "result": "success",
+            "msg": "",
+            **{
+                key: "updated" if isinstance(value, str) else value
+                for key, value in changed.items()
+            },
+        }
         if extra:
             expected["ignored_parameters_unsupported"] = ["extra"]
         assert body == expected
@@ -157,6 +183,8 @@ def exercise(
         return elapsed
 
     def replay(upstream: str, fallback: str) -> float:
+        for name, value in originals.items():
+            setattr(realm, name, value)
         realm.allow_message_editing = False
         realm.enable_read_receipts = False
         realm.enable_spectator_access = False
@@ -179,6 +207,22 @@ def exercise(
         realm.plan_type = plan
         realm.save(update_fields=["plan_type"])
         request(fallback, {"enable_read_receipts": False}, alias=WEB, extra=True)
+        scalar_values = {
+            "name": "مرحله سه",
+            "digest_weekday": 4,
+            "gif_rating_policy": 3,
+            "media_preview_size": 200,
+            "default_code_block_language": "python",
+            "require_e2ee_push_notifications": True,
+            "welcome_message_custom_text": "مرحله سه",
+        }
+        timings.append(request(upstream, scalar_values, alias=WEB))
+        request(upstream, scalar_values)
+        request(upstream, {"default_avatar_source": "G", "expire_saved_messages": True})
+        request(
+            fallback, {"digest_weekday": 12, "name": "Unapplied invalid combination"}, status=400
+        )
+        request(fallback, {"emails_restricted_to_domains": True}, status=400)
         timings.extend(
             request(upstream, {"allow_message_editing": index % 2 == 0}) for index in range(4)
         )
