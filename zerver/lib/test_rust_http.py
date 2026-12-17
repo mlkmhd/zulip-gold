@@ -43,6 +43,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_DM_PIN_WRITES", None)
     env.pop("ZULIP_RUST_USER_TOPIC_WRITES", None)
     env.pop("ZULIP_RUST_USER_STATUS_WRITES", None)
+    env.pop("ZULIP_RUST_CHANNEL_FOLDER_WRITES", None)
     env.pop("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE", None)
     env.pop("ZULIP_RUST_REMINDER_DELETES", None)
     env.pop("ZULIP_RUST_REMINDER_NOTE_LIMIT", None)

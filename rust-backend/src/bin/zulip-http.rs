@@ -181,6 +181,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_USER_STATUS_WRITES")? {
                 return Err("User status writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")? {
+                return Err("Channel folder writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")? {
                 return Err(
                     "Subscription status read pilot requires ZULIP_RUST_DATABASE_URL".into(),
@@ -568,6 +571,7 @@ async fn user_read_router(
                 .unwrap_or_default(),
             realm_domain_writes: enabled("ZULIP_RUST_REALM_DOMAIN_WRITES")?,
             realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,
+            channel_folder_writes: enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")?,
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,

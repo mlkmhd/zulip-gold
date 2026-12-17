@@ -4,7 +4,7 @@ use tokio_postgres::{Error, Transaction};
 pub(super) struct RealmWrite<'a> {
     pub transaction: Transaction<'a>,
     pub realm: i32,
-    actor: i32,
+    pub actor: i32,
     role: Option<i16>,
     pub restricts_email_domains: bool,
     pub default_code_language: String,
@@ -60,14 +60,51 @@ impl<'a> RealmWrite<'a> {
         audit: Value,
         acting_user: Option<i32>,
     ) -> Result<Vec<i32>, Error> {
+        self.audit(event_type, audit, acting_user, None).await?;
+        self.recipients().await
+    }
+
+    pub async fn audit_folder(
+        &self,
+        folder: i64,
+        event_type: i16,
+        audit: Option<Value>,
+    ) -> Result<(), Error> {
+        self.audit(
+            event_type,
+            audit.unwrap_or_else(|| serde_json::json!({})),
+            Some(self.actor),
+            Some(folder),
+        )
+        .await
+    }
+
+    async fn audit(
+        &self,
+        event_type: i16,
+        audit: Value,
+        acting_user: Option<i32>,
+        folder: Option<i64>,
+    ) -> Result<(), Error> {
         self.transaction
             .execute(
                 "INSERT INTO zulip.zerver_realmauditlog
-                (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled)
-             VALUES ($1, $2, $3, clock_timestamp(), CAST($4 AS text)::jsonb, false)",
-                &[&self.realm, &acting_user, &event_type, &audit.to_string()],
+                (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled,
+                 modified_channel_folder_id)
+             VALUES ($1, $2, $3, clock_timestamp(), CAST($4 AS text)::jsonb, false, $5)",
+                &[
+                    &self.realm,
+                    &acting_user,
+                    &event_type,
+                    &audit.to_string(),
+                    &folder,
+                ],
             )
             .await?;
+        Ok(())
+    }
+
+    pub async fn recipients(&self) -> Result<Vec<i32>, Error> {
         self.transaction.query(
             "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
             &[&self.realm],

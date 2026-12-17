@@ -24,7 +24,9 @@ use super::user_topics::{self, TopicUpdate};
 use super::{
     DraftWriteConfig, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
-    alert_words, attachments, bot_storage, channel_details, channel_folders,
+    alert_words, attachments, bot_storage, channel_details,
+    channel_folder_write::{self, Change as ChannelFolderChange},
+    channel_folders,
     channel_icon::{self, Selection as IconSelection},
     channel_id,
     channel_members::{self, Outcome as ChannelMembers},
@@ -129,6 +131,7 @@ enum WriteOperation<'a> {
     RealmDomain(&'a RealmDomainChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
+    ChannelFolder(&'a ChannelFolderChange),
     WriteStatus(&'a StatusWrite),
     CreateNavigationView,
     EditNavigationView(&'a str),
@@ -161,9 +164,20 @@ impl WriteOperation<'_> {
                 | Self::RealmDomain(RealmDomainChange::Add(..))
                 | Self::RealmPlayground(RealmPlaygroundChange::Add { .. })
                 | Self::RealmLinkifier(RealmLinkifierChange::Add(_))
+                | Self::ChannelFolder(ChannelFolderChange::Add { .. })
                 | Self::WriteStatus(_)
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
+        )
+    }
+
+    fn is_realm_setting(self) -> bool {
+        matches!(
+            self,
+            Self::RealmDomain(_)
+                | Self::RealmPlayground(_)
+                | Self::RealmLinkifier(_)
+                | Self::ChannelFolder(_)
         )
     }
 }
@@ -835,6 +849,7 @@ impl UserReads {
                         || settings.user_topic_writes
                         || settings.realm_domain_writes
                         || settings.realm_playground_writes
+                        || settings.channel_folder_writes
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.reminder_deletes
@@ -871,6 +886,9 @@ impl UserReads {
             }
             None if settings.realm_playground_writes => {
                 return Err("Realm playground writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.channel_folder_writes => {
+                return Err("Channel folder writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.linkifier_cache_manifest.is_some() => {
                 return Err("Realm linkifier writes require ZULIP_RUST_AMQP_URL".into());
@@ -1344,6 +1362,7 @@ enum ApiError {
     RealmDomainDuplicate(String),
     RealmDomainMissing(String),
     RealmPlaygroundDuplicate,
+    ChannelFolderError(&'static str),
     LinkifierDuplicatePattern,
     LinkifierCacheUnavailable,
     RealmOwnerRequired,
@@ -2081,6 +2100,73 @@ async fn write_realm_linkifier(
     .await
 }
 
+enum FolderTarget {
+    Create,
+    Reorder,
+    Update(i64),
+}
+
+pub(super) async fn create_channel_folder(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_channel_folder(state, peer, FolderTarget::Create, request).await
+}
+
+pub(super) async fn reorder_channel_folders(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_channel_folder(state, peer, FolderTarget::Reorder, request).await
+}
+
+pub(super) async fn update_channel_folder(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return channel_folder_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_channel_folder(state, peer, FolderTarget::Update(id), request).await
+}
+
+async fn write_channel_folder(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    target: FolderTarget,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return channel_folder_write::django_fallback(browser);
+    };
+    let change = match target {
+        FolderTarget::Create => ChannelFolderChange::from_post(&form),
+        FolderTarget::Reorder => ChannelFolderChange::reorder(&form),
+        FolderTarget::Update(id) => ChannelFolderChange::update(id, &form),
+    };
+    let Some(change) = change else {
+        return channel_folder_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::ChannelFolder(&change), Ok(form))),
+        Some(Endpoint::ChannelFolders),
+    )
+    .await
+}
+
 async fn prepare_realm_setting<'a>(
     write: WriteOperation<'_>,
     transaction: tokio_postgres::Transaction<'a>,
@@ -2091,6 +2177,7 @@ async fn prepare_realm_setting<'a>(
         WriteOperation::RealmDomain(input) => input.prepare(transaction, actor, realm).await?,
         WriteOperation::RealmPlayground(input) => input.prepare(transaction, actor, realm).await?,
         WriteOperation::RealmLinkifier(input) => input.prepare(transaction, actor, realm).await?,
+        WriteOperation::ChannelFolder(input) => input.prepare(transaction, actor, realm).await?,
         _ => unreachable!("only realm settings use a realm write transaction"),
     })
 }
@@ -2108,6 +2195,42 @@ async fn apply_realm_setting(
     form: &Form,
 ) -> Result<RealmWriteReply, ApiError> {
     match write {
+        WriteOperation::ChannelFolder(input) => {
+            use channel_folder_write::Rejection;
+            let result = input.apply(prepared).await?.map_err(|error| match error {
+                Rejection::AdministratorRequired => ApiError::AdministratorRequired,
+                Rejection::Missing => ApiError::ChannelFolderError("Invalid channel folder ID"),
+                Rejection::Duplicate => {
+                    ApiError::ChannelFolderError("Channel folder name already in use")
+                }
+                Rejection::InUse => ApiError::ChannelFolderError(
+                    "You need to remove all the channels from this folder to archive it.",
+                ),
+                Rejection::InvalidOrder => ApiError::ChannelFolderError("Invalid order mapping."),
+            })?;
+            let mut processed = match input {
+                ChannelFolderChange::Add { .. } => vec!["name", "description"],
+                ChannelFolderChange::Reorder(_) => vec![channel_folder_write::ORDER],
+                ChannelFolderChange::Update(..) => channel_folder_write::DETAIL_FIELDS.to_vec(),
+            };
+            if write.is_post() || form.has_query_client() {
+                processed.push("client");
+            }
+            let recipients = if result.event.is_some() {
+                prepared.recipients().await?
+            } else {
+                Vec::new()
+            };
+            let data = result
+                .id
+                .map_or_else(String::new, |id| format!(",\"channel_folder_id\":{id}"));
+            Ok(RealmWriteReply {
+                data,
+                processed: Some(processed),
+                event: result.event,
+                recipients,
+            })
+        }
         WriteOperation::RealmDomain(input) => {
             let (id, event, recipients) = match input.apply(prepared).await? {
                 realm_domain_write::Outcome::OwnerRequired => {
@@ -2616,6 +2739,11 @@ async fn respond_with_target(
                 RealmPlaygroundChange::Add { .. } => "add_realm_playground",
                 RealmPlaygroundChange::Remove(_) => "delete_realm_playground",
             },
+            Some(WriteOperation::ChannelFolder(change)) => match change {
+                ChannelFolderChange::Add { .. } => "create_channel_folder",
+                ChannelFolderChange::Reorder(_) => "reorder_realm_channel_folders",
+                ChannelFolderChange::Update(..) => "update_channel_folder",
+            },
             Some(WriteOperation::RealmLinkifier(change)) => match change {
                 RealmLinkifierChange::Add(_) => "create_linkifier",
                 RealmLinkifierChange::Update(..) => "update_linkifier",
@@ -2707,7 +2835,7 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
-            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_))) = write {
+            if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_realm.is_none() {
@@ -2763,7 +2891,7 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
-            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_))) = write {
+            if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_realm.is_none() {
@@ -2819,7 +2947,7 @@ async fn respond_with_target(
                 );
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
-            if matches!(write, WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_)) {
+            if write.is_realm_setting() {
                 let prepared = prepared_realm.expect("realm change prepared before accounting");
                 let RealmWriteReply { data, processed, event, recipients } = apply_realm_setting(write, &prepared, &form).await?;
                 if let Some(event) = event {
@@ -3300,6 +3428,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
+                | WriteOperation::ChannelFolder(_)
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
@@ -3380,6 +3509,7 @@ async fn respond_with_target(
             Endpoint::RealmExports => realm_exports::django_fallback(browser),
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
+            Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
@@ -3768,7 +3898,9 @@ fn error_response(
             "Not logged in: API authentication or user session required",
         ),
         ApiError::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", message),
-        ApiError::BadRequest(message) | ApiError::InvalidNavigationView(message) => {
+        ApiError::BadRequest(message)
+        | ApiError::InvalidNavigationView(message)
+        | ApiError::ChannelFolderError(message) => {
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", message)
         }
         ApiError::InvalidStatusEmoji(ref error) => {
@@ -4232,6 +4364,7 @@ fn error_response(
         | ApiError::RealmDomainDuplicate(_)
         | ApiError::RealmDomainMissing(_)
         | ApiError::RealmPlaygroundDuplicate
+        | ApiError::ChannelFolderError(_)
         | ApiError::LinkifierDuplicatePattern
         | ApiError::PublicSubscribersUnavailable
         | ApiError::PrivateSubscribersUnavailable

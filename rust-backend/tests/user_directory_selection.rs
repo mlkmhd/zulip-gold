@@ -295,6 +295,7 @@ async fn verify_tcp(root: &Path) {
         local_export_origins: Default::default(),
         realm_domain_writes: false,
         realm_playground_writes: false,
+        channel_folder_writes: false,
         linkifier_cache_manifest: None,
         realm_asset_policy: None,
         invitation_policy: None,

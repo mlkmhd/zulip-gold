@@ -18,6 +18,7 @@ pub mod alert_words;
 mod attachments;
 mod bot_storage;
 pub mod channel_details;
+mod channel_folder_write;
 mod channel_folders;
 pub mod channel_icon;
 mod channel_id;
@@ -130,6 +131,7 @@ pub struct UserReadConfig<'a> {
     pub local_export_origins: HashMap<i32, String>,
     pub realm_domain_writes: bool,
     pub realm_playground_writes: bool,
+    pub channel_folder_writes: bool,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -253,6 +255,7 @@ pub async fn router_with_user_reads(
     }
     let user_status_read_pilot = config.user_status_read_pilot;
     let user_status_writes = config.user_status_writes;
+    let channel_folder_writes = config.channel_folder_writes;
     if user_status_read_pilot && !browser_enabled {
         return Err("User status read pilot requires signed Django sessions".into());
     }
@@ -351,6 +354,7 @@ pub async fn router_with_user_reads(
                 || realm_playground_writes
                 || linkifier_writes
                 || user_status_writes
+                || channel_folder_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -362,6 +366,10 @@ pub async fn router_with_user_reads(
         return Err("Web writes require Django sessions and an enabled write route".into());
     }
     let user_reads = user_reads::UserReads::connect(config, locales.clone()).await?;
+    let channel_folder_read = get(user_reads::get);
+    let channel_folder_reorder = get(user_reads::get)
+        .patch(user_reads::reorder_channel_folders)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     let alert_word_route = get(user_reads::get);
     let mut alert_word_write_route = get(user_reads::get).delete(user_reads::remove_alert_words);
     if alert_word_posts {
@@ -445,11 +453,32 @@ pub async fn router_with_user_reads(
                 get(user_reads::get)
             },
         )
-        .route(channel_folders::PATH, get(user_reads::get))
+        .route(
+            channel_folders::PATH,
+            if channel_folder_writes {
+                channel_folder_reorder.clone()
+            } else {
+                channel_folder_read.clone()
+            },
+        )
         .route(bot_storage::PATH, bot_storage_route.clone())
         .route(scheduled_messages::PATH, scheduled_route.clone())
         .route(scheduled_messages::REMINDERS_PATH, reminders_route.clone())
         .route("/health/rust-alert-words", get(user_reads::ready));
+    if channel_folder_writes {
+        let create = post(user_reads::create_channel_folder)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let detail = patch(user_reads::update_channel_folder)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(channel_folder_write::CREATE_PATH, create.clone())
+            .route(channel_folder_write::DETAIL_PATH, detail.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(channel_folder_write::SESSION_CREATE_PATH, create)
+                .route(channel_folder_write::SESSION_DETAIL_PATH, detail);
+        }
+    }
     if emoji_reads {
         routes = routes.route(realm_emoji::PATH, get(user_reads::get));
     }
@@ -816,7 +845,14 @@ pub async fn router_with_user_reads(
                     get(user_reads::get)
                 },
             )
-            .route(channel_folders::SESSION_PATH, get(user_reads::get))
+            .route(
+                channel_folders::SESSION_PATH,
+                if web_writes_enabled && channel_folder_writes {
+                    channel_folder_reorder
+                } else {
+                    channel_folder_read
+                },
+            )
             .route(
                 scheduled_messages::SESSION_PATH,
                 if web_writes_enabled {

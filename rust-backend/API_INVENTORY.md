@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۶۷ از ۱۷۱ عملیات OpenAPI (۳۹٫۲٪)
-و ۶۷ از ۱۹۰ عملیات صریح وب (۳۵٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۷۰ از ۱۷۱ عملیات OpenAPI (۴۰٫۹٪)
+و ۷۰ از ۱۹۰ عملیات صریح وب (۳۶٫۸٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -74,6 +74,7 @@
 | `GET /api/v1/realm/emoji` و alias وب با `HEAD` متناظر                                                                 | ایموجی سازمان و نشانی عمومی فایل و تصویر ثابت                                                         | Rust مستقیم با تنظیم ریشهٔ نشانی یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی | Django               |
 | `GET /api/v1/realm/icon` و `GET /api/v1/realm/logo` و aliasهای وب با `HEAD` متناظر                                     | تغییرمسیر آیکن و لوگوی روز یا شب با دادهٔ سازمان، Basic/نشست، سهمیه و فعالیت                          | Rust مستقیم با تنظیم اختیاری و نقشهٔ nginx آزمایشی                               | Django               |
 | `GET /api/v1/channel_folders` و alias وب با `HEAD` متناظر                                                             | پوشه‌های سازمان با فیلتر بایگانی و ترتیب نمایش از PostgreSQL                                          | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
+| `POST /api/v1/channel_folders/create` و `PATCH` روی `/api/v1/channel_folders` و `/api/v1/channel_folders/{id}` و aliasهای وب | ایجاد، ویرایش و ترتیب‌دهی پوشه با ممیزی و اعلان اعضای فعال                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `GET /api/v1/get_stream_id` و alias وب با `HEAD` متناظر                                                               | شناسهٔ کانال مجاز همان سازمان از نام، Basic/نشست، سهمیه و فعالیت                                      | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/users/me/{stream_id}/topics` با `HEAD` متناظر                                                            | تاریخچهٔ موضوع‌های مجاز با Basic Auth، سهمیه و فعالیت؛ alias وب در Django                             | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `POST /api/v1/scheduled_messages` و alias وب                                                                        | ایجاد پیام پشتیبانی‌شده در HTTP و درج گروهی در تراکنش Django                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
@@ -728,9 +729,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/calls/nextcloud_talk/create`                   | `create-nextcloud-talk-video-call`     | `zerver.views.video_calls.create_nextcloud_talk_url`                           | Django                         |
 | `POST`   | `/api/v1/calls/webex/create`                            | `create-webex-video-call`              | `zerver.views.video_calls.make_webex_video_call`                               | Django                         |
 | `GET`    | `/api/v1/channel_folders`                               | `get-channel-folders`                  | `zerver.views.channel_folders.get_channel_folders`                             | Rust اختیاری                   |
-| `PATCH`  | `/api/v1/channel_folders`                               | `patch-channel-folders`                | `zerver.views.channel_folders.reorder_realm_channel_folders`                   | Django                         |
-| `POST`   | `/api/v1/channel_folders/create`                        | `create-channel-folder`                | `zerver.views.channel_folders.create_channel_folder`                           | Django                         |
-| `PATCH`  | `/api/v1/channel_folders/{channel_folder_id}`           | `update-channel-folder`                | `zerver.views.channel_folders.update_channel_folder`                           | Django                         |
+| `PATCH`  | `/api/v1/channel_folders`                               | `patch-channel-folders`                | `zerver.views.channel_folders.reorder_realm_channel_folders`                   | Rust اختیاری با واگذاری به Django                         |
+| `POST`   | `/api/v1/channel_folders/create`                        | `create-channel-folder`                | `zerver.views.channel_folders.create_channel_folder`                           | Rust اختیاری با واگذاری به Django                         |
+| `PATCH`  | `/api/v1/channel_folders/{channel_folder_id}`           | `update-channel-folder`                | `zerver.views.channel_folders.update_channel_folder`                           | Rust اختیاری با واگذاری به Django                         |
 | `POST`   | `/api/v1/channels/create`                               | `create-channel`                       | `zerver.views.streams.create_channel`                                          | Django                         |
 | `DELETE` | `/api/v1/default_streams`                               | `remove-default-stream`                | `zerver.views.streams.remove_default_stream`                                   | Django                         |
 | `POST`   | `/api/v1/default_streams`                               | `add-default-stream`                   | `zerver.views.streams.add_default_stream`                                      | Django                         |
@@ -953,9 +954,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/calls/nextcloud_talk/create`                   | `POST`                   | Django                                                          |
 | `/json/calls/webex/create`                            | `POST`                   | Django                                                          |
 | `/json/calls/zoom/create`                             | `POST`                   | Django                                                          |
-| `/json/channel_folders`                               | `GET`, `PATCH`           | `GET` در Rust اختیاری، نوشتن در Django                          |
-| `/json/channel_folders/create`                        | `POST`                   | Django                                                          |
-| `/json/channel_folders/{channel_folder_id}`           | `PATCH`                  | Django                                                          |
+| `/json/channel_folders`                               | `GET`, `PATCH`           | `GET` در Rust اختیاری، نوشتن اختیاری با واگذاری به Django                          |
+| `/json/channel_folders/create`                        | `POST`                   | Rust اختیاری با واگذاری به Django                                                          |
+| `/json/channel_folders/{channel_folder_id}`           | `PATCH`                  | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/channels/create`                               | `POST`                   | Django                                                          |
 | `/json/default_stream_groups/create`                  | `POST`                   | Django                                                          |
 | `/json/default_stream_groups/{group_id}`              | `DELETE`, `PATCH`        | Django                                                          |

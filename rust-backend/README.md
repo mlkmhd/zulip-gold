@@ -1884,6 +1884,24 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Manage channel folders through Rust
+
+Set `ZULIP_RUST_CHANNEL_FOLDER_WRITES=1` with PostgreSQL, RabbitMQ and
+Redis. The pilot supports creating folders with plain descriptions, changing
+one field at a time, archiving empty folders, unarchiving, and reordering.
+Folder changes commit with their audit entries and the listener publishes
+the corresponding events to active organization users. Ordering follows
+Django's handling of repeated and unknown IDs. Multi-field changes and
+descriptions with Markdown go through Django to preserve rendering and
+the sequence of writes.
+
+Use the staging `channel-folders-write-map.conf` and
+`channel-folders-routes.conf` for the verified host. Web writes require
+signed sessions and `ZULIP_RUST_WEB_POST_SCHEME`. Run
+`check_realm_domain_writes.py --folders` with the private fixture arguments
+from [the topic visibility replay](#update-topic-visibility-through-rust).
+Restore the read map and reload nginx to revert writes.
+
 ## Update user status through Rust
 
 Set `ZULIP_RUST_USER_STATUS_WRITES=1` to enable status-text updates and
