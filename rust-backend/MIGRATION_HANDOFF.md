@@ -13594,3 +13594,17 @@ client, query and shard, and one owner event per successful write. This
 included a linkifier edit delegated after authentication, plus Django
 cancellations. Three browser edits without CSRF tokens returned 403
 without charging the bucket or publishing activity or owner events.
+
+### Guest access in scheduled writes
+
+With user directory access limited to members, the isolated rehearsal
+passed 199 TLS requests and 74 owner events. Scheduling a DM to a user
+hidden from a guest returned the same error as Django and did not create
+a conversation. A shared channel permitted a DM to a visible user. An
+upload marked public to the realm but without a receipt was not claimed.
+A move to an unsubscribed public channel was rejected through the Django
+handoff. The guest could move the message to a subscribed channel.
+
+Over 24 warmed sequential samples with the private TLS proxy and Redis
+rate limiting disabled, median guest POST latency was 27.06 ms for
+Django and 14.88 ms for Rust. Session PATCH took 33.36 ms and 17.05 ms.

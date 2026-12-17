@@ -799,8 +799,10 @@ This also enables timestamp-only edits. Use
 Keep the named Django locations in `scheduled-messages-routes.conf`.
 
 The pilot accepts form POSTs and PATCHes on both aliases. It supports
-active human users in the same realm and a non-guest sender. Use a JSON
-list of recipient IDs. Rust checks the participants'
+active human users in the same realm. Use a JSON list of recipient IDs.
+For guests, Rust checks visibility through group membership or shared
+subscriptions before creating a conversation. Realm-wide file visibility
+alone does not authorize guest access. Rust checks the participants'
 send permissions, then the sender's right to initiate the conversation
 or the presence of a sent message. A rejected request that would create
 a new recipient group goes to Django to preserve group creation semantics.
@@ -835,7 +837,10 @@ the same map and rollback procedure. Run the private rehearsal with
 `--channel-writes` to include both channel and DM cases. The disposable
 fixture requires the Denmark and core team channels and the
 hamletcharacters group. It temporarily changes posting and topic
-creation permissions on Denmark.
+creation permissions on Denmark. During the guest cases the fixture
+limits access to the full user directory to members, then restores
+the original permission. Polonius must subscribe to Verona, be absent
+from Denmark and have no existing conversation with Imported User.
 
 Use an integer channel ID and a topic for creation or a change to
 channel type. For content or recipient changes Rust checks channel

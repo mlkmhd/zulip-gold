@@ -4,7 +4,9 @@ use super::database::postgres_sql;
 use crate::{
     direct_message_group::{FIND_GROUP_SQL, member_hash},
     role_permissions::has_system_group_permission,
-    send_permissions::{CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL},
+    send_permissions::{
+        CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL, HAS_INACCESSIBLE_RECIPIENTS_SQL,
+    },
 };
 
 #[derive(PartialEq, Eq)]
@@ -50,6 +52,7 @@ pub(super) async fn check(
     let people = tx.query(
         "SELECT u.id, u.role,
                 statement_timestamp() - u.date_joined < r.waiting_period_threshold * interval '24 hours' AS provisional,
+                r.can_access_all_users_group_id AS visibility_id,
                 r.direct_message_permission_group_id AS permission_id,
                 r.direct_message_initiator_group_id AS initiator_id,
                 permission.name AS permission, initiator.name AS initiator
@@ -62,9 +65,9 @@ pub(super) async fn check(
            ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
           AND initiator.is_system_group AND initiator.realm_id = r.id
          WHERE r.id = $1 AND NOT r.deactivated AND u.id = ANY($2)
-           AND u.is_active AND NOT u.is_bot AND (u.id <> $3 OR u.role <> 600)
+           AND u.is_active AND NOT u.is_bot
          ORDER BY u.id",
-        &[&realm, &members, &sender],
+        &[&realm, &members],
     ).await?;
     if people.len() != members.len() {
         return Ok(Decision::Delegate);
@@ -73,6 +76,32 @@ pub(super) async fn check(
     let sender_row = &people[members.binary_search(&sender).expect("sender in DM")];
     if members.len() == 1 {
         return Ok(Decision::Allowed);
+    }
+    // Guest visibility is checked before looking up or creating a DM group.
+    // Otherwise an attempted send could itself create shared subscriptions.
+    if sender_row.try_get::<_, i16>("role")? == 600 {
+        let visibility: i64 = sender_row.try_get("visibility_id")?;
+        let unrestricted: bool = tx
+            .query_one(
+                &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
+                &[&visibility, &&[sender][..]],
+            )
+            .await?
+            .try_get(0)?;
+        if !unrestricted {
+            let inaccessible: bool = tx
+                .query_one(
+                    &postgres_sql(HAS_INACCESSIBLE_RECIPIENTS_SQL),
+                    &[&members, &sender, &3i16, &2i16],
+                )
+                .await?
+                .try_get(0)?;
+            if inaccessible {
+                return Ok(Decision::Denied(
+                    "You do not have permission to access some of the recipients.",
+                ));
+            }
+        }
     }
     let permission = sender_row.try_get("permission")?;
     let authorized = permitted(
@@ -149,8 +178,8 @@ pub(super) async fn channel(
         "SELECT s.recipient_id, s.topics_policy, r.topics_policy AS realm_policy,
                 s.can_send_message_group_id, s.can_create_topic_group_id,
                 s.can_subscribe_group_id, s.can_add_subscribers_group_id,
-                s.history_public_to_subscribers,
-                (NOT s.invite_only OR s.is_web_public OR u.can_forge_sender OR EXISTS (
+                (s.history_public_to_subscribers AND u.role <> 600) AS history_access,
+                ((NOT s.invite_only AND u.role <> 600) OR s.is_web_public OR u.can_forge_sender OR EXISTS (
                      SELECT 1 FROM zulip.zerver_subscription sub
                      WHERE sub.recipient_id = s.recipient_id AND sub.user_profile_id = u.id AND sub.active
                 )) AS accessible,
@@ -161,7 +190,7 @@ pub(super) async fn channel(
          JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
          WHERE s.id = $1 AND r.id = $2 AND u.id = $3
            AND NOT s.deactivated AND NOT r.deactivated AND s.recipient_id IS NOT NULL
-           AND u.is_active AND NOT u.is_bot AND u.role <> 600",
+           AND u.is_active AND NOT u.is_bot",
         &[&stream, &realm, &sender],
     ).await? else {
         return Ok(None);
@@ -196,7 +225,7 @@ pub(super) async fn channel(
         )));
     }
     if !accessible
-        && (!row.try_get::<_, bool>("history_public_to_subscribers")?
+        && (!row.try_get::<_, bool>("history_access")?
             || !(groups.contains(&row.try_get("can_subscribe_group_id")?)
                 || groups.contains(&row.try_get("can_add_subscribers_group_id")?)))
     {

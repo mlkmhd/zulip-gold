@@ -317,6 +317,121 @@ def check_dm_permissions(
     return results
 
 
+def guest_edits(
+    proxy: PrivateReadProxy, owner: Actor, events: Events, when: int, upstream: str
+) -> list[ReadResult]:
+    from zerver.models import Attachment, NamedUserGroup, ScheduledMessage, Stream, UserProfile
+    from zerver.models.groups import SystemGroups
+    from zerver.models.recipients import get_direct_message_group
+
+    realm = owner.user.realm
+    guest_user = UserProfile.objects.get(realm=realm, delivery_email="polonius@zulip.com")
+    assert guest_user.is_guest and not ScheduledMessage.objects.filter(sender=guest_user).exists()
+    hidden = UserProfile.objects.get(realm=realm, delivery_email="imported-user@zulip.com")
+    original = realm.can_access_all_users_group_id
+    realm.can_access_all_users_group_id = NamedUserGroup.objects.get(
+        realm_for_sharding=realm,
+        name=SystemGroups.MEMBERS,
+    ).id
+    realm.save(update_fields=["can_access_all_users_group"])
+    try:
+        with actor(guest_user) as guest:
+            notices = Events(events.channel, guest)
+            assert get_direct_message_group([guest.id, hidden.id]) is None
+            denied = request(
+                proxy,
+                guest,
+                "POST",
+                API,
+                upstream,
+                body=urlencode(
+                    {
+                        "type": "direct",
+                        "to": json.dumps([hidden.id]),
+                        "content": INITIAL,
+                        "scheduled_delivery_timestamp": when,
+                    }
+                ),
+                status=400,
+            )
+            assert (
+                json.loads(denied[1])["msg"]
+                == "You do not have permission to access some of the recipients."
+            )
+            assert get_direct_message_group([guest.id, hidden.id]) is None
+            notices.assert_empty()
+            job = create(proxy, guest, owner, notices, when, upstream)
+            id = job["scheduled_message_id"]
+            attachment = Attachment.objects.create(
+                realm=realm,
+                owner=owner.user,
+                file_name="public.txt",
+                size=11,
+                path_id=f"{realm.id}/synthetic/{id}/public.txt",
+                is_realm_public=True,
+            )
+            try:
+                link = f"[public](/user_uploads/{attachment.path_id})"
+                detail = f"{WEB}/{id}"
+                document = request(
+                    proxy, guest, "PATCH", detail, upstream, body=urlencode({"content": link})
+                )
+                row = ScheduledMessage.objects.get(id=id, sender=guest_user)
+                assert (
+                    row.content == link
+                    and not row.has_attachment
+                    and not row.attachment_set.exists()
+                )
+                announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                fallback = (
+                    upstream
+                    if upstream == proxy.django_address
+                    else f"{upstream} : {proxy.django_address}"
+                )
+                public = Stream.objects.get(realm=realm, name="Denmark")
+                not_subscribed = request(
+                    proxy,
+                    guest,
+                    "PATCH",
+                    detail,
+                    fallback,
+                    status=400,
+                    body=urlencode({"type": "channel", "to": public.id, "topic": "Denied"}),
+                )
+                assert (
+                    json.loads(not_subscribed[1])["msg"]
+                    == "Not authorized to send to channel 'Denmark'"
+                )
+                notices.assert_empty()
+                subscribed = Stream.objects.get(realm=realm, name="Verona")
+                moved = request(
+                    proxy,
+                    guest,
+                    "PATCH",
+                    detail,
+                    upstream,
+                    body=urlencode(
+                        {
+                            "type": "channel",
+                            "to": subscribed.id,
+                            "topic": "Allowed",
+                            "content": EDITED,
+                        }
+                    ),
+                )
+                row.refresh_from_db()
+                assert row.stream_id == subscribed.id and row.content == EDITED
+                announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+            finally:
+                attachment.delete()
+                cancel(proxy, guest, notices, id)
+            events.count += notices.count
+            return [denied, document, not_subscribed, moved]
+    finally:
+        realm.can_access_all_users_group_id = original
+        realm.save(update_fields=["can_access_all_users_group"])
+
+
 def channel_edits(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -902,6 +1017,7 @@ def exercise(
     reference_edits = direct_edits(django_address) if direct_writes else []
     if channel_writes:
         reference_edits.extend(channel_edits(proxy, owner, peer, events, when, django_address))
+        reference_edits.extend(guest_edits(proxy, owner, events, when, django_address))
     original, response, original_writes = compose(django_address)
     cancel(proxy, owner, events, original["scheduled_message_id"])
     snapshot(proxy, owner, [], django_address)
@@ -916,6 +1032,7 @@ def exercise(
             edits = direct_edits(rust)
             if channel_writes:
                 edits.extend(channel_edits(proxy, owner, peer, events, when, rust))
+                edits.extend(guest_edits(proxy, owner, events, when, rust))
             for actual, expected in zip(edits, reference_edits, strict=True):
                 assert actual[:2] == expected[:2]
                 compare_read_headers(actual, expected, "scheduled edits")
@@ -954,7 +1071,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (66 if channel_writes else 46 if direct_writes else 16)
+    assert events.count == (74 if channel_writes else 46 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

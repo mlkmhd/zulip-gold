@@ -48,7 +48,6 @@ pub(crate) const CONVERSATION_EXISTS_SQL: &str = "
     )
 ";
 
-#[cfg(feature = "python")]
 pub(crate) const HAS_INACCESSIBLE_RECIPIENTS_SQL: &str = "
     SELECT EXISTS (
         SELECT 1 FROM zulip.zerver_userprofile AS u

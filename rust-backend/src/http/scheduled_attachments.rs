@@ -5,13 +5,12 @@ use tokio_postgres::{Error, Transaction};
 use super::database::postgres_sql;
 use crate::{attachment_access, scheduled_attachments as sql};
 
-// This write path admits non-guest senders only. The existing permission
-// queries also cover receipts in other realms and private channel history.
 async fn claim(
     tx: &Transaction<'_>,
     job_id: i64,
     sender: i32,
     realm: i32,
+    is_guest: bool,
     path: &str,
 ) -> Result<(), Error> {
     let Some(mut file) = tx
@@ -38,13 +37,14 @@ async fn claim(
         };
         file = refreshed;
     }
-    let public = file.try_get::<_, Option<bool>>("is_realm_public")? == Some(true)
+    let public = !is_guest
+        && file.try_get::<_, Option<bool>>("is_realm_public")? == Some(true)
         && file.try_get::<_, i32>("realm_id")? == realm;
     if file.try_get::<_, i32>("owner_id")? != sender && !public {
         let allowed: bool = tx
             .query_one(
                 &postgres_sql(attachment_access::MESSAGE_ACCESS_SQL),
-                &[&id, &sender, &false, &2i16],
+                &[&id, &sender, &is_guest, &2i16],
             )
             .await?
             .try_get(0)?;
@@ -84,8 +84,17 @@ pub(super) async fn sync(
         tx.execute(&postgres_sql(sql::UNLINK_SQL), &[&removed, &job_id])
             .await?;
     }
-    for path in added {
-        claim(tx, job_id, sender, realm, path).await?;
+    if !added.is_empty() {
+        let is_guest: bool = tx
+            .query_one(
+                "SELECT role = 600 FROM zulip.zerver_userprofile WHERE id = $1 AND realm_id = $2",
+                &[&sender, &realm],
+            )
+            .await?
+            .try_get(0)?;
+        for path in added {
+            claim(tx, job_id, sender, realm, is_guest, path).await?;
+        }
     }
     tx.execute(
         "UPDATE zulip.zerver_scheduledmessage SET has_attachment = EXISTS (
