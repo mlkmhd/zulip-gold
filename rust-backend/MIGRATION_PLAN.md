@@ -39,8 +39,9 @@ It can also resolve cross-realm recipients using Django's configured bot list.
 The channel pilot handles repeated bot requests during the owner alert
 interval. Sending a new alert still requires Django.
 The writer can requeue pending thumbnails and display placeholders or
-ready thumbnails for standalone local links and explicit Markdown images.
-Other preview layouts still require Django.
+ready thumbnails for local links in paragraphs and explicit Markdown
+images. It handles repeated links, quoted paragraphs and mixed text.
+Automatic previews in lists, tables and headings still require Django.
 The remaining Markdown, permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction

@@ -1589,6 +1589,21 @@ def pending_thumbnail_edits(
                     f'src="/user_uploads/thumbnail/{path}/840x560-anim.webp"></a></div>'
                 )
             preview(WEB, link, animated)
+            anchor = f'<a href="{url}">عکس</a>'
+            inline = (
+                '<img alt="عکس" class="inline-image" data-animated="true" '
+                'data-original-content-type="image/gif" data-original-dimensions="240x120" '
+                f'data-original-src="{url}" src="/user_uploads/thumbnail/{path}/840x560-anim.webp">'
+            )
+            # A quoted link claims the file but does not generate a preview.
+            # The first unquoted link adds one preview after its paragraph.
+            extra = animated.removeprefix(f"<p>{anchor}</p>") or "\n"
+            preview(
+                API,
+                f"> {link}\n\nSee {link} {link} !{link}\n\nNext !{link}",
+                f"<blockquote>\n<p>{anchor}</p>\n</blockquote>\n"
+                f"<p>See {anchor} {anchor} {inline}</p>{extra}<p>Next {inline}</p>",
+            )
             image.frames = 1
             image.content_type = "image/tiff"
             image.save(update_fields=["frames", "content_type"])
@@ -2492,7 +2507,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (162 if channel_writes else 102 if direct_writes else 16)
+    assert events.count == (164 if channel_writes else 104 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

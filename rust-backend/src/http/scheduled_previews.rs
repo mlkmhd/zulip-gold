@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -24,8 +25,7 @@ pub(super) async fn prepare(
     inline_images: Option<bool>,
 ) -> Result<Option<Vec<Thumbnail>>, Error> {
     let mut jobs = Vec::new();
-    let explicit = body.content.starts_with("![");
-    let mut rendered = false;
+    let explicit = body.html.contains("<zulip-image ");
     if !body.content.contains("/user_uploads/") {
         return Ok((!explicit).then_some(jobs));
     }
@@ -50,39 +50,35 @@ pub(super) async fn prepare(
     if rows.len() > 16 {
         return Ok(None);
     }
-    for row in rows {
+    let mut images = HashMap::new();
+    let mut automatic = false;
+    for row in &rows {
         let Some(enabled) = inline_images else {
             return Ok(None);
         };
-        let path: String = row.try_get("path_id")?;
+        let path: &str = row.try_get("path_id")?;
         let metadata: &str = row.try_get("metadata")?;
-        // Explicit image markup does not depend on automatic preview settings.
-        if body.uploads.contains(&path)
-            && (explicit || (enabled && row.try_get::<_, bool>("inline_image_preview")?))
-        {
-            if render_image(
-                body,
-                &path,
-                row.try_get("content_type")?,
-                row.try_get("original_width_px")?,
-                row.try_get("original_height_px")?,
-                row.try_get("frames")?,
-                metadata,
-            )
-            .is_none()
-            {
-                return Ok(None);
-            }
-            rendered = true;
+        automatic = enabled && row.try_get::<_, bool>("inline_image_preview")?;
+        if body.uploads.contains(path) {
+            images.insert(
+                path,
+                Image {
+                    mime: row.try_get("content_type")?,
+                    width: row.try_get("original_width_px")?,
+                    height: row.try_get("original_height_px")?,
+                    frames: row.try_get("frames")?,
+                    metadata,
+                },
+            );
         }
         if metadata == "[]" {
             jobs.push(Thumbnail {
                 id: row.try_get("id")?,
-                path_id: path,
+                path_id: path.to_owned(),
             });
         }
     }
-    Ok((!explicit || rendered).then_some(jobs))
+    Ok(render_images(body, &images, automatic).map(|()| jobs))
 }
 
 // StoredThumbnailFormat in zerver/lib/thumbnail.py. Display selection
@@ -144,92 +140,191 @@ fn transcode(metadata: &str, mime: Option<&str>) -> Option<String> {
     ))
 }
 
-fn render_image(
-    body: &mut Body,
-    path: &str,
-    mime: Option<&str>,
+struct Image<'a> {
+    mime: Option<&'a str>,
     width: i32,
     height: i32,
     frames: i32,
-    metadata: &str,
+    metadata: &'a str,
+}
+
+// Match only tokens emitted by scheduled_body. Text and code are already
+// escaped and cannot introduce tags. A paragraph's previews follow its
+// closing tag, in link order, regardless of the database row order.
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"</?(?:p|blockquote|li)>|<(a|zulip-image) href="/user_uploads/([^"]+)">([^<]+)</(?:a|zulip-image)>"#)
+        .expect("valid scheduled upload token")
+});
+
+fn render_images(
+    body: &mut Body,
+    images: &HashMap<&str, Image<'_>>,
+    automatic: bool,
 ) -> Option<()> {
-    // Limit this layout to one standalone link. Other block layouts
-    // have different insertion points and title rules.
-    let url = format!("/user_uploads/{path}");
-    let explicit = body.content.starts_with("![");
-    let title = body
-        .content
-        .strip_prefix(if explicit { "![" } else { "[" })?
-        .strip_suffix(&format!("]({url})"))?;
-    if !title
-        .chars()
-        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-'))
-        || body.html != format!(r#"<p><a href="{url}">{title}</a></p>"#)
-    {
+    let source = &body.html;
+    if images.is_empty() || (!automatic && !source.contains("<zulip-image ")) {
+        return (!source.contains("<zulip-image ")).then_some(());
+    }
+    let mut html = String::with_capacity(source.len());
+    let mut previews = String::new();
+    let mut seen = HashSet::new();
+    let mut quotes = 0usize;
+    let mut lists = 0usize;
+    let mut paragraph = false;
+    let mut rewritten = false;
+    let mut start = 0;
+    // Django suppresses automatic previews above 24 distinct, unquoted URLs.
+    // Use the full renderer if repeated links or quotes could affect the limit.
+    let many_links = source.matches("<a href=").nth(24).is_some();
+    for token in TOKEN.captures_iter(source) {
+        let span = token.get(0)?;
+        match span.as_str() {
+            "<blockquote>" => quotes += 1,
+            "</blockquote>" => quotes = quotes.checked_sub(1)?,
+            "<li>" => lists += 1,
+            "</li>" => lists = lists.checked_sub(1)?,
+            "<p>" => paragraph = true,
+            "</p>" => {
+                paragraph = false;
+                if !previews.is_empty() {
+                    html.push_str(&source[start..span.end()]);
+                    html.push('\n');
+                    html.push_str(&previews);
+                    previews.clear();
+                    // The original paragraph's newline precedes the inserted
+                    // children. They have no trailing whitespace of their own.
+                    start = span.end() + usize::from(source[span.end()..].starts_with('\n'));
+                }
+            }
+            _ => {
+                let path = token.get(2)?.as_str();
+                let title = token.get(3)?.as_str();
+                if &token[1] == "zulip-image" {
+                    let data = images.get(path)?;
+                    rewritten |= data.metadata != "[]";
+                    html.push_str(&source[start..span.start()]);
+                    html.push_str(&data.tag(path, Some(title))?);
+                    start = span.end();
+                } else if automatic
+                    && quotes == 0
+                    && let Some(data) = images.get(path)
+                {
+                    // List items have different insertion points and tree
+                    // traversal order. Do not select a duplicate out of order.
+                    if !paragraph || lists > 0 || many_links {
+                        return None;
+                    }
+                    if seen.insert(path) {
+                        rewritten |= data.metadata != "[]";
+                        let image = data.tag(path, None)?;
+                        previews.push_str(&format!(r#"<div class="message_inline_image"><a href="/user_uploads/{path}" title="{title}">{image}</a></div>"#));
+                    }
+                }
+            }
+        }
+    }
+    html.push_str(&source[start..]);
+    if !previews.is_empty() || html.contains("<zulip-image ") {
         return None;
     }
-    let pending = metadata == "[]";
-    let kind = match mime {
-        Some("") if !pending => " data-original-content-type".to_owned(),
-        Some(value) if !value.is_empty() => {
-            if !value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/+.-_".contains(&b))
-            {
-                return None;
-            }
-            format!(r#" data-original-content-type="{value}""#)
-        }
-        _ => String::new(),
-    };
-    let mut image = if explicit {
-        format!(r#"<img alt="{title}""#)
-    } else {
-        "<img".to_owned()
-    };
-    image.push_str(match (explicit, pending) {
-        (true, true) => r#" class="inline-image image-loading-placeholder""#,
-        (true, false) => r#" class="inline-image""#,
-        (false, true) => r#" class="image-loading-placeholder""#,
-        (false, false) => "",
-    });
-    let animated = frames > 1 && !pending;
-    if animated {
-        image.push_str(r#" data-animated="true""#);
+    // rewrite_thumbnailed_images serializes the whole document with
+    // BeautifulSoup only when a ready image replaces a placeholder.
+    // That collapses whitespace after indented code, outside the pre.
+    if rewritten && html.contains("</pre></div>\n\n") {
+        html = html.replace("</pre></div>\n\n", "</pre></div>\n");
     }
-    image.push_str(&format!(
-        r#"{kind} data-original-dimensions="{width}x{height}""#
-    ));
-    if explicit {
-        image.push_str(&format!(r#" data-original-src="{url}""#));
-    }
-    if pending {
-        image.push_str(r#" src="/static/images/loading/loader-black.svg">"#);
-    } else {
-        image.push_str(&transcode(metadata, mime)?);
-        // Django selects the first matching THUMBNAIL_OUTPUT_FORMATS
-        // entry, independently of the size of the stored thumbnails.
-        let variant = if animated {
-            "840x560-anim.webp"
-        } else {
-            "840x560.webp"
-        };
-        image.push_str(&format!(
-            r#" src="/user_uploads/thumbnail/{path}/{variant}">"#
-        ));
-    }
-    if explicit {
-        body.html = format!("<p>{image}</p>");
-    } else {
-        body.html.push_str(&format!("\n<div class=\"message_inline_image\"><a href=\"{url}\" title=\"{title}\">{image}</a></div>"));
-    }
+    body.html = html;
     Some(())
+}
+
+impl Image<'_> {
+    fn tag(&self, path: &str, alt: Option<&str>) -> Option<String> {
+        let Self {
+            mime,
+            width,
+            height,
+            frames,
+            metadata,
+        } = *self;
+        let explicit = alt.is_some();
+        let url = format!("/user_uploads/{path}");
+        let pending = metadata == "[]";
+        let kind = match mime {
+            Some("") if !pending => " data-original-content-type".to_owned(),
+            Some(value) if !value.is_empty() => {
+                if !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/+.-_".contains(&b))
+                {
+                    return None;
+                }
+                format!(r#" data-original-content-type="{value}""#)
+            }
+            _ => String::new(),
+        };
+        let mut image = if let Some(title) = alt {
+            format!(r#"<img alt="{title}""#)
+        } else {
+            "<img".to_owned()
+        };
+        image.push_str(match (explicit, pending) {
+            (true, true) => r#" class="inline-image image-loading-placeholder""#,
+            (true, false) => r#" class="inline-image""#,
+            (false, true) => r#" class="image-loading-placeholder""#,
+            (false, false) => "",
+        });
+        let animated = frames > 1 && !pending;
+        if animated {
+            image.push_str(r#" data-animated="true""#);
+        }
+        image.push_str(&format!(
+            r#"{kind} data-original-dimensions="{width}x{height}""#
+        ));
+        if explicit {
+            image.push_str(&format!(r#" data-original-src="{url}""#));
+        }
+        if pending {
+            image.push_str(r#" src="/static/images/loading/loader-black.svg">"#);
+        } else {
+            image.push_str(&transcode(metadata, mime)?);
+            // Django selects the first matching THUMBNAIL_OUTPUT_FORMATS
+            // entry, independently of the size of the stored thumbnails.
+            let variant = if animated {
+                "840x560-anim.webp"
+            } else {
+                "840x560.webp"
+            };
+            image.push_str(&format!(
+                r#" src="/user_uploads/thumbnail/{path}/{variant}">"#
+            ));
+        }
+        Some(image)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::http::scheduled_emoji::Emoji;
+
+    fn render_image(
+        body: &mut Body,
+        path: &str,
+        mime: Option<&str>,
+        width: i32,
+        height: i32,
+        frames: i32,
+        metadata: &str,
+    ) -> Option<()> {
+        let image = Image {
+            mime,
+            width,
+            height,
+            frames,
+            metadata,
+        };
+        render_images(body, &HashMap::from([(path, image)]), true)
+    }
 
     fn body(text: &str) -> Body {
         Body::render(text.to_owned(), None, &Emoji::default()).unwrap()
@@ -285,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_preview_requires_a_single_safe_link() {
+    fn pending_preview_rejects_unsafe_metadata() {
         let mut image = body("[عکس](/user_uploads/1/photo.png)");
         render_image(&mut image, "1/photo.png", None, 640, 480, 1, "[]").unwrap();
         assert!(image.html.contains("data-original-dimensions=\"640x480\""));
@@ -303,12 +398,70 @@ mod tests {
             )
             .is_none()
         );
-        for text in [
-            "> [file](/user_uploads/1/pic.txt)",
-            "See [file](/user_uploads/1/pic.txt)",
-            "[a](/user_uploads/1/pic.txt) [b](/user_uploads/1/pic.txt)",
-        ] {
-            assert!(render_image(&mut body(text), "1/pic.txt", None, 1, 2, 1, "[]").is_none());
+    }
+
+    #[test]
+    fn previews_follow_paragraphs_and_use_first_unquoted_title() {
+        let path = "1/pic.txt";
+        let a = "[a](/user_uploads/1/pic.txt)";
+        let b = "[b](/user_uploads/1/pic.txt)";
+        let mut image = body(&format!("> {b}\n\nSee {a} {b}\n\n{b}"));
+        render_image(&mut image, path, None, 1, 2, 1, "[]").unwrap();
+        assert_eq!(image.html.matches("message_inline_image").count(), 1);
+        assert!(image.html.contains("title=\"a\""));
+        assert!(image.html.contains("</a></div><p><a"));
+        let mut quoted = body(&format!("> {b}"));
+        render_image(&mut quoted, path, None, 1, 2, 1, "[]").unwrap();
+        assert!(!quoted.html.contains("<img"));
+    }
+
+    #[test]
+    fn explicit_images_require_metadata_and_ignore_preview_settings() {
+        let path = "1/pic.png";
+        let link = "[a](/user_uploads/1/pic.png)";
+        let mut image = body(&format!("Here !{link} {link} !{link}"));
+        assert!(render_images(&mut image, &HashMap::new(), true).is_none());
+        let data = Image {
+            mime: None,
+            width: 1,
+            height: 2,
+            frames: 1,
+            metadata: "[]",
+        };
+        render_images(&mut image, &HashMap::from([(path, data)]), false).unwrap();
+        assert_eq!(image.html.matches("<img ").count(), 2);
+        assert!(!image.html.contains("message_inline_image"));
+        assert!(!image.html.contains("zulip-image"));
+    }
+
+    #[test]
+    fn only_ready_images_reserialize_whitespace_after_code() {
+        let path = "1/pic.png";
+        for (metadata, whitespace) in [("[]", "\n\n"), ("[{}]", "\n")] {
+            let mut image = body("Here [a](/user_uploads/1/pic.png)\n\n    code\n\nEnd");
+            render_image(&mut image, path, Some("image/png"), 1, 2, 1, metadata).unwrap();
+            assert!(
+                image
+                    .html
+                    .ends_with(&format!("</pre></div>{whitespace}<p>End</p>"))
+            );
         }
+    }
+
+    #[test]
+    fn previews_keep_link_order_across_different_uploads() {
+        let data = || Image {
+            mime: None,
+            width: 3,
+            height: 4,
+            frames: 1,
+            metadata: "[]",
+        };
+        let images = HashMap::from([("1/a.png", data()), ("1/b.png", data())]);
+        let mut image = body("Here [b](/user_uploads/1/b.png) [a](/user_uploads/1/a.png)");
+        render_images(&mut image, &images, true).unwrap();
+        let previews = image.html.split_once("</p>\n").unwrap().1;
+        assert!(previews.contains("</div><div"));
+        assert!(previews.find("title=\"b\"").unwrap() < previews.find("title=\"a\"").unwrap());
     }
 }

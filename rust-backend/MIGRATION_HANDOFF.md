@@ -14179,3 +14179,28 @@ samples per implementation, median API creation took 14.58 ms in Rust
 and 30.31 ms in Django. Session edits took 13.92 ms and 31.24 ms
 respectively. The benchmark checked upstream selection, stored HTML,
 the attachment, owner events and the absence of new thumbnail jobs.
+
+### Mixed image layouts for scheduled writes
+
+The Rust writer places explicit images inline and collects automatic
+previews in link order after the first unquoted paragraph. A repeated
+link does not duplicate its preview. Rewriting a ready image also
+collapses the extra newline after indented code, matching Django's
+HTML serialization. Automatic previews in headings, lists and tables
+still go to Django.
+
+Of 9,176 generated combinations, Rust accepted 8,808 and matched the
+reference HTML and attachment paths on all of them. The isolated
+channel replay verified rollback, attachment changes, thumbnail work
+and 164 private events over 478 HTTPS requests. With automatic previews
+disabled and with the setting omitted, the two runs each recorded
+320 requests and 104 events. The accounting run verified 51 requests,
+51 quota charges, 51 activities and 24 owner events.
+
+Both Clippy configurations, focused type and lint checks, 377 Rust
+tests (17 ignored) and 311 serial Django tests passed. With 24 warmed
+samples per implementation, median API creation for a repeated link
+took 16.61 ms in Rust and 35.44 ms in Django. Session edits with mixed
+images took 15.96 ms and 38.39 ms respectively. The benchmark checked
+the actual upstream, saved previews, attachment link, owner events
+and absence of new thumbnail jobs for ready images.

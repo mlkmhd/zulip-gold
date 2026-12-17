@@ -99,6 +99,12 @@ fn inline(
     let mut at_start = true;
     while let Some(start) = line.find(|c| matches!(c, '~' | '`' | '[') || (!keycap && c == '*')) {
         let (before, token) = line.split_at(start);
+        let explicit = token.starts_with('[') && before.ends_with('!');
+        let before = if explicit {
+            &before[..before.len() - 1]
+        } else {
+            before
+        };
         emoji.text(html, before, at_start, false)?;
         at_start = false;
         if let Some(rest) = token.strip_prefix('`') {
@@ -116,7 +122,7 @@ fn inline(
             }
             if token.starts_with('[') {
                 let (link, after) = token.split_at(token.find(')')? + 1);
-                let (path, anchor) = document(link, realm_url)?;
+                let (path, anchor) = document(link, realm_url, explicit)?;
                 html.push_str(&anchor);
                 uploads.insert(path.to_owned());
                 // Bound sequential attachment lookups on the shared writer.
@@ -171,7 +177,11 @@ fn document_extension(extension: &str) -> bool {
     )
 }
 
-fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, String)> {
+fn document<'a>(
+    content: &'a str,
+    realm_url: Option<&str>,
+    explicit: bool,
+) -> Option<(&'a str, String)> {
     let (label, url) = content
         .strip_prefix('[')?
         .strip_suffix(')')?
@@ -227,6 +237,17 @@ fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, S
         {
             return None;
         }
+    }
+    // The preview pass replaces these tags using realm-scoped metadata.
+    // Only the validated, unescaped local path and plain label are allowed.
+    if explicit {
+        if url.strip_prefix("/user_uploads/")? != path {
+            return None;
+        }
+        return Some((
+            path,
+            format!(r#"<zulip-image href="{url}">{label}</zulip-image>"#),
+        ));
     }
     // Matching the host is enough to claim a file. Only a matching
     // scheme *and* host result in a relative href.
@@ -508,14 +529,7 @@ impl Body {
         emoji: &Emoji<'_>,
         language: &str,
     ) -> Option<Self> {
-        // Validate an explicit image with the same link parser. The preview
-        // pass requires its metadata and replaces the provisional anchor.
-        let source = if content.starts_with("![") {
-            &content[1..]
-        } else {
-            &content
-        };
-        let (html, uploads, markers) = Self::render_blocks(source, realm_url, emoji, language)?;
+        let (html, uploads, markers) = Self::render_blocks(&content, realm_url, emoji, language)?;
         Some(Self {
             content,
             html,
@@ -1093,7 +1107,7 @@ mod tests {
             "۱. @**مثال**",
             "1. example\n\n    indented",
             "> ```\n> x\n> ```",
-            "text ![image](/user_uploads/1/a.txt)",
+            "text ![image](/user_uploads/1/a.txt?download=1)",
             "[doc](/user_uploads/1/a.txt) <script>",
             "@**Me**",
             "**a *b***",

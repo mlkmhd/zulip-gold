@@ -907,16 +907,19 @@ extensions. To enable pending thumbnails, set
 and publish to the durable RabbitMQ `thumbnail` queue. Without the
 setting, messages matching image metadata go to Django.
 
-When both the site and realm allow inline previews, a standalone
-root-relative image link gets a preview. Explicit Markdown images
-such as `![Photo](/user_uploads/1/a/photo.png)` can also render when
-automatic previews are off. Both forms use a loading placeholder
+When both the site and realm allow inline previews, root-relative
+image links in paragraphs get previews in link order. Each image
+gets one preview after its first unquoted paragraph, even if linked
+multiple times. Explicit Markdown images such as
+`![Photo](/user_uploads/1/a/photo.png)` render in place each time,
+even when automatic previews are off. Both forms use a loading placeholder
 while the thumbnail is pending. For existing thumbnails the writer
 uses the repository's 840×560 WebP defaults, selects the animated
 variant for multiple frames and uses the largest stored pixel area
 for a transcoded image. Keep the output formats and inline MIME list
 in sync with `zerver/lib/thumbnail.py` and `zerver/lib/mime_types.py`.
-Other layouts and unsupported metadata still go to Django.
+Automatic previews in lists, tables, headings or messages with more
+than 24 links, and unsupported metadata still go to Django.
 Discovery scans the Markdown source before rendering, so
 even a link inside code can queue work without claiming the file.
 Each pending image queues once per render in image ID order. Creation
