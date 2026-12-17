@@ -144,7 +144,7 @@ impl ScheduledWrite {
         transaction: Transaction<'a>,
         sender: i32,
         realm: i32,
-    ) -> Result<Option<Prepared<'a>>, Error> {
+    ) -> Result<Preparation<'a>, Error> {
         let mut previous_body = None;
         let mut target = self.target.clone();
         let mut topic = self.topic.clone();
@@ -157,15 +157,17 @@ impl ScheduledWrite {
                  FOR NO KEY UPDATE OF m",
                 &[&id, &sender, &realm],
             ).await? else {
-                return Ok(None);
+                return Ok(Preparation::Missing);
             };
             let kind: i16 = job.try_get("type")?;
-            if !matches!(kind, STREAM | DM_GROUP)
-                || (kind == STREAM && !self.config.channels)
-                || job.try_get::<_, bool>("delivered")?
-                || (job.try_get::<_, bool>("failed")? && self.timestamp.is_none())
-            {
-                return Ok(None);
+            if !matches!(kind, STREAM | DM_GROUP) || (kind == STREAM && !self.config.channels) {
+                return Ok(Preparation::Delegate);
+            }
+            if job.try_get::<_, bool>("delivered")? {
+                return Ok(Preparation::Delivered);
+            }
+            if job.try_get::<_, bool>("failed")? && self.timestamp.is_none() {
+                return Ok(Preparation::NeedsTime);
             }
             let recipient: i32 = job.try_get("recipient_id")?;
             let stream: Option<i64> = job.try_get("stream_id")?;
@@ -174,19 +176,20 @@ impl ScheduledWrite {
             // maps legacy empty-topic aliases nor changes a direct message.
             if target.is_none() && self.body.is_none() {
                 let topic = if kind == STREAM {
-                    let Some(raw) = topic else { return Ok(None) };
+                    let Some(raw) = topic else {
+                        return Ok(Preparation::Delegate);
+                    };
                     if validate_topic(&raw).is_err() {
-                        return Ok(None);
+                        return Ok(Preparation::Delegate);
                     }
                     truncate(&raw, MAX_TOPIC_LENGTH, "...").into_owned()
                 } else {
                     previous_topic
                 };
-                return Ok(Some(Prepared {
+                return Ok(Preparation::Ready(Prepared {
                     transaction,
                     sender,
                     realm,
-                    decision: Decision::Allowed,
                     destination: Destination::Resolved {
                         recipient,
                         stream,
@@ -202,12 +205,12 @@ impl ScheduledWrite {
                 && let Some(requested) = &target
                 && matches!(requested, Target::Channel(_)) != (kind == STREAM)
             {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             }
             if target.is_none() {
                 target = Some(if kind == STREAM {
                     let Some(stream) = stream else {
-                        return Ok(None);
+                        return Ok(Preparation::Delegate);
                     };
                     Target::Channel(stream)
                 } else {
@@ -216,7 +219,7 @@ impl ScheduledWrite {
                         &[&recipient],
                     ).await?.iter().map(|row| row.try_get(0)).collect::<Result<Vec<i32>, _>>()?;
                     if !members.contains(&sender) {
-                        return Ok(None);
+                        return Ok(Preparation::Delegate);
                     }
                     Target::Direct(members)
                 });
@@ -224,7 +227,7 @@ impl ScheduledWrite {
             topic.get_or_insert(previous_topic);
         }
         let Some(body) = self.body.as_ref().or(previous_body.as_ref()) else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         for rule in transaction
             .query(
@@ -234,7 +237,7 @@ impl ScheduledWrite {
             .await?
         {
             if !body.unaffected_by(rule.try_get(0)?) {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             }
         }
         let (destination, decision) = match target.expect("creation or locked job supplies target")
@@ -245,22 +248,19 @@ impl ScheduledWrite {
                 members.dedup();
                 let decision =
                     scheduled_permissions::check(&transaction, sender, realm, &members).await?;
-                if decision == Decision::Delegate {
-                    return Ok(None);
-                }
                 (Destination::Direct(members), decision)
             }
             Target::Channel(stream) => {
                 let raw = topic.expect("channel has a topic");
                 let Ok(normalized) = normalize_channel_topic(&raw, "general chat") else {
-                    return Ok(None);
+                    return Ok(Preparation::Delegate);
                 };
                 let checked = truncate(normalized, MAX_TOPIC_LENGTH, "...");
                 let Some((recipient, decision)) =
                     scheduled_permissions::channel(&transaction, sender, realm, stream, &checked)
                         .await?
                 else {
-                    return Ok(None);
+                    return Ok(Preparation::Delegate);
                 };
                 // Without a recipient change, Django stores the edited topic
                 // verbatim after validation and truncation.
@@ -268,7 +268,7 @@ impl ScheduledWrite {
                     checked.into_owned()
                 } else {
                     if validate_topic(&raw).is_err() {
-                        return Ok(None);
+                        return Ok(Preparation::Delegate);
                     }
                     truncate(&raw, MAX_TOPIC_LENGTH, "...").into_owned()
                 };
@@ -282,8 +282,12 @@ impl ScheduledWrite {
                 )
             }
         };
-        Ok(Some(Prepared {
-            decision,
+        match decision {
+            Decision::Delegate => return Ok(Preparation::Delegate),
+            Decision::Denied(reason) => return Ok(Preparation::Denied(reason)),
+            Decision::Allowed => {}
+        }
+        Ok(Preparation::Ready(Prepared {
             transaction,
             destination,
             sender,
@@ -292,8 +296,18 @@ impl ScheduledWrite {
     }
 }
 
+// Only Ready owns the transaction and can write. Report rejections to
+// the client after normal activity, quota and delivery time validation.
+pub(super) enum Preparation<'a> {
+    Delegate,
+    Missing,
+    Delivered,
+    NeedsTime,
+    Denied(&'static str),
+    Ready(Prepared<'a>),
+}
+
 pub(super) struct Prepared<'a> {
-    pub decision: Decision,
     transaction: Transaction<'a>,
     destination: Destination,
     sender: i32,

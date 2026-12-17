@@ -42,7 +42,7 @@ use super::{
     realm_domains, realm_emoji,
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
-    scheduled_write::ScheduledWrite,
+    scheduled_write::{Preparation, ScheduledWrite},
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
@@ -1689,6 +1689,19 @@ async fn write_scheduled_message(
     respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
 }
 
+fn require_scheduled_write(
+    prepared: Preparation<'_>,
+) -> Result<super::scheduled_write::Prepared<'_>, ApiError> {
+    match prepared {
+        Preparation::Ready(write) => Ok(write),
+        Preparation::Missing => Err(ApiError::ScheduledJobNotFound(JobKind::Message)),
+        Preparation::Delivered => Err(ApiError::ScheduledMessageAlreadySent),
+        Preparation::NeedsTime => Err(ApiError::ScheduledDeliveryTimeNotInFuture),
+        Preparation::Denied(reason) => Err(ApiError::ScheduledPermissionDenied(reason)),
+        Preparation::Delegate => unreachable!("delegation precedes recording activity"),
+    }
+}
+
 fn delivery_time(timestamp: i64) -> Result<SystemTime, ApiError> {
     let seconds =
         u64::try_from(timestamp).map_err(|_| ApiError::ScheduledDeliveryTimeNotInFuture)?;
@@ -1838,7 +1851,7 @@ async fn respond_with_target(
             None
         };
         let mut scheduled_writer = None;
-        let mut prepared = None;
+        let mut prepared = Preparation::Delegate;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
@@ -1886,7 +1899,7 @@ async fn respond_with_target(
             if let Some(WriteOperation::ScheduleMessage(input)) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
-                if prepared.is_none() {
+                if matches!(prepared, Preparation::Delegate) {
                     delegate_scheduled = true;
                     return Ok(String::new());
                 }
@@ -1926,7 +1939,7 @@ async fn respond_with_target(
             if let Some(WriteOperation::ScheduleMessage(input)) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
-                if prepared.is_none() {
+                if matches!(prepared, Preparation::Delegate) {
                     delegate_scheduled = true;
                     return Ok(String::new());
                 }
@@ -2146,10 +2159,7 @@ async fn respond_with_target(
             }
             if let WriteOperation::ScheduleMessage(input) = write {
                 let delivery = input.timestamp.map(delivery_time).transpose()?;
-                let prepared = prepared.expect("scheduled write validated before recording activity");
-                if let super::scheduled_permissions::Decision::Denied(reason) = prepared.decision {
-                    return Err(ApiError::ScheduledPermissionDenied(reason));
-                }
+                let prepared = require_scheduled_write(prepared)?;
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
                 let queue = activity.notification_queue(realm_id, user_id).await
                     .ok_or(ApiError::NotificationUnavailable)?;

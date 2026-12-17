@@ -13568,3 +13568,17 @@ linked HTML. The full run passed 181 TLS requests and 66 owner events.
 The same 24-sample multi-paragraph PATCH benchmark measured 28.22 ms
 for Django and 13.83 ms for Rust with the three default rules present.
 Patterns without a provably absent marker still require Django.
+
+### Scheduled edit rejections over Rust HTTP
+
+The full rehearsal passed 185 TLS requests with 66 owner events.
+A supported content edit returned 404 for another user's message,
+400 for a delivered message and 400 for a failed message without a
+new delivery time. An invalid timestamp took precedence over the
+ownership error. No rejection produced an owner event. A subsequent
+recipient and time edit cleared the previous failure.
+
+For 24 warmed API requests per rejection through the private proxy,
+median Django and Rust times were 10.27 and 5.39 ms for another user's
+message, 9.27 and 5.45 ms after delivery, and 8.89 and 5.41 ms for the
+missing retry time. Redis rate limiting was disabled in these samples.

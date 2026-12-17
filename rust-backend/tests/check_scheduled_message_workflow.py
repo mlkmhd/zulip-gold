@@ -500,7 +500,29 @@ def exercise(
         assert row.to_dict()["to"] == [owner.id]
         announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
         detail = f"{API}/{id}"
-        denied = request(proxy, peer, "PATCH", detail, fallback, body="content=denied", status=404)
+        denied = request(proxy, peer, "PATCH", detail, upstream, body="content=denied", status=404)
+        past = request(
+            proxy,
+            peer,
+            "PATCH",
+            detail,
+            upstream,
+            body="content=denied&scheduled_delivery_timestamp=1",
+            status=400,
+        )
+        assert json.loads(past[1])["msg"] == "Scheduled delivery time must be in the future."
+        ScheduledMessage.objects.filter(id=id).update(delivered=True)
+        sent = request(
+            proxy, owner, "PATCH", f"{WEB}/{id}", upstream, body="content=sent", status=400
+        )
+        assert json.loads(sent[1])["msg"] == "Scheduled message was already sent"
+        ScheduledMessage.objects.filter(id=id).update(
+            delivered=False, failed=True, failure_message="Synthetic failure"
+        )
+        failed = request(proxy, owner, "PATCH", detail, upstream, body="content=failed", status=400)
+        assert json.loads(failed[1])["msg"] == "Scheduled delivery time must be in the future."
+        row.refresh_from_db()
+        assert row.content == "سلام **دنیا**." and row.failure_message == "Synthetic failure"
         events.assert_empty()
         move = request(
             proxy,
@@ -512,11 +534,17 @@ def exercise(
                 {
                     "type": "direct",
                     "to": json.dumps([peer.id, owner.id, peer.id]),
+                    "scheduled_delivery_timestamp": when + 120,
                 }
             ),
         )
         row.refresh_from_db()
         assert row.to_dict()["to"] == [peer.id]
+        assert (
+            not row.failed
+            and row.failure_message is None
+            and row.scheduled_timestamp.timestamp() == when + 120
+        )
         assert row.content == "سلام **دنیا**." and not row.read_by_sender
         announce(events, {"op": "update", "scheduled_message": row.to_dict()})
         policies = check_dm_permissions(proxy, owner, events, id, upstream)
@@ -659,6 +687,9 @@ def exercise(
             attachment.delete()
         return [
             denied,
+            past,
+            sent,
+            failed,
             move,
             *policies,
             linked,
