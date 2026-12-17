@@ -9,6 +9,7 @@ from time import perf_counter, time
 from urllib.parse import urlencode
 
 from check_draft_workflow import Actor, Events
+from django.conf import settings
 from read_activity_fixture import ActivityObserver
 from read_proxy_fixture import PrivateReadProxy, wait_until
 from read_quota_fixture import QuotaCounter
@@ -32,9 +33,11 @@ def exercise(
 ) -> None:
     from django.utils.timezone import now as timezone_now
 
+    from analytics.models import UserCount
+    from zerver.lib.queue import mobile_notifications_queue_name
     from zerver.lib.streams import create_stream_if_needed
     from zerver.lib.user_message import DEFAULT_HISTORICAL_FLAGS
-    from zerver.models import Message, NamedUserGroup, Recipient, UserMessage
+    from zerver.models import Message, NamedUserGroup, PushDeviceToken, Recipient, UserMessage
     from zerver.models.clients import get_client
 
     realm = admin.user.realm
@@ -51,6 +54,28 @@ def exercise(
     )
     existing_mask = int(UserMessage.flags.mentioned | UserMessage.flags.read)
     replies: list[dict[str, object]] = []
+    mobile = mobile_notifications_queue_name(member.id)
+    assert events.channel.queue_declare(mobile, durable=True).method.message_count == 0
+    tokens = PushDeviceToken.objects.filter(user=member.user)
+    assert not tokens.exists()
+    stats = UserCount.objects.filter(
+        user=member.user, property__in=["messages_read::hour", "messages_read_interactions::hour"]
+    )
+    initial_stats = dict(stats.values_list("id", "value"))
+
+    def restore_stats() -> None:
+        stats.exclude(id__in=initial_stats).delete()
+        for id, value in initial_stats.items():
+            stats.filter(id=id).update(value=value)
+
+    def verify_stats(read: int, interactions: int) -> None:
+        totals = dict.fromkeys(["messages_read::hour", "messages_read_interactions::hour"], 0)
+        for id, name, value in stats.values_list("id", "property", "value"):
+            totals[name] += value - initial_stats.get(id, 0)
+        assert totals == {
+            "messages_read::hour": read,
+            "messages_read_interactions::hour": interactions,
+        }
 
     def message(recipient: int | None) -> Message:
         assert recipient is not None
@@ -66,12 +91,13 @@ def exercise(
             sending_client=client,
         )
 
-    first, history, hidden = (
-        message(channel.recipient_id) for channel in (public, public, restricted)
-    )
-    rows = UserMessage.objects.filter(
-        user_profile=member.user, message_id__in=[first.id, history.id, hidden.id]
-    )
+    first = message(public.recipient_id)
+    history = message(public.recipient_id)
+    hidden = message(restricted.recipient_id)
+    unregistered = message(public.recipient_id)
+    registered = message(public.recipient_id)
+    all_ids = [first.id, history.id, hidden.id, unregistered.id, registered.id]
+    rows = UserMessage.objects.filter(user_profile=member.user, message_id__in=all_ids)
 
     def request(
         path: str,
@@ -155,6 +181,7 @@ def exercise(
         wait_until(unauthenticated, timeout=30)
 
     def replay(upstream: str, fallback: str) -> float:
+        restore_stats()
         rows.delete()
         UserMessage.objects.create(user_profile=member.user, message=first, flags=existing_mask)
         request(API, upstream, "starred", "add", [first.id, hidden.id], status=400)
@@ -195,6 +222,44 @@ def exercise(
             )
             for index in range(6)
         ]
+        read = int(UserMessage.flags.read)
+        push = int(UserMessage.flags.active_mobile_push_notification)
+        UserMessage.objects.bulk_create(
+            [
+                UserMessage(user_profile=member.user, message=message, flags=push)
+                for message in (unregistered, registered)
+            ]
+        )
+        request(
+            WEB,
+            upstream,
+            "read",
+            "add",
+            [unregistered.id, hidden.id, unregistered.id],
+            changed=[unregistered.id, unregistered.id],
+        )
+        assert int(rows.get(message=unregistered).flags) == read
+        assert not rows.filter(message=hidden).exists()
+        assert events.channel.basic_get(mobile, auto_ack=True)[0] is None
+        verify_stats(2, 1)
+        token = tokens.create(
+            user=member.user, kind=PushDeviceToken.FCM, token="stage-three-explicit-read-proof"
+        )
+        try:
+            request(API, upstream, "read", "add", [registered.id], changed=[registered.id])
+            assert int(rows.get(message=registered).flags) == read | push
+            method, properties, payload = events.channel.basic_get(mobile, auto_ack=True)
+            assert method is not None and not method.redelivered and properties.delivery_mode == 2
+            assert json.loads(payload) == {
+                "type": "remove",
+                "user_profile_id": member.id,
+                "message_ids": [registered.id],
+            }
+            request(WEB, upstream, "read", "add", [registered.id, hidden.id], changed=[])
+            assert events.channel.basic_get(mobile, auto_ack=True)[0] is None
+            verify_stats(3, 2)
+        finally:
+            token.delete()
         events.assert_empty()
         return median(timings[2:])
 
@@ -202,7 +267,12 @@ def exercise(
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, replies = replies, []
-        with rust_http_service(environment) as port:
+        with rust_http_service(
+            {
+                **environment,
+                "ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS": str(settings.MOBILE_NOTIFICATIONS_SHARDS),
+            }
+        ) as port:
             upstream = f"127.0.0.1:{port}"
             proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
             ready()
@@ -214,20 +284,21 @@ def exercise(
         proxy.disable_route(ROUTES)
         ready()
         request(WEB, proxy.django_address, "hide_link_previews", "remove", [], changed=[])
-        counters[member.id].verify_total(29)
+        counters[member.id].verify_total(35)
         events.assert_empty()
         activity.assert_empty()
-        assert events.count == 23
+        assert events.count == 29
         print(
             f"{proxy.requests} flag TLS requests, {activity.count} quota charges and activities, "
-            f"{events.count} ordered owner events"
+            f"{events.count} ordered owner events and two push removals"
         )
         print(
             f"Median collapse POST over four warmed samples: Django {django_ms:.2f} ms, "
             f"Rust {rust_ms:.2f} ms"
         )
     finally:
-        Message.objects.filter(id__in=[first.id, history.id, hidden.id]).delete()
+        restore_stats()
+        Message.objects.filter(id__in=all_ids).delete()
         recipients = [public.recipient_id, restricted.recipient_id]
         public.delete()
         restricted.delete()

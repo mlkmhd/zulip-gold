@@ -1936,7 +1936,10 @@ Set `ZULIP_RUST_MESSAGE_FLAG_WRITES=1` for `POST /api/v1/messages/flags`
 and `POST /json/messages/flags`. The listener adds or removes
 `starred`, `collapsed` and `hide_link_previews`. It validates access before
 creating historical receipts and sends the owner an `update_message_flags`
-event after commit. Other flags and invalid forms go to Django.
+event after commit. Set `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` to
+Django's mobile shard count to add the `read` flag by message ID.
+That operation updates read statistics and clears push notifications
+for the changed messages. Unsupported flags and invalid forms go to Django.
 
 Use the staging `message-flags-write-map.conf` and
 `message-flags-write-routes.conf` for the verified host with PostgreSQL,

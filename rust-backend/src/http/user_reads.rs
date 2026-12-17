@@ -1724,18 +1724,12 @@ impl UserReads {
             .await
             .map_err(ApiError::database_unavailable)?;
         let transaction = writer.transaction().await?;
-        let event = match change.apply(&transaction, user, realm).await? {
+        let updates = match change.apply(&transaction, user, realm).await? {
             message_flag_write::Outcome::InvalidMessage => return Err(ApiError::InvalidMessage),
-            message_flag_write::Outcome::Updated(event) => event,
+            message_flag_write::Outcome::Updated(updates) => updates,
         };
         transaction.commit().await?;
-        publisher
-            .notify_user(queue, user, event)
-            .await
-            .map_err(|error| {
-                eprintln!("Could not confirm message flag notification for user {user}: {error}");
-                ApiError::NotificationUnavailable
-            })
+        self.notify_read(publisher, queue, user, updates).await
     }
 
     async fn update_subscription_settings(
@@ -3368,7 +3362,9 @@ pub(super) async fn write_message_flags(
     let Ok(form) = Form::parse(request).await else {
         return message_flag_write::django_fallback(browser);
     };
-    let Some(change) = MessageFlagChange::from_form(&form) else {
+    let Some(change) =
+        MessageFlagChange::from_form(&form, state.message_read_mobile_shards.is_some())
+    else {
         return message_flag_write::django_fallback(browser);
     };
     respond(

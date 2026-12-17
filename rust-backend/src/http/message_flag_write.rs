@@ -4,10 +4,14 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio_postgres::{Error, Transaction};
 
-use super::{form::Form, message_access::VISIBLE_MESSAGES};
+use super::{
+    form::Form,
+    message_access::VISIBLE_MESSAGES,
+    message_read_write::{self, Delivery},
+};
 
 pub(super) const PATH: &str = "/api/v1/messages/flags";
 pub(super) const SESSION_PATH: &str = "/json/messages/flags";
@@ -23,7 +27,7 @@ pub(super) struct Change {
 
 pub(super) enum Outcome {
     InvalidMessage,
-    Updated(Value),
+    Updated(Delivery),
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
@@ -40,7 +44,7 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 }
 
 impl Change {
-    pub fn from_form(form: &Form) -> Option<Self> {
+    pub fn from_form(form: &Form, read_enabled: bool) -> Option<Self> {
         if form.post_value("method").is_some() {
             return None;
         }
@@ -50,6 +54,7 @@ impl Change {
             _ => return None,
         };
         let (flag, mask) = match form.value("flag")? {
+            "read" if read_enabled && add => ("read", 1),
             "starred" => ("starred", 1 << 1),
             "collapsed" => ("collapsed", 1 << 2),
             "hide_link_previews" => ("hide_link_previews", 1 << 13),
@@ -91,6 +96,11 @@ impl Change {
                 (value & self.mask != 0) != self.add
             })
             .collect();
+        if self.flag == "read" {
+            return Ok(Outcome::Updated(
+                message_read_write::mark_read(transaction, user, realm, &messages).await?,
+            ));
+        }
         let absent = messages
             .iter()
             .copied()
@@ -134,9 +144,12 @@ impl Change {
                 .await?;
         }
         let op = if self.add { "add" } else { "remove" };
-        Ok(Outcome::Updated(json!({
-            "type": "update_message_flags", "op": op, "operation": op,
-            "flag": self.flag, "messages": messages, "all": false,
-        })))
+        Ok(Outcome::Updated(Delivery {
+            event: json!({
+                "type": "update_message_flags", "op": op, "operation": op,
+                "flag": self.flag, "messages": messages, "all": false,
+            }),
+            push_message_ids: Vec::new(),
+        }))
     }
 }
