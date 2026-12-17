@@ -288,6 +288,9 @@ def main() -> None:
     additional.add_argument(
         "--subscription-settings", action="store_true", help="replay subscription setting writes"
     )
+    additional.add_argument(
+        "--invitations", action="store_true", help="replay invitation revocation"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -325,6 +328,7 @@ def main() -> None:
         or args.typing
         or args.emoji
         or args.subscription_settings
+        or args.invitations
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -425,6 +429,15 @@ def main() -> None:
             "ZULIP_RUST_SUBSCRIPTION_WRITES",
             SUBSCRIPTION_MAP,
             exercise_subscriptions,
+        )
+    elif args.invitations:
+        from check_invitation_writes import MAP as INVITATIONS_MAP
+        from check_invitation_writes import exercise as exercise_invitations
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_INVITATION_WRITES",
+            INVITATIONS_MAP,
+            exercise_invitations,
         )
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise

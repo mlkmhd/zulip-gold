@@ -131,6 +131,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_INVITATION_READ_POLICY").is_some() {
                 return Err("Invitation-list pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_INVITATION_WRITES")? {
+                return Err("Invitation writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_REALM_ASSET_POLICY").is_some() {
                 return Err("Realm asset reads require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -621,6 +624,7 @@ async fn user_read_router(
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,
             invitation_policy,
+            invitation_writes: enabled("ZULIP_RUST_INVITATION_WRITES")?,
             channel_topics_lowercase_file: channel_topics_lowercase_file.as_deref(),
             emoji_url_base: emoji_url_base.as_deref(),
             rate_limit: redis_url.as_deref().map(|url| RateLimitConfig {

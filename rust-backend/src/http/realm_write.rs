@@ -100,8 +100,17 @@ impl<'a> RealmWrite<'a> {
         audit: Value,
         acting_user: Option<i32>,
     ) -> Result<Vec<i32>, Error> {
-        self.audit(event_type, audit, acting_user, None).await?;
+        self.audit_as(event_type, audit, acting_user).await?;
         self.recipients().await
+    }
+
+    pub async fn audit_as(
+        &self,
+        event_type: i16,
+        audit: Value,
+        acting_user: Option<i32>,
+    ) -> Result<(), Error> {
+        self.audit(event_type, audit, acting_user, None).await
     }
 
     pub async fn audit_folder(

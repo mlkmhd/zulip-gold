@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۸۵ از ۱۷۱ عملیات OpenAPI (۴۹٫۷٪)
-و ۸۶ از ۱۹۰ عملیات صریح وب (۴۵٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۸۷ از ۱۷۱ عملیات OpenAPI (۵۰٫۹٪)
+و ۸۸ از ۱۹۰ عملیات صریح وب (۴۶٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -42,6 +42,7 @@
 | `POST /api/v1/typing` و `POST /api/v1/messages/{message_id}/typing` و aliasهای وب                                     | اعلان تایپ پیام تازه و ویرایش، دسترسی و مهلت ویرایش، تنظیم دریافت و سقف اعضای کانال                      | Rust و nginx آزمایشی با واگذاری ورودی پشتیبانی‌نشده به Django                        | Django               |
 | `DELETE /api/v1/realm/emoji/{emoji_name}` و alias وب                                                                  | غیرفعال‌کردن با مجوز نویسنده یا مدیر، ممیزی، پاک‌سازی کش و رویداد سازمان                               | Rust و nginx آزمایشی با واگذاری خطاهای اعتبارسنجی به Django                          | Django               |
 | `POST /api/v1/users/me/subscriptions/properties` و `PATCH /api/v1/users/me/subscriptions/{stream_id}` و aliasهای وب      | تنظیم اشتراک فعال، ثبت مقدار قدیم و جدید و اعلان خصوصی پس از هر commit                                | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
+| `DELETE /api/v1/invites/{invite_id}` و `DELETE /api/v1/invites/multiuse/{invite_id}` و aliasهای وب                        | لغو دعوت‌نامه، حذف یادآوری ایمیلی، ممیزی و اعلان به دعوت‌کننده و مدیران                                | Rust و nginx آزمایشی با واگذاری درخواست‌های پشتیبانی‌نشده به Django                  | Django               |
 | `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر                                                 | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ                            | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{user_id}` و نام مستعار وب با `HEAD` متناظر                                                        | پروفایل کاربر با شناسهٔ عددی، آواتار، کنترل دسترسی، Redis و RabbitMQ                                  | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{email}` و نام مستعار وب با `HEAD` متناظر                                                          | پروفایل کاربر با ایمیل و نام مستعار، آواتار، کنترل دسترسی، Redis و RabbitMQ                           | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
@@ -761,8 +762,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Rust اختیاری                   |
 | `POST`   | `/api/v1/invites`                                       | `send-invites`                         | `zerver.views.invite.invite_users_backend`                                     | Django                         |
 | `POST`   | `/api/v1/invites/multiuse`                              | `create-invite-link`                   | `zerver.views.invite.generate_multiuse_invite_backend`                         | Django                         |
-| `DELETE` | `/api/v1/invites/multiuse/{invite_id}`                  | `revoke-invite-link`                   | `zerver.views.invite.revoke_multiuse_invite`                                   | Django                         |
-| `DELETE` | `/api/v1/invites/{invite_id}`                           | `revoke-email-invite`                  | `zerver.views.invite.revoke_user_invite`                                       | Django                         |
+| `DELETE` | `/api/v1/invites/multiuse/{invite_id}`                  | `revoke-invite-link`                   | `zerver.views.invite.revoke_multiuse_invite`                                   | Rust آزمایشی با واگذاری به Django |
+| `DELETE` | `/api/v1/invites/{invite_id}`                           | `revoke-email-invite`                  | `zerver.views.invite.revoke_user_invite`                                       | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/invites/{invite_id}/resend`                    | `resend-email-invite`                  | `zerver.views.invite.resend_user_invite_email`                                 | Django                         |
 | `POST`   | `/api/v1/jwt/fetch_api_key`                             | `jwt-fetch-api-key`                    | `zerver.views.auth.jwt_fetch_api_key`                                          | Django                         |
 | `POST`   | `/api/v1/mark_all_as_read`                              | `mark-all-as-read`                     | `zerver.views.message_flags.mark_all_as_read`                                  | Django                         |
@@ -981,8 +982,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
 | `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                         |
 | `/json/invites/multiuse`                              | `POST`                   | Django                                                          |
-| `/json/invites/multiuse/{invite_id}`                  | `DELETE`                 | Django                                                          |
-| `/json/invites/{invite_id}`                           | `DELETE`                 | Django                                                          |
+| `/json/invites/multiuse/{invite_id}`                  | `DELETE`                 | Rust آزمایشی با واگذاری به Django |
+| `/json/invites/{invite_id}`                           | `DELETE`                 | Rust آزمایشی با واگذاری به Django |
 | `/json/invites/{invite_id}/resend`                    | `POST`                   | Django                                                          |
 | `/json/mark_all_as_read`                              | `POST`                   | Django                                                          |
 | `/json/mark_stream_as_read`                           | `POST`                   | Django                                                          |

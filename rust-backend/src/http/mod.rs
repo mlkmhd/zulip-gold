@@ -43,6 +43,7 @@ pub mod group_detail_request;
 pub mod group_listing_request;
 #[doc(hidden)]
 pub mod invitation_reads;
+mod invitation_write;
 mod linkifiers;
 mod locale;
 mod message_access;
@@ -151,6 +152,7 @@ pub struct UserReadConfig<'a> {
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
+    pub invitation_writes: bool,
     pub channel_topics_lowercase_file: Option<&'a Path>,
     pub rate_limit: Option<RateLimitConfig<'a>>,
     pub activity: Option<ActivityConfig<'a>>,
@@ -285,6 +287,7 @@ pub async fn router_with_user_reads(
     }
     let subscription_status_read_pilot = config.subscription_status_read_pilot;
     let subscription_writes = config.subscription_writes;
+    let invitation_writes = config.invitation_writes;
     if subscription_status_read_pilot && !browser_enabled {
         return Err("Subscription status read pilot requires signed Django sessions".into());
     }
@@ -390,6 +393,7 @@ pub async fn router_with_user_reads(
                 || linkifier_writes
                 || realm_emoji_writes
                 || subscription_writes
+                || invitation_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -571,6 +575,20 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(subscription_write::SESSION_PATH, bulk)
                 .route(subscription_write::SESSION_DETAIL_PATH, detail);
+        }
+    }
+    if invitation_writes {
+        let email = delete(user_reads::revoke_email_invitation)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let link = delete(user_reads::revoke_link_invitation)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(invitation_write::EMAIL_PATH, email.clone())
+            .route(invitation_write::LINK_PATH, link.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(invitation_write::EMAIL_SESSION_PATH, email)
+                .route(invitation_write::LINK_SESSION_PATH, link);
         }
     }
     if message_render_pilot {

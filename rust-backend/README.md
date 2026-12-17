@@ -1886,6 +1886,26 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Revoke invitations through Rust
+
+Set `ZULIP_RUST_INVITATION_WRITES=1` for `DELETE` on
+`/api/v1/invites/{id}` and `/api/v1/invites/multiuse/{id}` and their web
+aliases. The listener checks the referrer's organization and the acting
+user's role. It marks the invitation revoked and records the confirmation
+and invitation IDs in the audit log. Revoking an email invitation also
+removes the pending invitation reminders for that address.
+
+Administrators and the referrer receive `invites_changed` after commit.
+Unsupported or rejected requests go to Django before accounting.
+Configure PostgreSQL, Redis and RabbitMQ, plus signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for web aliases.
+
+Use the staging `invitation-write-map.conf` and
+`invitation-write-routes.conf` for the verified host. Run
+`check_realm_domain_writes.py --invitations` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Update channel subscription settings through Rust
 
 Set `ZULIP_RUST_SUBSCRIPTION_WRITES=1` for

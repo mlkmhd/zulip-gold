@@ -41,6 +41,7 @@ use super::{
     group_detail_request::{self, DetailKind, DetailReadError},
     group_listing_request::{self, ReadError as GroupReadError},
     invitation_reads::{self, InvitationRead},
+    invitation_write::{self, Kind as InviteKind},
     linkifiers,
     locale::Locales,
     message_history, message_render,
@@ -151,6 +152,7 @@ enum WriteOperation<'a> {
     ProfileField(&'a ProfileFieldChange),
     ProfileData(&'a ProfileDataChange),
     DeactivateEmoji(&'a str),
+    RevokeInvitation(InviteKind, i64),
     WriteSubscriptions {
         bulk: bool,
         changes: &'a [SubscriptionChange],
@@ -925,6 +927,7 @@ impl UserReads {
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
                         || settings.subscription_writes
+                        || settings.invitation_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -990,6 +993,9 @@ impl UserReads {
             }
             None if settings.subscription_writes => {
                 return Err("Subscription setting writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.invitation_writes => {
+                return Err("Invitation writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -3063,6 +3069,53 @@ pub(super) async fn deactivate_realm_emoji(
     .await
 }
 
+pub(super) async fn revoke_email_invitation(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    revoke_invitation(state, peer, &id, InviteKind::Email, request).await
+}
+
+pub(super) async fn revoke_link_invitation(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    revoke_invitation(state, peer, &id, InviteKind::Link, request).await
+}
+
+async fn revoke_invitation(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    id: &str,
+    kind: InviteKind,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(id) = id.parse() else {
+        return invitation_write::django_fallback(browser);
+    };
+    let Ok(form) = Form::parse(request).await else {
+        return invitation_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::RevokeInvitation(kind, id), Ok(form))),
+        Some(Endpoint::InvitationList),
+    )
+    .await
+}
+
 pub(super) async fn write_edit_typing(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3507,6 +3560,7 @@ async fn respond_with_target(
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
             Some(WriteOperation::DeactivateEmoji(_)) => "delete_emoji",
+            Some(WriteOperation::RevokeInvitation(kind, _)) => kind.activity_name(),
             Some(WriteOperation::WriteSubscriptions { bulk: true, .. }) => "update_subscription_properties_backend",
             Some(WriteOperation::WriteSubscriptions { bulk: false, .. }) => "update_subscriptions_property",
             None => endpoint.activity_name(),
@@ -3523,6 +3577,7 @@ async fn respond_with_target(
         let mut prepared_realm = None;
         let mut prepared_profile = None;
         let mut prepared_emoji = None;
+        let mut prepared_invitation = None;
         let mut exports = None;
         let mut message_preview = None;
         let mut typing_notice = None;
@@ -3622,6 +3677,13 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
                 if prepared_emoji.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::RevokeInvitation(kind, id)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_invitation = invitation_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, kind, id).await?;
+                if prepared_invitation.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -3730,6 +3792,13 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            } else if let Some(WriteOperation::RevokeInvitation(kind, id)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_invitation = invitation_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, kind, id).await?;
+                if prepared_invitation.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             } else if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
@@ -3813,6 +3882,20 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(removal) = prepared_invitation {
+                let (event, recipients) = removal.apply().await?;
+                let publisher = state.activity.as_ref().expect("invitation activity configured");
+                let queues = publisher.notification_queues(realm_id, &recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                removal.commit().await?;
+                publisher.notify_queues(queues, event).await.map_err(|error| {
+                    eprintln!("Could not confirm invite notification for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let processed: &[_] = if form.has_query_client() { &["client"] } else { &[] };
+                let extra = ignored_parameters(&form, processed);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let WriteOperation::WriteSubscriptions { bulk, changes } = write {
                 state.update_subscription_settings(changes, user_id, realm_id).await?;
                 let processed: &[_] = if bulk {
@@ -4384,6 +4467,7 @@ async fn respond_with_target(
                 | WriteOperation::ProfileData(_)
                 | WriteOperation::WriteTyping(_)
                 | WriteOperation::DeactivateEmoji(_)
+                | WriteOperation::RevokeInvitation(..)
                 | WriteOperation::WriteSubscriptions { .. }
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
@@ -4472,6 +4556,7 @@ async fn respond_with_target(
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::Typing => typing_write::django_fallback(browser),
             Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
+            Endpoint::InvitationList => invitation_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
