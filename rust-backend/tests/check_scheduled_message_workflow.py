@@ -1613,6 +1613,14 @@ def channel_edits(
             assert row.rendered_content.count("https://example.com/issue/") == 2
             row = update(API, content=row.content)
             assert row.rendered_content.count("https://example.com/new/") == 2
+            row = update(
+                WEB,
+                content="2026-03-14 @team شماره #۱۲\nstatus_ok = 80% + 10% / {n} | 2^3\n#Bug42x",
+            )
+            assert row.rendered_content == (
+                "<p>2026-03-14 @team شماره #۱۲<br>\n"
+                "status_ok = 80% + 10% / {n} | 2^3<br>\n#Bug42x</p>"
+            )
         finally:
             rule.delete()
         attachment = Attachment.objects.create(
@@ -3047,7 +3055,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (216 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (218 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

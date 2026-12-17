@@ -14527,3 +14527,27 @@ with overlapping rules took 14.64 ms in Rust and 27.28 ms in Django.
 A session edit using the repository capture took 15.10 ms and
 32.62 ms respectively. The benchmark checked routing, saved text
 and HTML, ignored parameters and owner events.
+
+### Literal punctuation in scheduled messages
+
+Rust preserves ordinary punctuation in dates, arithmetic, handles
+and hashtags after processing automatic links and realm rules.
+Initial comparisons found 36 ambiguous list prefixes. Nested
+block markers inside list items and emphasis with possible linkifiers
+still require Django. In the revised comparison, 7,847 of 17,339
+examples matched on HTML and attachment paths. A separate set with
+addresses, emoji and paths matched on 6,552 of 12,457 examples.
+The remaining examples were delegated.
+
+The isolated test checked punctuation with Persian digits and an
+unmatched rule prefix, both aliases, rollback, 629 HTTPS requests
+and 218 private owner events. Accounting counted 57 charges and
+activities on 57 requests, including 24 owner events. Both Clippy
+configurations, focused type and lint checks, 408 Rust tests
+(17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with a date and a handle took 14.43 ms in Rust and 24.17 ms in Django.
+A session edit with arithmetic took 13.84 ms and 30.34 ms respectively.
+The benchmark checked routing, saved text and HTML, ignored parameters
+and owner events.

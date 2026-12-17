@@ -175,7 +175,7 @@ mod tests {
             "dev-repo#7",
             "dev-repo#123456789",
         ] {
-            assert!(render(source).is_none());
+            assert_eq!(render(source).unwrap(), format!("<p>{source}</p>"));
         }
     }
 

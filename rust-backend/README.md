@@ -952,6 +952,10 @@ the writer checks whether a required `#` or `-` in the literal prefix
 is absent from the inline text. If it cannot exclude a match, nginx
 passes the request to Django. Recipient-only edits validate the
 original content again but preserve the previously stored HTML.
+Dates with hyphens, percentages, arithmetic signs, underscores and
+ordinary text such as `@team` and `#tag` survive as written when no
+link or mention matches. Ambiguous block prefixes in list items and
+emphasis containing possible linkifiers still go to Django.
 
 For attachment changes, Rust checks access and updates the links in the
 scheduled message transaction. It publishes the owner's event after commit.

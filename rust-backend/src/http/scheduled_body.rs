@@ -58,6 +58,7 @@ pub(super) fn plain(html: &mut String, input: &str) -> Option<()> {
         match ch {
             '&' => html.push_str("&amp;"),
             '>' => html.push_str("&gt;"),
+            '-' | '#' | '%' | '+' | '=' | '/' | '^' | '_' | '@' | '{' | '}' | '|' => html.push(ch),
             '<' if chars.peek() == Some(&' ') => html.push_str("&lt;"),
             '.' | ':' if matches!(chars.peek(), None | Some(' ')) => html.push(ch),
             ' ' | ',' | '!' | '?' | '\'' | '"' | '(' | ')' | '،' | '؟' => html.push(ch),
@@ -80,6 +81,8 @@ fn emphasis<'a>(emoji: &Emoji<'_>, html: &mut String, input: &'a str) -> Option<
     };
     let span = find_emphasis(input, kind)?;
     if !span.before.is_empty()
+        // Linkifiers run before emphasis and can insert child elements.
+        || span.text.contains(['#', '-'])
         || span.text.starts_with(' ')
         || span.text.ends_with(' ')
         || (!span.after.is_empty()
@@ -133,7 +136,15 @@ fn inline(
         return Some(());
     }
     let after_digits = line.trim_start_matches(char::is_numeric);
-    if line.starts_with([' ', '>']) || (after_digits != line && after_digits.starts_with(". ")) {
+    // Inside a list these prefixes can start a nested block instead.
+    if line.starts_with([' ', '>'])
+        || line.starts_with("##")
+        || line == "#"
+        || line.starts_with("# ")
+        || line.starts_with("- ")
+        || line.starts_with("+ ")
+        || (after_digits != line && after_digits.starts_with(". "))
+    {
         return None;
     }
     // Consume a complete span at a time. Never feed code, URLs or the
@@ -1448,7 +1459,6 @@ mod tests {
         for text in [
             "<script>",
             "a.b",
-            "#heading",
             "* item\n  1. nested",
             "[file](/user_uploads/x)",
             "a\n####### b",
@@ -1467,6 +1477,20 @@ mod tests {
             "😀",
         ] {
             assert!(render(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn punctuation_outside_markup_is_literal() {
+        for line in [
+            "#heading",
+            "2026-03-14 @team شماره #۱۲",
+            "status_ok = 80% + 10% / {n} | 2^3",
+        ] {
+            assert_eq!(render(line).unwrap(), format!("<p>{line}</p>"));
+        }
+        for raw in ["- # next", "- - next", "* + next", "**See #D12**"] {
+            assert!(render(raw).is_none(), "{raw}");
         }
     }
 }
