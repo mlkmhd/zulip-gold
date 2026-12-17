@@ -28,7 +28,13 @@ struct User {
 pub(super) struct Mentions {
     users: HashMap<i32, User>,
     names: HashMap<String, Option<i32>>,
-    direct: bool,
+    possible_topic: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Wildcards {
+    pub channel: bool,
+    pub topic: bool,
 }
 
 impl Mentions {
@@ -48,19 +54,16 @@ impl Mentions {
         sender: i32,
         content: &str,
         bots: Option<&HashSet<String>>,
-        direct: bool,
     ) -> Result<Option<Self>, Error> {
-        let mut result = Self {
-            direct,
-            ..Self::default()
-        };
+        let mut result = Self::default();
         if !content.contains("@**") && !content.contains("@_**") {
             return Ok(Some(result));
         }
         if content.contains(['\x02', '\x03']) {
             return Ok(None);
         }
-        let (candidates, _, _) = possible_user_mentions(content);
+        let (candidates, topic, _) = possible_user_mentions(content);
+        result.possible_topic = topic;
         if candidates.is_empty() {
             return Ok(Some(result));
         }
@@ -135,7 +138,12 @@ impl Mentions {
         Ok(Some(result))
     }
 
-    pub(super) fn render<'a>(&self, html: &mut String, token: &'a str) -> Option<&'a str> {
+    pub(super) fn render<'a>(
+        &self,
+        html: &mut String,
+        token: &'a str,
+        wildcards: &mut Wildcards,
+    ) -> Option<&'a str> {
         let candidate = find(token, 0, Kind::User).ok()??;
         if candidate.range.start != 0 || token[candidate.range.end..].starts_with('*') {
             return None;
@@ -157,13 +165,12 @@ impl Mentions {
             })
         })
         .ok()??;
-        if !self.direct
-            && matches!(
-                span.notification,
-                Some(MentionNotification::Channel | MentionNotification::Topic)
-            )
-        {
-            return None;
+        match span.notification {
+            Some(MentionNotification::Channel) => wildcards.channel = true,
+            // Django collects participants only if its raw candidate
+            // scan found a topic wildcard, before Markdown normalization.
+            Some(MentionNotification::Topic) => wildcards.topic = self.possible_topic,
+            _ => {}
         }
         if span.text.contains(['&', '<', '>']) || span.text.chars().any(char::is_control) {
             return None;
@@ -229,21 +236,23 @@ mod tests {
     }
 
     #[test]
-    fn channel_wildcards_require_permission_checks() {
-        let mut mentions = Mentions::default();
-        for text in ["@**topic**", "@**all**", "@**channel**"] {
-            assert!(render(&mentions, text).is_none());
+    fn only_active_wildcards_apply_to_the_audience() {
+        let mentions = Mentions {
+            possible_topic: true,
+            ..Default::default()
+        };
+        let flags = |text: &str| {
+            Body::render_message(text.into(), None, &Emoji::default(), "", &mentions)
+                .unwrap()
+                .wildcards()
+        };
+        for text in ["@**stream**", "@**everyone**", "@**all**", "@**channel**"] {
+            assert!(flags(text).channel);
+            assert!(!flags(text).topic);
         }
-        assert!(
-            render(&mentions, "@_**topic**")
-                .unwrap()
-                .contains("topic-mention silent")
-        );
-        mentions.direct = true;
-        assert!(
-            render(&mentions, "@**all**")
-                .unwrap()
-                .contains("channel-wildcard-mention")
-        );
+        assert!(flags("- @**topic**").topic);
+        assert!(!flags("@_**topic**").topic);
+        assert!(!flags("> @**all**").channel);
+        assert!(!flags("`@**topic**`").topic);
     }
 }

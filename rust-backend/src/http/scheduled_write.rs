@@ -330,15 +330,7 @@ impl ScheduledWrite {
         } else {
             String::new()
         };
-        let Some(mentions) = Mentions::load(
-            &transaction,
-            realm,
-            sender,
-            &content,
-            bots,
-            matches!(target, Target::Direct(_)),
-        )
-        .await?
+        let Some(mentions) = Mentions::load(&transaction, realm, sender, &content, bots).await?
         else {
             return Ok(Preparation::Delegate);
         };
@@ -445,6 +437,23 @@ impl ScheduledWrite {
                     Decision::Denied(error) => return Ok(Preparation::ChannelError(error)),
                     Decision::Checked(recipient) => recipient,
                 };
+                if let Some(error) = scheduled_permissions::check_wildcards(
+                    &transaction,
+                    sender,
+                    realm,
+                    recipient,
+                    &checked,
+                    body.wildcards(),
+                )
+                .await?
+                {
+                    // Creation renders outside the save transaction. A
+                    // rejected edit instead rolls back thumbnail jobs.
+                    if self.id.is_none() && !thumbnails.is_empty() {
+                        return Ok(Preparation::RejectedAfterRender(error, thumbnails));
+                    }
+                    return Ok(Preparation::ChannelError(error));
+                }
                 // Without a recipient change, Django stores the edited topic
                 // verbatim after validation and truncation.
                 let topic = if self.target.is_some() {
@@ -486,6 +495,7 @@ pub(super) enum Preparation<'a> {
     DeactivatedUser(String),
     Rejected(&'static str),
     ChannelError(ChannelError),
+    RejectedAfterRender(ChannelError, Vec<Thumbnail>),
     Ready(Prepared<'a>),
 }
 

@@ -1724,9 +1724,10 @@ async fn write_scheduled_message(
     respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
 }
 
-fn require_scheduled_write(
-    prepared: Preparation<'_>,
-) -> Result<super::scheduled_write::Prepared<'_>, ApiError> {
+async fn require_scheduled_write<'a>(
+    prepared: Preparation<'a>,
+    activity: &ActivityPublisher,
+) -> Result<super::scheduled_write::Prepared<'a>, ApiError> {
     match prepared {
         Preparation::Ready(write) => Ok(write),
         Preparation::Missing => Err(ApiError::ScheduledJobNotFound(JobKind::Message)),
@@ -1734,6 +1735,13 @@ fn require_scheduled_write(
         Preparation::InvalidUser(id) => Err(ApiError::ScheduledInvalidUser(id)),
         Preparation::DeactivatedUser(email) => Err(ApiError::ScheduledDeactivatedUser(email)),
         Preparation::ChannelError(error) => Err(ApiError::ScheduledChannel(error)),
+        Preparation::RejectedAfterRender(error, jobs) => {
+            activity.enqueue_thumbnails(&jobs).await.map_err(|error| {
+                eprintln!("Could not confirm scheduled message thumbnail: {error}");
+                ApiError::NotificationUnavailable
+            })?;
+            Err(ApiError::ScheduledChannel(error))
+        }
         Preparation::NeedsTime => Err(ApiError::ScheduledDeliveryTimeNotInFuture),
         Preparation::BadHeader(reason) | Preparation::Rejected(reason) => {
             Err(ApiError::ScheduledBadRequest(reason))
@@ -2209,12 +2217,12 @@ async fn respond_with_target(
                     Preparation::BadHeader(_) => None,
                     _ => input.timestamp.map(delivery_time).transpose()?,
                 };
-                let mut prepared = match require_scheduled_write(prepared)?.resolve(input.id.is_none()).await? {
+                let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
+                let mut prepared = match require_scheduled_write(prepared, activity).await?.resolve(input.id.is_none()).await? {
                     Resolution::Ready(write) => write,
                     Resolution::Denied(reason) => return Err(ApiError::ScheduledBadRequest(reason)),
                     Resolution::MissingRecipient => return Err(ApiError::DatabaseUnavailable),
                 };
-                let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
                 let queue = activity.notification_queue(realm_id, user_id).await
                     .ok_or(ApiError::NotificationUnavailable)?;
                 // Creation renders before entering the save transaction.
@@ -3052,12 +3060,19 @@ fn error_response(
         ),
         ApiError::ScheduledChannel(ref reason) => (
             StatusCode::BAD_REQUEST,
-            if matches!(reason, ChannelError::Missing(_)) {
-                "STREAM_DOES_NOT_EXIST"
-            } else {
-                "BAD_REQUEST"
+            match reason {
+                ChannelError::Missing(_) => "STREAM_DOES_NOT_EXIST",
+                ChannelError::ChannelWildcard => "STREAM_WILDCARD_MENTION_NOT_ALLOWED",
+                ChannelError::TopicWildcard => "TOPIC_WILDCARD_MENTION_NOT_ALLOWED",
+                _ => "BAD_REQUEST",
             },
             match reason {
+                ChannelError::ChannelWildcard => {
+                    "You do not have permission to use channel wildcard mentions in this channel."
+                }
+                ChannelError::TopicWildcard => {
+                    "You do not have permission to use topic wildcard mentions in this topic."
+                }
                 ChannelError::Missing(_) => "Channel with ID '{stream_id}' does not exist",
                 ChannelError::Posting => "You do not have permission to post in this channel.",
                 ChannelError::TopicCreation => {

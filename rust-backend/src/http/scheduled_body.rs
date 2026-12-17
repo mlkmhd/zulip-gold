@@ -169,7 +169,9 @@ fn inline(
             if !((at_start && before.is_empty()) || before.ends_with([' ', '(', '\'', '"'])) {
                 return None;
             }
-            line = context.mentions.render(html, token)?;
+            line = context
+                .mentions
+                .render(html, token, &mut markers.wildcards)?;
             at_start = false;
             continue;
         }
@@ -359,6 +361,7 @@ pub(super) struct Body {
 
 #[derive(Default)]
 struct Markers {
+    wildcards: super::scheduled_mentions::Wildcards,
     hash: bool,
     dash: bool,
 }
@@ -590,6 +593,10 @@ fn continues_block(row: &str) -> bool {
 }
 
 impl Body {
+    pub fn wildcards(&self) -> super::scheduled_mentions::Wildcards {
+        self.markers.wildcards
+    }
+
     pub fn unaffected_by(&self, pattern: &str) -> bool {
         excludes_linkifier(pattern, &self.markers)
     }
@@ -840,6 +847,8 @@ impl Body {
                 }
                 markers.hash |= used.hash;
                 markers.dash |= used.dash;
+                markers.wildcards.channel |= used.wildcards.channel;
+                markers.wildcards.topic |= used.wildcards.topic;
                 continue;
             }
             if !paragraph && !html.is_empty() {

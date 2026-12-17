@@ -16,6 +16,8 @@ use crate::{
 pub(super) enum ChannelError {
     Missing(i64),
     Posting,
+    ChannelWildcard,
+    TopicWildcard,
     TopicCreation,
     Inaccessible(String),
     InvalidTopic(usize),
@@ -398,4 +400,71 @@ pub(super) async fn channel(
         }
     }
     policy()
+}
+
+// Realm.WILDCARD_MENTION_THRESHOLD applies separately to the channel
+// and topic audiences. Check channel mentions first, as in check_message.
+pub(super) async fn check_wildcards(
+    tx: &Transaction<'_>,
+    sender: i32,
+    realm: i32,
+    recipient: i32,
+    topic: &str,
+    mentions: super::scheduled_mentions::Wildcards,
+) -> Result<Option<ChannelError>, Error> {
+    if !mentions.channel && !mentions.topic {
+        return Ok(None);
+    }
+    const THRESHOLD: i64 = 15;
+    let channel_large = mentions.channel
+        && tx
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM zulip.zerver_subscription
+         WHERE recipient_id = $1 AND active AND is_user_active OFFSET $2)",
+                &[&recipient, &THRESHOLD],
+            )
+            .await?
+            .try_get::<_, bool>(0)?;
+    let error = if channel_large {
+        ChannelError::ChannelWildcard
+    } else if mentions.topic
+        && tx
+            .query_one(
+                "WITH messages AS (
+             SELECT id, sender_id FROM zulip.zerver_message
+             WHERE realm_id = $1 AND recipient_id = $2 AND is_channel_message
+               AND upper(subject::text) = upper($3)
+         ), participants AS (
+             SELECT sender_id FROM messages
+             UNION SELECT r.user_profile_id FROM zulip.zerver_reaction r
+                  JOIN messages m ON m.id = r.message_id
+             UNION SELECT $4::integer
+         )
+         SELECT EXISTS (SELECT 1 FROM participants OFFSET $5)",
+                &[&realm, &recipient, &topic, &sender, &THRESHOLD],
+            )
+            .await?
+            .try_get::<_, bool>(0)?
+    {
+        ChannelError::TopicWildcard
+    } else {
+        return Ok(None);
+    };
+    // This policy is based on the sender's own group memberships. It
+    // does not inherit posting permissions from a bot owner.
+    let group: i64 = tx
+        .query_one(
+            "SELECT can_mention_many_users_group_id FROM zulip.zerver_realm WHERE id = $1",
+            &[&realm],
+        )
+        .await?
+        .try_get(0)?;
+    let allowed: bool = tx
+        .query_one(
+            &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
+            &[&group, &&[sender][..]],
+        )
+        .await?
+        .try_get(0)?;
+    Ok((!allowed).then_some(error))
 }

@@ -44,6 +44,8 @@ The DM pilot checks guest visibility before reporting inactive recipients.
 It can also resolve cross-realm recipients using Django's configured bot list.
 The channel pilot handles repeated bot requests during the owner alert
 interval. Sending a new alert still requires Django.
+It checks active channel and topic wildcards against each audience
+and the realm's group permission above the 15-person threshold.
 The writer can requeue pending thumbnails and display placeholders or
 ready thumbnails for local links in paragraphs and explicit Markdown
 images. It handles repeated links, quoted paragraphs and mixed text.

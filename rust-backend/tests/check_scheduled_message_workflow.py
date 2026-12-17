@@ -1150,6 +1150,18 @@ def bot_channel_edits(
     return responses
 
 
+def take_thumbnail(events: Events, image_id: int, path: str) -> bool:
+    channel = events.channel
+    method, properties, payload = channel.basic_get("thumbnail", auto_ack=False)
+    if method is None:
+        return False
+    assert properties is not None and properties.delivery_mode == 2
+    assert not method.redelivered and method.delivery_tag is not None
+    assert payload is not None and json.loads(payload) == {"id": image_id, "path_id": path}
+    channel.basic_ack(method.delivery_tag)
+    return True
+
+
 def channel_edits(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -1158,7 +1170,22 @@ def channel_edits(
     when: int,
     upstream: str,
 ) -> list[ReadResult]:
-    from zerver.models import Attachment, Message, NamedUserGroup, ScheduledMessage, Stream
+    from django.utils.timezone import now
+
+    from zerver.lib.stream_subscription import num_subscribers_for_stream_id
+    from zerver.models import (
+        Attachment,
+        Client,
+        ImageAttachment,
+        Message,
+        NamedUserGroup,
+        Reaction,
+        Realm,
+        ScheduledMessage,
+        Stream,
+        Subscription,
+        UserProfile,
+    )
     from zerver.models.groups import SystemGroups
     from zerver.models.streams import StreamTopicsPolicyEnum
 
@@ -1213,6 +1240,146 @@ def channel_edits(
         assert row.to_dict() == before
         events.assert_empty()
         responses.append(response)
+
+    def wildcard_edits(groups: dict[str, int]) -> None:
+        # The threshold includes the sender for topic mentions, and
+        # counts distinct participants including people who only reacted.
+        realm = public.realm
+        limit = Realm.WILDCARD_MENTION_THRESHOLD
+        fill = limit - num_subscribers_for_stream_id(public.id)
+        assert public.recipient is not None and 0 <= fill < limit
+        previous = realm.can_mention_many_users_group_id
+        topic = f"Wildcard {secrets.token_hex(5)}"
+        users = []
+        for i in range(limit):
+            address = f"wildcard-{secrets.token_hex(6)}@zulip.testserver"
+            users.append(
+                UserProfile(
+                    realm=realm,
+                    email=address,
+                    delivery_email=address,
+                    password="!",
+                    full_name=f"Wildcard fixture {i}",
+                    date_joined=now(),
+                )
+            )
+        UserProfile.objects.bulk_create(users)
+        try:
+            realm.can_mention_many_users_group_id = groups[SystemGroups.NOBODY]
+            realm.save(update_fields=["can_mention_many_users_group"])
+            Subscription.objects.bulk_create(
+                [
+                    Subscription(user_profile=user, recipient=public.recipient, is_user_active=True)
+                    for user in users[:fill]
+                ]
+            )
+            msg = Message.objects.create(
+                realm=realm,
+                sender=users[0],
+                recipient=public.recipient,
+                sending_client=Client.objects.get(name="website"),
+                subject=topic.upper(),
+                content="Synthetic topic",
+                date_sent=now(),
+                is_channel_message=True,
+            )
+            # One author, thirteen other participants and the sender.
+            # The author's own reaction does not increase this count.
+            Reaction.objects.bulk_create(
+                [
+                    Reaction(message=msg, user_profile=user, emoji_name="smile", emoji_code="1f604")
+                    for user in users[:-1]
+                ]
+            )
+            both = "@**channel** @**topic**"
+            row = update(WEB, topic=topic, content=both)
+            assert "channel-wildcard-mention" in row.rendered_content
+            assert "topic-mention" in row.rendered_content
+            Subscription.objects.create(
+                user_profile=users[fill], recipient=public.recipient, is_user_active=True
+            )
+            Reaction.objects.create(
+                message=msg, user_profile=users[-1], emoji_name="smile", emoji_code="1f604"
+            )
+            # Creation renders before entering the save transaction, so
+            # a pending image still gets a job on a wildcard rejection.
+            # An edit rolls back that same job.
+            path_id = f"{realm.id}/synthetic/{secrets.token_hex(6)}/pending.png"
+            image = ImageAttachment.objects.create(
+                realm=realm,
+                path_id=path_id,
+                content_type="image/png",
+                original_width_px=240,
+                original_height_px=120,
+                frames=1,
+            )
+            try:
+                channel = events.channel
+                assert (
+                    channel.queue_declare(queue="thumbnail", durable=True).method.message_count == 0
+                )
+                raw = f"@**all** [image](/user_uploads/{path_id})"
+                before_jobs = list(ScheduledMessage.objects.filter(sender=owner.user).values())
+                for method, route, fields in [
+                    (
+                        "POST",
+                        API,
+                        {
+                            "type": "channel",
+                            "topic": topic,
+                            "to": public.id,
+                            "scheduled_delivery_timestamp": when,
+                        },
+                    ),
+                    ("PATCH", f"{WEB}/{id}", {}),
+                ]:
+                    reply = request(
+                        proxy,
+                        owner,
+                        method,
+                        route,
+                        upstream,
+                        body=urlencode({**fields, "content": raw}),
+                        status=400,
+                    )
+                    assert json.loads(reply[1])["code"] == "STREAM_WILDCARD_MENTION_NOT_ALLOWED"
+                    responses.append(reply)
+                    if method == "POST":
+                        wait_until(lambda: take_thumbnail(events, image.id, path_id))
+                    assert not take_thumbnail(events, image.id, path_id)
+                    assert (
+                        list(ScheduledMessage.objects.filter(sender=owner.user).values())
+                        == before_jobs
+                    )
+                    events.assert_empty()
+            finally:
+                image.delete()
+            for route, content, code in [(API, both, "STREAM"), (WEB, "@**topic**", "TOPIC")]:
+                before_denial = row.to_dict()
+                reply = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{route}/{id}",
+                    upstream,
+                    body=urlencode({"content": content}),
+                    status=400,
+                )
+                assert json.loads(reply[1])["code"] == f"{code}_WILDCARD_MENTION_NOT_ALLOWED", reply
+                responses.append(reply)
+                row.refresh_from_db()
+                assert row.to_dict() == before_denial
+                events.assert_empty()
+            row = update(API, content="> " + both)
+            assert row.rendered_content.count(" silent") == 2
+            realm.can_mention_many_users_group_id = groups["hamletcharacters"]
+            realm.save(update_fields=["can_mention_many_users_group"])
+            row = update(WEB, content=both)
+            assert "topic-mention" in row.rendered_content
+        finally:
+            realm.can_mention_many_users_group_id = previous
+            realm.save(update_fields=["can_mention_many_users_group"])
+            UserProfile.objects.filter(id__in=[user.id for user in users]).delete()
 
     try:
         original = (public.can_send_message_group_id, public.can_create_topic_group_id)
@@ -1286,6 +1453,7 @@ def channel_edits(
                 assert list(ScheduledMessage.objects.filter(sender=owner.user).values()) == before
                 events.assert_empty()
                 responses.append(reply)
+        wildcard_edits(groups)
         attachment = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -1545,14 +1713,7 @@ def pending_thumbnail_edits(
     )
 
     def thumbnail() -> bool:
-        method, properties, payload = channel.basic_get("thumbnail", auto_ack=False)
-        if method is None:
-            return False
-        assert properties is not None and properties.delivery_mode == 2
-        assert not method.redelivered and method.delivery_tag is not None
-        assert payload is not None and json.loads(payload) == {"id": image.id, "path_id": path}
-        channel.basic_ack(method.delivery_tag)
-        return True
+        return take_thumbnail(events, image.id, path)
 
     try:
         created = request(
@@ -2691,7 +2852,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (184 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (190 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -14379,3 +14379,29 @@ with a name and ID took 15.62 ms in Rust and 28.19 ms in Django.
 Session edits with a quoted lowercase name took 16.43 ms and
 33.14 ms respectively. The benchmark checked the selected upstream,
 saved HTML, original content, ignored parameters and owner events.
+
+### Channel and topic wildcard mentions in scheduled messages
+
+Rust checks channel subscribers and topic participants independently.
+The topic query includes message authors, users who reacted and the
+sender, deduplicating across those sets. Above 15 people the writer
+checks the sender's recursive group membership. The channel error
+comes first. Silent and quoted mentions do not trigger this check.
+The listener needs read access to `zulip.zerver_reaction`.
+
+The isolated fixture verified both aliases at 15 and 16 participants,
+a repeated participant, mixed-case topics, both rejection codes and
+a named group grant. A pending image on a denied create produced one
+thumbnail job. The denied edit rolled it back. Neither request saved
+a change or notified the owner. The run counted 592 HTTPS requests
+and 190 owner events. Accounting counted 57 charges and activities
+on 57 authenticated requests with 24 successful owner events.
+Both Clippy configurations, focused type and lint checks, 397 Rust
+tests (17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median API creation with
+a channel wildcard took 12.42 ms in Rust and 24.29 ms in Django.
+Session edits with a topic wildcard took 12.99 ms and 52.43 ms
+respectively. The benchmark checked routing, saved text and HTML,
+ignored parameters and owner events. It reran the full rehearsal
+with the shared thumbnail assertion helper.

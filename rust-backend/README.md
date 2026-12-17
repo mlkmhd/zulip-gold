@@ -911,8 +911,8 @@ and ID. Name-only lookup requires `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`
 to include the same candidates as Django. Quoted mentions and inactive
 users are silent. Guests can mention visible users. If a candidate
 is inaccessible the entire request goes to Django. Direct messages
-support channel and topic wildcards. Active channel wildcards,
-group mentions, ambiguous names, non-ASCII IDs, unsupported display
+support channel and topic wildcards. Group mentions,
+ambiguous names, non-ASCII IDs, unsupported display
 characters and lookups above 64 candidates or rows still require
 Django. Only the owner receives the scheduling event.
 
@@ -1022,7 +1022,11 @@ the same map and rollback procedure. Run the private rehearsal with
 fixture requires the Denmark and core team channels and the
 hamletcharacters group. It temporarily changes posting permissions,
 topic creation, topic policy and archive status on Denmark, then
-restores the original values. It requires the Persian Django catalog
+restores the original values. For wildcard mentions Denmark needs
+between one and 15 active subscribers. The fixture temporarily changes
+the realm's wildcard permission, adds test users, subscriptions,
+a message and reactions, then restores the setting and removes the
+synthetic data. It requires the Persian Django catalog
 for localized invalid-topic errors. During the guest cases the fixture
 limits access to the full user directory to members, then restores
 the original permission. Polonius must subscribe to Verona, be absent
@@ -1047,6 +1051,13 @@ The pilot can move a scheduled message between a channel and a DM.
 It retains the DM pilot's limits on Markdown and linkifiers. For active
 human senders it handles missing, archived and inaccessible channels.
 Posting and access checks precede topic creation and topic policy.
+The listener also needs `SELECT` on `zulip.zerver_reaction` for topic
+wildcards. Channel wildcards count active subscribers. Topic wildcards
+count distinct authors and people who reacted, including the sender
+even on a first post. Above 15 people the sender must belong to the
+realm's `can_mention_many_users_group`. The channel check comes first.
+Silent mentions and code do not trigger either check.
+
 The empty-topic label uses the sender's language. The surrounding
 error message uses the language of the request. For generic bots with
 an active owner in the same realm, Rust checks the owner's subscription

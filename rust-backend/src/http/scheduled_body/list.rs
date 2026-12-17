@@ -193,7 +193,7 @@ mod tests {
     fn list_continuations_keep_empty_first_lines_out_of_the_html() {
         let body = Body::parse("* \nHello\n\nOutside", 10000).unwrap();
         assert_eq!(body.html, "<ul>\n<li>Hello</li>\n</ul>\n<p>Outside</p>");
-        for text in ["* a\n\n    code", "* item\n  1. nested", "1. @**all**"] {
+        for text in ["* a\n\n    code", "* item\n  1. nested", "1. @**unknown**"] {
             assert!(Body::parse(text, 10000).is_none());
         }
         let nested = (0..17)
