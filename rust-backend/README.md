@@ -1886,6 +1886,23 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Read bots and bot API keys through Rust
+
+Set `ZULIP_RUST_BOT_READS=1` for `GET` and `HEAD` on
+`/api/v1/bots` and `/api/v1/bots/{id}/api_key` and their signed-session
+web aliases. The list includes the caller's active bots. Reading an
+individual key checks the bot's organization, ownership or administrator
+access, and the organization-owner requirement for user-creation bots.
+The responses carry the usual no-store header.
+
+The list uses the avatar policy from the own-profile or peer-profile
+pilot bundle. When that policy cannot resolve an avatar, the request goes
+to Django before accounting. Include `bot-reads-map.conf` and
+`bot-reads-routes.conf` for the verified staging host. Run
+`check_realm_domain_writes.py --bots` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Read message edit history through Rust
 
 Set `ZULIP_RUST_MESSAGE_HISTORY=1` for `GET` and `HEAD` on

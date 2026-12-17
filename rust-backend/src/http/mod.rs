@@ -16,6 +16,7 @@ pub use rate_limit::ClientIpSource;
 mod activity;
 pub mod alert_words;
 mod attachments;
+mod bot_reads;
 mod bot_storage;
 pub mod channel_details;
 mod channel_folder_write;
@@ -130,6 +131,7 @@ pub struct UserReadConfig<'a> {
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
     pub message_history_read_pilot: bool,
+    pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
     pub realm_domain_writes: bool,
@@ -340,6 +342,7 @@ pub async fn router_with_user_reads(
         .as_ref()
         .is_some_and(|writes| writes.render_preview);
     let message_history_read_pilot = config.message_history_read_pilot;
+    let bot_read_pilot = config.bot_read_pilot;
     let reminder_writes = config
         .scheduled_writes
         .as_ref()
@@ -492,6 +495,18 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_history::PATH, history.clone());
         if browser_enabled {
             routes = routes.route(message_history::SESSION_PATH, history);
+        }
+    }
+    if bot_read_pilot {
+        let list = get(user_reads::get);
+        let key = get(user_reads::get_bot_key);
+        routes = routes
+            .route(bot_reads::PATH, list.clone())
+            .route(bot_reads::KEY_PATH, key.clone());
+        if browser_enabled {
+            routes = routes
+                .route(bot_reads::SESSION_PATH, list)
+                .route(bot_reads::SESSION_KEY_PATH, key);
         }
     }
     if channel_folder_writes {

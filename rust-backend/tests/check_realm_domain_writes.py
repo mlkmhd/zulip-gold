@@ -275,6 +275,7 @@ def main() -> None:
     additional.add_argument("--folders", action="store_true", help="replay channel folder writes")
     additional.add_argument("--render", action="store_true", help="replay message previews")
     additional.add_argument("--history", action="store_true", help="replay message history")
+    additional.add_argument("--bots", action="store_true", help="replay bot reads")
     for tool in (
         "nginx",
         "uwsgi",
@@ -305,6 +306,7 @@ def main() -> None:
         or args.folders
         or args.render
         or args.history
+        or args.bots
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -351,6 +353,11 @@ def main() -> None:
         from check_message_history import exercise as exercise_history
 
         flag, routes_map, check = "ZULIP_RUST_MESSAGE_HISTORY", HISTORY_MAP, exercise_history
+    elif args.bots:
+        from check_bot_reads import MAP as BOTS_MAP
+        from check_bot_reads import exercise as exercise_bots
+
+        flag, routes_map, check = "ZULIP_RUST_BOT_READS", BOTS_MAP, exercise_bots
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (

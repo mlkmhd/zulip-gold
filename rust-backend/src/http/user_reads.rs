@@ -24,7 +24,7 @@ use super::user_topics::{self, TopicUpdate};
 use super::{
     DraftWriteConfig, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
-    alert_words, attachments, bot_storage, channel_details,
+    alert_words, attachments, bot_reads, bot_storage, channel_details,
     channel_folder_write::{self, Change as ChannelFolderChange},
     channel_folders,
     channel_icon::{self, Selection as IconSelection},
@@ -84,6 +84,8 @@ enum Endpoint {
     Drafts,
     Attachments,
     BotStorage,
+    Bots,
+    BotKey(Option<i32>),
     Linkifiers,
     RealmDomains,
     RealmPlaygrounds,
@@ -195,6 +197,8 @@ impl Endpoint {
             Self::Drafts => "fetch_drafts",
             Self::Attachments => "list_by_user",
             Self::BotStorage => "get_storage",
+            Self::Bots => "get_bots_backend",
+            Self::BotKey(_) => "get_bot_api_key",
             Self::Linkifiers => "list_linkifiers",
             Self::RealmDomains => "list_realm_domains",
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
@@ -407,7 +411,11 @@ impl Endpoint {
                 unreachable!("asset reads return a separate response")
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
-            Self::RealmPlaygrounds | Self::MessageRender | Self::MessageHistory(..) => {
+            Self::RealmPlaygrounds
+            | Self::MessageRender
+            | Self::MessageHistory(..)
+            | Self::Bots
+            | Self::BotKey(_) => {
                 unreachable!("endpoint prepares its response before accounting")
             }
             Self::UserDirectory => {
@@ -1074,6 +1082,27 @@ impl UserReads {
             })
     }
 
+    async fn prepare_bot_read(
+        &self,
+        endpoint: Endpoint,
+        database: &Client,
+        actor: i32,
+        realm: i32,
+    ) -> Result<Option<bot_reads::Outcome>, ApiError> {
+        let result = match endpoint {
+            Endpoint::Bots => {
+                let avatars = self
+                    .own_profile_rehearsal
+                    .as_deref()
+                    .or(self.peer_profile_rehearsal.as_deref());
+                bot_reads::list(database, actor, realm, avatars).await?
+            }
+            Endpoint::BotKey(id) => bot_reads::key(database, actor, realm, id).await?,
+            _ => return Ok(None),
+        };
+        Ok(Some(result))
+    }
+
     async fn prepare_message_render(
         &self,
         realm: i32,
@@ -1394,6 +1423,7 @@ enum ApiError {
     InvalidUserGroup,
     DeactivatedUserGroup,
     MissingTargetUser,
+    MissingBot,
     InvalidSubscriberMode,
     NoPresenceData(String),
     DeactivatedTargetUser,
@@ -1796,6 +1826,20 @@ pub(super) async fn get_invitations(
         Some(Endpoint::InvitationList),
     )
     .await
+}
+
+pub(super) async fn get_bot_key(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let endpoint = Endpoint::BotKey(id.parse().ok());
+    respond(state, peer, uri, headers, None, Some(endpoint)).await
 }
 
 pub(super) async fn get_message_history(
@@ -2767,6 +2811,7 @@ async fn respond_with_target(
         drafts::PATH | drafts::SESSION_PATH => Endpoint::Drafts,
         attachments::PATH | attachments::SESSION_PATH => Endpoint::Attachments,
         bot_storage::PATH | bot_storage::SESSION_PATH => Endpoint::BotStorage,
+        bot_reads::PATH | bot_reads::SESSION_PATH => Endpoint::Bots,
         linkifiers::PATH | linkifiers::SESSION_PATH => Endpoint::Linkifiers,
         realm_domains::PATH | realm_domains::SESSION_PATH => Endpoint::RealmDomains,
         channel_details::OWN_PATH | channel_details::OWN_SESSION_PATH => Endpoint::OwnSubscriptions,
@@ -2886,6 +2931,7 @@ async fn respond_with_target(
         let mut exports = None;
         let mut message_preview = None;
         let mut history = None;
+        let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
@@ -2937,6 +2983,11 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
                 exports = Some(outcome);
+            }
+            bots = state.prepare_bot_read(endpoint, &database, user.id, user.realm_id).await?;
+            if matches!(bots, Some(bot_reads::Outcome::Delegate)) {
+                delegate = true;
+                return Ok(String::new());
             }
             if let Endpoint::MessageHistory(id, allow_empty) = endpoint {
                 let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client).await?;
@@ -3008,6 +3059,11 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
+            bots = state.prepare_bot_read(endpoint, &database, user.id, user.realm_id).await?;
+            if matches!(bots, Some(bot_reads::Outcome::Delegate)) {
+                delegate = true;
+                return Ok(String::new());
+            }
             if let Endpoint::MessageHistory(id, allow_empty) = endpoint {
                 let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client).await?;
                 if matches!(result, message_history::Outcome::Delegate) {
@@ -3057,6 +3113,29 @@ async fn respond_with_target(
             }
             (database, user.id, user.realm_id, user.is_bot, client_id)
         };
+        if let Some(bots) = bots {
+            use bot_reads::Outcome;
+            let fields = match bots {
+                Outcome::List(rows) => {
+                    let rows = serde_json::to_string(&rows).expect("owned bots serialize");
+                    format!("\"bots\":{rows}")
+                }
+                Outcome::Key(key) => {
+                    let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+                    let extra = ignored_parameters(&form, &["client"]);
+                    let key = serde_json::to_string(&key).expect("API key serializes");
+                    format!("\"api_key\":{key}{extra}")
+                }
+                Outcome::Guest => return Err(ApiError::UserGroupGuest),
+                Outcome::Bot => return Err(ApiError::InvitationBot),
+                Outcome::MissingActor => return Err(ApiError::MissingAuthentication),
+                Outcome::MissingBot => return Err(ApiError::MissingBot),
+                Outcome::Restricted => return Err(ApiError::RestrictedTargetUser),
+                Outcome::OwnerRequired => return Err(ApiError::RealmOwnerRequired),
+                Outcome::Delegate => unreachable!("delegated before accounting"),
+            };
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"));
+        }
         if let Some(history) = history {
             let entries = match history {
                 message_history::Outcome::History(entries) => entries,
@@ -3668,6 +3747,7 @@ async fn respond_with_target(
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
+            Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
@@ -3979,6 +4059,8 @@ fn error_response(
             Endpoint::Drafts
             | Endpoint::Attachments
             | Endpoint::BotStorage
+            | Endpoint::Bots
+            | Endpoint::BotKey(_)
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
             | Endpoint::RealmPlaygrounds
@@ -4067,6 +4149,7 @@ fn error_response(
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", error.message())
         }
         ApiError::InvalidMessage => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid message(s)"),
+        ApiError::MissingBot => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "No such bot"),
         ApiError::MessageHistoryDisabled => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -4542,6 +4625,7 @@ fn error_response(
         | ApiError::InvalidUserGroup
         | ApiError::DeactivatedUserGroup
         | ApiError::MissingTargetUser
+        | ApiError::MissingBot
         | ApiError::DeactivatedTargetUser
         | ApiError::RestrictedTargetUser
         | ApiError::BotRequired
