@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
+    num::NonZeroU32,
     path::Path,
     sync::Arc,
 };
@@ -49,6 +50,7 @@ mod locale;
 mod message_access;
 mod message_flag_write;
 mod message_history;
+mod message_read_write;
 mod message_render;
 mod navigation_views;
 #[doc(hidden)]
@@ -142,6 +144,7 @@ pub struct UserReadConfig<'a> {
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
     pub message_flag_writes: bool,
+    pub message_read_mobile_shards: Option<NonZeroU32>,
     pub message_history_read_pilot: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
@@ -291,6 +294,7 @@ pub async fn router_with_user_reads(
     let subscription_writes = config.subscription_writes;
     let invitation_writes = config.invitation_writes;
     let message_flag_writes = config.message_flag_writes;
+    let message_read_writes = config.message_read_mobile_shards.is_some();
     if subscription_status_read_pilot && !browser_enabled {
         return Err("Subscription status read pilot requires signed Django sessions".into());
     }
@@ -398,6 +402,7 @@ pub async fn router_with_user_reads(
                 || subscription_writes
                 || invitation_writes
                 || message_flag_writes
+                || message_read_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -601,6 +606,20 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_flag_write::PATH, flags.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_flag_write::SESSION_PATH, flags);
+        }
+    }
+    if message_read_writes {
+        let channel =
+            post(user_reads::mark_channel_read).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let topic =
+            post(user_reads::mark_topic_read).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(message_read_write::CHANNEL_PATH, channel.clone())
+            .route(message_read_write::TOPIC_PATH, topic.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(message_read_write::CHANNEL_SESSION_PATH, channel)
+                .route(message_read_write::TOPIC_SESSION_PATH, topic);
         }
     }
     if message_render_pilot {

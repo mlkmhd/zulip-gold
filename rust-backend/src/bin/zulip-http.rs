@@ -137,6 +137,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_FLAG_WRITES")? {
                 return Err("Message flag writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS").is_some() {
+                return Err("Message read writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_REALM_ASSET_POLICY").is_some() {
                 return Err("Realm asset reads require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -609,6 +612,9 @@ async fn user_read_router(
             channel_list_read_pilot: enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?,
             read_receipts_read_pilot: enabled("ZULIP_RUST_READ_RECEIPTS_READ_PILOT")?,
             message_flag_writes: enabled("ZULIP_RUST_MESSAGE_FLAG_WRITES")?,
+            message_read_mobile_shards: optional_env("ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS")?
+                .map(|shards| shards.parse())
+                .transpose()?,
             message_history_read_pilot: enabled("ZULIP_RUST_MESSAGE_HISTORY")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,

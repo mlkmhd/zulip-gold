@@ -294,6 +294,9 @@ def main() -> None:
     additional.add_argument(
         "--message-flags", action="store_true", help="replay message flag writes"
     )
+    additional.add_argument(
+        "--message-read", action="store_true", help="replay mark-as-read writes"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -333,6 +336,7 @@ def main() -> None:
         or args.subscription_settings
         or args.invitations
         or args.message_flags
+        or args.message_read
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -451,6 +455,15 @@ def main() -> None:
             "ZULIP_RUST_MESSAGE_FLAG_WRITES",
             MESSAGE_FLAGS_MAP,
             exercise_message_flags,
+        )
+    elif args.message_read:
+        from check_message_read_writes import MAP as MESSAGE_READ_MAP
+        from check_message_read_writes import exercise as exercise_message_read
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS",
+            MESSAGE_READ_MAP,
+            exercise_message_read,
         )
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise

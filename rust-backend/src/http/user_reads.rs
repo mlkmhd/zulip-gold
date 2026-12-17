@@ -4,6 +4,7 @@ use std::{
     fmt::Display,
     io,
     net::SocketAddr,
+    num::NonZeroU32,
     path::Path as FsPath,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -45,7 +46,11 @@ use super::{
     linkifiers,
     locale::Locales,
     message_flag_write::{self, Change as MessageFlagChange},
-    message_history, message_render,
+    message_history,
+    message_read_write::{
+        self, ChannelSelection as ChannelReadSelection, Outcome as MarkReadOutcome,
+    },
+    message_render,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
@@ -105,6 +110,7 @@ enum Endpoint {
     ChannelFolders,
     MessageRender,
     MessageFlags,
+    MarkChannelRead,
     ChannelId,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
@@ -162,6 +168,7 @@ enum WriteOperation<'a> {
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     WriteMessageFlags(&'a MessageFlagChange),
+    MarkChannelRead(&'a ChannelReadSelection),
     UpdatePresence(PresenceUpdate),
     WriteTyping(&'a Typing),
     CreateNavigationView,
@@ -206,6 +213,7 @@ impl WriteOperation<'_> {
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::MarkChannelRead(_)
                 | Self::UpdatePresence(_)
                 | Self::WriteTyping(_)
                 | Self::WriteSubscriptions { bulk: true, .. }
@@ -246,6 +254,7 @@ impl Endpoint {
             Self::ChannelFolders => "get_channel_folders",
             Self::MessageRender => "render_message_backend",
             Self::MessageFlags => "update_message_flags",
+            Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
             Self::ChannelId => "json_get_stream_id",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -460,6 +469,7 @@ impl Endpoint {
             | Self::SubscriptionSettings
             | Self::MessageRender
             | Self::MessageFlags
+            | Self::MarkChannelRead
             | Self::PresencePing
             | Self::Typing
             | Self::MessageHistory(..)
@@ -820,6 +830,7 @@ pub(super) struct UserReads {
     user_status_emoji: Option<Arc<ScheduledEmoji>>,
     presence_writes: Option<PresenceWritePolicy>,
     typing_channel_limit: Option<u32>,
+    message_read_mobile_shards: Option<NonZeroU32>,
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
@@ -935,6 +946,7 @@ impl UserReads {
                         || settings.subscription_writes
                         || settings.invitation_writes
                         || settings.message_flag_writes
+                        || settings.message_read_mobile_shards.is_some()
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -950,6 +962,7 @@ impl UserReads {
                         .as_ref()
                         .is_some_and(|s| s.inline_image_preview.is_some()),
                     settings.presence_writes.is_some(),
+                    settings.message_read_mobile_shards,
                 )
                 .await?,
             ),
@@ -1007,6 +1020,9 @@ impl UserReads {
             None if settings.message_flag_writes => {
                 return Err("Message flag writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.message_read_mobile_shards.is_some() => {
+                return Err("Message read writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -1040,6 +1056,7 @@ impl UserReads {
             user_status_emoji: settings.user_status_emoji,
             presence_writes: settings.presence_writes,
             typing_channel_limit: settings.typing_channel_limit,
+            message_read_mobile_shards: settings.message_read_mobile_shards,
             locales,
             rate_limiter,
             activity,
@@ -1550,6 +1567,72 @@ impl UserReads {
         Ok(())
     }
 
+    async fn mark_channel_read(
+        &self,
+        selection: &ChannelReadSelection,
+        user: i32,
+        realm: i32,
+    ) -> Result<(), ApiError> {
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        let updates = match selection.apply(&transaction, user, realm).await? {
+            MarkReadOutcome::MissingActor => return Err(ApiError::MissingAuthentication),
+            MarkReadOutcome::MissingChannel => return Err(ApiError::InvalidChannelId),
+            MarkReadOutcome::MissingTopic(topic) => return Err(ApiError::MissingReadTopic(topic)),
+            MarkReadOutcome::Updated(updates) => updates,
+        };
+        let Some(updates) = updates else {
+            transaction.commit().await?;
+            return Ok(());
+        };
+        let publisher = self
+            .activity
+            .as_ref()
+            .expect("message read activity configured");
+        let queue = publisher
+            .notification_queue(realm, user)
+            .await
+            .ok_or(ApiError::NotificationUnavailable)?;
+        transaction.commit().await?;
+        self.notify_read(publisher, queue, user, updates).await
+    }
+
+    async fn notify_read(
+        &self,
+        publisher: &ActivityPublisher,
+        queue: &str,
+        user: i32,
+        updates: message_read_write::Delivery,
+    ) -> Result<(), ApiError> {
+        publisher
+            .notify_user(queue, user, updates.event)
+            .await
+            .map_err(|error| {
+                eprintln!("Could not confirm message read notification for user {user}: {error}");
+                ApiError::NotificationUnavailable
+            })?;
+        if !updates.push_message_ids.is_empty() {
+            let shards = self
+                .message_read_mobile_shards
+                .expect("mobile notifications configured");
+            let queue = message_read_write::mobile_queue_name(user as u32 % shards.get(), shards);
+            let notice = serde_json::json!({
+                "type": "remove",
+                "user_profile_id": user,
+                "message_ids": updates.push_message_ids,
+            });
+            publisher.publish(&queue, notice).await.map_err(|error| {
+                eprintln!("Could not confirm mobile notification removal for user {user}: {error}");
+                ApiError::NotificationUnavailable
+            })?;
+        }
+        Ok(())
+    }
+
     async fn update_message_flags(
         &self,
         change: &MessageFlagChange,
@@ -1781,6 +1864,7 @@ enum ApiError {
     RealmOwnerRequired,
     InvalidChannelId,
     SubscriptionRequired(i64),
+    MissingReadTopic(String),
     InvalidTopicVisibilityPolicy,
     ChannelListMissingBotOwner,
     InvalidMessage,
@@ -3058,6 +3142,47 @@ pub(super) async fn write_message_flags(
     .await
 }
 
+pub(super) async fn mark_channel_read(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    mark_channel_read_from_request(state, peer, request, false).await
+}
+
+pub(super) async fn mark_topic_read(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    mark_channel_read_from_request(state, peer, request, true).await
+}
+
+async fn mark_channel_read_from_request(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    topic: bool,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return message_read_write::django_fallback(browser);
+    };
+    let Some(selection) = ChannelReadSelection::from_form(&form, topic) else {
+        return message_read_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::MarkChannelRead(&selection), Ok(form))),
+        Some(Endpoint::MarkChannelRead),
+    )
+    .await
+}
+
 pub(super) async fn write_subscriptions(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3625,6 +3750,7 @@ async fn respond_with_target(
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_)) => endpoint.activity_name(),
+            Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
@@ -3951,6 +4077,11 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::MarkChannelRead(selection) = write {
+                state.mark_channel_read(selection, user_id, realm_id).await?;
+                let extra = ignored_parameters(&form, selection.fields());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let WriteOperation::WriteMessageFlags(change) = write {
                 state.update_message_flags(change, user_id, realm_id).await?;
                 let ids = serde_json::to_string(&change.requested).expect("message IDs serialize");
@@ -4547,6 +4678,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::WriteMessageFlags(_)
+                | WriteOperation::MarkChannelRead(_)
                 | WriteOperation::UpdatePresence(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
@@ -4958,6 +5090,7 @@ fn error_response(
             | Endpoint::ChannelFolders
             | Endpoint::MessageRender
             | Endpoint::MessageFlags
+            | Endpoint::MarkChannelRead
             | Endpoint::ChannelId
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
@@ -5068,6 +5201,11 @@ fn error_response(
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "Not subscribed to channel ID {channel_id}",
+        ),
+        ApiError::MissingReadTopic(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "No such topic '{topic}'",
         ),
         ApiError::PublicSubscribersUnavailable => (
             StatusCode::BAD_REQUEST,
@@ -5387,6 +5525,7 @@ fn error_response(
     let message = match &error {
         ApiError::MissingProfileField(id) => translated.replace("{id}", &id.to_string()),
         ApiError::SubscriptionRequired(id) => translated.replace("{channel_id}", &id.to_string()),
+        ApiError::MissingReadTopic(topic) => translated.replace("{topic}", topic),
         ApiError::InvalidStatusEmoji(InvalidEmoji::Unknown(name)) => {
             translated.replace("{emoji_name}", name)
         }
@@ -5513,6 +5652,7 @@ fn error_response(
         | ApiError::InvalidChannelName(_)
         | ApiError::InvalidChannelId
         | ApiError::SubscriptionRequired(_)
+        | ApiError::MissingReadTopic(_)
         | ApiError::ChannelListMissingBotOwner
         | ApiError::InvalidMessage
         | ApiError::MessageHistoryDisabled

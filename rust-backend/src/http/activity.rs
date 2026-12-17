@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
+    num::NonZeroU32,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -19,6 +20,7 @@ use tokio::{
 use tokio_postgres::Client;
 
 use super::{
+    message_read_write::mobile_queue_name,
     tornado_routing::{DEFAULT_QUEUE, TornadoRouting},
     user_agent,
 };
@@ -81,6 +83,7 @@ impl ActivityPublisher {
         publishes_events: bool,
         publishes_thumbnails: bool,
         publishes_activity_intervals: bool,
+        mobile_notifications: Option<NonZeroU32>,
     ) -> Result<Self, Box<dyn Error>> {
         if settings.shards == 0 {
             return Err("ZULIP_RUST_USER_ACTIVITY_SHARDS must be positive".into());
@@ -104,6 +107,9 @@ impl ActivityPublisher {
         }
         if publishes_activity_intervals {
             queues.insert("user_activity_interval".to_owned());
+        }
+        if let Some(shards) = mobile_notifications {
+            queues.extend((0..shards.get()).map(|shard| mobile_queue_name(shard, shards)));
         }
         let connection = timeout(
             BROKER_TIMEOUT,

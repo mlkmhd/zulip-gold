@@ -143,6 +143,7 @@ async fn verify_tcp(root: &Path) {
         channel_list_read_pilot: false,
         read_receipts_read_pilot: false,
         message_flag_writes: false,
+        message_read_mobile_shards: None,
         message_history_read_pilot: false,
         bot_read_pilot: false,
         export_consents_read_pilot: false,
