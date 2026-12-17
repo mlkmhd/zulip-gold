@@ -1,4 +1,5 @@
 use axum::{
+    body::Bytes,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -8,7 +9,7 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 use crate::send_permissions::RECURSIVE_GROUP_IDS_SQL;
 
 use super::{
-    channel_create_write::render_description, database::postgres_sql, form::Form,
+    channel_create_write::render_description, database::postgres_sql, form::Form, local_images,
     realm_write::RealmWrite, user_reads::ignored_parameters,
 };
 
@@ -44,6 +45,7 @@ const UNSUPPORTED: &[&str] = &[
 pub(super) enum Change {
     Archive { id: i64 },
     DeleteIcon { id: i64 },
+    UploadIcon { id: i64, data: Bytes },
     Update { id: i64, property: Property },
 }
 
@@ -57,7 +59,14 @@ pub(super) enum Property {
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
     pub events: Vec<Value>,
+    pub icon: Option<IconUpload>,
     pub recipients: Vec<i32>,
+}
+
+pub(super) struct IconUpload {
+    pub path: String,
+    pub url: String,
+    pub png: Vec<u8>,
 }
 
 impl Change {
@@ -105,6 +114,7 @@ impl Change {
         match self {
             Self::Archive { .. } => "deactivate_stream_backend",
             Self::DeleteIcon { .. } => "delete_channel_icon",
+            Self::UploadIcon { .. } => "upload_channel_icon",
             Self::Update { .. } => "update_stream_backend",
         }
     }
@@ -112,7 +122,9 @@ impl Change {
     pub fn ignored_parameters(&self, form: &Form) -> String {
         match self {
             Self::Archive { .. } => String::new(),
-            Self::DeleteIcon { .. } => ignored_parameters(form, &["client"]),
+            Self::DeleteIcon { .. } | Self::UploadIcon { .. } => {
+                ignored_parameters(form, &["client"])
+            }
             Self::Update { .. } => ignored_parameters(form, FIELDS),
         }
     }
@@ -129,7 +141,10 @@ impl Change {
         }
         let tx = &write.transaction;
         let id = match self {
-            Self::Archive { id } | Self::DeleteIcon { id } | Self::Update { id, .. } => *id,
+            Self::Archive { id }
+            | Self::DeleteIcon { id }
+            | Self::UploadIcon { id, .. }
+            | Self::Update { id, .. } => *id,
         };
         let row = match tx.query_opt(
             "SELECT c.name, c.recipient_id, c.is_web_public, c.invite_only, c.deactivated, c.history_public_to_subscribers,
@@ -175,6 +190,7 @@ impl Change {
         let default: bool = row.try_get("is_default")?;
         let name: &str = row.try_get("name")?;
         let mut events = Vec::new();
+        let mut icon = None;
         match self {
             Self::Archive { .. } => {
                 if row.try_get::<_, bool>("deactivated")?
@@ -221,34 +237,58 @@ impl Change {
                                   "stream_ids":[id], "for_archiving":true}),
                 );
             }
-            Self::DeleteIcon { .. } => {
+            Self::DeleteIcon { .. } | Self::UploadIcon { .. } => {
                 if row.try_get::<_, bool>("deactivated")? {
                     return Ok(None);
                 }
-                let Some(old) = row.try_get::<_, Option<&str>>("icon_key")? else {
-                    return Ok(Some(Prepared {
-                        transaction: write.transaction,
-                        events,
-                        recipients: Vec::new(),
-                    }));
+                let old: Option<&str> = row.try_get("icon_key")?;
+                let updated: Option<String> = if let Self::UploadIcon { data, .. } = self {
+                    let raw = data.clone();
+                    let Ok(Some([png])) =
+                        tokio::task::spawn_blocking(move || local_images::render(&raw, [100]))
+                            .await
+                    else {
+                        return Ok(None);
+                    };
+                    let key: String = tx.query_one(
+                        "UPDATE zulip.zerver_stream SET icon_key=gen_random_uuid() WHERE id=$1 RETURNING icon_key::text",
+                        &[&id],
+                    ).await?.try_get(0)?;
+                    icon = Some(IconUpload {
+                        path: format!("channel-icons/{realm}/{id}/{key}.png"),
+                        url: format!("/json/streams/{id}/icon?v={key}"),
+                        png,
+                    });
+                    Some(key)
+                } else {
+                    if old.is_none() {
+                        return Ok(Some(Prepared {
+                            transaction: write.transaction,
+                            events,
+                            icon,
+                            recipients: Vec::new(),
+                        }));
+                    }
+                    tx.execute(
+                        "UPDATE zulip.zerver_stream SET icon_key=NULL WHERE id=$1",
+                        &[&id],
+                    )
+                    .await?;
+                    None
                 };
-                tx.execute(
-                    "UPDATE zulip.zerver_stream SET icon_key=NULL WHERE id=$1",
-                    &[&id],
-                )
-                .await?;
                 audit(
                     tx,
                     realm,
                     actor,
                     id,
                     607,
-                    json!({"1":old, "2":null, "property":"icon_key"}),
+                    json!({"1":old,"2":updated,"property":"icon_key"}),
                 )
                 .await?;
+                let url = icon.as_ref().map(|icon| icon.url.as_str());
                 events.push(
-                    json!({"type":"stream", "op":"update", "property":"icon_url", "stream_id":id,
-                                   "name":name, "value":null}),
+                    json!({"type":"stream","op":"update","property":"icon_url","stream_id":id,
+                           "name":name,"value":url}),
                 );
             }
             Self::Update { property, .. } => {
@@ -286,6 +326,7 @@ impl Change {
                             return Ok(Some(Prepared {
                                 transaction: write.transaction,
                                 events,
+                                icon,
                                 recipients: Vec::new(),
                             }));
                         }
@@ -316,6 +357,7 @@ impl Change {
                             return Ok(Some(Prepared {
                                 transaction: write.transaction,
                                 events,
+                                icon,
                                 recipients: Vec::new(),
                             }));
                         }
@@ -389,6 +431,7 @@ impl Change {
         Ok(Some(Prepared {
             transaction: write.transaction,
             events,
+            icon,
             recipients,
         }))
     }
@@ -410,6 +453,19 @@ async fn audit(
     )
     .await?;
     Ok(())
+}
+
+pub(super) fn upload_fallback(browser: bool) -> Response {
+    let upstream = if browser {
+        "@zulip_django_channel_icon_upload_web"
+    } else {
+        "@zulip_django_channel_icon_upload_api"
+    };
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", upstream)],
+    )
+        .into_response()
 }
 
 pub(super) fn django_fallback(browser: bool, icon: bool) -> Response {

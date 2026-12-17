@@ -25,6 +25,7 @@ use super::avatar_upload;
 use super::bigbluebutton_link;
 use super::bot_settings_write::{self, Change as BotSettingsChange};
 use super::invite_resend;
+use super::local_images;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::realm_settings_write::{self, Change as RealmSettingsChange};
@@ -164,6 +165,7 @@ enum Endpoint {
     GroupCreateWrite,
     ChannelCreateWrite,
     ChannelMutationWrite(bool),
+    ChannelIconUpload,
     GroupMembershipWrite,
     RealmPlaygrounds,
     RealmEmoji,
@@ -367,6 +369,7 @@ impl WriteOperation<'_> {
                 | Self::WriteGroupMembership(_)
                 | Self::ReactivateUser(_)
                 | Self::ResendInvite(_)
+                | Self::WriteChannelMutation(ChannelMutationChange::UploadIcon { .. })
                 | Self::UploadAvatar(_)
                 | Self::CreateMultiuseInvite(_)
                 | Self::WriteDevice(_)
@@ -416,6 +419,7 @@ impl Endpoint {
             Self::GroupDeactivateWrite => "deactivate_user_group",
             Self::GroupCreateWrite => "add_user_group",
             Self::ChannelCreateWrite => "create_channel",
+            Self::ChannelIconUpload => "upload_channel_icon",
             Self::ChannelMutationWrite(_) => {
                 unreachable!("channel mutation selects its activity name")
             }
@@ -690,6 +694,7 @@ impl Endpoint {
             | Self::GroupDeactivateWrite
             | Self::GroupCreateWrite
             | Self::ChannelCreateWrite
+            | Self::ChannelIconUpload
             | Self::ChannelMutationWrite(_)
             | Self::RealmExportWrite
             | Self::RealmExportDelete
@@ -1114,7 +1119,8 @@ pub(super) struct UserReads {
     realm_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
     realm_asset_cache: Option<Arc<api_key_write::CacheManifest>>,
     user_name_cache: Option<Arc<api_key_write::CacheManifest>>,
-    avatar_upload: Option<Arc<avatar_upload::Config>>,
+    avatar_upload: Option<Arc<local_images::Config>>,
+    channel_icon_upload: Option<Arc<local_images::Config>>,
     avatar_upload_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_reset_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_changes_disabled: bool,
@@ -1270,6 +1276,7 @@ impl UserReads {
                         || settings.realm_settings_cache_manifest.is_some()
                         || settings.realm_asset_cache_manifest.is_some()
                         || settings.user_name_cache_manifest.is_some()
+                        || settings.channel_icon_upload.is_some()
                         || settings.avatar_upload.is_some()
                         || settings.avatar_reset_cache_manifest.is_some()
                         || settings.attachment_delete_config.is_some()
@@ -1385,7 +1392,10 @@ impl UserReads {
             None if settings.realm_asset_cache_manifest.is_some() => {
                 return Err("Realm asset writes require ZULIP_RUST_AMQP_URL".into());
             }
-            None if settings.channel_create_writes || settings.channel_mutation_writes => {
+            None if settings.channel_create_writes
+                || settings.channel_mutation_writes
+                || settings.channel_icon_upload.is_some() =>
+            {
                 return Err("Channel writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.group_create_writes => {
@@ -1525,6 +1535,7 @@ impl UserReads {
                 .transpose()?
                 .map(Arc::new),
             avatar_upload: settings.avatar_upload.map(Arc::new),
+            channel_icon_upload: settings.channel_icon_upload.map(Arc::new),
             avatar_upload_cache: settings
                 .avatar_upload_cache_manifest
                 .map(api_key_write::CacheManifest::load)
@@ -4112,6 +4123,37 @@ pub(super) async fn update_user_name(
         headers,
         Some((WriteOperation::WriteUserName(&change), Ok(form))),
         Some(Endpoint::UserNameWrite),
+    )
+    .await
+}
+
+pub(super) async fn upload_channel_icon(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let config = state
+        .channel_icon_upload
+        .as_ref()
+        .expect("channel icon uploads configured");
+    let (Ok(id), Some(data), Ok(form)) = (
+        id.parse(),
+        local_images::read_png(request, config.max_file_bytes).await,
+        Form::from_query(uri.query()),
+    ) else {
+        return channel_mutation_write::upload_fallback(browser);
+    };
+    let change = ChannelMutationChange::UploadIcon { id, data };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteChannelMutation(&change), Ok(form))),
+        Some(Endpoint::ChannelIconUpload),
     )
     .await
 }
@@ -7240,6 +7282,15 @@ async fn respond_with_target(
                 let activity = state.activity.as_ref().expect("channel writes require RabbitMQ");
                 let queues = activity.notification_queues(realm_id, &prepared.recipients)
                     .await.ok_or(ApiError::NotificationUnavailable)?;
+                let mut icon_url = String::new();
+                if let Some(icon) = prepared.icon {
+                    let storage = Arc::clone(&state.channel_icon_upload.as_ref()
+                        .expect("channel icon storage configured").storage);
+                    tokio::task::spawn_blocking(move || storage.create_file(&icon.path, &icon.png))
+                        .await.map_err(ApiError::database_unavailable)?
+                        .map_err(ApiError::database_unavailable)?;
+                    icon_url = format!(",\"icon_url\":{}", serde_json::json!(icon.url));
+                }
                 prepared.transaction.commit().await?;
                 for event in prepared.events {
                     activity.notify_queues(queues.clone(), event).await.map_err(|error| {
@@ -7248,7 +7299,7 @@ async fn respond_with_target(
                     })?;
                 }
                 let extra = change.ignored_parameters(&form);
-                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{icon_url}{extra}}}\n"));
             }
             if let Some(prepared) = prepared_channel_create {
                 let activity = state.activity.as_ref().expect("channel creation requires RabbitMQ");
@@ -8354,6 +8405,7 @@ async fn respond_with_target(
             Endpoint::GroupDeactivateWrite => group_deactivate_write::django_fallback(browser),
             Endpoint::GroupCreateWrite => group_create_write::django_fallback(browser),
             Endpoint::ChannelCreateWrite => channel_create_write::django_fallback(browser),
+            Endpoint::ChannelIconUpload => channel_mutation_write::upload_fallback(browser),
             Endpoint::ChannelMutationWrite(icon) => {
                 channel_mutation_write::django_fallback(browser, icon)
             }
@@ -8764,6 +8816,7 @@ fn error_response(
             | Endpoint::GroupDeactivateWrite
             | Endpoint::GroupCreateWrite
             | Endpoint::ChannelCreateWrite
+            | Endpoint::ChannelIconUpload
             | Endpoint::ChannelMutationWrite(_)
             | Endpoint::RealmExportWrite
             | Endpoint::RealmExportDelete

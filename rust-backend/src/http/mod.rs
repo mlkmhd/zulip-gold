@@ -95,12 +95,12 @@ mod persisted_send;
 mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
-mod avatar_images;
 mod avatar_reset;
-pub mod avatar_upload;
+mod avatar_upload;
 mod bigbluebutton_link;
 mod bot_settings_write;
 pub mod invite_resend;
+pub mod local_images;
 mod local_storage;
 mod profile_field_write;
 #[doc(hidden)]
@@ -240,7 +240,8 @@ pub struct UserReadConfig<'a> {
     pub realm_settings_cache_manifest: Option<&'a Path>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
     pub user_name_cache_manifest: Option<&'a Path>,
-    pub avatar_upload: Option<avatar_upload::Config>,
+    pub avatar_upload: Option<local_images::Config>,
+    pub channel_icon_upload: Option<local_images::Config>,
     pub avatar_upload_cache_manifest: Option<&'a Path>,
     pub avatar_reset_cache_manifest: Option<&'a Path>,
     pub avatar_changes_disabled: bool,
@@ -356,7 +357,11 @@ pub async fn router_with_user_reads(
     let avatar_uploads = config
         .avatar_upload
         .as_ref()
-        .map(avatar_upload::Config::body_limit);
+        .map(local_images::Config::body_limit);
+    let channel_icon_uploads = config
+        .channel_icon_upload
+        .as_ref()
+        .map(local_images::Config::body_limit);
     if avatar_uploads.is_some()
         && (config.avatar_upload_cache_manifest.is_none()
             || config
@@ -605,6 +610,7 @@ pub async fn router_with_user_reads(
                 || realm_settings_writes
                 || realm_asset_writes
                 || user_name_writes
+                || channel_icon_uploads.is_some()
                 || avatar_uploads.is_some()
                 || avatar_resets
                 || attachment_deletes
@@ -1397,6 +1403,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(user_name_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(user_name_write::SESSION_PATH, write);
+        }
+    }
+    if let Some(body_limit) = channel_icon_uploads {
+        let write = post(user_reads::upload_channel_icon).layer(DefaultBodyLimit::max(body_limit));
+        routes = routes.route("/api/v1/streams/{id}/icon", write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route("/json/streams/{id}/icon", write);
         }
     }
     if let Some(body_limit) = avatar_uploads {

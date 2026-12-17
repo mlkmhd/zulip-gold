@@ -780,9 +780,10 @@ async fn user_read_router(
                 .as_deref()
                 .map(Path::new),
             avatar_upload: env::var_os("ZULIP_RUST_AVATAR_UPLOAD_CONFIG")
-                .map(|path| {
-                    _zulip_backend::http::avatar_upload::Config::from_file(Path::new(&path))
-                })
+                .map(|path| _zulip_backend::http::local_images::Config::from_file(Path::new(&path)))
+                .transpose()?,
+            channel_icon_upload: env::var_os("ZULIP_RUST_CHANNEL_ICON_UPLOAD_CONFIG")
+                .map(|path| _zulip_backend::http::local_images::Config::from_file(Path::new(&path)))
                 .transpose()?,
             avatar_upload_cache_manifest: env::var_os("ZULIP_RUST_AVATAR_UPLOAD_CACHE_MANIFEST")
                 .as_deref()

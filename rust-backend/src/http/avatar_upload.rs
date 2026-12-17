@@ -1,64 +1,22 @@
-use std::{
-    io,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{io, sync::Arc};
 
 use axum::{
     body::Bytes,
-    extract::{FromRequest, Multipart, Request},
+    extract::Request,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
 use super::{
-    local_storage::LocalStorage, own_profile::ProfileReadRehearsal,
+    local_images, local_storage::LocalStorage, own_profile::ProfileReadRehearsal,
     own_profile_presentation::AvatarUploadUrls, realm_write::RealmWrite,
     user_settings_write::UserCache, visible_target,
 };
 
 pub(super) const PATH: &str = "/api/v1/users/me/avatar";
 pub(super) const SESSION_PATH: &str = "/json/users/me/avatar";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FileSettings {
-    local_avatars_root: PathBuf,
-    max_file_bytes: usize,
-}
-
-pub struct Config {
-    pub(super) storage: Arc<LocalStorage>,
-    pub(super) max_file_bytes: usize,
-}
-
-impl Config {
-    pub fn from_file(path: &Path) -> io::Result<Self> {
-        let input: FileSettings = serde_json::from_slice(&std::fs::read(path)?)?;
-        input
-            .max_file_bytes
-            .checked_add(64 * 1024)
-            .filter(|_| input.max_file_bytes > 0)
-            .ok_or_else(|| io::Error::other("Invalid maximum avatar size"))?;
-        if !super::avatar_images::available() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Local avatar uploads need libvips 42",
-            ));
-        }
-        Ok(Self {
-            storage: Arc::new(LocalStorage::open(&input.local_avatars_root)?),
-            max_file_bytes: input.max_file_bytes,
-        })
-    }
-
-    pub(super) fn body_limit(&self) -> usize {
-        self.max_file_bytes + 64 * 1024
-    }
-}
 
 pub(super) struct Input {
     data: Bytes,
@@ -82,19 +40,7 @@ pub(super) struct Prepared<'a> {
 
 impl Input {
     pub(super) async fn from_multipart(request: Request, max_bytes: usize) -> Option<Self> {
-        let mut multipart = Multipart::from_request(request, &()).await.ok()?;
-        let field = multipart.next_field().await.ok()??;
-        let filename = field.file_name()?;
-        if !filename.to_ascii_lowercase().ends_with(".png")
-            || field.content_type()? != "image/png"
-            || field.headers().contains_key("content-transfer-encoding")
-        {
-            return None;
-        }
-        let data = field.bytes().await.ok()?;
-        if data.len() > max_bytes || multipart.next_field().await.ok()?.is_some() {
-            return None;
-        }
+        let data = local_images::read_png(request, max_bytes).await?;
         Some(Self { data })
     }
 
@@ -155,7 +101,7 @@ impl Input {
         }
         let data = self.data.clone();
         let Ok(Some(images)) = tokio::task::spawn_blocking(move || {
-            let (small, medium) = super::avatar_images::render(&data)?;
+            let [small, medium] = local_images::render(&data, [100, 500])?;
             Some(Rendered {
                 data,
                 small,

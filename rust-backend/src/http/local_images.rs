@@ -1,3 +1,70 @@
+use axum::{
+    body::Bytes,
+    extract::{FromRequest, Multipart, Request},
+};
+use serde::Deserialize;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use super::local_storage::LocalStorage;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileSettings {
+    #[serde(alias = "local_avatars_root")]
+    local_root: PathBuf,
+    max_file_bytes: usize,
+}
+
+pub struct Config {
+    pub(super) storage: Arc<LocalStorage>,
+    pub(super) max_file_bytes: usize,
+}
+
+impl Config {
+    pub fn from_file(path: &Path) -> io::Result<Self> {
+        let input: FileSettings = serde_json::from_slice(&std::fs::read(path)?)?;
+        input
+            .max_file_bytes
+            .checked_add(64 * 1024)
+            .filter(|_| input.max_file_bytes > 0)
+            .ok_or_else(|| io::Error::other("Invalid maximum image upload size"))?;
+        if !available() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Local image uploads need libvips 42",
+            ));
+        }
+        Ok(Self {
+            storage: Arc::new(LocalStorage::open(&input.local_root)?),
+            max_file_bytes: input.max_file_bytes,
+        })
+    }
+
+    pub(super) fn body_limit(&self) -> usize {
+        self.max_file_bytes + 64 * 1024
+    }
+}
+
+pub(super) async fn read_png(request: Request, max_bytes: usize) -> Option<Bytes> {
+    let mut multipart = Multipart::from_request(request, &()).await.ok()?;
+    let field = multipart.next_field().await.ok()??;
+    let filename = field.file_name()?;
+    if !filename.to_ascii_lowercase().ends_with(".png")
+        || field.content_type()? != "image/png"
+        || field.headers().contains_key("content-transfer-encoding")
+    {
+        return None;
+    }
+    let data = field.bytes().await.ok()?;
+    if data.len() > max_bytes || multipart.next_field().await.ok()?.is_some() {
+        return None;
+    }
+    Some(data)
+}
 // Render local PNG avatars with the same libvips operations as Django.
 #[cfg(unix)]
 mod linux {
@@ -145,7 +212,7 @@ mod linux {
         VIPS.get_or_init(Vips::load).is_some()
     }
 
-    pub(super) fn render(data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    pub(super) fn render<const N: usize>(data: &[u8], sizes: [i32; N]) -> Option<[Vec<u8>; N]> {
         if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
             return None;
         }
@@ -172,16 +239,20 @@ mod linux {
         if width <= 0 || height <= 0 || pages != 1 || width as u64 * height as u64 > MAX_PIXELS {
             return None;
         }
-        Some((vips.square(data, 100)?, vips.square(data, 500)?))
+        let images = sizes
+            .into_iter()
+            .map(|side| vips.square(data, side))
+            .collect::<Option<Vec<_>>>()?;
+        images.try_into().ok()
     }
 }
 
-pub(super) fn render(data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+pub(super) fn render<const N: usize>(data: &[u8], sizes: [i32; N]) -> Option<[Vec<u8>; N]> {
     #[cfg(unix)]
-    return linux::render(data);
+    return linux::render(data, sizes);
     #[cfg(not(unix))]
     {
-        let _ = data;
+        let _ = (data, sizes);
         None
     }
 }

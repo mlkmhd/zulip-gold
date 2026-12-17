@@ -2903,6 +2903,20 @@ includes to restore Django routing. Run `tests/check_realm_domain_writes.py
 --channel-email` in the isolated staging fixture to compare response bodies,
 accounting, token creation and reuse, and rollback.
 
+## Upload PNG channel icons through Rust
+
+Set `ZULIP_RUST_CHANNEL_ICON_UPLOAD_CONFIG` to a JSON file with
+`local_root` pointing at the files directory under Django's local uploads
+directory and `max_file_bytes` matching Django's icon size limit. Rust verifies
+permission to change the channel, renders the 100px image with libvips,
+writes a versioned file, and records the URL change in the audit and
+channel event. Django handles other formats and storage backends.
+
+Enable `channel-icon-upload-map.conf` with `channel-icon-upload-routes.conf`.
+Run `check_realm_domain_writes.py --channel-icon-upload` in the private
+fixture for public and private channel requests, old icon retention,
+event audiences and routing rollback.
+
 ## Upload PNG avatars through Rust
 
 Enable `ZULIP_RUST_AVATAR_UPLOAD_CONFIG`,

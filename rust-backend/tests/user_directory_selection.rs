@@ -346,6 +346,7 @@ async fn verify_tcp(root: &Path) {
         realm_asset_cache_manifest: None,
         user_name_cache_manifest: None,
         avatar_upload: None,
+        channel_icon_upload: None,
         avatar_upload_cache_manifest: None,
         avatar_reset_cache_manifest: None,
         avatar_changes_disabled: false,
