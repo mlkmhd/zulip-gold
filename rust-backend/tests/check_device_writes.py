@@ -40,9 +40,6 @@ def exercise(
     client = get_client("website")
     counter = counters[owner.id]
     other_before = counters[other.id].sample().arrival
-    listener = {
-        name: value for name, value in environment.items() if name != "ZULIP_RUST_WEB_POST_SCHEME"
-    }
     replies: list[dict[str, object]] = []
     device_ids = []
     charges = 0
@@ -53,16 +50,18 @@ def exercise(
         data: dict[str, str],
         *,
         status: int = 200,
+        web: bool = False,
     ) -> tuple[dict[str, object], float]:
         nonlocal charges
+        path = route.replace("/api/v1/", "/json/", 1) if web else route
         before = counter.sample()
         since = int(time())
         started = perf_counter()
         response, peer = proxy.observe(
             "POST",
             owner.host,
-            {**owner.basic, **FORM},
-            f"{route}?client=website&extra=1",
+            {**(owner.web if web else owner.basic), **FORM},
+            f"{path}?client=website&extra=1",
             body=urlencode(data),
         )
         elapsed = (perf_counter() - started) * 1000
@@ -86,8 +85,8 @@ def exercise(
         events.count += 1
         events.assert_empty()
 
-    def register(upstream: str) -> tuple[int, float]:
-        reply, elapsed = request(REGISTER, upstream, {})
+    def register(upstream: str, *, web: bool = False) -> tuple[int, float]:
+        reply, elapsed = request(REGISTER, upstream, {}, web=web)
         id = cast(int, reply.pop("device_id"))
         device_ids.append(id)
         assert reply == OK
@@ -101,8 +100,8 @@ def exercise(
         notice("add", id)
         return id, elapsed
 
-    def remove(upstream: str, id: int) -> float:
-        reply, elapsed = request(REMOVE, upstream, {"device_id": str(id)})
+    def remove(upstream: str, id: int, *, web: bool = False) -> float:
+        reply, elapsed = request(REMOVE, upstream, {"device_id": str(id)}, web=web)
         assert reply == OK
         replies.append(reply)
         assert not Device.objects.filter(id=id).exists()
@@ -124,14 +123,28 @@ def exercise(
     device_ids.append(foreign.id)
 
     def replay(upstream: str, fallback: str) -> tuple[float, float]:
+        before = counter.sample()
+        denied, peer = proxy.observe(
+            "POST",
+            owner.host,
+            {**{key: value for key, value in owner.web.items() if key != "X-CSRFToken"}, **FORM},
+            "/json/register_client_device",
+            body="",
+        )
+        assert (denied[0], peer) == (403, upstream), (denied, peer)
+        assert counter.sample().arrival == before.arrival
+        events.assert_empty()
         id, _ = register(upstream)
-        second_id, _ = register(upstream)
+        second_id, _ = register(upstream, web=True)
         assert second_id != id
         Device.objects.filter(id=id).update(
             push_key=b"synthetic", push_token_id=1, push_token_kind="fcm"
         )
         remove(upstream, id)
-        remove(upstream, second_id)
+        remove(upstream, second_id, web=True)
+        reply, _ = request(REMOVE, fallback, {"device_id": "invalid"}, status=400, web=True)
+        replies.append(reply)
+        events.assert_empty()
         for fields, peer in (
             ({"device_id": str(id)}, upstream),
             ({"device_id": str(foreign.id)}, upstream),
@@ -153,9 +166,9 @@ def exercise(
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, replies = replies, []
-        with rust_http_service(listener) as port:
+        with rust_http_service(environment) as port:
             upstream = f"127.0.0.1:{port}"
-            proxy.enable_routes((ROUTES,), port)
+            proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
             ready()
             rust_ms = replay(upstream, f"{upstream} : {proxy.django_address}")
             assert replies == reference, (reference, replies)

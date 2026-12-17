@@ -2782,11 +2782,12 @@ idempotency, Redis and activity, and rollback.
 ## Register and remove client devices through Rust
 
 Set `ZULIP_RUST_DEVICE_WRITES=1` to enable Basic Auth `POST` requests on
-`/api/v1/register_client_device` and `/api/v1/remove_client_device`. The
-listener needs PostgreSQL and RabbitMQ. Registration returns a device ID.
-Removal requires the ID to belong to the authenticated user. Both operations
-publish the `device` event to that user after commit. Malformed requests and
-method overrides go to Django.
+`/api/v1/register_client_device` and `/api/v1/remove_client_device`. With the
+Django signing and web write settings, the `/json/` aliases use signed
+sessions and CSRF. The listener needs PostgreSQL and RabbitMQ. Registration
+returns a device ID. Removal requires the ID to belong to the authenticated
+user. Both operations publish the `device` event to that user after commit.
+Malformed requests and method overrides go to Django.
 
 Use the private nginx `device-write-map.conf` and `device-write-routes.conf`
 includes together. `tests/check_realm_domain_writes.py --devices` compares

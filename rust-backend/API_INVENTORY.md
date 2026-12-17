@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۵۷ از ۱۷۱ عملیات OpenAPI (۹۱٫۸٪) و ۱۷۲ از ۱۹۰ عملیات صریح
-وب (۹۰٫۵٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۵۷ از ۱۷۱ عملیات OpenAPI (۹۱٫۸٪) و ۱۷۴ از ۱۹۰ عملیات صریح
+وب (۹۱٫۶٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -124,6 +124,7 @@
 | `POST /api/v1/users/me/api_key/regenerate` و `POST /api/v1/bots/{id}/api_key/regenerate` با alias وب ربات               | تولید کلید، ثبت ممیزی، پاک‌سازی نشست دستگاه و کش اعتبارسنجی، پیام حذف توکن‌های push                  | Rust و nginx آزمایشی با واگذاری به Django                                           | Django               |
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
 | `POST /api/v1/register` و alias وب | تخصیص صف واقعی Tornado، وضعیت اولیهٔ انتخاب‌شدهٔ پیام، واژهٔ هشدار، متن ذخیره‌شده، ارسال زمان‌بندی‌شده و یادآور | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| ثبت و حذف دستگاه مشتری در API و وب | احراز هویت Basic یا نشست، CSRF، بررسی مالکیت دستگاه و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/deactivate` و alias وب | غیرفعال‌سازی سازمان عادی به درخواست مالک، ممیزی، پاک‌سازی نشست و کار ایمیل مالک | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/test_welcome_bot_custom_message` و alias وب | پیام خصوصی آزمایشی مدیر با ربات خوش‌آمدگویی، ثبت رسید و رویداد بدون اعلان بیرونی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/messages` و alias وب با `HEAD` متناظر                                                                 | صفحهٔ تاریخچه از روی رسید، شناسهٔ صریح، لنگر عددی و سقف دیدپذیری سازمان                              | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
@@ -1057,10 +1058,10 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Rust آزمایشی با واگذاری                                        |
 | `/json/register`                                      | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
-| `/json/register_client_device`                        | `POST`                   | Django                                                          |
+| `/json/register_client_device`                        | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/reminders`                                     | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |
 | `/json/reminders/{reminder_id}`                       | `DELETE`                 | Rust اختیاری                                                    |
-| `/json/remove_client_device`                          | `POST`                   | Django                                                          |
+| `/json/remove_client_device`                          | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/saved_snippets`                                | `GET`, `POST`            | Rust اختیاری                                                    |
 | `/json/saved_snippets/{saved_snippet_id}`             | `DELETE`, `PATCH`        | Rust اختیاری                                                    |
 | `/json/scheduled_messages`                            | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` آزمایشی برای پیام ساده            |

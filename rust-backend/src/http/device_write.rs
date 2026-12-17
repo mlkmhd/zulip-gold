@@ -8,6 +8,8 @@ use super::form::Form;
 
 pub(super) const REGISTER_PATH: &str = "/api/v1/register_client_device";
 pub(super) const REMOVE_PATH: &str = "/api/v1/remove_client_device";
+pub(super) const REGISTER_WEB_PATH: &str = "/json/register_client_device";
+pub(super) const REMOVE_WEB_PATH: &str = "/json/remove_client_device";
 
 #[derive(Clone, Copy)]
 pub(super) enum Change {
@@ -21,8 +23,8 @@ impl Change {
             return None;
         }
         match path {
-            REGISTER_PATH => Some(Self::Register),
-            REMOVE_PATH => Some(Self::Remove(
+            REGISTER_PATH | REGISTER_WEB_PATH => Some(Self::Register),
+            REMOVE_PATH | REMOVE_WEB_PATH => Some(Self::Remove(
                 serde_json::from_str(form.value("device_id")?).ok()?,
             )),
             _ => None,
@@ -73,10 +75,11 @@ impl Change {
     }
 }
 
-pub(super) fn django_fallback() -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        [("x-accel-redirect", "@zulip_django_device_write")],
-    )
-        .into_response()
+pub(super) fn django_fallback(browser: bool) -> Response {
+    let target = if browser {
+        "@zulip_django_device_write_web"
+    } else {
+        "@zulip_django_device_write"
+    };
+    (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
 }

@@ -657,6 +657,7 @@ pub async fn router_with_user_reads(
                 || user_topic_writes
                 || realm_domain_writes
                 || realm_user_default_writes
+                || device_writes
                 || local_push_token_writes
                 || push_registration_writes
                 || group_metadata_writes
@@ -1084,7 +1085,12 @@ pub async fn router_with_user_reads(
         let write =
             post(user_reads::write_device).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         routes = routes.route(device_write::REGISTER_PATH, write.clone());
-        routes = routes.route(device_write::REMOVE_PATH, write);
+        routes = routes.route(device_write::REMOVE_PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(device_write::REGISTER_WEB_PATH, write.clone())
+                .route(device_write::REMOVE_WEB_PATH, write);
+        }
     }
     if realm_user_default_writes {
         let write = patch(user_reads::write_realm_user_defaults)

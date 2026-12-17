@@ -4921,11 +4921,12 @@ pub(super) async fn write_device(
     request: Request,
 ) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
     let Ok(form) = Form::parse(request).await else {
-        return device_write::django_fallback();
+        return device_write::django_fallback(browser);
     };
     let Some(change) = DeviceChange::from_form(uri.path(), &form) else {
-        return device_write::django_fallback();
+        return device_write::django_fallback(browser);
     };
     respond(
         state,
@@ -8966,7 +8967,7 @@ async fn respond_with_target(
             }
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
-            Endpoint::DeviceWrite => device_write::django_fallback(),
+            Endpoint::DeviceWrite => device_write::django_fallback(browser),
             Endpoint::PushTokenWrite => push_token_write::django_fallback(browser),
             Endpoint::PushRegistrationWrite => push_registration_write::django_fallback(browser),
             Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
