@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 API = "/api/v1"
 WEB = "/json"
-MAP = "group-subgroups-write-map.conf"
-ROUTES = "group-subgroups-write-routes.conf"
+MAP = "user-group-details-read-write-map.conf"
+ROUTES = "user-group-details-routes.conf"
 CONFIG = "ZULIP_RUST_GROUP_SUBGROUPS_WRITES"
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 OK = {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
@@ -173,6 +173,70 @@ def exercise(
         existing = set(root.direct_subgroups.values_list("id", flat=True))
         assert all((id in existing) == add for id in ids)
 
+    def check_shared_routes(upstream: str) -> None:
+        # The same path selects a read or a write by its physical HTTP method.
+        counter = counters[member.id]
+        for base, headers in ((API, member.basic), (WEB, member.web)):
+            for method, suffix, query, expected in (
+                ("GET", "subgroups", "get_subgroups_of_user_group", {"subgroups": [leaf.id]}),
+                ("HEAD", "members", "get_user_group_members", None),
+            ):
+                before = counter.sample()
+                since = int(time())
+                response, peer = proxy.observe(
+                    method,
+                    member.host,
+                    headers,
+                    f"{base}/user_groups/{branch.id}/{suffix}?client=website&direct_subgroup_only=true",
+                )
+                assert (response[0], peer) == (200, upstream), (response[0], peer, response[1])
+                counter.record_allowed(before, response, base, status=200)
+                counts[member.id] += 1
+                activity.expect(
+                    user_id=member.id, client_id=client.id, query=query, since=since, label=base
+                )
+                if expected is None:
+                    assert not response[1]
+                else:
+                    body = json.loads(response[1])
+                    for key, value in expected.items():
+                        assert body[key] == value
+        for base, headers, field, op in (
+            (API, member.basic, "add", "add_members"),
+            (WEB, member.web, "delete", "remove_members"),
+        ):
+            before = counter.sample()
+            since = int(time())
+            response, peer = proxy.observe(
+                "POST",
+                member.host,
+                {**headers, **FORM},
+                f"{base}/user_groups/{root.id}/members?client=website&extra=1",
+                body=urlencode({field: json.dumps([member.id])}),
+            )
+            assert (response[0], peer) == (200, upstream), (response[0], peer, response[1])
+            assert json.loads(response[1]) == OK
+            counter.record_allowed(before, response, base, status=200)
+            counts[member.id] += 1
+            activity.expect(
+                user_id=member.id,
+                client_id=client.id,
+                query="update_user_group_backend",
+                since=since,
+                label=base,
+            )
+            notice = events.next()
+            assert set(notice["users"]) == recipients
+            assert notice["event"] == {
+                "type": "user_group",
+                "op": op,
+                "group_id": root.id,
+                "user_ids": [member.id],
+            }
+            events.count += 1
+        events.assert_empty()
+        assert not root.direct_members.exists()
+
     def ready() -> None:
         consecutive = 0
 
@@ -214,14 +278,20 @@ def exercise(
         realm.can_manage_all_groups = owners
         realm.save(update_fields=["can_manage_all_groups"])
         ready()
+        check_shared_routes(proxy.django_address)
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, replies = replies, []
         with rust_http_service(
-            {**environment, "ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT": "1"}
+            {
+                **environment,
+                "ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT": "1",
+                "ZULIP_RUST_GROUP_MEMBERSHIP_WRITES": "1",
+            }
         ) as port:
             upstream = f"127.0.0.1:{port}"
             proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
             ready()
+            check_shared_routes(upstream)
             rust_ms = replay(upstream, f"{upstream} : {proxy.django_address}")
             assert replies == reference
         before = counters[member.id].sample()
@@ -239,7 +309,7 @@ def exercise(
             counter.verify_total(counts[user_id])
         activity.assert_empty()
         print(
-            f"{proxy.requests} subgroup TLS requests, {activity.count} quota charges and activities, "
+            f"{proxy.requests} group detail and subgroup TLS requests, {activity.count} quota charges and activities, "
             f"{events.count} ordered realm events and audit batches"
         )
         print(f"Median subgroup add: Django {django_ms[0]:.2f} ms, Rust {rust_ms[0]:.2f} ms")

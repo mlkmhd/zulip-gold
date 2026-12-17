@@ -2475,7 +2475,7 @@ realm users after commit.
 Django handles changes to other human accounts, combined add and remove
 requests, subgroups, and groups that affect channel metadata or workplace
 billing. Use the private nginx `group-membership-write-map.conf` and
-`group-membership-write-routes.conf` includes together. Run
+`user-group-details-routes.conf` includes together. Run
 `tests/check_realm_domain_writes.py --group-membership` in the isolated
 staging fixture to check permissions, audits, events and routing after
 rollback.
@@ -2493,9 +2493,15 @@ users receive the subgroup event after commit.
 Django handles requests that add and remove at once, use the historical
 `/members` subgroup parameters, or affect channel metadata or workplace
 billing. Load `group-subgroups-write-map.conf` and
-`group-subgroups-write-routes.conf` in the private nginx fixture. Run
+`user-group-details-routes.conf` in the private nginx fixture. Run
 `tests/check_realm_domain_writes.py --group-subgroups` to compare both aliases,
 permissions, audit entries, events and rollback.
+
+For a staging listener serving group detail reads and both kinds of writes,
+enable `ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT`,
+`ZULIP_RUST_GROUP_MEMBERSHIP_WRITES` and `ZULIP_RUST_GROUP_SUBGROUPS_WRITES`
+and load `user-group-details-read-write-map.conf` with the shared
+`user-group-details-routes.conf`. Select one group detail map for the listener.
 
 ## Change a user group's name and description through Rust
 

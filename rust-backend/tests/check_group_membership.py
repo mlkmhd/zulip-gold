@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 API = "/api/v1"
 WEB = "/json"
 MAP = "group-membership-write-map.conf"
-ROUTES = "group-membership-write-routes.conf"
+ROUTES = "user-group-details-routes.conf"
 CONFIG = "ZULIP_RUST_GROUP_MEMBERSHIP_WRITES"
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 OK = {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
