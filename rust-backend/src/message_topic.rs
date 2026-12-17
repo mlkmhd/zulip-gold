@@ -4,6 +4,29 @@ use crate::draft_text::is_python_whitespace;
 const INHERIT_TOPICS_POLICY: i16 = 1;
 const DISABLE_EMPTY_TOPIC: i16 = 3;
 const EMPTY_TOPIC_ONLY: i16 = 4;
+pub(crate) const RESOLUTION_PREFIX: &str = "✔ ";
+pub(crate) const TOPIC_SUFFIX: &str = "...";
+
+pub(crate) fn resolution_toggled(
+    topic: &[u8],
+    previous: &[u8],
+    previous_length: i128,
+    max_length: i128,
+) -> bool {
+    let marker = RESOLUTION_PREFIX.as_bytes();
+    match (topic.strip_prefix(marker), previous.strip_prefix(marker)) {
+        (None, Some(bare)) => topic == bare,
+        (Some(bare), None) => {
+            if previous_length <= max_length - RESOLUTION_PREFIX.chars().count() as i128 {
+                bare == previous
+            } else {
+                bare.strip_suffix(TOPIC_SUFFIX.as_bytes())
+                    .is_some_and(|preserved| previous.starts_with(preserved))
+            }
+        }
+        _ => false,
+    }
+}
 
 pub(crate) fn channel_topic_policy_violation(
     channel_policy: i16,

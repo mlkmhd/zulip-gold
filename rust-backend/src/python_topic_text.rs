@@ -3,10 +3,10 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyInt, PyString};
 
-use crate::python_text_bytes::python_string_bytes;
-
-const TOPIC_SUFFIX: &str = "...";
-const RESOLUTION_PREFIX: &str = "✔ ";
+use crate::{
+    message_topic::{RESOLUTION_PREFIX, TOPIC_SUFFIX, resolution_toggled},
+    python_text_bytes::python_string_bytes,
+};
 
 #[pyfunction]
 pub(crate) fn truncate_topic_title<'py>(
@@ -81,22 +81,13 @@ pub(crate) fn prepared_topic_resolution_toggled(
             .extract::<i64>()
             .ok()?,
     );
-    let marker = RESOLUTION_PREFIX.as_bytes();
-    Some(
-        match (topic.strip_prefix(marker), previous.strip_prefix(marker)) {
-            (None, Some(bare)) => topic.as_ref() == bare,
-            (Some(bare), None) => {
-                let previous_length = previous_title.as_any().len().ok()? as i128;
-                if previous_length <= max_length - RESOLUTION_PREFIX.chars().count() as i128 {
-                    bare == previous.as_ref()
-                } else {
-                    bare.strip_suffix(TOPIC_SUFFIX.as_bytes())
-                        .is_some_and(|preserved| previous.starts_with(preserved))
-                }
-            }
-            _ => false,
-        },
-    )
+    let previous_length = previous_title.as_any().len().ok()? as i128;
+    Some(resolution_toggled(
+        &topic,
+        &previous,
+        previous_length,
+        max_length,
+    ))
 }
 
 #[pyfunction]

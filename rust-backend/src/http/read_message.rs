@@ -5,10 +5,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio_postgres::{Client, Error};
 
-use crate::{markdown_autolinks::default_matcher, markdown_topic_links};
+use crate::{
+    markdown_autolinks::default_matcher, markdown_reply_links, markdown_topic_links,
+    message_topic::resolution_toggled,
+};
 
 use super::{
     form::Form,
@@ -24,12 +27,13 @@ pub(super) const FIELDS: &[&str] = &["client", "apply_markdown", "allow_empty_to
 
 const PAYLOAD: &str = "
     SELECT m.id, m.realm_id, m.sender_id, m.content, m.subject, m.rendered_content,
-           m.rendered_content_version, (m.last_edit_time IS NOT NULL OR m.edit_history IS NOT NULL) AS edited,
+           m.rendered_content_version, m.last_edit_time IS NOT NULL AS edited, m.edit_history,
            trunc(extract(epoch FROM m.date_sent))::bigint AS timestamp, c.name AS client,
            r.type, r.type_id::bigint, r.id AS recipient_id, s.name AS channel_name,
            sender.email, sender.delivery_email, sender.full_name, sender.realm_id AS sender_realm,
            sender.avatar_source, sender.avatar_version, sender.email_address_visibility,
-           sender_realm.string_id, viewer.role = 600 AS viewer_guest,
+           sender_realm.string_id, sender_realm.message_edit_history_visibility_policy,
+           viewer.role = 600 AS viewer_guest,
            usr.flags::bigint AS flags,
            COALESCE((
                SELECT jsonb_agg(jsonb_build_array(pattern, url_template) ORDER BY \"order\")
@@ -138,8 +142,7 @@ impl Selection {
         if sender_realm != realm
             || row.try_get::<_, i32>("realm_id")? != realm
             || row.try_get::<_, bool>("viewer_guest")?
-            || row.try_get::<_, bool>("edited")?
-            || !version.is_some_and(|version| version >= 1)
+            || version.is_none_or(|version| version < 1)
         {
             return Ok(Outcome::Delegate);
         }
@@ -213,10 +216,10 @@ impl Selection {
             Some(AvatarResult::ServerUrl(url)) => Some(url),
             None => return Ok(Outcome::Delegate),
         };
+        let plain_reply_links = markdown_reply_links::is_mobile_client(client.as_bytes());
         let shown = if self.rendered {
-            if crate::markdown_reply_links::is_mobile_client(client.as_bytes()) {
-                String::from_utf8_lossy(&crate::markdown_reply_links::render(rendered.as_bytes()))
-                    .into_owned()
+            if plain_reply_links {
+                render_plain_reply_links(rendered)
             } else {
                 rendered.to_owned()
             }
@@ -242,11 +245,119 @@ impl Selection {
         if message_type == 2 {
             message["stream_id"] = json!(type_id);
         }
+        if row.try_get::<_, bool>("edited")? {
+            let history: Option<&str> = row.try_get("edit_history")?;
+            let policy: i16 = row.try_get("message_edit_history_visibility_policy")?;
+            if history
+                .and_then(|history| {
+                    apply_edit_history(
+                        &mut message,
+                        history,
+                        policy,
+                        self.empty_topic,
+                        plain_reply_links,
+                    )
+                })
+                .is_none()
+            {
+                return Ok(Outcome::Delegate);
+            }
+        }
         Ok(Outcome::Present(Payload {
             message,
             raw_content: raw,
         }))
     }
+}
+
+fn render_plain_reply_links(html: &str) -> String {
+    String::from_utf8_lossy(&markdown_reply_links::render(html.as_bytes())).into_owned()
+}
+
+fn apply_edit_history(
+    message: &mut Value,
+    history: &str,
+    policy: i16,
+    empty_topic: bool,
+    plain_reply_links: bool,
+) -> Option<()> {
+    const MOVE_FIELDS: &[&str] = &[
+        "timestamp",
+        "user_id",
+        "topic",
+        "prev_topic",
+        "stream",
+        "prev_stream",
+    ];
+    const MAX_TOPIC_LENGTH: i128 = 60;
+    let mut edits = serde_json::from_str::<Vec<Map<String, Value>>>(history).ok()?;
+    let mut moved = 0;
+    let mut edited = 0;
+    for edit in &edits {
+        let moves_stream = edit.contains_key("prev_stream");
+        let moves_topic = if moves_stream {
+            false
+        } else if let Some(previous) = edit.get("prev_topic") {
+            let previous = previous.as_str()?;
+            let topic = edit.get("topic")?.as_str()?;
+            !resolution_toggled(
+                topic.as_bytes(),
+                previous.as_bytes(),
+                previous.chars().count() as i128,
+                MAX_TOPIC_LENGTH,
+            )
+        } else {
+            false
+        };
+        if moves_stream || moves_topic {
+            moved = moved.max(edit.get("timestamp")?.as_i64()?);
+        }
+        if edit.contains_key("prev_content") {
+            edited = edited.max(edit.get("timestamp")?.as_i64()?);
+        }
+    }
+    if moved > 0 {
+        message["last_moved_timestamp"] = json!(moved);
+    }
+    if edited > 0 {
+        message["last_edit_timestamp"] = json!(edited);
+    }
+
+    match policy {
+        1 => {}
+        2 => {
+            edits.retain(|edit| {
+                !edit.contains_key("prev_content")
+                    || edit.contains_key("prev_topic")
+                    || edit.contains_key("prev_stream")
+            });
+            for edit in &mut edits {
+                edit.retain(|key, _| MOVE_FIELDS.contains(&key.as_str()));
+            }
+        }
+        3 => return Some(()),
+        _ => return None,
+    }
+    for edit in &mut edits {
+        edit.remove("prev_rendered_content_version");
+        if !empty_topic {
+            for field in ["prev_topic", "topic"] {
+                if let Some(value) = edit.get_mut(field)
+                    && value.as_str() == Some("")
+                {
+                    *value = json!("general chat");
+                }
+            }
+        }
+        if plain_reply_links
+            && let Some(value) = edit.get_mut("prev_rendered_content")
+            && let Some(html) = value.as_str()
+        {
+            *value = json!(render_plain_reply_links(html));
+        }
+    }
+    message["edit_history"] = json!(edits);
+    Some(())
 }
 
 fn topic_links(

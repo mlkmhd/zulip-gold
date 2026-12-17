@@ -2192,11 +2192,13 @@ and RabbitMQ. The web alias uses signed sessions. The listener checks
 message access before returning raw or rendered text, flags, reactions,
 submessages and participant information. Channel topics include raw URL
 links and simple numeric or repository linkifiers in organization order.
-They also support the empty topic preference.
+They also support the empty topic preference. For edited messages the
+listener applies the organization's history visibility policy. It keeps
+edit and move timestamps and converts reply links for mobile clients.
 
 Anonymous requests and cases that require guest-specific presentation,
-cross-realm profiles, unsupported topic linkifiers, legacy file links, edits
-or rerendering go to Django before accounting. Include
+cross-realm profiles, unsupported topic linkifiers, legacy file links or
+rerendering go to Django before accounting. Include
 `message-read-one-map.conf` and `message-read-one-routes.conf` for the
 verified staging host. Run `check_realm_domain_writes.py --read-message`
 with the [private replay arguments](#update-topic-visibility-through-rust).

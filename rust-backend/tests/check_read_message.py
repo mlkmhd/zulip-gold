@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from statistics import median
 from time import perf_counter, time
@@ -44,13 +45,19 @@ def exercise(
         UserMessage,
     )
     from zerver.models.clients import get_client
+    from zerver.models.realms import MessageEditHistoryVisibilityPolicyEnum
     from zerver.models.recipients import (
         get_direct_message_group,
         get_or_create_direct_message_group,
     )
 
     realm = admin.user.realm
-    client = get_client("website")
+    history_policy = realm.message_edit_history_visibility_policy
+    rendered_reply = (
+        '<p><a class="message-reply-link" href="/#narrow/dm/12">'
+        '<strong class="message-reply-sender" dir="auto">Iago</strong>'
+        '<span class="message-reply-excerpt" dir="auto">Prior reply</span></a></p>'
+    )
     now = timezone_now()
     nobody = NamedUserGroup.objects.get(realm=realm, name="role:nobody", is_system_group=True)
     public, _ = create_stream_if_needed(realm, "Stage three single message")
@@ -86,26 +93,40 @@ def exercise(
             content="Original **proof**",
             rendered_content="<p>Original <strong>proof</strong></p>",
             rendered_content_version=1,
-            date_sent=now,
+            date_sent=now - timedelta(seconds=20) if edited else now,
             last_edit_time=now if edited else None,
             edit_history=json.dumps(
                 [
                     {
                         "user_id": admin.id,
                         "timestamp": int(now.timestamp()),
+                        "prev_topic": "Proof",
+                        "topic": "✔ Proof",
+                    },
+                    {
+                        "user_id": admin.id,
+                        "timestamp": int(now.timestamp()) - 1,
+                        "prev_topic": "",
+                        "topic": "Proof",
+                    },
+                    {
+                        "user_id": admin.id,
+                        "timestamp": int(now.timestamp()) - 2,
                         "prev_content": "Previous plain text",
-                        "prev_rendered_content": "<p>Previous plain text</p>",
-                    }
+                        "prev_rendered_content": rendered_reply,
+                        "prev_rendered_content_version": 1,
+                    },
                 ]
             )
             if edited
             else None,
-            sending_client=client,
+            sending_client=get_client("website"),
         )
 
     visible = message(public.recipient_id, True)
     hidden = message(private.recipient_id, True)
-    edited = message(public.recipient_id, True, edited=True)
+    edited = message(public.recipient_id, True, edited=True, topic="✔ Proof")
+    file_topic = message(public.recipient_id, True, topic="file:///tmp/stage-three-proof")
     linked = message(
         public.recipient_id, True, topic="See #D432, zulip-mobile#23 and example.org/news"
     )
@@ -137,6 +158,7 @@ def exercise(
         status: int = 200,
         method: str = "GET",
         query: str = "",
+        client_name: str = "website",
     ) -> tuple[dict[str, object], float]:
         auth = viewer.basic if path == API else viewer.web
         counter = counters[viewer.id]
@@ -144,14 +166,14 @@ def exercise(
         since = int(time())
         begin = perf_counter()
         response, peer = proxy.observe(
-            method, viewer.host, auth, f"{path}/{id}?client=website&extra=1{query}"
+            method, viewer.host, auth, f"{path}/{id}?client={client_name}&extra=1{query}"
         )
         elapsed = (perf_counter() - begin) * 1000
         assert (response[0], peer) == (status, upstream), (response[0], peer, response[1])
         counter.record_allowed(before, response, path, status=status)
         activity.expect(
             user_id=viewer.id,
-            client_id=client.id,
+            client_id=get_client(client_name).id,
             query="json_fetch_raw_message",
             since=since,
             label=path,
@@ -176,7 +198,12 @@ def exercise(
 
         wait_until(unauthenticated, timeout=30)
 
+    def set_policy(policy: MessageEditHistoryVisibilityPolicyEnum) -> None:
+        realm.message_edit_history_visibility_policy = policy.value
+        realm.save(update_fields=["message_edit_history_visibility_policy"])
+
     def replay(upstream: str, fallback: str) -> float:
+        set_policy(MessageEditHistoryVisibilityPolicyEnum.all)
         normal, _ = request(API, visible.id, upstream)
         assert normal["message"]["subject"] == "general chat"
         assert normal["message"]["flags"] == ["read", "historical"]
@@ -204,7 +231,26 @@ def exercise(
         assert rejected["msg"] == "Invalid message(s)"
         assert request(WEB, 0, upstream, status=400)[0] == rejected
         request(API, visible.id, upstream, method="HEAD")
-        request(WEB, edited.id, fallback)
+        changed, _ = request(WEB, edited.id, upstream, client_name="ZulipFlutter")
+        changed = changed["message"]
+        assert changed["last_moved_timestamp"] == int(now.timestamp()) - 1
+        assert changed["last_edit_timestamp"] == int(now.timestamp()) - 2
+        edits = changed["edit_history"]
+        assert edits[1]["prev_topic"] == "general chat"
+        prior = edits[2]
+        assert "prev_rendered_content_version" not in prior
+        assert (
+            prior["prev_rendered_content"]
+            == '<p><a href="/#narrow/dm/12">Iago · Prior reply</a></p>'
+        )
+        set_policy(MessageEditHistoryVisibilityPolicyEnum.moves)
+        moves, _ = request(API, edited.id, upstream, query="&allow_empty_topic_name=true")
+        assert moves["message"]["edit_history"] == [edits[0], {**edits[1], "prev_topic": ""}]
+        set_policy(MessageEditHistoryVisibilityPolicyEnum.none)
+        protected, _ = request(WEB, edited.id, upstream)
+        assert "edit_history" not in protected["message"]
+        assert protected["message"]["last_edit_timestamp"] == int(now.timestamp()) - 2
+        request(API, file_topic.id, fallback)
         timings = [request(API, visible.id, upstream)[1] for _ in range(6)]
         return median(timings[2:])
 
@@ -226,7 +272,7 @@ def exercise(
         request(WEB, visible.id, proxy.django_address)
         activity.assert_empty()
         events.assert_empty()
-        counters[member.id].verify_total(29)
+        counters[member.id].verify_total(35)
         counters[admin.id].verify_total(2)
         print(
             f"{proxy.requests} single message TLS requests, {activity.count} quota charges and activities"
@@ -235,7 +281,11 @@ def exercise(
             f"Median warmed GET over four samples: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms"
         )
     finally:
-        Message.objects.filter(id__in=[visible.id, hidden.id, edited.id, linked.id, dm.id]).delete()
+        realm.message_edit_history_visibility_policy = history_policy
+        realm.save(update_fields=["message_edit_history_visibility_policy"])
+        Message.objects.filter(
+            id__in=[visible.id, hidden.id, edited.id, file_topic.id, linked.id, dm.id]
+        ).delete()
         recipient_ids = [public.recipient_id, private.recipient_id]
         public.delete()
         private.delete()
