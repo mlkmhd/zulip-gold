@@ -17,7 +17,7 @@ pub(crate) fn trim_message_body(body: &str) -> &str {
         .trim_start_matches('\n')
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(feature = "python")]
 pub(crate) fn trim_message_body_bytes(body: &[u8]) -> &[u8] {
     if let Ok(text) = std::str::from_utf8(body) {
         trim_message_body(text).as_bytes()

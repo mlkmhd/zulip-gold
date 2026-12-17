@@ -5,7 +5,7 @@ pub(crate) fn normalize_note(note: &str, max_length: usize) -> Option<&str> {
     (note.chars().count() <= max_length).then_some(note)
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(feature = "python")]
 pub(crate) fn normalize_exact_note(note: &[u8], max_length: i64) -> Option<&[u8]> {
     let trimmed = crate::draft_text::trim_message_body_bytes(note);
     let chars = trimmed.iter().filter(|&&byte| byte & 0xc0 != 0x80).count() as i128;
