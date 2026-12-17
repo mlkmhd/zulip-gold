@@ -268,6 +268,7 @@ def exercise(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
+    parser.add_argument("--playgrounds", action="store_true", help="replay playground writes")
     for tool in (
         "nginx",
         "uwsgi",
@@ -291,13 +292,29 @@ def main() -> None:
     verify_private_database()
     from zerver.models import UserProfile
 
-    owner = UserProfile.objects.get(realm__string_id="zulip", delivery_email="desdemona@zulip.com")
-    admin = UserProfile.objects.get(realm=owner.realm, delivery_email="iago@zulip.com")
-    assert owner.is_realm_owner and admin.is_realm_admin and not admin.is_realm_owner
+    if args.playgrounds:
+        from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
+        from check_realm_playground_writes import exercise as exercise_playgrounds
+
+        primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
+        secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
+        assert primary.is_realm_admin and not secondary.is_realm_admin
+        flag, routes_map, check = (
+            "ZULIP_RUST_REALM_PLAYGROUND_WRITES",
+            PLAYGROUNDS_MAP,
+            exercise_playgrounds,
+        )
+    else:
+        primary = UserProfile.objects.get(
+            realm__string_id="zulip", delivery_email="desdemona@zulip.com"
+        )
+        secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="iago@zulip.com")
+        assert primary.is_realm_owner and secondary.is_realm_admin and not secondary.is_realm_owner
+        flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (
-        tempfile.TemporaryDirectory(prefix="domain-", dir=root) as temporary,
-        actor(owner) as owner_actor,
-        actor(admin) as admin_actor,
+        tempfile.TemporaryDirectory(prefix="settings-", dir=root) as temporary,
+        actor(primary) as primary_actor,
+        actor(secondary) as secondary_actor,
     ):
         stage = Path(temporary)
         secret = stage / "signing-key"
@@ -316,22 +333,22 @@ def main() -> None:
                 args.nginx,
                 args.uwsgi,
                 args.venv,
-                (MAP,),
+                (routes_map,),
                 openssl_bin=args.openssl,
                 quota=quota,
                 activity=broker,
                 shared_test_cache=True,
             ) as proxy,
         ):
-            exercise(
+            check(
                 proxy,
-                owner_actor,
-                admin_actor,
-                Events(channel, owner_actor),
+                primary_actor,
+                secondary_actor,
+                Events(channel, primary_actor),
                 ActivityObserver(channel, broker.shards),
-                {user.id: QuotaCounter(redis, quota, user.id) for user in (owner, admin)},
+                {user.id: QuotaCounter(redis, quota, user.id) for user in (primary, secondary)},
                 {
-                    "ZULIP_RUST_REALM_DOMAIN_WRITES": "1",
+                    flag: "1",
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
                     "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
                     "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,

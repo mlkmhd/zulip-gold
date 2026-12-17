@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۵۹ از ۱۷۱ عملیات OpenAPI (۳۴٫۵٪)
-و ۵۹ از ۱۹۰ عملیات صریح وب (۳۱٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۶۱ از ۱۷۱ عملیات OpenAPI (۳۵٫۷٪)
+و ۶۱ از ۱۹۰ عملیات صریح وب (۳۲٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -60,6 +60,7 @@
 | `GET /api/v1/realm/linkifiers` و alias وب با `HEAD` متناظر                                                            | خواندن لینک‌سازهای سازمان با ترتیب اولویت از PostgreSQL                                               | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/realm/domains` و alias وب با `HEAD` متناظر                                                               | خواندن دامنه‌های مجاز ایمیل سازمان از PostgreSQL                                                      | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `POST /api/v1/realm/domains` و `PATCH` و `DELETE` روی `/api/v1/realm/domains/{domain}` و aliasهای وب                     | تغییر دامنه با مجوز مالک، ممیزی تراکنشی و رویداد اعضای فعال                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
+| `POST /api/v1/realm/playgrounds` و `DELETE /api/v1/realm/playgrounds/{id}` و aliasهای وب                               | تغییر محیط اجرای کد با مجوز مدیر، ممیزی و اعلان اعضای فعال                                           | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `GET /api/v1/export/realm` و alias وب با `HEAD` متناظر                                                                 | فهرست خروجی سازمان برای مدیر با نشانی ذخیره‌سازی محلی                                                | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `GET /api/v1/user_groups` و alias وب با `HEAD` متناظر                                                                 | فهرست گروه‌های سازمان با مجوز غیرمهمان، Basic/نشست، سهمیه و فعالیت                                    | Rust مستقیم و nginx آزمایشی با پایلوت خاموشِ پیش‌فرض                              | Django               |
 | `GET /api/v1/user_groups/{user_group_id}/members` و `GET /api/v1/user_groups/{user_group_id}/subgroups` و aliasهای وب | اعضا یا زیرگروه‌های مستقیم و بازگشتی با همان مجوز غیرمهمان، سهمیه و فعالیت                            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
@@ -792,8 +793,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/realm/filters/{filter_id}`                     | `update-linkifier`                     | `zerver.views.realm_linkifiers.update_linkifier`                               | Django                         |
 | `GET`    | `/api/v1/realm/linkifiers`                              | `get-linkifiers`                       | `zerver.views.realm_linkifiers.list_linkifiers`                                | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/realm/linkifiers`                              | `reorder-linkifiers`                   | `zerver.views.realm_linkifiers.reorder_linkifiers`                             | Django                         |
-| `POST`   | `/api/v1/realm/playgrounds`                             | `add-code-playground`                  | `zerver.views.realm_playgrounds.add_realm_playground`                          | Django                         |
-| `DELETE` | `/api/v1/realm/playgrounds/{playground_id}`             | `remove-code-playground`               | `zerver.views.realm_playgrounds.delete_realm_playground`                       | Django                         |
+| `POST`   | `/api/v1/realm/playgrounds`                             | `add-code-playground`                  | `zerver.views.realm_playgrounds.add_realm_playground`                          | Rust آزمایشی با واگذاری       |
+| `DELETE` | `/api/v1/realm/playgrounds/{playground_id}`             | `remove-code-playground`               | `zerver.views.realm_playgrounds.delete_realm_playground`                       | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/realm/presence`                                | `get-presence`                         | `zerver.views.presence.get_statuses_for_realm`                                 | Rust اختیاری                   |
 | `GET`    | `/api/v1/realm/profile_fields`                          | `get-custom-profile-fields`            | `zerver.views.custom_profile_fields.list_realm_custom_profile_fields`          | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/realm/profile_fields`                          | `reorder-custom-profile-fields`        | `zerver.views.custom_profile_fields.reorder_realm_custom_profile_fields`       | Django                         |
@@ -1004,8 +1005,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/import/status/{confirmation_key}`        | `GET`                    | Django (مخصوص وب)                                               |
 | `/json/realm/linkifiers`                              | `GET`, `PATCH`           | `GET` در Rust اختیاری، `PATCH` در Django                        |
 | `/json/realm/logo`                                    | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `DELETE` و `POST` در Django              |
-| `/json/realm/playgrounds`                             | `POST`                   | Django                                                          |
-| `/json/realm/playgrounds/{playground_id}`             | `DELETE`                 | Django                                                          |
+| `/json/realm/playgrounds`                             | `POST`                   | Rust آزمایشی با واگذاری                                        |
+| `/json/realm/playgrounds/{playground_id}`             | `DELETE`                 | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |
 | `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن در Django                          |
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Django                                                          |

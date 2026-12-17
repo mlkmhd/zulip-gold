@@ -208,6 +208,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_REALM_DOMAIN_WRITES")? {
                 return Err("Realm domain writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")? {
+                return Err("Realm playground writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE").is_some() {
                 return Err("Channel topic reads require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -549,6 +552,7 @@ async fn user_read_router(
                 .transpose()?
                 .unwrap_or_default(),
             realm_domain_writes: enabled("ZULIP_RUST_REALM_DOMAIN_WRITES")?,
+            realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,

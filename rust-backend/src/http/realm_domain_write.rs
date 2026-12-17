@@ -5,14 +5,13 @@ use axum::{
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
-use super::{form::Form, realm_domains};
+use super::{form::Form, realm_domains, realm_write::RealmWrite};
 use crate::draft_text::is_python_whitespace;
 
 pub(super) const DETAIL_PATH: &str = "/api/v1/realm/domains/{domain}";
 pub(super) const SESSION_DETAIL_PATH: &str = "/json/realm/domains/{domain}";
 pub(super) const ALLOW_SUBDOMAINS: &str = "allow_subdomains";
 
-const OWNER_ROLE: i16 = 100;
 const MAX_STORED_DOMAIN_LENGTH: usize = 80;
 
 pub(super) enum Change {
@@ -81,59 +80,28 @@ impl Change {
         transaction: Transaction<'tx>,
         actor: i32,
         realm: i32,
-    ) -> Result<Option<Prepared<'tx>>, Error> {
-        // Serialize realm writes and keep the restriction setting current
-        // through the deletion. Django updates additional data when a
-        // restricted realm loses its last domain.
-        let row = transaction
-            .query_opt(
-                "SELECT u.role, r.emails_restricted_to_domains
-             FROM zulip.zerver_userprofile AS u JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
-             WHERE u.id = $1 AND r.id = $2 AND u.is_active AND NOT r.deactivated
-             FOR NO KEY UPDATE OF r, u",
-                &[&actor, &realm],
-            )
-            .await?;
-        let mut permitted = false;
-        if let Some(row) = row {
-            permitted = row.try_get::<_, i16>("role")? == OWNER_ROLE;
-            if permitted
-                && matches!(self, Self::Remove(_))
-                && row.try_get::<_, bool>("emails_restricted_to_domains")?
-            {
-                return Ok(None);
-            }
-        }
-        Ok(Some(Prepared {
-            transaction,
-            actor,
-            realm,
-            permitted,
-        }))
+    ) -> Result<Option<RealmWrite<'tx>>, Error> {
+        let write = RealmWrite::lock(transaction, actor, realm).await?;
+        // Django updates additional data when a restricted realm loses
+        // its last domain.
+        let delegate =
+            write.is_owner() && matches!(self, Self::Remove(_)) && write.restricts_email_domains;
+        Ok((!delegate).then_some(write))
     }
-}
 
-pub(super) struct Prepared<'a> {
-    pub transaction: Transaction<'a>,
-    actor: i32,
-    realm: i32,
-    permitted: bool,
-}
-
-impl Prepared<'_> {
-    pub async fn apply(&self, change: &Change) -> Result<Outcome, Error> {
-        if !self.permitted {
+    pub async fn apply(&self, write: &RealmWrite<'_>) -> Result<Outcome, Error> {
+        if !write.is_owner() {
             return Ok(Outcome::OwnerRequired);
         }
-        let tx = &self.transaction;
-        let domain = change.domain();
+        let tx = &write.transaction;
+        let domain = self.domain();
         let (id, allowed, op, event_type, audit_key) =
-            match change {
+            match self {
                 Change::Add(_, allowed) => {
                     let Some(row) = tx.query_opt(
                     "INSERT INTO zulip.zerver_realmdomain (realm_id, domain, allow_subdomains)
                      VALUES ($1, $2, $3) ON CONFLICT (realm_id, domain) DO NOTHING RETURNING id",
-                    &[&self.realm, &domain, allowed],
+                    &[&write.realm, &domain, allowed],
                 ).await? else {
                     return Ok(Outcome::Duplicate);
                 };
@@ -150,7 +118,7 @@ impl Prepared<'_> {
                         .execute(
                             "UPDATE zulip.zerver_realmdomain SET allow_subdomains = $3
                      WHERE realm_id = $1 AND domain = $2",
-                            &[&self.realm, &domain, allowed],
+                            &[&write.realm, &domain, allowed],
                         )
                         .await?
                         == 0
@@ -163,27 +131,17 @@ impl Prepared<'_> {
                     let Some(row) = tx.query_opt(
                     "DELETE FROM zulip.zerver_realmdomain WHERE realm_id = $1 AND domain = $2
                      RETURNING allow_subdomains",
-                    &[&self.realm, &domain],
+                    &[&write.realm, &domain],
                 ).await? else {
                     return Ok(Outcome::Missing);
                 };
                     (None, row.try_get(0)?, "remove", 220, "removed_domain")
                 }
             };
-        let domains = realm_domains::list(tx, self.realm).await?;
+        let domains = realm_domains::list(tx, write.realm).await?;
         let edited = json!({"domain": domain, "allow_subdomains": allowed});
         let audit = json!({"realm_domains": domains, audit_key: edited});
-        tx.execute(
-            "INSERT INTO zulip.zerver_realmauditlog
-                (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled)
-             VALUES ($1, $2, $3, clock_timestamp(), CAST($4 AS text)::jsonb, false)",
-            &[&self.realm, &self.actor, &event_type, &audit.to_string()],
-        )
-        .await?;
-        let recipients = tx.query(
-            "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
-            &[&self.realm],
-        ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
+        let recipients = write.audit_and_recipients(event_type, audit).await?;
         let event = if op == "remove" {
             json!({"type": "realm_domains", "op": "remove", "domain": domain})
         } else {

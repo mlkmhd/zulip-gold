@@ -1884,6 +1884,25 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Manage realm code playgrounds through Rust
+
+Set `ZULIP_RUST_REALM_PLAYGROUND_WRITES=1` for POST on
+`/api/v1/realm/playgrounds` and DELETE on
+`/api/v1/realm/playgrounds/{id}`. Configure signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the `/json/` paths.
+
+The pilot accepts simple HTTP and HTTPS URL templates containing `{code}`.
+The listener verifies the administrator role, writes the playground and
+its audit record in one transaction, and publishes the updated list to
+active users after commit. Other templates and deletion of the realm's
+default code-block language go to Django before accounting.
+
+In staging, scope `realm-playgrounds-write-map.conf` to the verified host
+and add `realm-playgrounds-write-routes.conf` to `app.d/`. Run
+`check_realm_domain_writes.py --playgrounds` with the same private
+fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
+Remove the route include, validate nginx and reload to roll back.
+
 ## Update allowed organization email domains through Rust
 
 Set `ZULIP_RUST_REALM_DOMAIN_WRITES=1` for POST on

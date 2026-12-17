@@ -1,0 +1,66 @@
+use serde_json::Value;
+use tokio_postgres::{Error, Transaction};
+
+pub(super) struct RealmWrite<'a> {
+    pub transaction: Transaction<'a>,
+    pub realm: i32,
+    actor: i32,
+    role: Option<i16>,
+    pub restricts_email_domains: bool,
+    pub default_code_language: String,
+}
+
+impl<'a> RealmWrite<'a> {
+    pub async fn lock(transaction: Transaction<'a>, actor: i32, realm: i32) -> Result<Self, Error> {
+        // Keep the live authorization and the realm settings used to choose
+        // the transaction's effects stable until the write commits.
+        let row = transaction
+            .query_opt(
+                "SELECT u.role, r.emails_restricted_to_domains, r.default_code_block_language
+             FROM zulip.zerver_userprofile AS u JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
+             WHERE u.id = $1 AND r.id = $2 AND u.is_active AND NOT r.deactivated
+             FOR NO KEY UPDATE OF r, u",
+                &[&actor, &realm],
+            )
+            .await?;
+        let (role, restricts_email_domains, default_code_language) = match row {
+            Some(row) => (Some(row.try_get(0)?), row.try_get(1)?, row.try_get(2)?),
+            None => (None, false, String::new()),
+        };
+        Ok(Self {
+            transaction,
+            realm,
+            actor,
+            role,
+            restricts_email_domains,
+            default_code_language,
+        })
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.role == Some(100)
+    }
+
+    pub fn is_administrator(&self) -> bool {
+        matches!(self.role, Some(100 | 200))
+    }
+
+    pub async fn audit_and_recipients(
+        &self,
+        event_type: i16,
+        audit: Value,
+    ) -> Result<Vec<i32>, Error> {
+        self.transaction
+            .execute(
+                "INSERT INTO zulip.zerver_realmauditlog
+                (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled)
+             VALUES ($1, $2, $3, clock_timestamp(), CAST($4 AS text)::jsonb, false)",
+                &[&self.realm, &self.actor, &event_type, &audit.to_string()],
+            )
+            .await?;
+        self.transaction.query(
+            "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
+            &[&self.realm],
+        ).await?.iter().map(|row| row.try_get(0)).collect()
+    }
+}

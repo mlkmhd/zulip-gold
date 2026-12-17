@@ -45,6 +45,8 @@ use super::{
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domain_write::{self, Change as RealmDomainChange},
     realm_domains, realm_emoji, realm_exports,
+    realm_playgrounds::{self, Change as RealmPlaygroundChange},
+    realm_write::RealmWrite,
     reminder_write::{self, ReminderWrite},
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
@@ -76,6 +78,7 @@ enum Endpoint {
     BotStorage,
     Linkifiers,
     RealmDomains,
+    RealmPlaygrounds,
     RealmEmoji,
     CustomProfileFields,
     NavigationViews,
@@ -119,6 +122,7 @@ enum WriteOperation<'a> {
     UpdateUserTopic,
     UpdateMutedTopic,
     RealmDomain(&'a RealmDomainChange),
+    RealmPlayground(&'a RealmPlaygroundChange),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -148,6 +152,7 @@ impl WriteOperation<'_> {
                 | Self::SetDmPin
                 | Self::UpdateUserTopic
                 | Self::RealmDomain(RealmDomainChange::Add(..))
+                | Self::RealmPlayground(RealmPlaygroundChange::Add { .. })
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -164,6 +169,7 @@ impl Endpoint {
             Self::BotStorage => "get_storage",
             Self::Linkifiers => "list_linkifiers",
             Self::RealmDomains => "list_realm_domains",
+            Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
             Self::RealmEmoji => "list_emoji",
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
             Self::NavigationViews => "get_navigation_views",
@@ -371,6 +377,7 @@ impl Endpoint {
                 unreachable!("asset reads return a separate response")
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
+            Self::RealmPlaygrounds => unreachable!("realm playgrounds are a write-only endpoint"),
             Self::UserDirectory => {
                 return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
@@ -816,6 +823,7 @@ impl UserReads {
                         || settings.dm_pin_writes
                         || settings.user_topic_writes
                         || settings.realm_domain_writes
+                        || settings.realm_playground_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -847,6 +855,9 @@ impl UserReads {
             }
             None if settings.realm_domain_writes => {
                 return Err("Realm domain writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.realm_playground_writes => {
+                return Err("Realm playground writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -1248,6 +1259,7 @@ enum ApiError {
     InvalidChannelName(String),
     RealmDomainDuplicate(String),
     RealmDomainMissing(String),
+    RealmPlaygroundDuplicate,
     RealmOwnerRequired,
     InvalidChannelId,
     InvalidTopicVisibilityPolicy,
@@ -1801,6 +1813,161 @@ async fn write_realm_domain(
     .await
 }
 
+pub(super) async fn create_realm_playground(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_realm_playground(state, peer, None, request).await
+}
+
+pub(super) async fn delete_realm_playground(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return realm_playgrounds::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_realm_playground(state, peer, Some(id), request).await
+}
+
+async fn write_realm_playground(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    id: Option<i64>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_playgrounds::django_fallback(browser);
+    };
+    let input = match id {
+        Some(id) => Some(RealmPlaygroundChange::Remove(id)),
+        None => RealmPlaygroundChange::from_post(&form),
+    };
+    let Some(input) = input else {
+        return realm_playgrounds::django_fallback(browser);
+    };
+    let write = WriteOperation::RealmPlayground(&input);
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((write, Ok(form))),
+        Some(Endpoint::RealmPlaygrounds),
+    )
+    .await
+}
+
+async fn prepare_realm_setting<'a>(
+    write: WriteOperation<'_>,
+    transaction: tokio_postgres::Transaction<'a>,
+    actor: i32,
+    realm: i32,
+) -> Result<Option<RealmWrite<'a>>, ApiError> {
+    Ok(match write {
+        WriteOperation::RealmDomain(input) => input.prepare(transaction, actor, realm).await?,
+        WriteOperation::RealmPlayground(input) => input.prepare(transaction, actor, realm).await?,
+        _ => unreachable!("only realm settings use a realm write transaction"),
+    })
+}
+
+struct RealmWriteReply {
+    data: String,
+    processed: Vec<&'static str>,
+    event: serde_json::Value,
+    recipients: Vec<i32>,
+}
+
+async fn apply_realm_setting(
+    write: WriteOperation<'_>,
+    prepared: &RealmWrite<'_>,
+    form: &Form,
+) -> Result<RealmWriteReply, ApiError> {
+    match write {
+        WriteOperation::RealmDomain(input) => {
+            let (id, event, recipients) = match input.apply(prepared).await? {
+                realm_domain_write::Outcome::OwnerRequired => {
+                    return Err(ApiError::RealmOwnerRequired);
+                }
+                realm_domain_write::Outcome::Duplicate => {
+                    return Err(ApiError::RealmDomainDuplicate(input.domain().to_owned()));
+                }
+                realm_domain_write::Outcome::Missing => {
+                    return Err(ApiError::RealmDomainMissing(input.domain().to_owned()));
+                }
+                realm_domain_write::Outcome::Changed {
+                    id,
+                    event,
+                    recipients,
+                } => (id, event, recipients),
+            };
+            let mut processed = Vec::new();
+            if matches!(input, RealmDomainChange::Add(..)) {
+                processed.push("domain");
+            }
+            if !matches!(input, RealmDomainChange::Remove(_)) {
+                processed.push(realm_domain_write::ALLOW_SUBDOMAINS);
+            }
+            if write.is_post() || form.has_query_client() {
+                processed.push("client");
+            }
+            let data = id.map_or_else(String::new, |id| {
+                format!(
+                    ",\"new_domain\":{}",
+                    serde_json::json!([id, input.domain()])
+                )
+            });
+            Ok(RealmWriteReply {
+                data,
+                processed,
+                event,
+                recipients,
+            })
+        }
+        WriteOperation::RealmPlayground(input) => {
+            let (id, event, recipients) = match input.apply(prepared).await? {
+                realm_playgrounds::Outcome::AdministratorRequired => {
+                    return Err(ApiError::AdministratorRequired);
+                }
+                realm_playgrounds::Outcome::Duplicate => {
+                    return Err(ApiError::RealmPlaygroundDuplicate);
+                }
+                realm_playgrounds::Outcome::Missing => {
+                    return Err(ApiError::BadRequest("Invalid playground"));
+                }
+                realm_playgrounds::Outcome::Changed {
+                    id,
+                    event,
+                    recipients,
+                } => (id, event, recipients),
+            };
+            let processed = if write.is_post() {
+                realm_playgrounds::ADD_FIELDS.to_vec()
+            } else if form.has_query_client() {
+                vec!["client"]
+            } else {
+                Vec::new()
+            };
+            let data = id.map_or_else(String::new, |id| format!(",\"id\":{id}"));
+            Ok(RealmWriteReply {
+                data,
+                processed,
+                event,
+                recipients,
+            })
+        }
+        _ => unreachable!("only realm settings use a realm write transaction"),
+    }
+}
+
 pub(super) async fn edit_draft(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -2179,6 +2346,10 @@ async fn respond_with_target(
                 RealmDomainChange::Update(..) => "patch_realm_domain",
                 RealmDomainChange::Remove(_) => "delete_realm_domain",
             },
+            Some(WriteOperation::RealmPlayground(change)) => match change {
+                RealmPlaygroundChange::Add { .. } => "add_realm_playground",
+                RealmPlaygroundChange::Remove(_) => "delete_realm_playground",
+            },
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -2205,8 +2376,8 @@ async fn respond_with_target(
         };
         let mut scheduled_writer = None;
         let mut prepared = Preparation::Delegate;
-        let mut realm_domain_writer = None;
-        let mut prepared_domain = None;
+        let mut realm_writer = None;
+        let mut prepared_realm = None;
         let mut exports = None;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -2260,10 +2431,10 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
-            if let Some(WriteOperation::RealmDomain(input)) = write {
-                let writer = realm_domain_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_domain = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
-                if prepared_domain.is_none() {
+            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_))) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_realm.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -2316,10 +2487,10 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
-            if let Some(WriteOperation::RealmDomain(input)) = write {
-                let writer = realm_domain_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_domain = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
-                if prepared_domain.is_none() {
+            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_))) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_realm.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -2364,36 +2535,18 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
-            if let WriteOperation::RealmDomain(input) = write {
-                let prepared = prepared_domain.expect("realm domain change prepared before accounting");
-                let (id, event, recipients) = match prepared.apply(input).await? {
-                    realm_domain_write::Outcome::OwnerRequired => return Err(ApiError::RealmOwnerRequired),
-                    realm_domain_write::Outcome::Duplicate => return Err(ApiError::RealmDomainDuplicate(input.domain().to_owned())),
-                    realm_domain_write::Outcome::Missing => return Err(ApiError::RealmDomainMissing(input.domain().to_owned())),
-                    realm_domain_write::Outcome::Changed { id, event, recipients } => (id, event, recipients),
-                };
-                let publisher = state.activity.as_ref().expect("realm domain writes require notifications");
+            if matches!(write, WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_)) {
+                let prepared = prepared_realm.expect("realm change prepared before accounting");
+                let RealmWriteReply { data, processed, event, recipients } = apply_realm_setting(write, &prepared, &form).await?;
+                let publisher = state.activity.as_ref().expect("realm settings writes require notifications");
                 let queues = publisher.notification_queues(realm_id, &recipients).await
                     .ok_or(ApiError::NotificationUnavailable)?;
                 prepared.transaction.commit().await?;
                 publisher.notify_queues(queues, event).await.map_err(|error| {
-                    eprintln!("Could not confirm domain notification for realm {realm_id}: {error}");
+                    eprintln!("Could not confirm settings notification for realm {realm_id}: {error}");
                     ApiError::NotificationUnavailable
                 })?;
-                let mut processed = Vec::new();
-                if matches!(input, RealmDomainChange::Add(..)) {
-                    processed.push("domain");
-                }
-                if !matches!(input, RealmDomainChange::Remove(_)) {
-                    processed.push(realm_domain_write::ALLOW_SUBDOMAINS);
-                }
-                if write.is_post() || form.has_query_client() {
-                    processed.push("client");
-                }
                 let extra = ignored_parameters(&form, &processed);
-                let data = id.map_or_else(String::new, |id| {
-                    format!(",\"new_domain\":{}", serde_json::json!([id, input.domain()]))
-                });
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{data}{extra}}}\n"));
             }
             if let WriteOperation::InvalidSchedule { error, .. } = write {
@@ -2850,6 +3003,7 @@ async fn respond_with_target(
                 | WriteOperation::UpdateUserTopic
                 | WriteOperation::UpdateMutedTopic
                 | WriteOperation::RealmDomain(_)
+                | WriteOperation::RealmPlayground(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
@@ -2928,6 +3082,7 @@ async fn respond_with_target(
             Endpoint::Reminders => reminder_write::django_fallback(browser),
             Endpoint::RealmExports => realm_exports::django_fallback(browser),
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
+            Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
     }
@@ -3240,6 +3395,7 @@ fn error_response(
             | Endpoint::BotStorage
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
+            | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields
             | Endpoint::ChannelFolders
@@ -3365,6 +3521,11 @@ fn error_response(
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "No entry found for domain {domain}.",
+        ),
+        ApiError::RealmPlaygroundDuplicate => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Realm playground with this Realm, Pygments language and Name already exists.",
         ),
         ApiError::InvitationBot => (
             StatusCode::BAD_REQUEST,
@@ -3712,6 +3873,7 @@ fn error_response(
     };
     let message = serde_json::to_string(&message).expect("strings can serialize to JSON");
     let details = match &error {
+        ApiError::RealmPlaygroundDuplicate => format!(",\"errors\":{{\"__all__\":[{message}]}}"),
         ApiError::ScheduledChannel(ChannelError::Missing(id)) => format!(",\"stream_id\":{id}"),
         ApiError::ScheduledChannel(ChannelError::TopicPolicy {
             sender_language, ..
@@ -3752,6 +3914,7 @@ fn error_response(
         | ApiError::RealmOwnerRequired
         | ApiError::RealmDomainDuplicate(_)
         | ApiError::RealmDomainMissing(_)
+        | ApiError::RealmPlaygroundDuplicate
         | ApiError::PublicSubscribersUnavailable
         | ApiError::PrivateSubscribersUnavailable
         | ApiError::NavigationViewNotFound

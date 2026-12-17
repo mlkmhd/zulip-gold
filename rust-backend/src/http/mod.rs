@@ -60,9 +60,11 @@ mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
 mod realm_exports;
+mod realm_playgrounds;
 pub mod realm_presence;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
+mod realm_write;
 mod reminder_write;
 mod saved_snippets;
 mod scheduled_attachments;
@@ -122,6 +124,7 @@ pub struct UserReadConfig<'a> {
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
     pub realm_domain_writes: bool,
+    pub realm_playground_writes: bool,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -284,6 +287,7 @@ pub async fn router_with_user_reads(
     }
     let realm_exports = !config.local_export_origins.is_empty();
     let realm_domain_writes = config.realm_domain_writes;
+    let realm_playground_writes = config.realm_playground_writes;
     if realm_exports
         && (!browser_enabled
             || !config
@@ -336,6 +340,7 @@ pub async fn router_with_user_reads(
                 || dm_pin_writes
                 || user_topic_writes
                 || realm_domain_writes
+                || realm_playground_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -568,6 +573,15 @@ pub async fn router_with_user_reads(
     if realm_domain_writes {
         routes = routes.route(realm_domain_write::DETAIL_PATH, realm_domain_detail.clone());
     }
+    let playgrounds_create = post(user_reads::create_realm_playground)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    let playgrounds_delete = delete(user_reads::delete_realm_playground)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    if realm_playground_writes {
+        routes = routes
+            .route(realm_playgrounds::PATH, playgrounds_create.clone())
+            .route(realm_playgrounds::DETAIL_PATH, playgrounds_delete.clone());
+    }
     if realm_asset_reads {
         let read = get(user_reads::get_realm_asset);
         routes = routes
@@ -658,6 +672,11 @@ pub async fn router_with_user_reads(
         }
     }
     if browser_enabled {
+        if web_writes_enabled && realm_playground_writes {
+            routes = routes
+                .route(realm_playgrounds::SESSION_PATH, playgrounds_create)
+                .route(realm_playgrounds::SESSION_DETAIL_PATH, playgrounds_delete);
+        }
         if web_writes_enabled && realm_domain_writes {
             routes = routes.route(realm_domain_write::SESSION_DETAIL_PATH, realm_domain_detail);
         }
