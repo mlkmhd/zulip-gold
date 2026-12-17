@@ -2069,13 +2069,13 @@ def exercise(
             extra = Attachment.objects.create(
                 realm=owner.user.realm,
                 owner=owner.user,
-                path_id=f"{owner.user.realm_id}/synthetic/{id}/second%20file.rs",
+                path_id=f"{owner.user.realm_id}/synthetic/{id}/Überblick%20file.rs",
                 is_realm_public=False,
-                file_name="second file.rs",
+                file_name="Überblick file.rs",
                 size=9,
             )
             try:
-                second = f"[second](/user_uploads/{extra.path_id}?download=1)"
+                second = f"[日本語](/user_uploads/{extra.path_id}?download=1)"
                 content = f"سلام **دنیا**.\n\nCheck `x < y && y > 0`.\n{link}\n{second}\n{link}"
                 multiple = request(
                     proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": content})
@@ -2083,7 +2083,7 @@ def exercise(
                 row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert set(row.attachment_set.all()) == {attachment, extra}
                 anchor = f'<a href="/user_uploads/{attachment.path_id}">doc.txt</a>'
-                other = f'<a href="/user_uploads/{extra.path_id}?download=1">second</a>'
+                other = f'<a href="/user_uploads/{extra.path_id}?download=1">日本語</a>'
                 assert row.rendered_content == (
                     "<p>سلام <strong>دنیا</strong>.</p>\n"
                     "<p>Check <code>x &lt; y &amp;&amp; y &gt; 0</code>.<br>\n"
@@ -2208,6 +2208,8 @@ def exercise(
             caption += "\n```text\n:smile: & <x>  \n```"
             caption += "\n> **سلام**\n>> :rocket:\ncontinued"
             caption += "\n\n۲. **اول**\n۳. دوم\n- Top\n  + :rocket:\n- End"
+            greeting = "دُرود؛ Καλημέρα！你好。नमस्ते cafe\u0301"
+            caption += f"\n\n{greeting}"
             created = request(
                 proxy,
                 owner,
@@ -2240,6 +2242,7 @@ def exercise(
                 f"<blockquote>\n<p>{rocket}<br>\ncontinued</p>\n</blockquote>\n</blockquote>"
                 '\n<ol start="۲">\n<li><strong>اول</strong></li>\n<li>دوم</li>\n</ol>'
                 f"\n<ul>\n<li>Top<ul>\n<li>{rocket}</li>\n</ul>\n</li>\n<li>End</li>\n</ul>"
+                f"\n<p>{greeting}</p>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits: list[ReadResult] = []
@@ -2263,7 +2266,7 @@ def exercise(
 
             for path, visible in ((WEB, False), (API, True)):
                 text = document if visible else f"`{document}`"
-                quote = f"Intro\n> ## فایل\n>\n>> {text}\n\n> End"
+                quote = f"{greeting}\n> ## فایل\n>\n>> {text}\n\n> End"
                 quoted = (
                     f'<a href="/user_uploads/{attachment.path_id}">فایل</a>'
                     if visible
@@ -2273,7 +2276,7 @@ def exercise(
                     path,
                     visible,
                     quote,
-                    "<p>Intro</p>\n<blockquote>\n<h2>فایل</h2>\n"
+                    f"<p>{greeting}</p>\n<blockquote>\n<h2>فایل</h2>\n"
                     f"<blockquote>\n<p>{quoted}</p>\n</blockquote>\n</blockquote>\n"
                     "<blockquote>\n<p>End</p>\n</blockquote>",
                 )

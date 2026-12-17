@@ -23,9 +23,17 @@ const MAX_NESTING: usize = 16;
 const MAX_UPLOADS: usize = 16;
 
 fn word_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
-        || ch == '\u{200c}'
-        || (('\u{0600}'..='\u{06ff}').contains(&ch) && ch.is_alphanumeric())
+    ch.is_alphanumeric() || matches!(ch, '\u{200c}' | '\u{200d}')
+}
+
+// Allow additional punctuation and combining marks in text only.
+// Text is handled after any potential emoji sequences are resolved.
+static TEXT_CHAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"[\p{M}\p{P}\p{Sc}\p{Sm}]").expect("valid Unicode text categories")
+});
+
+fn text_char(ch: char) -> bool {
+    word_char(ch) || (!ch.is_ascii() && TEXT_CHAR.is_match(ch.encode_utf8(&mut [0; 4])))
 }
 
 // Keep potential domains, HTML tags and entities on
@@ -39,7 +47,7 @@ pub(super) fn plain(html: &mut String, input: &str) -> Option<()> {
             '<' if chars.peek() == Some(&' ') => html.push_str("&lt;"),
             '.' | ':' if matches!(chars.peek(), None | Some(' ')) => html.push(ch),
             ' ' | ',' | '!' | '?' | '\'' | '"' | '(' | ')' | '،' | '؟' => html.push(ch),
-            _ if word_char(ch) => html.push(ch),
+            _ if text_char(ch) => html.push(ch),
             _ => return None,
         }
     }
@@ -1081,6 +1089,28 @@ mod tests {
         assert_eq!(body.content, "سلام\n[message truncated]");
         assert_eq!(body.html, "<p>سلام<br>\n[message truncated]</p>");
         assert!(body.uploads.is_empty());
+    }
+
+    #[test]
+    fn keeps_unicode_upload_labels_and_paths() {
+        let body = Body::parse("[日本語](/user_uploads/1/Überblick.csv)", 500).unwrap();
+        assert!(body.uploads.contains("1/Überblick.csv"));
+        assert_eq!(
+            body.html,
+            r#"<p><a href="/user_uploads/1/Überblick.csv">日本語</a></p>"#
+        );
+    }
+
+    #[test]
+    fn preserves_unicode_text_without_normalizing_combining_marks() {
+        let line = "سلام؛ **دُنیا**، Καλημέρα！你好。नमस्ते cafe\u{301} ١٢٫٥ €";
+        assert_eq!(
+            render(line).unwrap(),
+            "<p>سلام؛ <strong>دُنیا</strong>، Καλημέρα！你好。नमस्ते cafe\u{301} ١٢٫٥ €</p>"
+        );
+        for ambiguous in ["ℹ️", "1️⃣", "café.com", "سلام <script>", "س &amp; ص"] {
+            assert!(render(ambiguous).is_none(), "{ambiguous}");
+        }
     }
 
     #[test]

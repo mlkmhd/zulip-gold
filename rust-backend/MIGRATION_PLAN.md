@@ -32,7 +32,8 @@ also create messages and change text, topics, document links and recipients.
 Successful writes report ignored query and form parameters on both aliases.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code,
-Unicode and custom emoji, the sender's emoticon preference, realm-local
+multilingual text, combining marks, Unicode and custom emoji,
+the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.
 It can also resolve cross-realm recipients using Django's configured bot list.

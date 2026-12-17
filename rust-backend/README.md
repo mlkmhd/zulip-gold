@@ -844,6 +844,10 @@ recipient to a DM sent by a human restores the regular policy checks.
 The renderer accepts simple paragraphs, Markdown headings with one to
 six leading hashes, horizontal rules and Markdown tables. It normalizes
 CRLF and CR for rendering and preserves internal line endings in storage.
+Paragraphs can mix scripts and retain combining marks, including Arabic
+vowel marks and decomposed accents. Upload labels and paths accept Unicode
+letters and numbers. Emoji sequences such as keycaps still require the
+emoji catalog.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
 The writer also accepts source and configuration files such as `.rs`,

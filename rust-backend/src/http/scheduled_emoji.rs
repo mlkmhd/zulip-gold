@@ -159,8 +159,14 @@ impl Emoji<'_> {
         at_end: bool,
     ) -> Option<()> {
         let Some(catalog) = self.catalog else {
-            // A trailing colon would otherwise pass the plain text check.
-            if input.contains("(:") {
+            // Some emoji sequences consist only of letters or numbers
+            // and combining marks, which also occur in ordinary text.
+            if input.contains("(:")
+                || (!input.is_ascii()
+                    && markdown_unicode_emoji::POSSIBLE_EMOJI
+                        .find_iter(input)
+                        .any(|token| !token.as_str().is_ascii()))
+            {
                 return None;
             }
             return super::scheduled_body::plain(html, input);

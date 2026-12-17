@@ -14204,3 +14204,26 @@ took 16.61 ms in Rust and 35.44 ms in Django. Session edits with mixed
 images took 15.96 ms and 38.39 ms respectively. The benchmark checked
 the actual upstream, saved previews, attachment link, owner events
 and absence of new thumbnail jobs for ready images.
+
+### Multilingual scheduled content and upload names
+
+The writer accepts Unicode letters and numbers in filenames and
+labels. Plain text also allows combining marks, punctuation, currency
+and mathematical symbols. It preserves the original composition of
+accents. With no catalog the writer delegates possible emoji sequences
+before accepting their component characters.
+
+Django and Rust matched on 11,684 accepted inputs of 12,494 generated
+cases with mixed scripts, both emoticon settings and Unicode document
+links. The channel replay checked original text, rendered HTML and
+attachment identities across 480 TLS requests and 164 owner events,
+including rollback. The accounting run verified 51 requests with one
+charge and activity per request and 24 owner events.
+
+Both Clippy configurations, focused type and lint checks, 379 Rust
+tests (17 ignored) and 311 serial Django tests passed. Repeating the
+benchmark after compilation finished gave median API creation times
+of 12.50 ms in Rust and 23.40 ms in Django over 24 warmed samples per
+implementation. Session edits took 13.03 ms and 27.81 ms respectively.
+The benchmark checked actual upstreams, stored text and HTML, ignored
+parameters and owner events.
