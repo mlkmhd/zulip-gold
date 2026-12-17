@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, net::SocketAddr};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
@@ -270,6 +270,15 @@ pub(super) async fn render_body(
         }))
 }
 
+#[derive(Serialize)]
+pub(super) struct Sent {
+    pub id: i32,
+    pub message_url: String,
+    pub message_link: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_new_visibility_policy: Option<i16>,
+}
+
 pub(super) enum Prepared<'a> {
     Direct(PreparedDirect<'a>),
     Channel(channel_send::Prepared<'a>),
@@ -282,11 +291,16 @@ impl Prepared<'_> {
         client: (i32, &str),
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
-    ) -> Result<(i32, String, String), Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Sent, Box<dyn std::error::Error + Send + Sync>> {
         match self {
             Self::Direct(prepared) => {
                 let (id, url) = prepared.send(input, client, cache, activity).await?;
-                Ok((id, url.clone(), url))
+                Ok(Sent {
+                    id,
+                    message_url: url.clone(),
+                    message_link: url,
+                    automatic_new_visibility_policy: None,
+                })
             }
             Self::Channel(prepared) => prepared.send(input, client, cache, activity).await,
         }

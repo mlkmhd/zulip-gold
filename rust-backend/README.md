@@ -2234,8 +2234,9 @@ channel IDs with a topic and an active sender subscription. It checks
 posting and topic permissions, updates the first message pointer and
 returns Django's channel link and Markdown label. It publishes only to
 authorized subscribers and includes the public-channel event fields when
-appropriate. Requests involving alert words, unsupported Markdown or
-automatic topic visibility changes go to Django.
+appropriate. The sender's automatic follow and unmute settings apply on
+send, with the preference events published before the message event.
+Requests involving alert words or unsupported Markdown go to Django.
 
 Include `message-send-map.conf` and `message-fetch-read-routes.conf`.
 To stage both reading and sending, use one map for `GET`, `HEAD` and

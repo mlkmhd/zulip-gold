@@ -80,6 +80,15 @@ fn topic(form: &Form) -> Result<&str, FormError> {
 }
 
 impl<'a> TopicUpdate<'a> {
+    pub(super) fn for_send(stream: i64, topic: &'a str, policy: i16) -> Self {
+        Self {
+            channel: Channel::Id(Some(stream)),
+            topic,
+            policy,
+            legacy: false,
+        }
+    }
+
     pub(super) fn from_form(form: &'a Form) -> Result<Self, InputError> {
         let channel = Channel::Id(integer(form, "stream_id")?);
         let topic = topic(form)?;

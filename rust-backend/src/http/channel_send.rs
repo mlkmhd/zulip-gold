@@ -5,12 +5,13 @@ use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     form::Form,
-    message_send::{Input, MessageSendCache, render_body},
+    message_send::{Input, MessageSendCache, Sent, render_body},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
     scheduled_permissions::{self, Decision},
     scheduled_recipients::set_order,
+    user_topics::{self, TopicUpdate},
 };
 use crate::{
     draft_text::normalize_topic,
@@ -179,11 +180,9 @@ impl Target {
         let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
-        if changes_topic_visibility(&tx, profile, recipient, realm, &self.topic, shared_history)
-            .await?
-        {
-            return Ok(None);
-        }
+        let automatic_visibility =
+            automatic_topic_visibility(&tx, profile, recipient, realm, &self.topic, shared_history)
+                .await?;
         let Some(body) = render_body(&tx, config, realm, sender, content, origin).await? else {
             return Ok(None);
         };
@@ -210,30 +209,32 @@ impl Target {
             topic: self.topic.clone(),
             links,
             threshold,
+            automatic_visibility,
         }))
     }
 }
 
-async fn changes_topic_visibility(
+async fn automatic_topic_visibility(
     tx: &Transaction<'_>,
     sender: &Row,
     recipient: i32,
     realm: i32,
     topic: &str,
     shared_history: bool,
-) -> Result<bool, Error> {
+) -> Result<Option<i16>, Error> {
     let visibility: i16 = sender.try_get("visibility")?;
     if visibility == 3 {
-        return Ok(false);
+        return Ok(None);
     }
     let follow: i16 = sender.try_get("auto_follow")?;
     let unmute: i16 = sender.try_get("auto_unmute")?;
     let muted: bool = sender.try_get("is_muted")?;
-    if matches!(follow, 1 | 2) || (muted && visibility != 2 && matches!(unmute, 1 | 2)) {
-        return Ok(true);
+    if matches!(follow, 1 | 2) {
+        return Ok(Some(3));
     }
+    let unmute_on_send = (muted && visibility != 2 && matches!(unmute, 1 | 2)).then_some(2);
     if visibility != 0 || (follow != 3 && !(muted && unmute == 3)) {
-        return Ok(false);
+        return Ok(unmute_on_send);
     }
     let sender_id: i32 = sender.try_get("id")?;
     let history: bool = tx
@@ -247,7 +248,15 @@ async fn changes_topic_visibility(
         )
         .await?
         .try_get(0)?;
-    Ok(!history)
+    if !history {
+        if follow == 3 {
+            return Ok(Some(3));
+        }
+        if muted && unmute == 3 {
+            return Ok(Some(2));
+        }
+    }
+    Ok(unmute_on_send)
 }
 
 pub(super) struct Prepared<'a> {
@@ -266,6 +275,7 @@ pub(super) struct Prepared<'a> {
     topic: String,
     links: Vec<Payload>,
     threshold: i32,
+    automatic_visibility: Option<i16>,
 }
 
 impl Prepared<'_> {
@@ -275,7 +285,7 @@ impl Prepared<'_> {
         client: (i32, &str),
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
-    ) -> Result<(i32, String, String), SendError> {
+    ) -> Result<Sent, SendError> {
         let sender = self.members[self.sender_index];
         let profile = &self.profiles[self.sender_index];
         let others: Vec<_> = self
@@ -404,9 +414,36 @@ impl Prepared<'_> {
         caption.extend_from_slice(url.as_bytes());
         caption.push(b')');
         let link = String::from_utf8(caption).expect("message link preserves valid UTF-8");
+        let mut topic_events = None;
+        if let Some(policy) = self.automatic_visibility {
+            match TopicUpdate::for_send(self.stream, &self.topic, policy)
+                .apply(&self.tx, sender, self.realm)
+                .await?
+            {
+                user_topics::Outcome::Changed(events) => topic_events = Some(events),
+                user_topics::Outcome::Unchanged => {}
+                user_topics::Outcome::InvalidChannel(_) => {
+                    return Err("topic update lost channel access".into());
+                }
+            }
+        }
         cache.warm(id, bytes).await;
         self.tx.commit().await?;
+        if let Some(events) = topic_events {
+            let queue = queues
+                .iter()
+                .find_map(|(queue, users)| users.contains(&sender).then_some(*queue))
+                .expect("channel sender has a queue");
+            for event in events {
+                activity.notify_user(queue, sender, event).await?;
+            }
+        }
         super::message_send::publish(activity, queues, event, &muted).await?;
-        Ok((id, url, link))
+        Ok(Sent {
+            id,
+            message_url: url,
+            message_link: link,
+            automatic_new_visibility_policy: self.automatic_visibility,
+        })
     }
 }

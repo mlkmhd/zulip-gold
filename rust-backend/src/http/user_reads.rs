@@ -4986,15 +4986,15 @@ async fn respond_with_target(
                     .expect("message send cache configured");
                 let activity = state.activity.as_ref().expect("message sends require RabbitMQ");
                 let client = if browser && !request_client.starts_with("Zulip") { "website" } else { &request_client };
-                let (id, url, link) = prepared.send(input, (client_id.expect("message send client"), client), cache, activity)
+                let sent = prepared.send(input, (client_id.expect("message send client"), client), cache, activity)
                     .await.map_err(|error| {
                         eprintln!("Message send failed for {user_id}: {error}");
                         ApiError::NotificationUnavailable
                     })?;
-                let url = serde_json::to_string(&url).expect("message URL serializes");
-                let link = serde_json::to_string(&link).expect("message link serializes");
+                let data = serde_json::to_string(&sent).expect("sent message serializes");
+                let fields = &data[1..data.len() - 1];
                 let extra = ignored_parameters(&form, input.fields());
-                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"id\":{id},\"message_url\":{url},\"message_link\":{link}{extra}}}\n"));
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
             }
             if let (WriteOperation::WriteMessageInteraction(change), Some(prepared)) = (write, prepared_interaction) {
                 let effects = prepared.apply().await?;

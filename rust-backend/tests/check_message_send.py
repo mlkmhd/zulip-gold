@@ -98,7 +98,19 @@ def exercise(
     third_presence = UserPresence.objects.filter(user_profile=third)
     original_presence = third_presence.first()
     auto_follow = sender.user.automatically_follow_topics_policy
+    auto_unmute = sender.user.automatically_unmute_topics_in_muted_streams_policy
     channels: list[Stream] = []
+    topic_events = 0
+
+    def set_topic_policies(follow: int, unmute: int) -> None:
+        sender.user.automatically_follow_topics_policy = follow
+        sender.user.automatically_unmute_topics_in_muted_streams_policy = unmute
+        sender.user.save(
+            update_fields=[
+                "automatically_follow_topics_policy",
+                "automatically_unmute_topics_in_muted_streams_policy",
+            ]
+        )
 
     def set_presence(online: bool) -> None:
         UserPresence.objects.update_or_create(
@@ -138,8 +150,9 @@ def exercise(
         idle: list[int] | None = None,
         channel: Stream | None = None,
         topic: str = "",
+        visibility: int | None = None,
     ) -> float:
-        nonlocal requests
+        nonlocal requests, topic_events
         path = f"{base}/messages?extra=1"
         headers = sender.basic if base == API else sender.web
         payload = {
@@ -223,7 +236,39 @@ def exercise(
             assert link == f"[{get_message_link_label(channel.name, topic, id)}]({url})"
             channel.refresh_from_db(fields=["first_message_id"])
             assert channel.first_message_id is not None and channel.first_message_id <= id
-        assert body == {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
+        expected_body: dict[str, object] = {
+            "result": "success",
+            "msg": "",
+            "ignored_parameters_unsupported": ["extra"],
+        }
+        if visibility is not None:
+            expected_body["automatic_new_visibility_policy"] = visibility
+        assert body == expected_body
+
+        related_events = []
+        if visibility is not None:
+            assert channel is not None
+            mute_snapshot = events.next()
+            assert mute_snapshot["users"] == [sender.id]
+            assert mute_snapshot["event"]["type"] == "muted_topics"
+            preference = events.next()
+            assert preference["users"] == [sender.id]
+            event = preference["event"]
+            timestamp = event.pop("last_updated")
+            assert since <= timestamp <= time()
+            assert event == {
+                "type": "user_topic",
+                "stream_id": channel.id,
+                "topic_name": topic,
+                "visibility_policy": visibility,
+            }
+            stored_topic = UserTopic.objects.get(
+                user_profile=sender.user, stream=channel, topic_name=topic
+            )
+            assert stored_topic.visibility_policy == visibility
+            assert int(stored_topic.last_updated.timestamp()) == timestamp
+            related_events = [mute_snapshot, preference]
+            topic_events += len(related_events)
 
         packet = events.next()
         event = packet["event"]
@@ -263,6 +308,7 @@ def exercise(
             {
                 "packet": packet,
                 "cache": cache_dict,
+                "related_events": related_events,
                 "headers": {
                     name: response[2][name]
                     for name in ("Content-Type", "Content-Language", "Vary", "Cache-Control")
@@ -359,6 +405,48 @@ def exercise(
         finally:
             public.can_send_message_group_id = everyone.id
             public.save(update_fields=["can_send_message_group"])
+        never = UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_NEVER
+        on_send = UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_ON_SEND
+        on_initiation = UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_ON_INITIATION
+        followed = UserTopic.VisibilityPolicy.FOLLOWED
+        unmuted = UserTopic.VisibilityPolicy.UNMUTED
+        set_topic_policies(on_initiation, never)
+        request(
+            WEB,
+            upstream,
+            "An initiated topic.",
+            channel=public,
+            topic="First follow",
+            visibility=followed,
+        )
+        request(API, upstream, "Joining an existing topic.", channel=public, topic="Planning [one]")
+        set_topic_policies(on_send, never)
+        request(
+            API,
+            upstream,
+            "Following on send.",
+            channel=public,
+            topic="Planning [one]",
+            visibility=followed,
+        )
+        request(WEB, upstream, "An already-followed topic.", channel=public, topic="Planning [one]")
+        sender_subscription = Subscription.objects.filter(
+            recipient_id=private.recipient_id, user_profile=sender.user
+        )
+        sender_subscription.update(is_muted=True)
+        try:
+            set_topic_policies(never, on_send)
+            request(
+                WEB,
+                upstream,
+                "An automatic unmute.",
+                channel=private,
+                topic="Unmute topic",
+                visibility=unmuted,
+            )
+        finally:
+            sender_subscription.update(is_muted=False)
+            set_topic_policies(never, never)
         return median(
             request(API, upstream, "Warm self message.", requested=[sender.id]) for _ in range(4)
         )
@@ -370,10 +458,10 @@ def exercise(
         alerts.delete()
         MutedUser.objects.get_or_create(user_profile=peer.user, muted_user=sender.user)
         UserProfile.objects.filter(id=third.id).update(enable_offline_email_notifications=True)
-        sender.user.automatically_follow_topics_policy = (
-            UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_NEVER
+        set_topic_policies(
+            UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_NEVER,
+            UserProfile.AUTOMATICALLY_CHANGE_VISIBILITY_POLICY_NEVER,
         )
-        sender.user.save(update_fields=["automatically_follow_topics_policy"])
         for invite_only, name in [
             (False, "Stage three public sends"),
             (True, "Stage three private sends"),
@@ -398,6 +486,8 @@ def exercise(
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, bodies = bodies, []
+        Message.objects.filter(id__in=recorded).delete()
+        UserTopic.objects.filter(stream__in=channels).delete()
         for channel in channels:
             channel.first_message_id = None
             channel.save(update_fields=["first_message_id"])
@@ -418,7 +508,8 @@ def exercise(
         activity.assert_empty()
         events.assert_empty()
         print(
-            f"{requests} send TLS requests, {requests} quota charges and activities, {len(recorded)} message events and cache entries"
+            f"{requests} send TLS requests, {requests} quota charges and activities, "
+            f"{len(recorded)} message events and cache entries, {topic_events} ordered topic events"
         )
         print(f"Median warmed message POST: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
     finally:
@@ -435,8 +526,7 @@ def exercise(
             third_presence.delete()
         else:
             third_presence.update(last_active_time=original_presence.last_active_time)
-        sender.user.automatically_follow_topics_policy = auto_follow
-        sender.user.save(update_fields=["automatically_follow_topics_policy"])
+        set_topic_policies(auto_follow, auto_unmute)
         for channel in channels:
             recipient = channel.recipient_id
             channel.delete()
