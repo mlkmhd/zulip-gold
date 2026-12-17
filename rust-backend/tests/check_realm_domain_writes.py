@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 from time import perf_counter, time
@@ -324,6 +325,9 @@ def main() -> None:
     additional.add_argument(
         "--message-interactions", action="store_true", help="replay reactions and submessages"
     )
+    additional.add_argument(
+        "--narrow-matches", action="store_true", help="replay message narrow matches"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -359,6 +363,7 @@ def main() -> None:
         or args.muted_users
         or args.default_channels
         or args.message_interactions
+        or args.narrow_matches
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -371,6 +376,7 @@ def main() -> None:
         assert primary.is_realm_owner and secondary.is_realm_admin and not secondary.is_realm_owner
 
     typing_channel_limit = None
+    cache_environment: Callable[[Path], dict[str, str]] | None = None
     if args.playgrounds:
         from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
         from check_realm_playground_writes import exercise as exercise_playgrounds
@@ -505,6 +511,15 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.narrow_matches:
+        from check_narrow_matches import MAP as NARROW_MATCH_MAP
+        from check_narrow_matches import exercise as exercise_narrow_matches
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_MESSAGE_NARROW_MATCHES",
+            NARROW_MATCH_MAP,
+            exercise_narrow_matches,
+        )
     elif args.message_interactions:
         from check_message_interaction_writes import CACHE_FLAG, cache_environment
         from check_message_interaction_writes import MAP as MESSAGE_INTERACTION_MAP
@@ -573,15 +588,7 @@ def main() -> None:
                 ActivityObserver(channel, broker.shards),
                 {user.id: QuotaCounter(redis, quota, user.id) for user in (primary, secondary)},
                 {
-                    **(
-                        cache_environment(stage)
-                        if args.linkifiers
-                        or args.emoji
-                        or args.user_settings
-                        or args.muted_users
-                        or args.message_interactions
-                        else {flag: "1"}
-                    ),
+                    **(cache_environment(stage) if cache_environment is not None else {flag: "1"}),
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
                     "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
                     "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,

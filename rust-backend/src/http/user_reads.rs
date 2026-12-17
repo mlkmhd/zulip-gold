@@ -57,6 +57,7 @@ use super::{
     },
     message_render,
     muted_user_write::{self, Change as MutedUserChange},
+    narrow_matches,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
@@ -146,6 +147,7 @@ enum Endpoint {
     ReadReceipts(Option<i64>),
     MessageHistory(Option<i64>, bool),
     ReadMessage(ReadMessageSelection),
+    NarrowMatches,
     ExportConsents,
     RealmExports,
     InvitationList,
@@ -311,6 +313,7 @@ impl Endpoint {
             Self::ReadReceipts(_) => "read_receipts",
             Self::MessageHistory(..) => "get_message_edit_history",
             Self::ReadMessage(_) => "json_fetch_raw_message",
+            Self::NarrowMatches => "messages_in_narrow_backend",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
             Self::InvitationList => "get_user_invites",
@@ -516,6 +519,7 @@ impl Endpoint {
             | Self::MutedUsers
             | Self::MessageHistory(..)
             | Self::ReadMessage(_)
+            | Self::NarrowMatches
             | Self::Bots
             | Self::BotKey(_) => {
                 unreachable!("endpoint prepares its response before accounting")
@@ -2557,6 +2561,23 @@ pub(super) async fn get_message_history(
     respond(state, peer, uri, headers, None, Some(endpoint)).await
 }
 
+pub(super) async fn get_message_matches(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::NarrowMatches),
+    )
+    .await
+}
+
 pub(super) async fn get_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4320,6 +4341,7 @@ async fn respond_with_target(
         let mut typing_notice = None;
         let mut history = None;
         let mut message = None;
+        let mut matches = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -4410,6 +4432,15 @@ async fn respond_with_target(
             if matches!(bots, Some(bot_reads::Outcome::Delegate)) {
                 delegate = true;
                 return Ok(String::new());
+            }
+            if matches!(endpoint, Endpoint::NarrowMatches) {
+                if let Some(selection) = narrow_matches::Selection::from_query(uri.query()) {
+                    matches = selection.read(&database, user.id, user.realm_id, &request_client).await?;
+                }
+                if matches.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if let Endpoint::ReadMessage(selection) = endpoint {
                 let avatars = state.own_profile_rehearsal.as_deref().or(state.peer_profile_rehearsal.as_deref());
@@ -4561,6 +4592,15 @@ async fn respond_with_target(
                 delegate = true;
                 return Ok(String::new());
             }
+            if matches!(endpoint, Endpoint::NarrowMatches) {
+                if let Some(selection) = narrow_matches::Selection::from_query(uri.query()) {
+                    matches = selection.read(&database, user.id, user.realm_id, &request_client).await?;
+                }
+                if matches.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Endpoint::ReadMessage(selection) = endpoint {
                 let avatars = state.own_profile_rehearsal.as_deref().or(state.peer_profile_rehearsal.as_deref());
                 let result = selection.read(&database, user.id, user.realm_id, &request_client, avatars).await?;
@@ -4673,6 +4713,12 @@ async fn respond_with_target(
                 Outcome::Delegate => unreachable!("delegated before accounting"),
             };
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"));
+        }
+        if let Some(messages) = matches {
+            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+            let extra = ignored_parameters(&form, narrow_matches::FIELDS);
+            let messages = serde_json::to_string(&messages).expect("message matches serialize");
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{messages}{extra}}}\n"));
         }
         if let Some(message) = message {
             let payload = match message {
@@ -5492,6 +5538,7 @@ async fn respond_with_target(
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::ReadMessage(_) => read_message::django_fallback(browser),
+            Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
@@ -5844,6 +5891,7 @@ fn error_response(
             | Endpoint::MutedUsers
             | Endpoint::MessageHistory(..)
             | Endpoint::ReadMessage(_)
+            | Endpoint::NarrowMatches
             | Endpoint::ExportConsents
             | Endpoint::RealmExports
             | Endpoint::InvitationList

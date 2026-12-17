@@ -57,6 +57,7 @@ mod message_read_write;
 mod message_render;
 mod message_unread_details;
 mod muted_user_write;
+mod narrow_matches;
 mod navigation_views;
 #[doc(hidden)]
 pub mod own_profile;
@@ -154,6 +155,7 @@ pub struct UserReadConfig<'a> {
     pub message_read_mobile_shards: Option<NonZeroU32>,
     pub message_history_read_pilot: bool,
     pub message_read_one: bool,
+    pub message_narrow_matches: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
@@ -391,6 +393,7 @@ pub async fn router_with_user_reads(
         .is_some_and(|writes| writes.render_preview);
     let message_history_read_pilot = config.message_history_read_pilot;
     let message_read_one = config.message_read_one;
+    let message_narrow_matches = config.message_narrow_matches;
     let bot_read_pilot = config.bot_read_pilot;
     let reminder_writes = config
         .scheduled_writes
@@ -747,6 +750,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_history::PATH, history.clone());
         if browser_enabled {
             routes = routes.route(message_history::SESSION_PATH, history);
+        }
+    }
+    if message_narrow_matches {
+        let matches = get(user_reads::get_message_matches);
+        routes = routes.route(narrow_matches::PATH, matches.clone());
+        if browser_enabled {
+            routes = routes.route(narrow_matches::SESSION_PATH, matches);
         }
     }
     if message_read_one {

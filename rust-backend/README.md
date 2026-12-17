@@ -2183,6 +2183,23 @@ to Django before accounting. Include `bot-reads-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Match messages against a narrow through Rust
+
+Set `ZULIP_RUST_MESSAGE_NARROW_MATCHES=1` for `GET` and `HEAD` on
+`/api/v1/messages/matches_narrow` and `/json/messages/matches_narrow`.
+The listener checks the caller's receipt, current channel access and
+the organization's message visibility cutoff. Supported terms include
+channel, topic, sender ID, message ID, public or archived channels,
+message properties and receipt flags. It uses the stored rendered
+message and the same escaped topic text as Django.
+
+Search terms, missing rendered messages and unsupported filters use
+Django. Include `message-narrow-matches-map.conf` and
+`message-narrow-matches-routes.conf` for the verified staging host. Run
+`check_realm_domain_writes.py --narrow-matches` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Read an individual message through Rust
 
 Set `ZULIP_RUST_MESSAGE_READ_ONE=1` for `GET` and `HEAD` on
