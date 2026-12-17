@@ -2419,12 +2419,14 @@ organization invitation group, role and welcome-message permissions before
 creating the invite and its confirmation in PostgreSQL. It sends the
 `invites_changed` event to administrators and the inviter after commit.
 
-The pilot handles invitations without explicit channel or group lists.
-Requests with lists of channels or groups use Django. Enable the private
+The listener checks content access and subscriber-management permissions for
+selected channels, and member-management permissions for selected groups.
+Default channels keep the Django invitation exception for adding subscribers.
+Assignments are stored in the invitation transaction. Enable the private
 nginx `multiuse-invite-write-map.conf` and `multiuse-invite-write-routes.conf`
 includes together. Run `tests/check_realm_domain_writes.py --multiuse-invites`
-in the isolated staging fixture to check permissions, expiry, confirmation
-rows, accounting, recipients and rollback.
+in the isolated staging fixture to check assignment permissions, expiry,
+confirmation rows, accounting, recipients and rollback.
 
 ## Update supported user group memberships through Rust
 

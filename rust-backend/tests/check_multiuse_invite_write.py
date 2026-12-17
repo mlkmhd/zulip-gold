@@ -49,8 +49,18 @@ def exercise(
     from django.contrib.contenttypes.models import ContentType
 
     from confirmation.models import Confirmation
+    from zerver.actions.user_groups import create_user_group_in_database
+    from zerver.lib.streams import create_stream_if_needed
     from zerver.lib.user_groups import get_system_user_group_by_name
-    from zerver.models import MultiuseInvite, NamedUserGroup
+    from zerver.models import (
+        DefaultStream,
+        MultiuseInvite,
+        NamedUserGroup,
+        RealmAuditLog,
+        Recipient,
+        Stream,
+        Subscription,
+    )
     from zerver.models.clients import get_client
     from zerver.models.groups import SystemGroups
 
@@ -60,6 +70,35 @@ def exercise(
     admins = get_system_user_group_by_name(SystemGroups.ADMINISTRATORS, realm.id)
     members = get_system_user_group_by_name(SystemGroups.MEMBERS, realm.id)
     initial_permission = realm.create_multiuse_invite_group_id
+    nobody = get_system_user_group_by_name(SystemGroups.NOBODY, realm.id)
+    original_subscribe = realm.can_add_subscribers_group_id
+    channels: list[Stream] = []
+    groups: list[NamedUserGroup] = []
+
+    def channel(name: str, *, private: bool = False, can_add: NamedUserGroup = nobody) -> Stream:
+        row, created = create_stream_if_needed(
+            realm,
+            name,
+            invite_only=private,
+            history_public_to_subscribers=not private,
+            can_subscribe_group=nobody,
+            can_add_subscribers_group=can_add,
+        )
+        assert created
+        channels.append(row)
+        return row
+
+    def group(name: str, can_add: NamedUserGroup) -> NamedUserGroup:
+        row = create_user_group_in_database(
+            name,
+            [],
+            realm,
+            acting_user=admin.user,
+            group_settings_map={"can_add_members_group": can_add, "can_manage_group": nobody},
+        )
+        groups.append(row)
+        return row
+
     invite_content_type = ContentType.objects.get_for_model(MultiuseInvite)
     rows = MultiuseInvite.objects.filter(realm=realm, referred_by_id__in=[admin.id, member.id])
     baseline = rows.order_by("-id").values_list("id", flat=True).first() or 0
@@ -120,6 +159,8 @@ def exercise(
         role: int = 400,
         include_defaults: bool = False,
         welcome_text: str | None = None,
+        stream_ids: tuple[int, ...] = (),
+        group_ids: tuple[int, ...] = (),
     ) -> float:
         count = rows.count()
         body, elapsed = request(route, upstream, fields, actor=actor)
@@ -142,7 +183,8 @@ def exercise(
             and invite.include_realm_default_subscriptions == include_defaults
         )
         assert invite.welcome_message_custom_text == welcome_text
-        assert not invite.streams.exists() and not invite.groups.exists()
+        assert set(invite.streams.values_list("id", flat=True)) == set(stream_ids)
+        assert set(invite.groups.values_list("id", flat=True)) == set(group_ids)
         if minutes is None:
             assert confirmation.expiry_date is None
         else:
@@ -191,17 +233,42 @@ def exercise(
             include_defaults=True,
             welcome_text="خوش آمدید",
         )
+        create(
+            API,
+            upstream,
+            {"stream_ids": json.dumps([public.id, private.id, private.id])},
+            stream_ids=(public.id, private.id),
+        )
         count = rows.count()
         for fields, who in (
             ({}, member),
             ({"invite_as": "100"}, admin),
             ({"stream_ids": "[9000000000]"}, admin),
+            ({"stream_ids": json.dumps([hidden.id])}, admin),
         ):
             reply, _ = request(API, fallback, fields, actor=who, status=400)
             replies.append(reply)
         assert rows.count() == count
         events.assert_empty()
         permission(members)
+        create(
+            WEB,
+            upstream,
+            {
+                "stream_ids": json.dumps([default.id, through_group.id]),
+                "group_ids": json.dumps([allowed_group.id, allowed_group.id]),
+            },
+            actor=member,
+            stream_ids=(default.id, through_group.id),
+            group_ids=(allowed_group.id,),
+        )
+        for denied in (
+            {"stream_ids": json.dumps([public.id])},
+            {"group_ids": json.dumps([blocked_group.id])},
+        ):
+            reply, _ = request(API, fallback, denied, actor=member, status=400)
+            replies.append(reply)
+        events.assert_empty()
         create(WEB, upstream, {"invite_expires_in_minutes": "-1"}, minutes=-1, actor=member)
         reply, _ = request(
             WEB,
@@ -215,6 +282,22 @@ def exercise(
         return median(create(API, upstream, {}) for _ in range(4))
 
     try:
+        realm.can_add_subscribers_group = nobody
+        realm.save(update_fields=["can_add_subscribers_group"])
+        public = channel("Stage three invite public")
+        default = channel("Stage three invite default")
+        DefaultStream.objects.create(realm=realm, stream=default)
+        private = channel("Stage three invite private", private=True)
+        Subscription.objects.create(
+            user_profile=admin.user,
+            recipient_id=private.recipient_id,
+            active=True,
+            is_user_active=True,
+        )
+        hidden = channel("Stage three invite hidden", private=True)
+        through_group = channel("Stage three invite group access", private=True, can_add=members)
+        allowed_group = group("Stage three invite allowed", members)
+        blocked_group = group("Stage three invite blocked", nobody)
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, replies = replies, []
@@ -240,6 +323,14 @@ def exercise(
         print(f"Median invite creation: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
     finally:
         realm.create_multiuse_invite_group_id = initial_permission
-        realm.save(update_fields=["create_multiuse_invite_group"])
+        realm.can_add_subscribers_group_id = original_subscribe
+        realm.save(update_fields=["create_multiuse_invite_group", "can_add_subscribers_group"])
         confirmations.filter(object_id__in=rows.values("id")).delete()
         rows.delete()
+        for row in channels:
+            recipient = row.recipient_id
+            row.delete()
+            Recipient.objects.filter(id=recipient).delete()
+        RealmAuditLog.objects.filter(modified_user_group__in=groups).delete()
+        for row in groups:
+            row.delete()

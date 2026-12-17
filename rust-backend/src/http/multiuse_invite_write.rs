@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -29,6 +31,8 @@ pub(super) struct Change {
     include_defaults: bool,
     expires: Option<i32>,
     welcome_text: Option<String>,
+    channels: Vec<i64>,
+    groups: Vec<i64>,
 }
 
 pub(super) struct Prepared<'a> {
@@ -42,14 +46,12 @@ impl Change {
         if form.value("method").is_some() {
             return None;
         }
-        for field in ["stream_ids", "group_ids"] {
-            if let Some(raw) = form.value(field) {
-                let selected: Vec<i64> = serde_json::from_str(raw).ok()?;
-                if !selected.is_empty() {
-                    return None;
-                }
-            }
-        }
+        let selections = |field| -> Option<Vec<i64>> {
+            let mut ids: Vec<i64> = serde_json::from_str(form.value(field).unwrap_or("[]")).ok()?;
+            ids.sort_unstable();
+            ids.dedup();
+            Some(ids)
+        };
         let invite_as: i16 = serde_json::from_str(form.value("invite_as").unwrap_or("400")).ok()?;
         if !matches!(invite_as, 100 | 200 | 300 | 400 | 600) {
             return None;
@@ -70,6 +72,8 @@ impl Change {
                 .unwrap_or(false),
             expires,
             welcome_text: welcome_text.map(str::to_owned),
+            channels: selections("stream_ids")?,
+            groups: selections("group_ids")?,
         })
     }
 
@@ -89,7 +93,8 @@ impl Change {
             return Ok(None);
         }
         let Some(row) = write.transaction.query_opt(
-            "SELECT r.string_id, r.create_multiuse_invite_group_id, t.id AS content_type
+            "SELECT r.string_id, r.create_multiuse_invite_group_id, r.can_add_subscribers_group_id,
+                    r.can_manage_all_groups_id, t.id AS content_type
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
              JOIN zulip.django_content_type t ON t.app_label = 'zerver' AND t.model = 'multiuseinvite'
@@ -98,19 +103,31 @@ impl Change {
         ).await? else {
             return Ok(None);
         };
-        let permission: i64 = row.try_get("create_multiuse_invite_group_id")?;
-        let groups = write
+        let groups: HashSet<i64> = write
             .transaction
             .query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&actor])
-            .await?;
-        let mut allowed = false;
-        for group in groups {
-            if group.try_get::<_, i64>(0)? == permission {
-                allowed = true;
-                break;
+            .await?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<_, Error>>()?;
+        if !groups.contains(&row.try_get::<_, i64>("create_multiuse_invite_group_id")?) {
+            return Ok(None);
+        }
+        if !self.channels.is_empty() {
+            let realm_subscribe_permission = write.is_administrator()
+                || groups.contains(&row.try_get::<_, i64>("can_add_subscribers_group_id")?);
+            if !self
+                .can_assign_channels(&write, &groups, realm_subscribe_permission)
+                .await?
+            {
+                return Ok(None);
             }
         }
-        if !allowed {
+        if !self.groups.is_empty()
+            && !self
+                .can_assign_groups(&write, &groups, row.try_get("can_manage_all_groups_id")?)
+                .await?
+        {
             return Ok(None);
         }
         Ok(Some(Prepared {
@@ -118,6 +135,75 @@ impl Change {
             origin: branding.realm_url(row.try_get("string_id")?),
             content_type: row.try_get("content_type")?,
         }))
+    }
+
+    async fn can_assign_channels(
+        &self,
+        write: &RealmWrite<'_>,
+        groups: &HashSet<i64>,
+        realm_subscribe_permission: bool,
+    ) -> Result<bool, Error> {
+        let rows = write.transaction.query(
+            "SELECT s.invite_only, s.is_web_public, s.can_subscribe_group_id, s.can_add_subscribers_group_id,
+                    s.can_administer_channel_group_id,
+                    EXISTS(SELECT 1 FROM zulip.zerver_subscription AS p
+                           WHERE p.user_profile_id=$3 AND p.recipient_id=s.recipient_id AND p.active) AS subscribed,
+                    EXISTS(SELECT 1 FROM zulip.zerver_defaultstream AS d
+                           WHERE d.realm_id=s.realm_id AND d.stream_id=s.id) AS default_channel
+             FROM zulip.zerver_stream AS s
+             WHERE s.id=ANY($1) AND s.realm_id=$2 AND NOT s.deactivated",
+            &[&self.channels, &write.realm, &write.actor],
+        ).await?;
+        if rows.len() != self.channels.len() {
+            return Ok(false);
+        }
+        for row in rows {
+            let can_add = groups.contains(&row.try_get::<_, i64>("can_add_subscribers_group_id")?);
+            let content_access = !row.try_get::<_, bool>("invite_only")?
+                || row.try_get::<_, bool>("is_web_public")?
+                || row.try_get::<_, bool>("subscribed")?
+                || can_add
+                || groups.contains(&row.try_get::<_, i64>("can_subscribe_group_id")?);
+            let can_assign = realm_subscribe_permission
+                || row.try_get::<_, bool>("default_channel")?
+                || can_add
+                || groups.contains(&row.try_get::<_, i64>("can_administer_channel_group_id")?);
+            if !content_access || !can_assign {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn can_assign_groups(
+        &self,
+        write: &RealmWrite<'_>,
+        groups: &HashSet<i64>,
+        realm_manage_permission: i64,
+    ) -> Result<bool, Error> {
+        let rows = write.transaction.query(
+            "SELECT g.can_manage_group_id, g.can_add_members_group_id
+             FROM zulip.zerver_namedusergroup AS g
+             JOIN zulip.zerver_usergroup AS base ON base.id = g.usergroup_ptr_id AND base.realm_id = g.realm_id
+             WHERE g.usergroup_ptr_id=ANY($1) AND g.realm_id=$2 AND NOT g.deactivated AND NOT g.is_system_group
+             ORDER BY g.usergroup_ptr_id
+             FOR UPDATE OF g, base",
+            &[&self.groups, &write.realm],
+        ).await?;
+        if rows.len() != self.groups.len() {
+            return Ok(false);
+        }
+        if groups.contains(&realm_manage_permission) {
+            return Ok(true);
+        }
+        for row in rows {
+            if !groups.contains(&row.try_get::<_, i64>("can_manage_group_id")?)
+                && !groups.contains(&row.try_get::<_, i64>("can_add_members_group_id")?)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -130,6 +216,21 @@ impl Prepared<'_> {
              VALUES ($1, $2, 0, $3, $4, $5) RETURNING id",
             &[&change.invite_as, &change.include_defaults, &self.write.actor, &self.write.realm, &change.welcome_text],
         ).await?.try_get(0)?;
+        if !change.channels.is_empty() {
+            tx.execute(
+                "INSERT INTO zulip.zerver_multiuseinvite_streams (multiuseinvite_id, stream_id)
+                 SELECT $1, id FROM unnest($2::bigint[]) AS id",
+                &[&id, &change.channels],
+            )
+            .await?;
+        }
+        if !change.groups.is_empty() {
+            tx.execute(
+                "INSERT INTO zulip.zerver_multiuseinvite_groups (multiuseinvite_id, namedusergroup_id)
+                 SELECT $1, id FROM unnest($2::bigint[]) AS id",
+                &[&id, &change.groups],
+            ).await?;
+        }
         for _ in 0..3 {
             // Every character contributes five independent random bits, as in Django.
             let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
