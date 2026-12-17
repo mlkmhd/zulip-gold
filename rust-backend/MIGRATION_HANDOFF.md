@@ -13582,3 +13582,15 @@ For 24 warmed API requests per rejection through the private proxy,
 median Django and Rust times were 10.27 and 5.39 ms for another user's
 message, 9.27 and 5.45 ms after delivery, and 8.89 and 5.41 ms for the
 missing retry time. Redis rate limiting was disabled in these samples.
+
+### Scheduled write accounting
+
+The [private accounting rehearsal](README.md#schedule-channel-messages-through-rust-http)
+verified 21 writes across Django, opt-in Rust and the restored Django
+route using one Redis bucket. It checked the limit, remaining count,
+reset header and actual Redis charge on every request. The private
+RabbitMQ broker delivered exactly one user activity with the expected
+client, query and shard, and one owner event per successful write. This
+included a linkifier edit delegated after authentication, plus Django
+cancellations. Three browser edits without CSRF tokens returned 403
+without charging the bucket or publishing activity or owner events.

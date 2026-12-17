@@ -846,6 +846,13 @@ It retains the DM pilot's limits on Markdown and linkifiers. Requests
 that require a translated empty-topic label or a channel access error
 containing the channel name still go to Django.
 
+For a separate accounting check, add `--redis-server /usr/bin/redis-server`
+to the rehearsal command. It starts an isolated Redis and measures one
+user's writes before enabling Rust, with routing enabled and after
+restoring Django. Use `--channel-writes` to include both channel and DM
+requests. Run the normal rehearsal without the Redis argument to check
+the broader edit and rollback matrix.
+
 ### Rehearse reminder creation, cancellation, and read rollback
 
 Use the [same private Django and RabbitMQ fixture](#rehearse-draft-composition-and-rollback),

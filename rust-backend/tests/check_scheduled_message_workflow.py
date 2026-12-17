@@ -18,7 +18,11 @@ import django
 from check_draft_workflow import Actor, Events, actor, request
 from django.conf import settings
 from django.test import override_settings
-from read_activity_fixture import private_activity_broker, rust_activity_environment
+from read_activity_fixture import (
+    ActivityObserver,
+    private_activity_broker,
+    rust_activity_environment,
+)
 from read_proxy_fixture import (
     PrivateReadProxy,
     ReadResult,
@@ -29,6 +33,7 @@ from read_proxy_fixture import (
     verify_private_database,
     wait_until,
 )
+from read_quota_fixture import QuotaCounter, private_redis, rust_quota_environment
 
 from zerver.lib.test_rust_http import rust_http_service
 
@@ -450,6 +455,170 @@ def channel_edits(
     return responses
 
 
+def listener_settings(
+    directory: Path,
+    broker: PrivateActivity,
+    direct_writes: bool,
+    channel_writes: bool,
+) -> dict[str, str]:
+    secret = directory / "synthetic-secret"
+    secret.write_text(settings.SECRET_KEY)
+    secret.chmod(0o600)
+    return {
+        "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
+        "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
+        "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
+        "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
+        "ZULIP_RUST_CLIENT_IP_SOURCE": "proxy",
+        "ZULIP_RUST_WEB_POST_SCHEME": "https",
+        **rust_activity_environment(broker),
+        "ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES": "1",
+        "ZULIP_RUST_SCHEDULED_DIRECT_WRITES": "1" if direct_writes else "0",
+        "ZULIP_RUST_SCHEDULED_CHANNEL_WRITES": "1" if channel_writes else "0",
+        "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
+    }
+
+
+def check_accounting(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    activity: ActivityObserver,
+    counter: QuotaCounter,
+    listener: dict[str, str],
+) -> None:
+    from zerver.models import Client, RealmFilter, ScheduledMessage, Stream
+
+    check_channels = listener["ZULIP_RUST_SCHEDULED_CHANNEL_WRITES"] == "1"
+
+    def phase(upstream: str) -> None:
+        consecutive = 0
+
+        def ready() -> bool:
+            nonlocal consecutive
+            # Unauthenticated probes do not consume the owner's quota.
+            response, observed = proxy.observe("GET", owner.host, {}, API)
+            consecutive = consecutive + 1 if response[0] == 401 and observed == upstream else 0
+            return consecutive >= 3
+
+        wait_until(ready)
+
+        def write(
+            method: str, url: str, expected: str, query: str, **fields: str | int
+        ) -> ReadResult:
+            before = counter.sample()
+            start = int(time())
+            reply = request(
+                proxy,
+                owner,
+                method,
+                url + "?client=ZulipMigration",
+                expected,
+                body=urlencode(fields) if fields else None,
+            )
+            counter.record_allowed(before, reply, query)
+            activity.expect(
+                user_id=owner.id,
+                client_id=Client.objects.get(name="ZulipMigration").id,
+                query=query,
+                since=start,
+                label=f"{method} {url}",
+            )
+            return reply
+
+        created = write(
+            "POST",
+            API,
+            upstream,
+            "create_scheduled_message_backend",
+            type="direct",
+            to=json.dumps([peer.id]),
+            content=INITIAL,
+            scheduled_delivery_timestamp=int(time()) + 86400,
+        )
+        id = json.loads(created[1])["scheduled_message_id"]
+        row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+        announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+        detail = f"{WEB}/{id}"
+        update = "update_scheduled_message_backend"
+        before = counter.sample()
+        headers = {key: value for key, value in owner.web.items() if key != "X-CSRFToken"}
+        forbidden, actual = proxy.observe(
+            "PATCH",
+            owner.host,
+            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+            detail,
+            body="content=forbidden",
+        )
+        assert (forbidden[0], actual) == (403, upstream)
+        assert before.arrival == counter.sample().arrival
+        events.assert_empty()
+        activity.assert_empty()
+        write("PATCH", detail, upstream, update, content=EDITED)
+        row.refresh_from_db()
+        assert row.content == EDITED
+        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        rule = RealmFilter.objects.create(
+            realm=owner.user.realm,
+            pattern="Ticket (?P<id>[0-9]+)",
+            url_template="https://example.com/ticket/{id}",
+        )
+        try:
+            fallback = (
+                upstream
+                if upstream == proxy.django_address
+                else f"{upstream} : {proxy.django_address}"
+            )
+            write("PATCH", detail, fallback, update, content="Ticket 123")
+            row.refresh_from_db()
+            assert 'href="https://example.com/ticket/123"' in row.rendered_content
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        finally:
+            rule.delete()
+        write("DELETE", detail, proxy.django_address, "delete_scheduled_messages")
+        announce(events, {"op": "remove", "scheduled_message_id": id})
+        assert not ScheduledMessage.objects.filter(id=id).exists()
+        if check_channels:
+            stream = Stream.objects.get(realm=owner.user.realm, name="Denmark")
+            created = write(
+                "POST",
+                WEB,
+                upstream,
+                "create_scheduled_message_backend",
+                type="channel",
+                to=stream.id,
+                topic="Original",
+                content=INITIAL,
+                scheduled_delivery_timestamp=int(time()) + 86400,
+            )
+            id = json.loads(created[1])["scheduled_message_id"]
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+            assert row.stream_id == stream.id
+            announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+            write("PATCH", f"{API}/{id}", upstream, update, content=EDITED, topic="Changed")
+            row.refresh_from_db()
+            assert row.content == EDITED and row.topic_name() == "Changed"
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            write("DELETE", f"{API}/{id}", proxy.django_address, "delete_scheduled_messages")
+            announce(events, {"op": "remove", "scheduled_message_id": id})
+            assert not ScheduledMessage.objects.filter(id=id).exists()
+        activity.assert_empty()
+
+    phase(proxy.django_address)
+    with rust_http_service(listener) as port:
+        proxy.enable_routes((ROUTE,), port, upstreams_per_route=2)
+        phase(f"127.0.0.1:{port}")
+    proxy.disable_route(ROUTE)
+    phase(proxy.django_address)
+    expected = 21 if check_channels else 12
+    counter.verify_total(expected)
+    assert events.count == activity.count == expected
+    print(
+        f"{expected} scheduled writes passed with one Redis charge, activity and owner event each."
+    )
+
+
 def exercise(
     proxy: PrivateReadProxy,
     directory: Path,
@@ -737,23 +906,8 @@ def exercise(
     cancel(proxy, owner, events, original["scheduled_message_id"])
     snapshot(proxy, owner, [], django_address)
 
-    secret = directory / "synthetic-secret"
-    secret.write_text(settings.SECRET_KEY)
-    secret.chmod(0o600)
     with rust_http_service(
-        {
-            "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
-            "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
-            "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
-            "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
-            "ZULIP_RUST_CLIENT_IP_SOURCE": "proxy",
-            "ZULIP_RUST_WEB_POST_SCHEME": "https",
-            **rust_activity_environment(broker),
-            "ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES": "1",
-            "ZULIP_RUST_SCHEDULED_DIRECT_WRITES": "1" if direct_writes else "0",
-            "ZULIP_RUST_SCHEDULED_CHANNEL_WRITES": "1" if channel_writes else "0",
-            "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
-        }
+        listener_settings(directory, broker, direct_writes, channel_writes)
     ) as port:
         rust = f"127.0.0.1:{port}"
         proxy.enable_routes((ROUTE,), port, upstreams_per_route=2)
@@ -810,12 +964,15 @@ def exercise(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
+    parser.add_argument(
+        "--redis-server", type=Path, help="run the separate write accounting rehearsal"
+    )
     parser.add_argument("--direct-writes", action="store_true")
     parser.add_argument("--channel-writes", action="store_true")
     for name in ("nginx", "uwsgi", "venv", "openssl", "rabbitmq-server", "epmd"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
-    if args.channel_writes:
+    if args.channel_writes or args.redis_server:
         args.direct_writes = True
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -853,6 +1010,9 @@ def main() -> None:
         }
         with (
             override_settings(CACHES=caches) if args.direct_writes else nullcontext(),
+            (
+                private_redis(directory, args.redis_server) if args.redis_server else nullcontext()
+            ) as quota_fixture,
             private_activity_broker(directory / "broker", args.rabbitmq_server, args.epmd) as (
                 broker,
                 channel,
@@ -867,8 +1027,24 @@ def main() -> None:
                 openssl_bin=args.openssl,
                 activity=broker,
                 shared_test_cache=args.direct_writes,
+                quota=quota_fixture[1] if quota_fixture is not None else None,
             ) as proxy,
         ):
+            if quota_fixture is not None:
+                db, quota = quota_fixture
+                check_accounting(
+                    proxy,
+                    owner,
+                    peer,
+                    Events(channel, owner),
+                    ActivityObserver(channel, broker.shards),
+                    QuotaCounter(db, quota, owner.id),
+                    {
+                        **listener_settings(directory, broker, True, args.channel_writes),
+                        **rust_quota_environment(quota),
+                    },
+                )
+                return
             exercise(
                 proxy,
                 directory,
