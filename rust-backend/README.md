@@ -2188,15 +2188,16 @@ Remove the route include and reload nginx to restore Django.
 Set `ZULIP_RUST_MESSAGE_FETCH_READ=1` for `GET` and `HEAD` on
 `/api/v1/messages` and the signed-session web alias. The listener serves
 explicit message IDs and numeric, oldest, newest or first-unread anchors
-for the caller's unfiltered receipt history. First-unread selection
-applies muted channels and topic preferences. The listener reuses
+for the caller's receipt history. A channel or topic narrow can also
+select accessible channel history. First-unread selection applies muted
+channels and topic preferences, matching the channel-specific rule. The listener reuses
 dedicated read connections and builds each response in one
 repeatable-read snapshot. The organization cutoff and the found and
 history-limited fields follow Django.
 
 Configure the own-profile or peer-profile avatar bundle and the
-PostgreSQL, Redis and RabbitMQ services. Anonymous, narrowed and
-otherwise unsupported requests go to Django before accounting.
+PostgreSQL, Redis and RabbitMQ services. Anonymous requests and queries
+with unsupported narrows go to Django before accounting.
 Include `message-fetch-read-map.conf` and `message-fetch-read-routes.conf`
 for the verified staging host. Run
 `check_realm_domain_writes.py --message-fetch` with the

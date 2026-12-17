@@ -64,6 +64,18 @@ pub(crate) const CHANNEL_ID_BY_NAME_SQL: &str = channel_content_query!(
     "actor.role = 600"
 );
 
+#[cfg(feature = "http")]
+pub(crate) const CHANNEL_MESSAGE_HISTORY_SCOPE_SQL: &str = channel_content_query!(
+    "SELECT id, role FROM zulip.zerver_userprofile
+     WHERE id = $1 AND realm_id = $2 AND is_active",
+    "SELECT s.recipient_id, s.is_web_public OR (NOT s.invite_only AND actor.role <> 600)
+            OR (s.history_public_to_subscribers AND NOT s.deactivated) AS history
+     FROM zulip.zerver_stream AS s CROSS JOIN actor
+     WHERE s.realm_id = $2 AND s.id = $3",
+    "",
+    "actor.role = 600"
+);
+
 // Archived channels are included here, matching topic history's content gate.
 // The lateral join leaves one empty row for a visible channel with no messages.
 #[cfg(feature = "http")]

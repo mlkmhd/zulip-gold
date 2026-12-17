@@ -18,7 +18,7 @@ pub(super) const FIELDS: &[&str] = &["client", "msg_ids", "narrow"];
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Term {
+pub(super) enum Term {
     Object {
         operator: String,
         operand: Value,
@@ -26,6 +26,19 @@ enum Term {
         negated: bool,
     },
     Legacy([String; 2]),
+}
+
+impl Term {
+    pub fn into_parts(self) -> (String, Value, bool) {
+        match self {
+            Self::Object {
+                operator,
+                operand,
+                negated,
+            } => (operator, operand, negated),
+            Self::Legacy([operator, operand]) => (operator, Value::String(operand), false),
+        }
+    }
 }
 
 enum Condition {
@@ -83,14 +96,7 @@ impl Selection {
         let mut channel_query = false;
         let mut direct_query = false;
         for term in input {
-            let (operator, operand, negative) = match term {
-                Term::Object {
-                    operator,
-                    operand,
-                    negated,
-                } => (operator, operand, negated),
-                Term::Legacy([operator, operand]) => (operator, Value::String(operand), false),
-            };
+            let (operator, operand, negative) = term.into_parts();
             let condition = match operator.as_str() {
                 "channel" | "stream" => {
                     channel_query |= !negative;

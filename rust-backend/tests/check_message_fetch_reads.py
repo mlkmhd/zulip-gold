@@ -99,9 +99,11 @@ def exercise(
     # A receipt left over after leaving protected history must not grant access.
     UserMessage.objects.create(user_profile=member.user, message=hidden, flags=0)
     prior_unread = list(
-        UserMessage.objects.filter(user_profile=member.user, message_id__lt=first.id).extra(
-            where=[UserMessage.where_unread()]
-        )  # noqa: S610
+        UserMessage.objects.filter(
+            user_profile=member.user,
+            message_id__lt=first.id,
+            flags__andz=UserMessage.flags.read.mask,
+        )
     )
     UserMessage.objects.filter(id__in=[row.id for row in prior_unread]).update(
         flags=F("flags").bitor(UserMessage.flags.read)
@@ -113,7 +115,7 @@ def exercise(
         is_user_active=True,
         is_muted=True,
     )
-    UserTopic.objects.create(
+    muted = UserTopic.objects.create(
         user_profile=member.user,
         stream=public,
         recipient_id=public.recipient_id,
@@ -226,9 +228,44 @@ def exercise(
         )
         assert ids(data) == [middle.id] and data["found_anchor"]
         request(API, fallback, {"message_ids": explicit, "anchor": "newest"}, status=400)
-        request(
-            WEB, fallback, {"message_ids": explicit, "narrow": json.dumps([["topic", "Middle"]])}
+        topical, _ = request(
+            WEB, upstream, {"message_ids": explicit, "narrow": json.dumps([["topic", "Middle"]])}
         )
+        assert ids(topical) == [middle.id]
+        channel = json.dumps([{"operator": "channel", "operand": public.id}])
+        history, _ = request(API, upstream, {"message_ids": explicit, "narrow": channel})
+        assert ids(history) == [first.id, middle.id, last.id, historical.id]
+        assert history["messages"][-1]["flags"] == ["read", "historical"]
+        window, _ = request(
+            WEB,
+            upstream,
+            {
+                "anchor": "newest",
+                "num_before": 4,
+                "narrow": json.dumps([["stream", public.name.lower()], ["topic", "general chat"]]),
+            },
+        )
+        assert ids(window) == [last.id] and window["found_oldest"] and window["found_newest"]
+        denied, _ = request(
+            WEB,
+            fallback,
+            {
+                "anchor": "newest",
+                "num_before": 4,
+                "narrow": json.dumps([["channel", private.name]]),
+            },
+        )
+        assert ids(denied) == []
+        muted.visibility_policy = UserTopic.VisibilityPolicy.INHERIT
+        muted.save(update_fields=["visibility_policy"])
+        try:
+            scoped, _ = request(
+                API, upstream, {"anchor": "first_unread", "num_after": 1, "narrow": channel}
+            )
+            assert scoped["anchor"] == middle.id and ids(scoped) == [middle.id, last.id]
+        finally:
+            muted.visibility_policy = UserTopic.VisibilityPolicy.MUTED
+            muted.save(update_fields=["visibility_policy"])
         data, _ = request(
             API, upstream, {"anchor": "first_unread", "num_before": 1, "num_after": 1}
         )
@@ -269,7 +306,7 @@ def exercise(
         proxy.disable_route(ROUTES)
         ready(proxy.django_address)
         request(WEB, proxy.django_address, {"anchor": "newest", "num_before": 2})
-        counter.verify_total(37)
+        counter.verify_total(45)
         activity.assert_empty()
         events.assert_empty()
         print(
