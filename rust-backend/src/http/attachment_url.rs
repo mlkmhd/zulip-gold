@@ -100,7 +100,7 @@ impl Selection {
     }
 }
 
-fn base62(mut timestamp: u64) -> String {
+pub(super) fn base62(mut timestamp: u64) -> String {
     const ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     let mut reversed = Vec::new();
     loop {

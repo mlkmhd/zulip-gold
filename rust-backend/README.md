@@ -2832,6 +2832,22 @@ Use `dev-user-list-map.conf` and `dev-user-list-routes.conf` in the
 private development proxy. Run `check_realm_domain_writes.py --dev-user-list`
 to compare directory contents, headers and rollback in an isolated fixture.
 
+## Exchange a development login for an API key through Rust
+
+`POST /api/v1/dev_fetch_api_key` supports new sessions on development
+installations with Django's development and dummy authentication
+backends. Rust writes the Django-signed session, issues session and
+CSRF cookies, updates the user's last login, and records activity.
+Existing sessions and deployments with custom authentication or login
+side effects use Django.
+
+Set `ZULIP_RUST_DEV_API_KEY_CONFIG` from the effective development
+settings and supply the Django session signing key, supported backends,
+and a user profile cache manifest. Use `dev-api-key-map.conf` and
+`dev-api-key-routes.conf` only on the staged development host.
+`check_realm_domain_writes.py --dev-api-key` checks the returned key and
+verifies the new session by using it on a Django endpoint.
+
 ## Register encrypted mobile push notifications through Rust
 
 On installations with the encrypted push service enabled, set

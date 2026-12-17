@@ -24,7 +24,7 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۳ از ۱۷۱ عملیات OpenAPI (۹۵٫۳٪) و ۱۷۸ از ۱۹۰ عملیات صریح
+جدول‌ها ۱۶۴ از ۱۷۱ عملیات OpenAPI (۹۵٫۹٪) و ۱۷۸ از ۱۹۰ عملیات صریح
 وب (۹۳٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
@@ -132,6 +132,7 @@
 | `POST /api/v1/fetch_api_key` | اعتبارسنجی گذرواژهٔ Argon2 حساب انسانی فعال و تطبیق سهمیه و فعالیت | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/zcommand` و alias وب | فرمان `ping` و تغییر پوسته و عرض صفحه با ثبت ممیزی و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/dev_list_users` با `HEAD` متناظر | فهرست حساب‌های فعال مخصوص توسعه بر اساس نقش، نشانی سازمان و سقف حساب‌های اضافی | Rust در استقرار توسعه با واگذاری به Django | Django |
+| `POST /api/v1/dev_fetch_api_key` | تبادل ورود توسعه و ثبت نشست امضاشده، کوکی CSRF و زمان ورود | Rust در استقرار توسعه با واگذاری به Django | Django |
 | ثبت و حذف دستگاه مشتری در API و وب | احراز هویت Basic یا نشست، CSRF، بررسی مالکیت دستگاه و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/deactivate` و alias وب | غیرفعال‌سازی سازمان عادی به درخواست مالک، ممیزی، پاک‌سازی نشست و کار ایمیل مالک | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/test_welcome_bot_custom_message` و alias وب | پیام خصوصی آزمایشی مدیر با ربات خوش‌آمدگویی، ثبت رسید و رویداد بدون اعلان بیرونی | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -785,7 +786,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/channels/create`                               | `create-channel`                       | `zerver.views.streams.create_channel`                                          | Rust آزمایشی با واگذاری به Django                         |
 | `DELETE` | `/api/v1/default_streams`                               | `remove-default-stream`                | `zerver.views.streams.remove_default_stream`                                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/default_streams`                               | `add-default-stream`                   | `zerver.views.streams.add_default_stream`                                      | Rust آزمایشی با واگذاری به Django |
-| `POST`   | `/api/v1/dev_fetch_api_key`                             | `dev-fetch-api-key`                    | `zerver.views.development.dev_login.api_dev_fetch_api_key`                     | Django (توسعه)                 |
+| `POST`   | `/api/v1/dev_fetch_api_key`                             | `dev-fetch-api-key`                    | `zerver.views.development.dev_login.api_dev_fetch_api_key`                     | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/dev_list_users`                                | `dev-list-users`                       | `zerver.views.development.dev_login.api_dev_list_users`                        | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/drafts`                                        | `get-drafts`                           | `zerver.views.drafts.fetch_drafts`                                             | Rust اختیاری                   |
 | `POST`   | `/api/v1/drafts`                                        | `create-drafts`                        | `zerver.views.drafts.create_drafts`                                            | Rust اختیاری                   |

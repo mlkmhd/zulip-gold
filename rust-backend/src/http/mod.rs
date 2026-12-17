@@ -29,6 +29,7 @@ mod channel_create_write;
 pub mod channel_details;
 mod channel_email;
 mod channel_mutation_write;
+pub mod dev_api_key;
 pub mod dev_user_list;
 mod device_write;
 mod push_registration_write;
@@ -237,6 +238,7 @@ pub struct UserReadConfig<'a> {
     pub push_e2ee_test_policy: Option<push_e2ee_test::Policy>,
     pub api_jwt_policy: Option<api_jwt::Policy>,
     pub password_api_key_policy: Option<password_api_key::Policy>,
+    pub dev_api_key_policy: Option<dev_api_key::Policy>,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
     pub group_subgroups_writes: bool,
@@ -568,6 +570,7 @@ pub async fn router_with_user_reads(
     }
     let api_jwt = config.api_jwt_policy.is_some();
     let password_api_key = config.password_api_key_policy.is_some();
+    let dev_api_key = config.dev_api_key_policy.is_some();
     let push_registration_writes = config.push_registration_mobile_shards.is_some();
     let group_metadata_writes = config.group_metadata_writes;
     let group_subgroups_writes = config.group_subgroups_writes;
@@ -1083,6 +1086,12 @@ pub async fn router_with_user_reads(
         if browser_enabled && web_writes_enabled {
             routes = routes.route(push_registration_write::SESSION_PATH, write);
         }
+    }
+    if dev_api_key {
+        routes = routes.route(
+            dev_api_key::PATH,
+            post(user_reads::fetch_dev_key).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT)),
+        );
     }
     if password_api_key {
         routes = routes.route(

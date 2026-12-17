@@ -137,7 +137,7 @@ use super::{
     welcome_message,
 };
 
-use super::{api_jwt, onboarding_write, password_api_key, push_e2ee_test, push_test};
+use super::{api_jwt, dev_api_key, onboarding_write, password_api_key, push_e2ee_test, push_test};
 
 use crate::draft_input::{self, ParseError};
 
@@ -1209,6 +1209,7 @@ pub(super) struct UserReads {
     push_e2ee_test_policy: Option<Arc<push_e2ee_test::Policy>>,
     api_jwt_policy: Option<Arc<api_jwt::Policy>>,
     password_api_key_policy: Option<Arc<password_api_key::Policy>>,
+    dev_api_key_policy: Option<Arc<dev_api_key::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1234,6 +1235,9 @@ impl UserReads {
             .map(Sessions::new)
             .transpose()?
             .map(Arc::new);
+        if settings.dev_api_key_policy.is_some() && sessions.is_none() {
+            return Err("Development API-key exchange requires Django sessions".into());
+        }
         if !settings.external_host.split('.').all(valid_label) {
             return Err("ZULIP_RUST_EXTERNAL_HOST must be a hostname without a port".into());
         }
@@ -1466,6 +1470,9 @@ impl UserReads {
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.dev_api_key_policy.is_some() => {
+                return Err("Development API-key exchange requires ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.password_api_key_policy.is_some() => {
                 return Err("Password API-key exchange requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -1695,6 +1702,7 @@ impl UserReads {
             push_e2ee_test_policy: settings.push_e2ee_test_policy.map(Arc::new),
             api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
             password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
+            dev_api_key_policy: settings.dev_api_key_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -3095,6 +3103,122 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn fetch_dev_key(State(state): State<UserReads>, request: Request) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    if headers.contains_key(header::COOKIE) {
+        return dev_api_key::django_fallback();
+    }
+    let Ok(form) = Form::parse(request).await else {
+        return dev_api_key::django_fallback();
+    };
+    let Some(email) = dev_api_key::username(&form) else {
+        return dev_api_key::django_fallback();
+    };
+    let Some(realm) = subdomain(&headers, &state.external_host) else {
+        return dev_api_key::django_fallback();
+    };
+    let policy = state
+        .dev_api_key_policy
+        .as_ref()
+        .expect("Development login configured");
+    let sessions = state
+        .sessions
+        .as_ref()
+        .expect("Development login needs sessions");
+    if !policy.enabled(sessions) {
+        return dev_api_key::django_fallback();
+    }
+    let Ok(mut writer) = state.database.writer().await else {
+        return dev_api_key::django_fallback();
+    };
+    let Ok(tx) = writer.transaction().await else {
+        return dev_api_key::django_fallback();
+    };
+    let Ok(Some(account)) = policy.lock_account(&tx, &realm, email).await else {
+        return dev_api_key::django_fallback();
+    };
+    let language = Locales::for_request(&headers);
+    let unavailable = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "application/json"), (header::CONTENT_LANGUAGE, language)],
+            "{\"result\":\"error\",\"msg\":\"Service unavailable\",\"code\":\"SERVICE_UNAVAILABLE\"}\n",
+        ).into_response()
+    };
+    if tx
+        .execute(
+            "UPDATE zulip.zerver_userprofile SET last_login=clock_timestamp() WHERE id=$1",
+            &[&account.id],
+        )
+        .await
+        .is_err()
+        || account
+            .cache
+            .invalidate(&policy.cache_manifest)
+            .await
+            .is_err()
+    {
+        return unavailable();
+    }
+    let Ok(Some(cookies)) = sessions
+        .new_development_session(
+            &tx,
+            account.id,
+            &account.password,
+            dev_api_key::BACKEND,
+            policy.session_age,
+        )
+        .await
+    else {
+        return unavailable();
+    };
+    if tx.commit().await.is_err()
+        || account
+            .cache
+            .invalidate(&policy.cache_manifest)
+            .await
+            .is_err()
+    {
+        return unavailable();
+    }
+    let client = client_name(form.value("client"), uri.query(), &headers);
+    let client = if client.starts_with("Zulip") {
+        client.as_str()
+    } else {
+        "website"
+    };
+    let Ok(db) = state.database.client().await else {
+        return unavailable();
+    };
+    if state
+        .activity
+        .as_ref()
+        .expect("Development login needs RabbitMQ")
+        .record(&db, account.id, dev_api_key::PATH, client)
+        .await
+        .is_err()
+    {
+        return unavailable();
+    }
+
+    let key = serde_json::to_string(&account.api_key).expect("API key serializes");
+    let email = serde_json::to_string(&account.email).expect("email serializes");
+    let extra = ignored_parameters(&form, dev_api_key::FIELDS);
+    let mut response = (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CONTENT_LANGUAGE, language),
+            (header::VARY, "Cookie, Accept-Language"),
+        ],
+        format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{key},\"email\":{email},\"user_id\":{}{extra}}}\n", account.id),
+    ).into_response();
+    for cookie in cookies {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    response
 }
 
 pub(super) async fn fetch_password_key(

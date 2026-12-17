@@ -218,6 +218,77 @@ impl Sessions {
         serde_json::from_slice(&json).ok()
     }
 
+    pub(super) fn allows_backend(&self, backend: &str) -> bool {
+        self.backends.contains(backend)
+    }
+
+    pub(super) async fn new_development_session(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        user_id: i32,
+        password: &str,
+        backend: &str,
+        age: u32,
+    ) -> Result<Option<[HeaderValue; 2]>, tokio_postgres::Error> {
+        use super::attachment_url::base62;
+        use std::fmt::Write as _;
+
+        const SESSION_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+
+        let now = SystemTime::now();
+        let timestamp = now
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time after epoch");
+        let mut auth = String::with_capacity(64);
+        for byte in mac(&self.auth_key, password.as_bytes())
+            .finalize()
+            .into_bytes()
+        {
+            write!(&mut auth, "{byte:02x}").expect("writing to String is infallible");
+        }
+        let data = serde_json::to_vec(&serde_json::json!({
+            "_auth_user_id": user_id.to_string(),
+            "_auth_user_backend": backend,
+            "_auth_user_hash": auth,
+        }))
+        .expect("session fields serialize");
+        let text = format!(
+            "{}:{}",
+            URL_SAFE_NO_PAD.encode(data),
+            base62(timestamp.as_secs())
+        );
+        let signature = URL_SAFE_NO_PAD.encode(
+            mac(&self.signing_key, text.as_bytes())
+                .finalize()
+                .into_bytes(),
+        );
+        let data = format!("{text}:{signature}");
+        let expiry = now + Duration::from_secs(u64::from(age));
+        for _ in 0..8 {
+            let key: String = (0..32)
+                .map(|_| char::from(SESSION_CHARS[rand::random_range(0..SESSION_CHARS.len())]))
+                .collect();
+            if tx
+                .execute(
+                    "INSERT INTO zulip.django_session (session_key,session_data,expire_date)
+                 VALUES ($1,$2,$3) ON CONFLICT (session_key) DO NOTHING",
+                    &[&key, &data, &expiry],
+                )
+                .await?
+                == 1
+            {
+                let name = &self.cookie_name;
+                let secure = secure_attribute(name);
+                let expires = httpdate::fmt_http_date(expiry);
+                let cookie = HeaderValue::try_from(format!(
+                    "{name}={key}; expires={expires}; HttpOnly; Max-Age={age}; Path=/; SameSite=Lax{secure}"
+                )).expect("validated session attributes");
+                return Ok(Some([cookie, self.new_csrf_cookie(now)]));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn delete_cookie_header(&self) -> HeaderValue {
         let name = &self.cookie_name;
         let secure = secure_attribute(name);
@@ -232,18 +303,21 @@ impl Sessions {
 
     // Django replaces a malformed CSRF cookie even on safe methods.
     pub(super) fn refresh_csrf_cookie(&self, headers: &HeaderMap) -> Option<HeaderValue> {
-        let name = &self.csrf_cookie_name;
-        let value = cookie(headers, name)?;
+        let value = cookie(headers, &self.csrf_cookie_name)?;
         if csrf::token_format(value).is_ok() {
             return None;
         }
+        Some(self.new_csrf_cookie(SystemTime::now()))
+    }
+
+    fn new_csrf_cookie(&self, now: SystemTime) -> HeaderValue {
+        let name = &self.csrf_cookie_name;
         let token = Alphanumeric.sample_string(&mut rand::rng(), 32);
-        let expires =
-            httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(CSRF_COOKIE_AGE));
+        let expires = httpdate::fmt_http_date(now + Duration::from_secs(CSRF_COOKIE_AGE));
         let secure = secure_attribute(name);
-        Some(HeaderValue::try_from(format!(
+        HeaderValue::try_from(format!(
             "{name}={token}; expires={expires}; HttpOnly; Max-Age={CSRF_COOKIE_AGE}; Path=/; SameSite=Lax{secure}"
-        )).expect("validated CSRF cookie name"))
+        )).expect("validated CSRF cookie name")
     }
 }
 

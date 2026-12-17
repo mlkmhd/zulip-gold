@@ -343,6 +343,7 @@ def main() -> None:
     additional.add_argument("--dev-user-list", action="store_true")
     additional.add_argument("--api-jwt", action="store_true")
     additional.add_argument("--password-api-key", action="store_true")
+    additional.add_argument("--dev-api-key", action="store_true")
     additional.add_argument("--push-test", action="store_true")
     additional.add_argument("--push-e2ee-test", action="store_true")
     additional.add_argument("--remote-push-registration", action="store_true")
@@ -1068,6 +1069,13 @@ def main() -> None:
         from check_muted_user_writes import exercise as exercise_muted_users
 
         flag, routes_map, check = CACHE_FLAG, MUTED_USER_MAP, exercise_muted_users
+    elif args.dev_api_key:
+        from check_dev_api_key import CONFIG
+        from check_dev_api_key import MAP as DEV_API_KEY_MAP
+        from check_dev_api_key import exercise as exercise_dev_api_key
+        from check_user_settings_writes import cache_environment
+
+        flag, routes_map, check = CONFIG, DEV_API_KEY_MAP, exercise_dev_api_key
     elif args.password_api_key:
         from check_password_api_key import CONFIG
         from check_password_api_key import MAP as PASSWORD_API_KEY_MAP
@@ -1171,6 +1179,7 @@ def main() -> None:
                 loopback_service_settings=loopback_settings,
                 jwt_keys=jwt_keys,
                 password_api_key_fixture=args.password_api_key,
+                dev_api_key_fixture=args.dev_api_key,
                 remote_registration_quota=args.remote_push_registration,
                 event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,

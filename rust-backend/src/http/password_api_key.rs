@@ -146,7 +146,13 @@ pub(super) fn credentials(form: &Form) -> Option<(&str, &str)> {
     {
         return None;
     }
-    let (local, domain) = email.split_once('@')?;
+    standard_email(email).then_some((email, password))
+}
+
+pub(super) fn standard_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
     let valid_local = local.split('.').all(|word| {
         !word.is_empty()
             && word
@@ -161,7 +167,7 @@ pub(super) fn credentials(form: &Form) -> Option<(&str, &str)> {
                 && !word.ends_with('-')
                 && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         });
-    (valid_local && valid_domain).then_some((email, password))
+    email.len() <= 320 && valid_local && valid_domain
 }
 
 pub(super) fn django_fallback() -> Response {
