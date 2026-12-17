@@ -12,7 +12,9 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::{
     attachment_delete::{Storage, realm_upload_usage},
+    local_images,
     realm_write::RealmWrite,
+    scheduled_previews::Thumbnail,
 };
 
 pub(super) const PATH: &str = "/api/v1/user_uploads";
@@ -52,6 +54,7 @@ pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
     pub path_id: String,
     pub event: Value,
+    pub thumbnail: Option<Thumbnail>,
 }
 
 impl Input {
@@ -72,6 +75,7 @@ impl Input {
         let mime = match field.content_type()? {
             "text/plain" => "text/plain",
             "application/octet-stream" => "application/octet-stream",
+            "image/png" => "image/png",
             _ => return None,
         };
         let data = field.bytes().await.ok()?;
@@ -89,6 +93,7 @@ impl Input {
                 "text/plain; charset=\"ascii\""
             }
             "text/plain" => return None,
+            "image/png" if !data.starts_with(b"\x89PNG\r\n\x1a\n") => return None,
             _ => mime,
         };
         Some(Self {
@@ -120,6 +125,17 @@ impl Input {
         {
             return Ok(None);
         }
+        let dimensions = if self.content_type == "image/png" {
+            let source = self.data.clone();
+            let Ok(Some(dimensions)) =
+                tokio::task::spawn_blocking(move || local_images::png_dimensions(&source)).await
+            else {
+                return Ok(None);
+            };
+            Some(dimensions)
+        } else {
+            None
+        };
         let bucket: u8 = rand::random();
         let token = Alphanumeric.sample_string(&mut rand::rng(), 24);
         let suffix = if self.filename.to_ascii_lowercase().ends_with(".info") {
@@ -141,6 +157,17 @@ impl Input {
         };
         let id: i64 = row.try_get(0)?;
         let create_time: i64 = row.try_get(1)?;
+        let thumbnail = if let Some([width, height]) = dimensions {
+            let image = tx.query_one(
+                "INSERT INTO zulip.zerver_imageattachment
+                 (path_id, realm_id, content_type, original_width_px, original_height_px, frames, thumbnail_metadata)
+                 VALUES ($1,$2,$3,$4,$5,1,'[]'::jsonb) RETURNING id",
+                &[&path_id, &realm, &self.content_type, &width, &height],
+            ).await?;
+            Some(Thumbnail::new(image.try_get(0)?, path_id.clone()))
+        } else {
+            None
+        };
         let event = json!({"type":"attachment", "op":"add", "upload_space_used":realm_upload_usage(tx, realm).await?,
             "attachment":{"id":id, "name":self.filename, "path_id":path_id, "size":size,
                           "create_time":create_time, "message_ids":[]}});
@@ -148,6 +175,7 @@ impl Input {
             transaction: write.transaction,
             path_id,
             event,
+            thumbnail,
         }))
     }
 

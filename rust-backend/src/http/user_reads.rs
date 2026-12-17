@@ -1415,10 +1415,11 @@ impl UserReads {
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
-                    settings
-                        .scheduled_writes
-                        .as_ref()
-                        .is_some_and(|s| s.inline_image_preview.is_some()),
+                    settings.attachment_upload.is_some()
+                        || settings
+                            .scheduled_writes
+                            .as_ref()
+                            .is_some_and(|s| s.inline_image_preview.is_some()),
                     settings.presence_writes.is_some(),
                     settings.message_read_mobile_shards,
                     settings.realm_export_queue,
@@ -8517,6 +8518,10 @@ async fn respond_with_target(
                 input.save(Arc::clone(&config.storage), &prepared.path_id).await.map_err(ApiError::database_unavailable)?;
                 prepared.transaction.commit().await?;
                 config.storage.invalidate(realm_id).await.map_err(ApiError::database_unavailable)?;
+                activity.enqueue_thumbnails(prepared.thumbnail.as_slice()).await.map_err(|error| {
+                    eprintln!("Could not enqueue attachment thumbnail for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
                 activity.notify_user(queue, user_id, prepared.event).await.map_err(|error| {
                     eprintln!("Could not confirm attachment upload for realm {realm_id}: {error}");
                     ApiError::NotificationUnavailable

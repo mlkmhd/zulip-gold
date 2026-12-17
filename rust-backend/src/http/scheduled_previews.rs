@@ -22,6 +22,12 @@ pub(super) struct Thumbnail {
     path_id: String,
 }
 
+impl Thumbnail {
+    pub(super) fn new(id: i64, path_id: String) -> Self {
+        Self { id, path_id }
+    }
+}
+
 pub(super) async fn prepare(
     tx: &Transaction<'_>,
     realm: i32,

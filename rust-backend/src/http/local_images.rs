@@ -111,17 +111,21 @@ mod linux {
 
     const MAX_PIXELS: u64 = 90_000_000;
     type NewImage = unsafe extern "C" fn(*const c_void, usize, *const c_char, ...) -> *mut c_void;
+    type LoadPng = unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, ...) -> c_int;
     type Thumbnail =
         unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, c_int, ...) -> c_int;
     type SavePng = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut usize, ...) -> c_int;
 
     struct Vips {
         new_image: NewImage,
+        load_png: LoadPng,
         thumbnail: Thumbnail,
         save_png: SavePng,
         width: unsafe extern "C" fn(*const c_void) -> c_int,
         height: unsafe extern "C" fn(*const c_void) -> c_int,
         pages: unsafe extern "C" fn(*const c_void) -> c_int,
+        field_type: unsafe extern "C" fn(*const c_void, *const c_char) -> usize,
+        integer_field: unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int) -> c_int,
         unref: unsafe extern "C" fn(*mut c_void),
         free: unsafe extern "C" fn(*mut c_void),
         clear_errors: unsafe extern "C" fn(),
@@ -152,6 +156,7 @@ mod linux {
             let init = symbol!(c"vips_init", unsafe extern "C" fn(*const c_char) -> c_int);
             let vips = Self {
                 new_image: symbol!(c"vips_image_new_from_buffer", NewImage),
+                load_png: symbol!(c"vips_pngload_buffer", LoadPng),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SavePng),
                 width: symbol!(
@@ -165,6 +170,14 @@ mod linux {
                 pages: symbol!(
                     c"vips_image_get_n_pages",
                     unsafe extern "C" fn(*const c_void) -> c_int
+                ),
+                field_type: symbol!(
+                    c"vips_image_get_typeof",
+                    unsafe extern "C" fn(*const c_void, *const c_char) -> usize
+                ),
+                integer_field: symbol!(
+                    c"vips_image_get_int",
+                    unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int) -> c_int
                 ),
                 unref: symbol!(c"g_object_unref", unsafe extern "C" fn(*mut c_void)),
                 free: symbol!(c"g_free", unsafe extern "C" fn(*mut c_void)),
@@ -262,6 +275,48 @@ mod linux {
         VIPS.get_or_init(Vips::load).is_some()
     }
 
+    pub(super) fn png_dimensions(data: &[u8]) -> Option<[i32; 2]> {
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let mut value = ptr::null_mut();
+        // Select the PNG loader explicitly and keep the borrowed buffer alive for the image.
+        let result = unsafe {
+            (vips.load_png)(
+                data.as_ptr().cast(),
+                data.len(),
+                &mut value,
+                ptr::null::<c_char>(),
+            )
+        };
+        let original = Image::new(value, vips)?;
+        if result != 0 {
+            return None;
+        }
+        let (width, height, pages, orientation) = unsafe {
+            (
+                (vips.width)(original.value),
+                (vips.height)(original.value),
+                (vips.pages)(original.value),
+                (vips.field_type)(original.value, c"orientation".as_ptr()),
+            )
+        };
+        if width <= 0 || height <= 0 || pages != 1 || width as u64 * height as u64 > MAX_PIXELS {
+            return None;
+        }
+        let mut rotation = 0;
+        if orientation != 0
+            && unsafe {
+                (vips.integer_field)(original.value, c"orientation".as_ptr(), &mut rotation)
+            } != 0
+        {
+            return None;
+        }
+        Some(if (5..=8).contains(&rotation) {
+            [height, width]
+        } else {
+            [width, height]
+        })
+    }
+
     pub(super) fn render<const N: usize>(data: &[u8], shapes: [Shape; N]) -> Option<[Vec<u8>; N]> {
         if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
             return None;
@@ -294,6 +349,16 @@ mod linux {
             .map(|shape| vips.thumbnail_for(data, shape))
             .collect::<Option<Vec<_>>>()?;
         images.try_into().ok()
+    }
+}
+
+pub(super) fn png_dimensions(data: &[u8]) -> Option<[i32; 2]> {
+    #[cfg(unix)]
+    return linux::png_dimensions(data);
+    #[cfg(not(unix))]
+    {
+        let _ = data;
+        None
     }
 }
 

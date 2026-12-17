@@ -10,6 +10,7 @@ from time import perf_counter, time
 from typing import TYPE_CHECKING
 
 from check_draft_workflow import Actor, Events
+from check_scheduled_message_workflow import take_thumbnail
 from django.conf import settings
 from django.core.cache import cache
 from read_activity_fixture import ActivityObserver
@@ -27,6 +28,7 @@ ROUTES = "attachment-upload-routes.conf"
 API = "/api/v1/user_uploads"
 WEB = "/json/user_uploads"
 BOUNDARY = "stage-three-synthetic-upload"
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def attachment_upload_environment(stage: Path) -> dict[str, str]:
@@ -58,12 +60,24 @@ def exercise(
     environment: dict[str, str],
 ) -> None:
     from zerver.lib.cache import cache_get, get_realm_used_upload_space_cache_key
+    from zerver.lib.thumbnail import libvips_check_image
     from zerver.lib.upload import maybe_add_charset
-    from zerver.models import Attachment
+    from zerver.models import Attachment, ImageAttachment
     from zerver.models.clients import get_client
 
     root = Path(json.loads(Path(environment[CONFIG]).read_text())["root"])
     root.mkdir(exist_ok=True)
+    images = ROOT / "static" / "images" / "test-images"
+    png = (images / "avatars" / "example_profile_picture.png").read_bytes()
+    small_png = (images / "checkbox.png").read_bytes()
+    expected_images = {}
+    for sample in (png, small_png):
+        with libvips_check_image(sample, truncated_animation=True) as original:
+            width, height = original.width, original.height
+            if "orientation" in original.get_fields() and 5 <= original.get("orientation") <= 8:
+                width, height = height, width
+            expected_images[sample] = (width, height, original.get_n_pages())
+    events.channel.queue_declare("thumbnail", durable=True)
     realm = member.user.realm
     usage_key = get_realm_used_upload_space_cache_key(realm.id)
     original_quota = realm.custom_upload_quota_gb
@@ -152,6 +166,19 @@ def exercise(
         assert item.path_id.endswith(f"/{name}{suffix}")
         assert (root / "files" / item.path_id).read_bytes() == data
         assert item.is_realm_public is False and item.is_web_public is False
+        preview = ImageAttachment.objects.filter(realm=realm, path_id=item.path_id)
+        if data in expected_images:
+            image = preview.get()
+            assert (
+                image.original_width_px,
+                image.original_height_px,
+                image.frames,
+            ) == expected_images[data]
+            assert image.thumbnail_metadata == [] and image.content_type == "image/png"
+            wait_until(lambda: take_thumbnail(events, image.id, item.path_id))
+        else:
+            assert not preview.exists()
+        assert events.channel.queue_declare("thumbnail", passive=True).method.message_count == 0
         updated = usage + len(data)
         assert cache_get(usage_key) in (None, (updated,))
         assert realm.currently_used_upload_space_bytes() == updated
@@ -170,10 +197,11 @@ def exercise(
     def clear() -> None:
         for item in items:
             (root / "files" / item.path_id).unlink(missing_ok=True)
+            ImageAttachment.objects.filter(realm=realm, path_id=item.path_id).delete()
             item.delete()
         items.clear()
 
-    def replay(upstream: str, fallback: str) -> float:
+    def replay(upstream: str, fallback: str) -> tuple[float, float]:
         realm.custom_upload_quota_gb = 0
         realm.save(update_fields=["custom_upload_quota_gb"])
         request(fallback, "over-limit.txt", b"abc", "text/plain", status=400)
@@ -197,18 +225,23 @@ def exercise(
             request(upstream, f"stage-three-{index}.txt", b"Next sample.\n", "text/plain")
             for index in range(4)
         )
+        image_timings = [
+            request(upstream, "ordinary.png", png, "image/png"),
+            request(upstream, "tiny.png", small_png, "image/png", route=WEB),
+        ]
+        request(fallback, "invalid.png", b"Not an image", "image/png", route=WEB)
         clear()
-        return median(timings[1:])
+        return median(timings[1:]), median(image_timings)
 
     try:
         ready()
-        django_ms = replay(proxy.django_address, proxy.django_address)
+        django_ms, django_png_ms = replay(proxy.django_address, proxy.django_address)
         reference, errors = errors, []
         with rust_http_service(environment) as port:
             upstream = f"127.0.0.1:{port}"
             proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
             ready()
-            rust_ms = replay(upstream, f"{upstream} : {proxy.django_address}")
+            rust_ms, rust_png_ms = replay(upstream, f"{upstream} : {proxy.django_address}")
             assert errors == reference
         proxy.disable_route(ROUTES)
         ready()
@@ -228,6 +261,7 @@ def exercise(
             f"{proxy.requests} local attachment upload TLS requests, {activity.count} quota charges and activities, {events.count} ordered owner events"
         )
         print(f"Median local attachment upload: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
+        print(f"Median local PNG upload: Django {django_png_ms:.2f} ms, Rust {rust_png_ms:.2f} ms")
     finally:
         clear()
         realm.custom_upload_quota_gb = original_quota
