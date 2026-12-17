@@ -1886,6 +1886,25 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Render message previews through Rust
+
+Set `ZULIP_RUST_MESSAGE_RENDER=1` for `POST /api/v1/messages/render` and
+its signed-session web alias. The preview uses the same Markdown, mentions,
+emoji, linkifier and local media renderer as scheduled messages. Configure
+`ZULIP_RUST_MAX_MESSAGE_LENGTH`, PostgreSQL, RabbitMQ and Redis. Use the
+scheduled renderer's realm origins, emoji catalog and inline image settings
+to match the deployment. This flag can run independently of scheduled writes.
+
+The route preserves the mobile reply-link format, can publish pending
+thumbnail jobs, and leaves messages and attachment links unwritten.
+Requests that populate cached URL embeds and unsupported Markdown go to
+Django before the listener records quota or activity.
+
+Include `message-render-map.conf` and `message-render-routes.conf` for
+the verified staging host. Run `check_realm_domain_writes.py --render`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Manage channel folders through Rust
 
 Set `ZULIP_RUST_CHANNEL_FOLDER_WRITES=1` with PostgreSQL, RabbitMQ and

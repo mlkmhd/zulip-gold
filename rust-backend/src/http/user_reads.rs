@@ -42,6 +42,7 @@ use super::{
     invitation_reads::{self, InvitationRead},
     linkifiers,
     locale::Locales,
+    message_render,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
@@ -90,6 +91,7 @@ enum Endpoint {
     CustomProfileFields,
     NavigationViews,
     ChannelFolders,
+    MessageRender,
     ChannelId,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
@@ -133,6 +135,7 @@ enum WriteOperation<'a> {
     RealmLinkifier(&'a RealmLinkifierChange),
     ChannelFolder(&'a ChannelFolderChange),
     WriteStatus(&'a StatusWrite),
+    RenderMessage(&'a str),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -166,6 +169,7 @@ impl WriteOperation<'_> {
                 | Self::RealmLinkifier(RealmLinkifierChange::Add(_))
                 | Self::ChannelFolder(ChannelFolderChange::Add { .. })
                 | Self::WriteStatus(_)
+                | Self::RenderMessage(_)
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -197,6 +201,7 @@ impl Endpoint {
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
             Self::NavigationViews => "get_navigation_views",
             Self::ChannelFolders => "get_channel_folders",
+            Self::MessageRender => "render_message_backend",
             Self::ChannelId => "json_get_stream_id",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -400,7 +405,7 @@ impl Endpoint {
                 unreachable!("asset reads return a separate response")
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
-            Self::RealmPlaygrounds => unreachable!("realm playgrounds are a write-only endpoint"),
+            Self::RealmPlaygrounds | Self::MessageRender => unreachable!("POST-only endpoint"),
             Self::UserDirectory => {
                 return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
@@ -855,7 +860,10 @@ impl UserReads {
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
-                        || settings.scheduled_writes.is_some()
+                        || settings
+                            .scheduled_writes
+                            .as_ref()
+                            .is_some_and(|s| s.message_writes)
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
@@ -898,6 +906,13 @@ impl UserReads {
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings
+                .scheduled_writes
+                .as_ref()
+                .is_some_and(|s| s.render_preview) =>
+            {
+                return Err("Message rendering requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.reminder_deletes => {
                 return Err("Reminder DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -1053,6 +1068,31 @@ impl UserReads {
                 eprintln!("Could not confirm user status notification for realm {realm}: {error}");
                 ApiError::NotificationUnavailable
             })
+    }
+
+    async fn prepare_message_render(
+        &self,
+        realm: i32,
+        actor: i32,
+        content: &str,
+    ) -> Result<Option<message_render::Preview>, ApiError> {
+        let config = self
+            .scheduled_writes
+            .as_ref()
+            .expect("message rendering configured");
+        let mut connection = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = connection
+            .build_transaction()
+            .read_only(true)
+            .start()
+            .await?;
+        let preview = message_render::preview(&transaction, config, realm, actor, content).await?;
+        transaction.commit().await?;
+        Ok(preview)
     }
 
     async fn save_user_topic(
@@ -2412,6 +2452,35 @@ pub(super) async fn delete_scheduled_job(
     .await
 }
 
+pub(super) async fn render_message_preview(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Some(form) = scheduled_messages::write_form(request).await else {
+        return message_render::django_fallback(browser);
+    };
+    let limit = state
+        .scheduled_writes
+        .as_ref()
+        .expect("message rendering configured")
+        .max_message_length;
+    let Some(content) = message_render::content(&form, limit) else {
+        return message_render::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::RenderMessage(&content), Ok(form))),
+        Some(Endpoint::MessageRender),
+    )
+    .await
+}
+
 pub(super) async fn create_scheduled_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -2477,7 +2546,11 @@ async fn write_scheduled_message(
     {
         WriteOperation::RescheduleMessage { id, timestamp }
     } else {
-        let Some(config) = &state.scheduled_writes else {
+        let Some(config) = state
+            .scheduled_writes
+            .as_ref()
+            .filter(|config| config.message_writes)
+        else {
             return scheduled_messages::django_fallback(browser);
         };
         if let Some(input) = ScheduledWrite::from_form(&form, id, config.clone()) {
@@ -2771,6 +2844,7 @@ async fn respond_with_target(
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
+            Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
             None => endpoint.activity_name(),
         };
         let form_client = if requested_write.is_some_and(WriteOperation::is_post) {
@@ -2778,11 +2852,13 @@ async fn respond_with_target(
         } else {
             None
         };
+        let request_client = client_name(form_client, uri.query(), &headers);
         let mut scheduled_writer = None;
         let mut prepared = Preparation::Delegate;
         let mut realm_writer = None;
         let mut prepared_realm = None;
         let mut exports = None;
+        let mut message_preview = None;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
@@ -2835,6 +2911,13 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
+            if let Some(WriteOperation::RenderMessage(content)) = write {
+                message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
+                if message_preview.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
@@ -2871,9 +2954,8 @@ async fn respond_with_target(
                     "Webhook bots can only access webhooks",
                 ));
             }
-            let client = client_name(form_client, uri.query(), &headers);
-            let client = if client.starts_with("Zulip") {
-                &client
+            let client = if request_client.starts_with("Zulip") {
+                &request_client
             } else {
                 "website"
             };
@@ -2891,6 +2973,13 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
+            if let Some(WriteOperation::RenderMessage(content)) = write {
+                message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
+                if message_preview.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
@@ -2907,14 +2996,14 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
-            let client = client_name(form_client, uri.query(), &headers);
+            let client = &request_client;
             // Basic Auth records activity before the quota check.
             let client_id = state
-                .record_activity(&database, user.id, activity_name, &client)
+                .record_activity(&database, user.id, activity_name, client)
                 .await?;
             if !state.rate_limiter.as_ref().is_some_and(|limiter| {
                 limiter.exempts_internal_client(
-                    &client,
+                    client,
                     peer.map(|Extension(ConnectInfo(address))| address.ip()),
                     &headers,
                 )
@@ -2939,6 +3028,17 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(preview) = message_preview {
+                state.activity.as_ref().expect("preview activity configured")
+                    .enqueue_thumbnails(&preview.thumbnails).await.map_err(thumbnail_error)?;
+                let mut html = std::borrow::Cow::Borrowed(preview.html.as_bytes());
+                if crate::markdown_reply_links::is_mobile_client(request_client.as_bytes()) {
+                    html = crate::markdown_reply_links::render(preview.html.as_bytes());
+                }
+                let rendered = serde_json::to_string(&String::from_utf8_lossy(&html)).expect("HTML serializes");
+                let extra = ignored_parameters(&form, message_render::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"rendered\":{rendered}{extra}}}\n"));
+            }
             if let WriteOperation::WriteStatus(input) = write {
                 let client = client_id.expect("user status writer client");
                 state.update_user_status(input, user_id, realm_id, client).await?;
@@ -3430,6 +3530,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::WriteStatus(_)
+                | WriteOperation::RenderMessage(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
@@ -3510,6 +3611,7 @@ async fn respond_with_target(
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
+            Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
@@ -3827,6 +3929,7 @@ fn error_response(
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields
             | Endpoint::ChannelFolders
+            | Endpoint::MessageRender
             | Endpoint::ChannelId
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)

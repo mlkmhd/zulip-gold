@@ -6,11 +6,11 @@ use super::{
     ScheduledWriteConfig,
     dm_recipient::group_recipient,
     form::Form,
+    message_render::Snapshot,
     reminder_write::ReminderWrite,
     scheduled_attachments,
-    scheduled_body::{Body, Linkifiers},
+    scheduled_body::Body,
     scheduled_bot_alert::BotAlert,
-    scheduled_mentions::Mentions,
     scheduled_messages::{self, JobKind},
     scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
     scheduled_previews::{self, Thumbnail},
@@ -319,59 +319,15 @@ impl ScheduledWrite {
                 }));
             }
         };
-        let emoji = match &self.config.emoji {
-            Some(catalog) => {
-                // Removing Markdown control bytes may create new names or emoticons
-                // that were absent when Django selected its DB snapshot.
-                if content.contains([':', ';', '<']) && content.contains(['\x02', '\x03']) {
-                    return Ok(Preparation::Delegate);
-                }
-                catalog
-                    .for_message(&transaction, realm, sender, &content)
-                    .await?
-            }
-            None => Default::default(),
-        };
-        // Whitespace normalization can join a fence split by control bytes.
-        let language = if content.contains("```")
-            || content.contains("~~~")
-            || content.contains(['\x02', '\x03'])
-        {
-            transaction
-                .query_one(
-                    "SELECT default_code_block_language FROM zulip.zerver_realm WHERE id = $1",
-                    &[&realm],
-                )
-                .await?
-                .try_get::<_, String>(0)?
-        } else {
-            String::new()
-        };
-        let Some(mentions) = Mentions::load(&transaction, realm, sender, &content, bots).await?
+        let Some(snapshot) =
+            Snapshot::load(&transaction, &self.config, realm, sender, &content).await?
         else {
             return Ok(Preparation::Delegate);
         };
-        let filters = transaction
-            .query(
-                r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter
-               WHERE realm_id = $1 ORDER BY "order""#,
-                &[&realm],
-            )
-            .await?;
-        let mut rules = Linkifiers::default();
-        for filter in &filters {
-            rules.add(filter.try_get(0)?, filter.try_get(1)?);
-        }
-        // Absolute upload links use the authenticated realm's canonical
-        // origin. The proxy host and its TLS scheme may be different.
-        let Some(mut body) = Body::render_with_rules(
-            content,
-            self.config.realm_urls.get(&realm).map(String::as_str),
-            &emoji,
-            &language,
-            &mentions,
-            &rules,
-        ) else {
+        let rules = snapshot.rules()?;
+        // Absolute upload links use the authenticated realm's canonical origin.
+        let origin = self.config.realm_urls.get(&realm).map(String::as_str);
+        let Some(mut body) = snapshot.render(content, origin, &rules) else {
             return Ok(Preparation::Delegate);
         };
         let Some(thumbnails) = scheduled_previews::prepare(
@@ -768,6 +724,8 @@ mod tests {
 
     fn config(channels: bool) -> ScheduledWriteConfig {
         ScheduledWriteConfig {
+            message_writes: true,
+            render_preview: false,
             bot_alerts: None,
             inline_image_preview: None,
             max_message_length: 10000,

@@ -273,6 +273,7 @@ def main() -> None:
     additional.add_argument("--linkifiers", action="store_true", help="replay linkifier writes")
     additional.add_argument("--statuses", action="store_true", help="replay status writes")
     additional.add_argument("--folders", action="store_true", help="replay channel folder writes")
+    additional.add_argument("--render", action="store_true", help="replay message previews")
     for tool in (
         "nginx",
         "uwsgi",
@@ -296,7 +297,7 @@ def main() -> None:
     verify_private_database()
     from zerver.models import UserProfile
 
-    if args.playgrounds or args.linkifiers or args.statuses or args.folders:
+    if args.playgrounds or args.linkifiers or args.statuses or args.folders or args.render:
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
         assert primary.is_realm_admin and not secondary.is_realm_admin
@@ -332,6 +333,11 @@ def main() -> None:
         from check_channel_folder_writes import exercise as exercise_folders
 
         flag, routes_map, check = "ZULIP_RUST_CHANNEL_FOLDER_WRITES", FOLDERS_MAP, exercise_folders
+    elif args.render:
+        from check_message_render import MAP as RENDER_MAP
+        from check_message_render import exercise as exercise_render
+
+        flag, routes_map, check = "ZULIP_RUST_MESSAGE_RENDER", RENDER_MAP, exercise_render
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (

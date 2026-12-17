@@ -1,10 +1,13 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::{PyDict, PyString, PyTuple};
 use regex::bytes::Regex;
 
+#[cfg(feature = "python")]
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 
 const MARKER: &[u8] = br#"class="message-reply-link""#;
@@ -19,7 +22,7 @@ static LABEL: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-fn is_mobile_client(client_name: &[u8]) -> bool {
+pub(crate) fn is_mobile_client(client_name: &[u8]) -> bool {
     matches!(
         client_name,
         b"ZulipFlutter" | b"ZulipMobile" | b"ZulipAndroid" | b"ZulipiOS"
@@ -30,7 +33,7 @@ fn has_marker(html: &[u8]) -> bool {
     html.windows(MARKER.len()).any(|part| part == MARKER)
 }
 
-fn render(html: &[u8]) -> Cow<'_, [u8]> {
+pub(crate) fn render(html: &[u8]) -> Cow<'_, [u8]> {
     if !has_marker(html) {
         return Cow::Borrowed(html);
     }
@@ -55,6 +58,7 @@ fn render(html: &[u8]) -> Cow<'_, [u8]> {
     })
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (client_name))]
 pub(crate) fn mobile_client_needs_plain_reply_links(
@@ -68,6 +72,7 @@ pub(crate) fn mobile_client_needs_plain_reply_links(
     )?))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn render_mobile_plain_reply_links<'py>(
     py: Python<'py>,
@@ -81,6 +86,7 @@ pub(crate) fn render_mobile_plain_reply_links<'py>(
     }
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn mobile_plain_reply_link_fields<'py>(
     py: Python<'py>,

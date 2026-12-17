@@ -45,6 +45,7 @@ pub mod invitation_reads;
 mod linkifiers;
 mod locale;
 mod message_access;
+mod message_render;
 mod navigation_views;
 #[doc(hidden)]
 pub mod own_profile;
@@ -160,6 +161,8 @@ pub struct UserReadConfig<'a> {
 
 #[derive(Clone)]
 pub struct ScheduledWriteConfig {
+    pub message_writes: bool,
+    pub render_preview: bool,
     pub bot_alerts: Option<Arc<BotAlertConfig>>,
     pub max_message_length: usize,
     pub reminder_note_limit: Option<usize>,
@@ -326,7 +329,14 @@ pub async fn router_with_user_reads(
     let dm_pin_writes = config.dm_pin_writes;
     let user_topic_writes = config.user_topic_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
-    let scheduled_writes_enabled = config.scheduled_writes.is_some();
+    let scheduled_writes_enabled = config
+        .scheduled_writes
+        .as_ref()
+        .is_some_and(|writes| writes.message_writes);
+    let message_render_pilot = config
+        .scheduled_writes
+        .as_ref()
+        .is_some_and(|writes| writes.render_preview);
     let reminder_writes = config
         .scheduled_writes
         .as_ref()
@@ -358,6 +368,7 @@ pub async fn router_with_user_reads(
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
+                || message_render_pilot
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -465,6 +476,14 @@ pub async fn router_with_user_reads(
         .route(scheduled_messages::PATH, scheduled_route.clone())
         .route(scheduled_messages::REMINDERS_PATH, reminders_route.clone())
         .route("/health/rust-alert-words", get(user_reads::ready));
+    if message_render_pilot {
+        let render = post(user_reads::render_message_preview)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(message_render::PATH, render.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(message_render::SESSION_PATH, render);
+        }
+    }
     if channel_folder_writes {
         let create = post(user_reads::create_channel_folder)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));

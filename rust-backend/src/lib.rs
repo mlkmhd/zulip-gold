@@ -116,7 +116,7 @@ pub mod markdown_native_inline;
 #[cfg(feature = "python")]
 mod markdown_preview_urls;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_reply_links;
 
 #[cfg(feature = "python")]

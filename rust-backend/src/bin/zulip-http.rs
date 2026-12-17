@@ -181,6 +181,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_USER_STATUS_WRITES")? {
                 return Err("User status writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_MESSAGE_RENDER")? {
+                return Err("Message rendering requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")? {
                 return Err("Channel folder writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -291,6 +294,8 @@ async fn user_read_router(
     draft_deletes: bool,
     navigation_view_writes: NavigationViewWrites,
 ) -> Result<Router, Box<dyn Error>> {
+    let scheduled_message_writes = enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")?;
+    let render_preview = enabled("ZULIP_RUST_MESSAGE_RENDER")?;
     let external_host = env::var("ZULIP_RUST_EXTERNAL_HOST")?;
     let channel_topics_lowercase_file =
         env::var_os("ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE").map(PathBuf::from);
@@ -492,8 +497,10 @@ async fn user_read_router(
             user_topic_writes: enabled("ZULIP_RUST_USER_TOPIC_WRITES")?,
             reminder_deletes: enabled("ZULIP_RUST_REMINDER_DELETES")?,
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
-            scheduled_writes: if enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")? {
+            scheduled_writes: if scheduled_message_writes || render_preview {
                 Some(ScheduledWriteConfig {
+                    message_writes: scheduled_message_writes,
+                    render_preview,
                     bot_alerts: optional_env("ZULIP_RUST_SCHEDULED_BOT_ALERTS")?
                         .map(|value| {
                             serde_json::from_str::<_zulip_backend::http::BotAlertConfig>(&value)
