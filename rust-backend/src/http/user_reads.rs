@@ -74,6 +74,7 @@ use super::{
     realm_domains, realm_emoji, realm_emoji_write, realm_exports,
     realm_linkifier_write::{self, Change as RealmLinkifierChange},
     realm_playgrounds::{self, Change as RealmPlaygroundChange},
+    realm_user_defaults_write::{self, Change as RealmUserDefaultsChange},
     realm_write::RealmWrite,
     reminder_write::{self, ReminderWrite},
     saved_snippets::{self, SnippetEvent},
@@ -115,6 +116,7 @@ enum Endpoint {
     BotKey(Option<i32>),
     Linkifiers,
     RealmDomains,
+    RealmUserDefaults,
     RealmPlaygrounds,
     RealmEmoji,
     CustomProfileFields,
@@ -180,6 +182,7 @@ enum WriteOperation<'a> {
     WriteDefaultChannels(&'a DefaultChannelChange),
     WriteMessageInteraction(&'a MessageInteraction),
     RealmDomain(&'a RealmDomainChange),
+    RealmUserDefaults(&'a RealmUserDefaultsChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
     ChannelFolder(&'a ChannelFolderChange),
@@ -287,6 +290,7 @@ impl Endpoint {
             Self::BotKey(_) => "get_bot_api_key",
             Self::Linkifiers => "list_linkifiers",
             Self::RealmDomains => "list_realm_domains",
+            Self::RealmUserDefaults => "update_realm_user_settings_defaults",
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
             Self::RealmEmoji => "list_emoji",
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
@@ -521,6 +525,7 @@ impl Endpoint {
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
             Self::RealmPlaygrounds
             | Self::ProfileData
+            | Self::RealmUserDefaults
             | Self::SubscriptionSettings
             | Self::ChannelEmail(_)
             | Self::MessageRender
@@ -1020,6 +1025,7 @@ impl UserReads {
                         || settings.realm_emoji_cache_manifest.is_some()
                         || settings.user_settings_cache_manifest.is_some()
                         || settings.default_channels_writes
+                        || settings.realm_user_default_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
@@ -1085,6 +1091,9 @@ impl UserReads {
             }
             None if settings.message_interaction_cache_manifest.is_some() => {
                 return Err("Reaction and submessage writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.realm_user_default_writes => {
+                return Err("Realm user defaults require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.default_channels_writes => {
                 return Err("Default channel writes require ZULIP_RUST_AMQP_URL".into());
@@ -3577,6 +3586,30 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_realm_user_defaults(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_user_defaults_write::django_fallback(browser);
+    };
+    let Some(change) = RealmUserDefaultsChange::from_form(&form) else {
+        return realm_user_defaults_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::RealmUserDefaults(&change), Ok(form))),
+        Some(Endpoint::RealmUserDefaults),
+    )
+    .await
+}
+
 pub(super) async fn write_user_settings(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4461,6 +4494,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
+            Some(WriteOperation::RealmUserDefaults(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
                 RealmDomainChange::Update(..) => "patch_realm_domain",
@@ -4599,6 +4633,12 @@ async fn respond_with_target(
                     .expect("web write route configured")
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
+            }
+            if matches!(write, Some(WriteOperation::RealmUserDefaults(_)))
+                && !realm_user_defaults_write::eligible(&database, user.id, user.realm_id).await?
+            {
+                delegate = true;
+                return Ok(String::new());
             }
             if let Some(WriteOperation::WriteMessageInteraction(change)) = write {
                 let writer = interaction_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
@@ -4791,6 +4831,12 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if matches!(write, Some(WriteOperation::RealmUserDefaults(_)))
+                && !realm_user_defaults_write::eligible(&database, user.id, user.realm_id).await?
+            {
+                delegate = true;
+                return Ok(String::new());
+            }
             if let Some(WriteOperation::WriteMessageInteraction(change)) = write {
                 let writer = interaction_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_interaction = change.prepare(
@@ -5045,6 +5091,31 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::RealmUserDefaults(change) = write {
+                let mut writer = state.database.writer().await.map_err(ApiError::database_unavailable)?;
+                let activity = state.activity.as_ref().expect("realm defaults require RabbitMQ");
+                for setting in &change.settings {
+                    let tx = writer.transaction().await?;
+                    if let Some(event) = setting.apply(&tx, user_id, realm_id).await? {
+                        let recipients: Vec<i32> = tx.query(
+                            "SELECT id FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active ORDER BY id",
+                            &[&realm_id],
+                        ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, tokio_postgres::Error>>()?;
+                        let queues = activity.notification_queues(realm_id, &recipients)
+                            .await.ok_or(ApiError::NotificationUnavailable)?;
+                        tx.commit().await?;
+                        activity.notify_queues(queues, event).await.map_err(|error| {
+                            eprintln!("Could not confirm default preference notification for realm {realm_id}: {error}");
+                            ApiError::NotificationUnavailable
+                        })?;
+                    } else {
+                        tx.commit().await?;
+                    }
+                }
+                let fields: Vec<_> = change.processed().collect();
+                let extra = ignored_parameters(&form, &fields);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let (WriteOperation::SendMessage(input), Some(prepared)) = (write, prepared_send) {
                 let cache = state.scheduled_writes.as_ref().and_then(|config| config.send_cache.as_ref())
                     .expect("message send cache configured");
@@ -5752,6 +5823,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
+                | WriteOperation::RealmUserDefaults(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::ProfileData(_)
@@ -5846,6 +5918,7 @@ async fn respond_with_target(
             Endpoint::Reminders => reminder_write::django_fallback(browser),
             Endpoint::RealmExports => realm_exports::django_fallback(browser),
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
+            Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
@@ -6182,6 +6255,7 @@ fn error_response(
             | Endpoint::BotKey(_)
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
+            | Endpoint::RealmUserDefaults
             | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields

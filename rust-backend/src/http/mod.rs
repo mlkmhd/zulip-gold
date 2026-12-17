@@ -94,6 +94,7 @@ mod realm_playgrounds;
 pub mod realm_presence;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
+mod realm_user_defaults_write;
 mod realm_write;
 mod reminder_write;
 mod saved_snippets;
@@ -170,6 +171,7 @@ pub struct UserReadConfig<'a> {
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
     pub realm_domain_writes: bool,
+    pub realm_user_default_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
     pub profile_field_writes: bool,
@@ -364,6 +366,7 @@ pub async fn router_with_user_reads(
     }
     let realm_exports = !config.local_export_origins.is_empty();
     let realm_domain_writes = config.realm_domain_writes;
+    let realm_user_default_writes = config.realm_user_default_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
@@ -436,6 +439,7 @@ pub async fn router_with_user_reads(
                 || dm_pin_writes
                 || user_topic_writes
                 || realm_domain_writes
+                || realm_user_default_writes
                 || realm_playground_writes
                 || linkifier_writes
                 || realm_emoji_writes
@@ -729,6 +733,14 @@ pub async fn router_with_user_reads(
                 .route(message_read_all::SESSION_PATH, all)
                 .route(message_read_write::CHANNEL_SESSION_PATH, channel)
                 .route(message_read_write::TOPIC_SESSION_PATH, topic);
+        }
+    }
+    if realm_user_default_writes {
+        let write = patch(user_reads::write_realm_user_defaults)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(realm_user_defaults_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(realm_user_defaults_write::SESSION_PATH, write);
         }
     }
     if user_settings_writes {

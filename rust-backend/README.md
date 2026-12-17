@@ -2408,6 +2408,23 @@ and add `realm-playgrounds-write-routes.conf` to `app.d/`. Run
 fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
 Remove the route include, validate nginx and reload to roll back.
 
+## Update default user preferences through Rust
+
+Set `ZULIP_RUST_REALM_USER_DEFAULT_WRITES=1` to enable `PATCH` on
+`/api/v1/realm/user_settings_defaults` and `/json/realm/user_settings_defaults`.
+The web route requires the existing signed-session and CSRF settings. Both
+routes require PostgreSQL and RabbitMQ and check the organization administrator
+role. Each changed preference is committed with its audit entry before the
+corresponding `realm_user_settings_defaults` event is sent to active members.
+Preferences apply to future accounts. Notification sound names other than
+`none` and validation errors use the Django route.
+
+Use the private nginx `realm-user-defaults-map.conf` and
+`realm-user-defaults-routes.conf` includes together. Run
+`tests/check_realm_domain_writes.py --realm-user-defaults` in the isolated
+staging fixture to compare response bodies, stored defaults, ordered audits,
+recipient events and routing after removing the includes.
+
 ## Update allowed organization email domains through Rust
 
 Set `ZULIP_RUST_REALM_DOMAIN_WRITES=1` for POST on

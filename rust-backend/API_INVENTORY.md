@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۰۴ از ۱۷۱ عملیات OpenAPI (۶۰٫۸٪)
-و ۱۱۴ از ۱۹۰ عملیات صریح وب (۶۰٫۰٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۰۵ از ۱۷۱ عملیات OpenAPI (۶۱٫۴٪)
+و ۱۱۵ از ۱۹۰ عملیات صریح وب (۶۰٫۵٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -826,7 +826,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/realm/profile_fields/{field_id}`               | `delete-custom-profile-field`          | `zerver.views.custom_profile_fields.delete_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
 | `PATCH`  | `/api/v1/realm/profile_fields/{field_id}`               | `update-custom-profile-field`          | `zerver.views.custom_profile_fields.update_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
 | `POST`   | `/api/v1/realm/test_welcome_bot_custom_message`         | `test-welcome-bot-custom-message`      | `zerver.views.welcome_bot_custom_message.send_test_welcome_bot_custom_message` | Django                         |
-| `PATCH`  | `/api/v1/realm/user_settings_defaults`                  | `update-realm-user-settings-defaults`  | `zerver.views.realm.update_realm_user_settings_defaults`                       | Django                         |
+| `PATCH`  | `/api/v1/realm/user_settings_defaults`                  | `update-realm-user-settings-defaults`  | `zerver.views.realm.update_realm_user_settings_defaults`                       | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/register`                                      | `register-queue`                       | `zerver.views.events_register.events_register_backend`                         | Django                         |
 | `POST`   | `/api/v1/register_client_device`                        | `register-client-device`               | `zerver.views.devices.register_device`                                         | Django                         |
 | `GET`    | `/api/v1/reminders`                                     | `get-reminders`                        | `zerver.views.scheduled_messages.fetch_reminders`                              | Rust اختیاری                   |
@@ -1036,7 +1036,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                      |
 | `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Django                                                          |
-| `/json/realm/user_settings_defaults`                  | `PATCH`                  | Django                                                          |
+| `/json/realm/user_settings_defaults`                  | `PATCH`                  | Rust آزمایشی با واگذاری                                        |
 | `/json/register`                                      | `POST`                   | Django                                                          |
 | `/json/register_client_device`                        | `POST`                   | Django                                                          |
 | `/json/reminders`                                     | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |

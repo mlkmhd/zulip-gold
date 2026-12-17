@@ -338,6 +338,9 @@ def main() -> None:
     additional.add_argument(
         "--channel-email", action="store_true", help="replay channel email addresses"
     )
+    additional.add_argument(
+        "--realm-user-defaults", action="store_true", help="replay organization user defaults"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -378,6 +381,7 @@ def main() -> None:
         or args.flag_narrow
         or args.message_sends
         or args.channel_email
+        or args.realm_user_defaults
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -526,6 +530,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.realm_user_defaults:
+        from check_realm_user_defaults import CONFIG
+        from check_realm_user_defaults import MAP as REALM_USER_DEFAULTS_MAP
+        from check_realm_user_defaults import exercise as exercise_realm_user_defaults
+
+        flag, routes_map, check = CONFIG, REALM_USER_DEFAULTS_MAP, exercise_realm_user_defaults
     elif args.channel_email:
         from check_channel_email import CONFIG, EMAIL_PATTERN
         from check_channel_email import MAP as CHANNEL_EMAIL_MAP
