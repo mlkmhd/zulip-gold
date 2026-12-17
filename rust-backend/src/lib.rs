@@ -587,7 +587,7 @@ mod reminder_context;
 #[cfg(any(feature = "python", test))]
 mod reminder_quote;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod role_permissions;
 
 #[cfg(any(feature = "python", feature = "http"))]
@@ -605,7 +605,7 @@ mod scheduled_validation;
 #[cfg(any(feature = "http", feature = "python"))]
 mod scheduled_writes;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod send_permissions;
 
 #[cfg(any(feature = "native-markdown", test))]

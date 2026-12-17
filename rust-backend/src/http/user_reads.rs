@@ -1150,6 +1150,7 @@ enum ApiError {
     DmConversationNotFound,
     ScheduledJobNotFound(JobKind),
     ScheduledMessageAlreadySent,
+    ScheduledPermissionDenied(&'static str),
     ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
 }
@@ -2145,10 +2146,14 @@ async fn respond_with_target(
             }
             if let WriteOperation::ScheduleDirect(input) = write {
                 let delivery = input.timestamp.map(delivery_time).transpose()?;
+                let prepared = prepared.expect("scheduled DM validated before recording activity");
+                if let super::scheduled_permissions::Decision::Denied(reason) = prepared.decision {
+                    return Err(ApiError::ScheduledPermissionDenied(reason));
+                }
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
                 let queue = activity.notification_queue(realm_id, user_id).await
                     .ok_or(ApiError::NotificationUnavailable)?;
-                let (id, job) = prepared.expect("scheduled DM validated before recording activity")
+                let (id, job) = prepared
                     .save(input, client_id.expect("scheduled write client"), delivery)
                     .await?.ok_or(ApiError::DatabaseUnavailable)?;
                 drop(scheduled_writer);
@@ -2942,6 +2947,9 @@ fn error_response(
             "BAD_REQUEST",
             "Scheduled message does not exist",
         ),
+        ApiError::ScheduledPermissionDenied(reason) => {
+            (StatusCode::BAD_REQUEST, "BAD_REQUEST", reason)
+        }
         ApiError::ScheduledMessageAlreadySent => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3045,6 +3053,7 @@ fn error_response(
         | ApiError::DraftNotFound
         | ApiError::DraftSchema(_)
         | ApiError::DraftWrite(_)
+        | ApiError::ScheduledPermissionDenied(_)
         | ApiError::ScheduledMessageAlreadySent
         | ApiError::ScheduledDeliveryTimeNotInFuture
         | ApiError::ScheduledJobNotFound(_) => (String::new(), "Accept-Language"),

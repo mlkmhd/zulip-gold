@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 import django
 from check_draft_workflow import Actor, Events, actor, request
 from django.conf import settings
+from django.test import override_settings
 from read_activity_fixture import private_activity_broker, rust_activity_environment
 from read_proxy_fixture import (
     PrivateReadProxy,
@@ -252,6 +253,79 @@ def cancel(proxy: PrivateReadProxy, owner: Actor, events: Events, id: int) -> No
     announce(events, {"op": "remove", "scheduled_message_id": id})
 
 
+def check_dm_permissions(
+    proxy: PrivateReadProxy, owner: Actor, events: Events, id: int, upstream: str
+) -> list[ReadResult]:
+    from django.utils.timezone import now
+
+    from zerver.models import Message, NamedUserGroup, ScheduledMessage
+    from zerver.models.groups import SystemGroups
+
+    row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+    realm = owner.user.realm
+    original = (realm.direct_message_permission_group_id, realm.direct_message_initiator_group_id)
+    groups = dict(NamedUserGroup.objects.filter(realm_for_sharding=realm).values_list("name", "id"))
+    results = []
+
+    def policy(permission: int, initiator: int) -> None:
+        realm.direct_message_permission_group_id = permission
+        realm.direct_message_initiator_group_id = initiator
+        realm.save(
+            update_fields=["direct_message_permission_group", "direct_message_initiator_group"]
+        )
+
+    def attempt(content: str, error: str | None = None) -> None:
+        before = row.to_dict()
+        response = request(
+            proxy,
+            owner,
+            "PATCH",
+            f"{API}/{id}",
+            upstream,
+            body=urlencode({"content": content}),
+            status=400 if error else 200,
+        )
+        results.append(response)
+        row.refresh_from_db()
+        if error is not None:
+            assert json.loads(response[1])["msg"] == error
+            assert row.to_dict() == before
+            events.assert_empty()
+        else:
+            assert row.content == content
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+
+    try:
+        policy(groups[SystemGroups.NOBODY], groups[SystemGroups.EVERYONE])
+        attempt("Disabled", "Direct messages are disabled in this organization.")
+        policy(groups[SystemGroups.OWNERS], groups[SystemGroups.EVERYONE])
+        attempt("Restricted", "This conversation does not include any users who can authorize it.")
+        policy(groups["hamletcharacters"], groups["hamletcharacters"])
+        attempt("Custom group")
+        policy(groups[SystemGroups.MEMBERS], groups[SystemGroups.NOBODY])
+        assert not Message.objects.filter(realm=realm, recipient=row.recipient).exists()
+        attempt(
+            "New conversation",
+            "You do not have permission to initiate direct message conversations.",
+        )
+        history = Message.objects.create(
+            realm=realm,
+            sender=owner.user,
+            recipient=row.recipient,
+            sending_client=row.sending_client,
+            subject=Message.DM_TOPIC,
+            content="Synthetic conversation",
+            date_sent=now(),
+        )
+        try:
+            attempt("Existing conversation")
+        finally:
+            history.delete()
+    finally:
+        policy(*original)
+    return results
+
+
 def exercise(
     proxy: PrivateReadProxy,
     directory: Path,
@@ -320,6 +394,7 @@ def exercise(
         assert row.to_dict()["to"] == [peer.id]
         assert row.content == "سلام **دنیا**." and not row.read_by_sender
         announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        policies = check_dm_permissions(proxy, owner, events, id, upstream)
         attachment = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -403,7 +478,7 @@ def exercise(
             cancel(proxy, owner, events, id)
         finally:
             attachment.delete()
-        return [denied, move, linked, retained, cleared, private, unsupported]
+        return [denied, move, *policies, linked, retained, cleared, private, unsupported]
 
     def compose(
         upstream: str,
@@ -497,7 +572,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (36 if direct_writes else 16)
+    assert events.count == (40 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -538,7 +613,15 @@ def main() -> None:
         actor(peer_user) as peer,
     ):
         directory = Path(tmp)
+        caches = {
+            **settings.CACHES,
+            "default": {
+                "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+                "LOCATION": str(directory / "cache"),
+            },
+        }
         with (
+            override_settings(CACHES=caches) if args.direct_writes else nullcontext(),
             private_activity_broker(directory / "broker", args.rabbitmq_server, args.epmd) as (
                 broker,
                 channel,
@@ -552,6 +635,7 @@ def main() -> None:
                 (DIRECT_MAP if args.direct_writes else MAP,),
                 openssl_bin=args.openssl,
                 activity=broker,
+                shared_test_cache=args.direct_writes,
             ) as proxy,
             without_linkifiers(owner) if args.direct_writes else nullcontext(),
         ):

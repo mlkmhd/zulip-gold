@@ -1,0 +1,133 @@
+use tokio_postgres::{Error, Row, Transaction};
+
+use super::database::postgres_sql;
+use crate::{
+    direct_message_group::{FIND_GROUP_SQL, member_hash},
+    role_permissions::has_system_group_permission,
+    send_permissions::{CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL},
+};
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Decision {
+    Allowed,
+    Denied(&'static str),
+    Delegate,
+}
+
+// System groups are evaluated by role, even when membership rows exist.
+// For other groups Django tests active membership including named subgroups.
+async fn permitted(
+    tx: &Transaction<'_>,
+    group: i64,
+    system_name: Option<&str>,
+    people: &[Row],
+    ids: &[i32],
+) -> Result<bool, Error> {
+    if let Some(name) = system_name {
+        for person in people {
+            if has_system_group_permission(
+                person.try_get("role")?,
+                person.try_get("provisional")?,
+                name,
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    } else {
+        tx.query_one(&postgres_sql(HAS_ACTIVE_MEMBER_SQL), &[&group, &ids])
+            .await?
+            .try_get(0)
+    }
+}
+
+pub(super) async fn check(
+    tx: &Transaction<'_>,
+    sender: i32,
+    realm: i32,
+    members: &[i32],
+) -> Result<Decision, Error> {
+    let people = tx.query(
+        "SELECT u.id, u.role,
+                statement_timestamp() - u.date_joined < r.waiting_period_threshold * interval '24 hours' AS provisional,
+                r.direct_message_permission_group_id AS permission_id,
+                r.direct_message_initiator_group_id AS initiator_id,
+                permission.name AS permission, initiator.name AS initiator
+         FROM zulip.zerver_realm r
+         JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
+         LEFT JOIN zulip.zerver_namedusergroup permission
+           ON permission.usergroup_ptr_id = r.direct_message_permission_group_id
+          AND permission.is_system_group AND permission.realm_id = r.id
+         LEFT JOIN zulip.zerver_namedusergroup initiator
+           ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
+          AND initiator.is_system_group AND initiator.realm_id = r.id
+         WHERE r.id = $1 AND NOT r.deactivated AND u.id = ANY($2)
+           AND u.is_active AND NOT u.is_bot AND (u.id <> $3 OR u.role <> 600)
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_realmfilter WHERE realm_id = r.id)
+         ORDER BY u.id",
+        &[&realm, &members, &sender],
+    ).await?;
+    if people.len() != members.len() {
+        return Ok(Decision::Delegate);
+    }
+    // Callers supply sorted, unique IDs including the sender.
+    let sender_row = &people[members.binary_search(&sender).expect("sender in DM")];
+    if members.len() == 1 {
+        return Ok(Decision::Allowed);
+    }
+    let permission = sender_row.try_get("permission")?;
+    let authorized = permitted(
+        tx,
+        sender_row.try_get("permission_id")?,
+        permission,
+        &people,
+        members,
+    )
+    .await?;
+    if authorized
+        && permitted(
+            tx,
+            sender_row.try_get("initiator_id")?,
+            sender_row.try_get("initiator")?,
+            std::slice::from_ref(sender_row),
+            &[sender],
+        )
+        .await?
+    {
+        return Ok(Decision::Allowed);
+    }
+
+    // Django resolves the recipient before checking send permissions.
+    // Leave creation of a new group on a rejected request to Django.
+    let size = i32::try_from(members.len()).expect("form limits bound the member count");
+    let Some(group) = tx
+        .query_opt(
+            &postgres_sql(FIND_GROUP_SQL),
+            &[&member_hash(members), &size],
+        )
+        .await?
+    else {
+        return Ok(Decision::Delegate);
+    };
+    if !authorized {
+        return Ok(Decision::Denied(if permission == Some("role:nobody") {
+            "Direct messages are disabled in this organization."
+        } else {
+            "This conversation does not include any users who can authorize it."
+        }));
+    }
+    // A group can already exist for a draft or schedule with no sent message.
+    let recipient: i32 = group.try_get("recipient_id")?;
+    let exists: bool = tx
+        .query_one(
+            &postgres_sql(CONVERSATION_EXISTS_SQL),
+            &[&realm, &recipient],
+        )
+        .await?
+        .try_get(0)?;
+    Ok(if exists {
+        Decision::Allowed
+    } else {
+        Decision::Denied("You do not have permission to initiate direct message conversations.")
+    })
+}

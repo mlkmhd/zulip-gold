@@ -1,3 +1,4 @@
+#[cfg(feature = "python")]
 pub(crate) const RECURSIVE_GROUP_IDS_SQL: &str = "
     WITH RECURSIVE member_groups(id) AS (
         SELECT m.user_group_id FROM zulip.zerver_usergroupmembership AS m
@@ -25,6 +26,7 @@ pub(crate) const HAS_ACTIVE_MEMBER_SQL: &str = "
     )
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const CHANNEL_TOPIC_EXISTS_SQL: &str = "
     SELECT EXISTS (
         SELECT 1 FROM zulip.zerver_message
@@ -33,6 +35,7 @@ pub(crate) const CHANNEL_TOPIC_EXISTS_SQL: &str = "
     )
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL: &str = "
     SELECT EXISTS (
         SELECT 1 FROM zulip.zerver_subscription AS s
@@ -47,6 +50,7 @@ pub(crate) const CONVERSATION_EXISTS_SQL: &str = "
     )
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const HAS_INACCESSIBLE_RECIPIENTS_SQL: &str = "
     SELECT EXISTS (
         SELECT 1 FROM zulip.zerver_userprofile AS u
@@ -61,6 +65,7 @@ pub(crate) const HAS_INACCESSIBLE_RECIPIENTS_SQL: &str = "
     )
 ";
 
+#[cfg(feature = "python")]
 pub(crate) const CHANNEL_SEND_SUBSCRIPTIONS_SQL: &str = "
     WITH channel_subscriptions AS (
         SELECT subscription.user_profile_id

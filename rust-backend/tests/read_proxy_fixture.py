@@ -318,6 +318,7 @@ def private_read_proxy(
     activity: PrivateActivity | None = None,
     browser_login: bool = False,
     django_json_server_errors: bool = False,
+    shared_test_cache: bool = False,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -402,6 +403,19 @@ http {{
 """
     )
     wsgi = directory / "pilot_wsgi.py"
+    cache_settings = ""
+    if shared_test_cache:
+        # A LocMemCache in uWSGI cannot observe invalidations in the fixture
+        # process when a test changes a realm permission between requests.
+        cache = settings.CACHES["default"]
+        assert settings.TEST_SUITE and not settings.PRODUCTION
+        assert cache["BACKEND"] == "django.core.cache.backends.filebased.FileBasedCache"
+        assert cache["LOCATION"] == str(directory / "cache")
+        cache_settings = (
+            "from django.conf import settings\n"
+            f"settings.CACHES['default'] = {{'BACKEND': {cache['BACKEND']!r}, "
+            f"'LOCATION': {cache['LOCATION']!r}}}\n"
+        )
     quota_settings = ""
     if quota is not None:
         quota_settings = (
@@ -438,6 +452,7 @@ http {{
     )
     wsgi.write_text(
         "from django.core.wsgi import get_wsgi_application\n"
+        + cache_settings
         + quota_settings
         + activity_settings
         + "application = get_wsgi_application()\n"

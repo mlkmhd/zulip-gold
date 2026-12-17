@@ -13506,3 +13506,14 @@ respectively. These synthetic samples include PostgreSQL and RabbitMQ
 publication, with Redis rate limiting disabled. They do not measure
 concurrent load, retries or production. Neither operation counts as
 fully migrated while requests still require Django.
+
+The subsequent DM permission replay passed 148 TLS requests with 40
+owner events. Both handlers rejected edits when DMs were disabled,
+when no participant could authorize sending and when only a scheduled
+job existed in a conversation the sender could not initiate. None
+changed the job or emitted an update. A named group grant and a
+previously sent message each allowed editing under the corresponding
+policy. The fixture used a shared private Django file cache to test
+permission changes between requests. With that cache and the expanded
+checks, 24 warmed samples per route gave medians of 18.03 ms for Django
+and 12.90 ms for Rust on POST, and 21.83 ms and 13.71 ms on PATCH.

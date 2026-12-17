@@ -2,7 +2,12 @@ use std::time::SystemTime;
 
 use tokio_postgres::{Error, Transaction};
 
-use super::{dm_recipient::group_recipient, form::Form, scheduled_attachments, scheduled_messages};
+use super::{
+    dm_recipient::group_recipient,
+    form::Form,
+    scheduled_attachments, scheduled_messages,
+    scheduled_permissions::{self, Decision},
+};
 use crate::{
     client_defaults::default_read_by_sender,
     draft_text::normalize_body,
@@ -227,34 +232,12 @@ impl DirectWrite {
         members.sort_unstable();
         members.dedup();
 
-        // Other policies require the complete guest visibility, group and
-        // existing-conversation checks. Never infer a grant from a group name alone.
-        let allowed = transaction
-            .query_opt(
-                "SELECT 1 FROM zulip.zerver_realm r
-             JOIN zulip.zerver_userprofile u ON u.realm_id = r.id AND u.id = $1
-             JOIN zulip.zerver_namedusergroup permission
-               ON permission.usergroup_ptr_id = r.direct_message_permission_group_id
-             JOIN zulip.zerver_namedusergroup initiator
-               ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
-             WHERE r.id = $2 AND NOT r.deactivated AND u.role <> 600 AND NOT u.is_bot
-               AND permission.is_system_group AND permission.realm_id = r.id
-               AND permission.name = 'role:everyone'
-               AND initiator.is_system_group AND initiator.realm_id = r.id
-               AND initiator.name = 'role:everyone'
-               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_realmfilter WHERE realm_id = r.id)
-               AND cardinality($3::int[]) = (
-                   SELECT count(*) FROM zulip.zerver_userprofile
-                   WHERE id = ANY($3) AND realm_id = r.id AND is_active AND NOT is_bot
-               )",
-                &[&sender, &realm, &members],
-            )
-            .await?
-            .is_some();
-        if !allowed {
+        let decision = scheduled_permissions::check(&transaction, sender, realm, &members).await?;
+        if decision == Decision::Delegate {
             return Ok(None);
         }
         Ok(Some(Prepared {
+            decision,
             transaction,
             members,
             sender,
@@ -264,6 +247,7 @@ impl DirectWrite {
 }
 
 pub(super) struct Prepared<'a> {
+    pub decision: Decision,
     transaction: Transaction<'a>,
     members: Vec<i32>,
     sender: i32,

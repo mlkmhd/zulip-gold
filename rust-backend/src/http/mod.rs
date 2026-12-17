@@ -57,6 +57,7 @@ mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_direct;
 mod scheduled_messages;
+mod scheduled_permissions;
 mod session;
 pub mod single_presence;
 mod subscribed_channels;
