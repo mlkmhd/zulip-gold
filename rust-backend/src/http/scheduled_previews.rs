@@ -44,13 +44,12 @@ pub(super) async fn prepare(
          FROM zulip.zerver_imageattachment a
          JOIN zulip.zerver_realm r ON r.id = a.realm_id
          WHERE a.realm_id = $1 AND a.path_id = ANY($2)
-         ORDER BY a.id LIMIT 17",
+         ORDER BY a.id",
             &[&realm, &paths],
         )
         .await?;
-    if rows.len() > 16 {
-        return Ok(None);
-    }
+    // The preview limit applies only to generated HTML. Every distinct
+    // pending image in the source still needs a job in database ID order.
     let mut images = HashMap::new();
     let mut automatic = false;
     for row in &rows {

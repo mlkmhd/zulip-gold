@@ -14600,3 +14600,24 @@ with 24 files took 18.09 ms in Rust and 51.83 ms in Django. Replacing
 all 24 files via a session edit took 18.40 ms and 101.11 ms respectively.
 The benchmark checked routing, saved text, HTML, the complete set of
 attachment relations, ignored parameters and owner events.
+
+### Pending thumbnail batches
+
+The preview query now loads every matching image for the authenticated
+realm in ID order. With 25 distinct unquoted image links Django and Rust
+suppressed automatic previews but still claimed all 25 attachments and
+queued 25 persistent jobs. With 24 links both displayed the previews.
+A repeated link did not create an extra job. Source order was the reverse
+of queue order.
+
+The DM rehearsal checked 399 TLS requests and 126 private events.
+The channel rehearsal checked 644 requests and 232 events including
+rollback. All 57 accounting requests had one charge and activity each.
+Both Clippy configurations, focused type and lint checks, 410 Rust tests
+(17 ignored) and 320 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation with
+24 pending images took 43.07 ms in Rust and 60.84 ms in Django. Replacing
+them all with a session edit took 44.58 ms and 106.54 ms respectively.
+The benchmark verified 2,400 thumbnail jobs including warmup, HTML,
+claims, ignored parameters and owner events.

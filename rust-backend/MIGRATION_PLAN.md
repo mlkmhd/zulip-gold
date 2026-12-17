@@ -58,6 +58,7 @@ The writer batches upload visibility refreshes and attachment claims
 while checking private file access separately for each attachment.
 Automatic previews in lists, tables and headings use Django's traversal
 order, placement rules and 24 distinct unquoted URL limit.
+This limit does not truncate attachment claims or pending thumbnail jobs.
 The remaining Markdown, permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction

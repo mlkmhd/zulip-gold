@@ -888,8 +888,7 @@ deduplicates visible upload paths across all blocks. It refreshes
 unknown realm visibility in one query and claims authorized files in
 another, checking receipts and group permissions separately for each
 private file. Existing links remain attached without another claim.
-Document batches are bounded by message length. The separate limit on
-image preview rows still applies.
+Message length bounds the number of document and image paths.
 Tables can have outer pipes and per-column alignment. The renderer pads
 short rows, drops cells past the header width and ignores pipes inside
 inline code. Only visible cells contribute attachment links. To bound
@@ -1003,8 +1002,9 @@ Discovery scans the Markdown source before rendering, so
 even a link inside code can queue work without claiming the file.
 Each pending image queues once per render in image ID order. Creation
 publishes before saving the scheduled message. Edits publish after
-commit, before the owner event. More than 16 matching image rows
-require Django.
+commit, before the owner event. The limit of 24 distinct unquoted
+URLs affects automatic preview HTML only. The writer still checks
+every attachment and queues all pending thumbnails.
 
 For root-relative uploads, explicit Markdown embeds can also render
 audio. The writer checks the attachment's stored Content-Type in the

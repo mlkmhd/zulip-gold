@@ -38,6 +38,7 @@ from read_proxy_fixture import (
 )
 from read_quota_fixture import QuotaCounter, private_redis, rust_quota_environment
 
+from zerver.lib.partial import partial
 from zerver.lib.test_rust_http import rust_http_service
 
 if TYPE_CHECKING:
@@ -2043,6 +2044,70 @@ def pending_thumbnail_edits(
             announce(events, {"op": "update", "scheduled_message": job.to_dict()})
             replies = [rejected, edited]
 
+            # The display limit must not truncate thumbnail jobs or
+            # attachment claims. Reverse the links to separate display
+            # order from queue order and reference one image twice.
+            paths = [f"{path.rsplit('/', 1)[0]}/{i}.png" for i in range(25)]
+            images = ImageAttachment.objects.bulk_create(
+                [
+                    ImageAttachment(
+                        realm=realm,
+                        path_id=key,
+                        content_type="image/png",
+                        original_width_px=240,
+                        original_height_px=120,
+                        frames=1,
+                    )
+                    for key in paths
+                ]
+            )
+            try:
+                Attachment.objects.bulk_create(
+                    [
+                        Attachment(
+                            realm=realm,
+                            owner=owner.user,
+                            path_id=key,
+                            is_realm_public=False,
+                            file_name=key.rsplit("/", 1)[1],
+                            size=5,
+                        )
+                        for key in paths
+                    ]
+                )
+                for count, route in [(25, API), (24, WEB)]:
+                    urls = [f"/user_uploads/{key}" for key in reversed(paths[:count])]
+                    links = [*urls, urls[0]]
+                    content = " ".join(f"[عکس]({item})" for item in links)
+                    replies.append(
+                        request(
+                            proxy,
+                            owner,
+                            "PATCH",
+                            f"{route}/{job_id}",
+                            upstream,
+                            body=urlencode({"content": content}),
+                        )
+                    )
+                    saved = ScheduledMessage.objects.get(id=job_id, sender=owner.user)
+                    assert saved.has_attachment and set(
+                        saved.attachment_set.values_list("path_id", flat=True)
+                    ) == set(paths[:count])
+                    html = "<p>" + " ".join(f'<a href="{item}">عکس</a>' for item in links) + "</p>"
+                    if count == 24 and settings.INLINE_IMAGE_PREVIEW and realm.inline_image_preview:
+                        preview_html = expected.split("\n", 1)[1]
+                        html += "\n" + "".join(preview_html.replace(url, item) for item in urls)
+                    assert saved.rendered_content == html
+                    for pending_image in images[:count]:
+                        wait_until(
+                            partial(take_thumbnail, events, pending_image.id, pending_image.path_id)
+                        )
+                    assert not thumbnail()
+                    announce(events, {"op": "update", "scheduled_message": saved.to_dict()})
+            finally:
+                ImageAttachment.objects.filter(realm=realm, path_id__in=paths).delete()
+                Attachment.objects.filter(realm=realm, path_id__in=paths).delete()
+
             def preview(route: str, content: str, html: str, *, pending: bool = False) -> None:
                 replies.append(
                     request(
@@ -3118,7 +3183,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (228 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (232 if channel_writes else 126 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
