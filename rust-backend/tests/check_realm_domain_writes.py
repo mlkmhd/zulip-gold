@@ -341,6 +341,7 @@ def main() -> None:
     additional.add_argument(
         "--realm-user-defaults", action="store_true", help="replay organization user defaults"
     )
+    additional.add_argument("--devices", action="store_true", help="replay client device writes")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -382,6 +383,7 @@ def main() -> None:
         or args.message_sends
         or args.channel_email
         or args.realm_user_defaults
+        or args.devices
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -530,6 +532,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.devices:
+        from check_device_writes import CONFIG
+        from check_device_writes import MAP as DEVICE_WRITE_MAP
+        from check_device_writes import exercise as exercise_device_writes
+
+        flag, routes_map, check = CONFIG, DEVICE_WRITE_MAP, exercise_device_writes
     elif args.realm_user_defaults:
         from check_realm_user_defaults import CONFIG
         from check_realm_user_defaults import MAP as REALM_USER_DEFAULTS_MAP

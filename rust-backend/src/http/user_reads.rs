@@ -38,6 +38,7 @@ use super::{
     default_channels_write::{
         self, Change as DefaultChannelChange, Target as DefaultChannelTarget,
     },
+    device_write::{self, Change as DeviceChange},
     dm_pin::{self, Pin},
     draft_writes, drafts,
     emoji_request::InvalidEmoji,
@@ -117,6 +118,7 @@ enum Endpoint {
     Linkifiers,
     RealmDomains,
     RealmUserDefaults,
+    DeviceWrite,
     RealmPlaygrounds,
     RealmEmoji,
     CustomProfileFields,
@@ -183,6 +185,7 @@ enum WriteOperation<'a> {
     WriteMessageInteraction(&'a MessageInteraction),
     RealmDomain(&'a RealmDomainChange),
     RealmUserDefaults(&'a RealmUserDefaultsChange),
+    WriteDevice(DeviceChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
     ChannelFolder(&'a ChannelFolderChange),
@@ -255,6 +258,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::WriteDevice(_)
                 | Self::WriteMessageNarrowFlags(..)
                 | Self::MarkChannelRead(_)
                 | Self::MarkAllRead
@@ -291,6 +295,7 @@ impl Endpoint {
             Self::Linkifiers => "list_linkifiers",
             Self::RealmDomains => "list_realm_domains",
             Self::RealmUserDefaults => "update_realm_user_settings_defaults",
+            Self::DeviceWrite => unreachable!("device writes select the activity name"),
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
             Self::RealmEmoji => "list_emoji",
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
@@ -526,6 +531,7 @@ impl Endpoint {
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::RealmUserDefaults
+            | Self::DeviceWrite
             | Self::SubscriptionSettings
             | Self::ChannelEmail(_)
             | Self::MessageRender
@@ -1026,6 +1032,7 @@ impl UserReads {
                         || settings.user_settings_cache_manifest.is_some()
                         || settings.default_channels_writes
                         || settings.realm_user_default_writes
+                        || settings.device_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
@@ -1091,6 +1098,9 @@ impl UserReads {
             }
             None if settings.message_interaction_cache_manifest.is_some() => {
                 return Err("Reaction and submessage writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.device_writes => {
+                return Err("Device writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.realm_user_default_writes => {
                 return Err("Realm user defaults require ZULIP_RUST_AMQP_URL".into());
@@ -3586,6 +3596,29 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_device(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let Ok(form) = Form::parse(request).await else {
+        return device_write::django_fallback();
+    };
+    let Some(change) = DeviceChange::from_form(uri.path(), &form) else {
+        return device_write::django_fallback();
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteDevice(change), Ok(form))),
+        Some(Endpoint::DeviceWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_realm_user_defaults(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4495,6 +4528,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
                 RealmDomainChange::Update(..) => "patch_realm_domain",
@@ -5091,6 +5125,25 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::WriteDevice(change) = write {
+                let mut writer = state.database.writer().await.map_err(ApiError::database_unavailable)?;
+                let activity = state.activity.as_ref().expect("device writes require RabbitMQ");
+                let tx = writer.transaction().await?;
+                let id = change.apply(&tx, user_id).await?.ok_or(ApiError::BadRequest("Invalid `device_id`"))?;
+                let queue = activity.notification_queue(realm_id, user_id).await.ok_or(ApiError::NotificationUnavailable)?;
+                tx.commit().await?;
+                let event = serde_json::json!({"type":"device","op":change.event_operation(),"device_id":id});
+                activity.notify_user(queue, user_id, event).await.map_err(|error| {
+                    eprintln!("Could not confirm device notification for user {user_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let field = match change {
+                    DeviceChange::Register => format!(",\"device_id\":{id}"),
+                    DeviceChange::Remove(_) => String::new(),
+                };
+                let extra = ignored_parameters(&form, change.fields());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{field}{extra}}}\n"));
+            }
             if let WriteOperation::RealmUserDefaults(change) = write {
                 let mut writer = state.database.writer().await.map_err(ApiError::database_unavailable)?;
                 let activity = state.activity.as_ref().expect("realm defaults require RabbitMQ");
@@ -5824,6 +5877,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::RealmUserDefaults(_)
+                | WriteOperation::WriteDevice(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::ProfileData(_)
@@ -5919,6 +5973,7 @@ async fn respond_with_target(
             Endpoint::RealmExports => realm_exports::django_fallback(browser),
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
+            Endpoint::DeviceWrite => device_write::django_fallback(),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
@@ -6256,6 +6311,7 @@ fn error_response(
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
             | Endpoint::RealmUserDefaults
+            | Endpoint::DeviceWrite
             | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields

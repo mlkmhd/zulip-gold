@@ -21,6 +21,7 @@ mod bot_reads;
 mod bot_storage;
 pub mod channel_details;
 mod channel_email;
+mod device_write;
 pub use channel_email::ChannelEmailConfig;
 mod channel_folder_write;
 mod channel_folders;
@@ -172,6 +173,7 @@ pub struct UserReadConfig<'a> {
     pub local_export_origins: HashMap<i32, String>,
     pub realm_domain_writes: bool,
     pub realm_user_default_writes: bool,
+    pub device_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
     pub profile_field_writes: bool,
@@ -367,6 +369,7 @@ pub async fn router_with_user_reads(
     let realm_exports = !config.local_export_origins.is_empty();
     let realm_domain_writes = config.realm_domain_writes;
     let realm_user_default_writes = config.realm_user_default_writes;
+    let device_writes = config.device_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
@@ -734,6 +737,12 @@ pub async fn router_with_user_reads(
                 .route(message_read_write::CHANNEL_SESSION_PATH, channel)
                 .route(message_read_write::TOPIC_SESSION_PATH, topic);
         }
+    }
+    if device_writes {
+        let write =
+            post(user_reads::write_device).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(device_write::REGISTER_PATH, write.clone());
+        routes = routes.route(device_write::REMOVE_PATH, write);
     }
     if realm_user_default_writes {
         let write = patch(user_reads::write_realm_user_defaults)

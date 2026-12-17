@@ -210,6 +210,7 @@ async fn verify_tcp(root: &Path) {
         local_export_origins: Default::default(),
         realm_domain_writes: false,
         realm_user_default_writes: false,
+        device_writes: false,
         realm_playground_writes: false,
         channel_folder_writes: false,
         profile_field_writes: false,
