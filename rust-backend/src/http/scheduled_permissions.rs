@@ -276,6 +276,8 @@ pub(super) async fn channel(
     let Some(row) = tx.query_opt(
         "SELECT s.id, s.recipient_id, s.name, s.deactivated, u.default_language,
                 CASE WHEN u.is_bot THEN u.bot_owner_id END AS owner_id,
+                (u.last_reminder IS NOT NULL AND
+                 u.last_reminder >= statement_timestamp() - interval '1 minute') AS recent_alert,
                 s.topics_policy, r.topics_policy AS realm_policy,
                 s.can_send_message_group_id, s.can_create_topic_group_id,
                 s.can_subscribe_group_id, s.can_add_subscribers_group_id,
@@ -300,9 +302,10 @@ pub(super) async fn channel(
         return Ok(Decision::Delegate);
     };
     let owner: Option<i32> = row.try_get("owner_id")?;
-    if owner.is_some() {
-        // A missing or empty channel can send a rate-limited message to
-        // the owner, even if the request eventually fails.
+    // UserProfile.BOT_OWNER_STREAM_ALERT_WAITPERIOD suppresses a second
+    // owner DM for one minute. Outside that window a missing or empty
+    // channel needs the notification path even when sending will fail.
+    if owner.is_some() && !row.try_get::<_, bool>("recent_alert")? {
         let Some(id) = row
             .try_get::<_, Option<i64>>("id")?
             .and_then(|id| i32::try_from(id).ok())

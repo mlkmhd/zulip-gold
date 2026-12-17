@@ -935,7 +935,10 @@ from Denmark and have no existing conversation with Imported User.
 For the bot cases, the generic bot's owner must be an organization
 owner subscribed to core team. The bot itself must be unsubscribed.
 The rehearsal temporarily changes the channel's posting and topic
-creation groups and the bot's last reminder time.
+creation groups, the bot's last reminder time and active subscriptions
+to Denmark. It also triggers a real owner alert in the isolated
+database, verifies the notification and message receipts, and deletes
+the test message and any group created for it.
 The attachment cases also temporarily change the core team history
 setting, subscriber management group and Hamlet's active subscription.
 They check a private upload before and after a receipt, a group grant
@@ -952,8 +955,11 @@ Posting and access checks precede topic creation and topic policy.
 The empty-topic label uses the sender's language. The surrounding
 error message uses the language of the request. For generic bots with
 an active owner in the same realm, Rust checks the owner's subscription
-and posting and topic creation groups. A missing channel or a channel
-with no active subscribers still requires Django for bot owner notices.
+and posting and topic creation groups. For a missing channel or one
+with no active subscribers, Rust checks the bot's `last_reminder`
+against the one-minute owner alert interval. A recent alert suppresses
+another DM. Outside this interval, nginx sends the request to Django
+so the owner can receive the notification.
 
 For a separate accounting check, add `--redis-server /usr/bin/redis-server`
 to the rehearsal command. It starts an isolated Redis and measures one

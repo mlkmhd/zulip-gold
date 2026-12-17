@@ -863,9 +863,61 @@ def invalid_inputs(
     return replies
 
 
+def expired_bot_alert(
+    proxy: PrivateReadProxy, bot: Actor, notices: Events, body: str, upstream: str
+) -> ReadResult:
+    from django.utils.timezone import now
+
+    from zerver.lib.message import access_message
+    from zerver.models import ScheduledMessage, UserMessage
+    from zerver.models.recipients import get_direct_message_group
+    from zerver.models.users import get_system_bot
+
+    owner = bot.user.bot_owner
+    assert owner is not None
+    sender = get_system_bot(settings.NOTIFICATION_BOT, owner.realm_id)
+    members = sorted([owner.id, sender.id])
+    existing = get_direct_message_group(members)
+    fallback = (
+        upstream if upstream == proxy.django_address else f"{upstream} : {proxy.django_address}"
+    )
+    before = now()
+    result = request(proxy, bot, "POST", API, fallback, body=body, status=400)
+    assert json.loads(result[1])["code"] == "STREAM_DOES_NOT_EXIST"
+    group = get_direct_message_group(members)
+    assert group is not None and group.recipient is not None
+    envelope = notices.next()
+    event, users = envelope["event"], envelope["users"]
+    assert isinstance(event, dict) and event["type"] == "message"
+    alert = access_message(owner, event["message"], is_modifying_message=False)
+    assert alert.realm_id == owner.realm_id and alert.sender_id == sender.id
+    assert alert.recipient_id == group.recipient_id and alert.date_sent >= before
+    try:
+        assert bot.user.delivery_email in alert.content and "channel ID 0" in alert.content
+        assert not ScheduledMessage.objects.filter(sender=bot.user).exists()
+        assert (
+            sorted(
+                UserMessage.objects.filter(message=alert).values_list("user_profile_id", flat=True)
+            )
+            == members
+        )
+        assert isinstance(users, list) and sorted(user["id"] for user in users) == members
+        notices.assert_empty()
+        bot.user.refresh_from_db(fields=["last_reminder"])
+        assert bot.user.last_reminder is not None and bot.user.last_reminder >= before
+    finally:
+        alert.delete()
+        if existing is None:
+            group.recipient.delete()
+            group.delete()
+    return result
+
+
 def bot_channel_edits(
     proxy: PrivateReadProxy, owner: Actor, events: Events, when: int, upstream: str
 ) -> list[ReadResult]:
+    from datetime import timedelta
+
     from django.utils.timezone import now
 
     from zerver.models import (
@@ -900,8 +952,10 @@ def bot_channel_edits(
 
     try:
         policy(owners, owners)
-        # A recent alert suppresses a new owner DM on the missing-channel path.
-        account.last_reminder = now()
+        # A first alert should suppress both a repeated missing-channel
+        # error and a successful edit targeting an empty channel.
+        assert UserProfile.BOT_OWNER_STREAM_ALERT_WAITPERIOD == 1
+        account.last_reminder = now() - timedelta(minutes=2)
         account.save(update_fields=["last_reminder"])
         with actor(account) as bot:
             notices = Events(events.channel, bot)
@@ -911,15 +965,10 @@ def bot_channel_edits(
                 "content": INITIAL,
                 "scheduled_delivery_timestamp": when,
             }
-            fallback = (
-                upstream
-                if upstream == proxy.django_address
-                else f"{upstream} : {proxy.django_address}"
-            )
             messages = Message.objects.filter(realm=realm).count()
-            missing = request(
-                proxy, bot, "POST", API, fallback, body=urlencode({**fields, "to": 0}), status=400
-            )
+            missing_body = urlencode({**fields, "to": 0})
+            responses.append(expired_bot_alert(proxy, bot, notices, missing_body, upstream))
+            missing = request(proxy, bot, "POST", API, upstream, body=missing_body, status=400)
             assert json.loads(missing[1])["code"] == "STREAM_DOES_NOT_EXIST"
             assert Message.objects.filter(realm=realm).count() == messages
             notices.assert_empty()
@@ -961,6 +1010,36 @@ def bot_channel_edits(
                     else:
                         assert row.content == EDITED
                         announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                # Empty public channels have the same owner-alert limit.
+                public = Stream.objects.get(realm=realm, name="Denmark")
+                assert public.recipient_id is not None and not public.invite_only
+                active_ids = list(
+                    Subscription.objects.filter(
+                        recipient_id=public.recipient_id, active=True
+                    ).values_list("id", flat=True)
+                )
+                active = Subscription.objects.filter(id__in=active_ids)
+                try:
+                    active.update(active=False)
+                    reply = request(
+                        proxy,
+                        bot,
+                        "PATCH",
+                        detail,
+                        upstream,
+                        body=urlencode({"to": public.id, "content": "Empty channel"}),
+                    )
+                    responses.append(reply)
+                    row.refresh_from_db()
+                    assert row.stream_id == public.id and row.content == "Empty channel"
+                    announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                    assert Message.objects.filter(realm=realm).count() == messages
+                    assert (
+                        UserProfile.objects.get(id=account.id).last_reminder
+                        == account.last_reminder
+                    )
+                finally:
+                    active.update(active=True)
             finally:
                 request(proxy, bot, "DELETE", detail, proxy.django_address)
                 assert not ScheduledMessage.objects.filter(id=id).exists()
@@ -2133,7 +2212,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (140 if channel_writes else 82 if direct_writes else 16)
+    assert events.count == (142 if channel_writes else 82 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

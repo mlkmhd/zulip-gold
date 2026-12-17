@@ -14005,3 +14005,26 @@ samples per route, local medians for API creation to the bot were
 13.31 ms in Rust and 17.07 ms in Django. Session edits retaining the
 recipient took 12.92 ms and 21.29 ms respectively. The benchmark
 verified upstream selection, the saved recipient and owner events.
+
+### Bot owner alert cooldown for scheduled channel writes
+
+For bots with an active owner in the same realm, Rust checks the
+one-minute interval against the database clock. During that interval
+a missing channel still fails and an empty channel still requires
+normal posting permission. Neither case sends a second alert. Django
+still sends the first alert when the previous reminder has expired.
+
+The isolated replay exercised that first alert via Django, checked
+the system bot and owner in the broker delivery, verified the owner's
+access to the message and confirmed that the failed request created
+no scheduled job. The next POST and PATCH ran in Rust and preserved
+the reminder timestamp and message count. Composition and rollback
+passed across 452 TLS requests and 142 private scheduled events. The
+separate accounting run recorded one Redis charge and activity per
+request for 51 requests and 24 events for successful writes.
+
+Both Clippy configurations, focused lint and type checks, 360 Rust
+tests (17 ignored) and 311 serial Django tests passed. Across 24
+warmed requests per implementation, a repeated missing-channel POST
+took a median 6.74 ms in Rust and 9.79 ms in Django. The benchmark
+checked the upstream, error code and absence of duplicate messages.
