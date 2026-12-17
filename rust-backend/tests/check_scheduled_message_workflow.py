@@ -3327,6 +3327,24 @@ def exercise(
                 events.channel.queue_declare("embed_links", passive=True).method.message_count == 0
             )
             for path, visible in ((WEB, False), (API, True)):
+                literal = f"`snippet` {document}"
+                suffix = f" and {document}" if visible else ""
+                link = (
+                    f' and <a href="/user_uploads/{attachment.path_id}">فایل</a>' if visible else ""
+                )
+                check_document(
+                    path,
+                    visible,
+                    f"Code: `` {literal} ``{suffix}.",
+                    f"<p>Code: <code> {literal} </code>{link}.</p>",
+                )
+            check_document(
+                WEB,
+                False,
+                "A & B &amp; &lt; &#38; &#x1F680; `<&amp;>`",
+                "<p>A &amp; B &amp; &lt; &#38; &#x1F680; <code>&lt;&amp;amp;&gt;</code></p>",
+            )
+            for path, visible in ((WEB, False), (API, True)):
                 text = document if visible else f"`{document}`"
                 quote = f"{greeting}\n> ## فایل\n>\n>> {text}\n\n> End"
                 quoted = (
@@ -3577,7 +3595,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (270 if channel_writes else 130 if direct_writes else 16)
+    assert events.count == (276 if channel_writes else 136 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

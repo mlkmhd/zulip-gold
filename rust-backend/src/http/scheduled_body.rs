@@ -5,13 +5,14 @@ use super::{scheduled_emoji::Emoji, scheduled_mentions::Mentions};
 use crate::{
     draft_text::MESSAGE_TRUNCATION_SUFFIX,
     markdown_blockquotes::{split_quote, strip_quote_marker},
-    markdown_code::escape_code,
+    markdown_code::{escape_code, find_inline_code},
     markdown_code_blocks::plan_code_block,
     markdown_emphasis::find_emphasis,
     markdown_fences::{FenceHeader, parse_fence_line},
     markdown_headings::parse_heading,
     markdown_horizontal_rules::parse_horizontal_rule,
     markdown_lists::separator_positions,
+    markdown_native_inline::inline_entity_length,
     markdown_tables::{check_table, plan_table},
     markdown_timestamp::{self, Rendered},
     markdown_upload::local_upload_path,
@@ -49,21 +50,29 @@ fn text_char(ch: char) -> bool {
     word_char(ch) || (!ch.is_ascii() && TEXT_CHAR.is_match(ch.encode_utf8(&mut [0; 4])))
 }
 
-// Keep potential domains, HTML tags and entities on
-// the Django path. Text accepted here still needs HTML escaping.
-pub(super) fn plain(html: &mut String, input: &str) -> Option<()> {
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
+// Text left after auto-linking still needs HTML escaping. Preserve complete
+// references in text using the same pattern as the native inline planner.
+pub(super) fn plain(html: &mut String, mut input: &str) -> Option<()> {
+    while let Some(ch) = input.chars().next() {
+        let tail = &input[ch.len_utf8()..];
         match ch {
-            '&' => html.push_str("&amp;"),
+            '&' => {
+                if let Some(length) = inline_entity_length(input) {
+                    html.push_str(&input[..length]);
+                    input = &input[length..];
+                    continue;
+                }
+                html.push_str("&amp;");
+            }
             '>' => html.push_str("&gt;"),
             '-' | '#' | '%' | '+' | '=' | '/' | '^' | '_' | '@' | '{' | '}' | '|' => html.push(ch),
-            '<' if chars.peek() == Some(&' ') => html.push_str("&lt;"),
-            '.' | ':' if matches!(chars.peek(), None | Some(' ')) => html.push(ch),
+            '<' if tail.starts_with(' ') => html.push_str("&lt;"),
+            '.' | ':' if tail.is_empty() || tail.starts_with(' ') => html.push(ch),
             ' ' | ',' | '!' | '?' | '\'' | '"' | '(' | ')' | '،' | '؟' => html.push(ch),
             _ if text_char(ch) => html.push(ch),
             _ => return None,
         }
+        input = tail;
     }
     Some(())
 }
@@ -205,33 +214,36 @@ fn inline(
             line = timestamp(html, token)?;
             continue;
         }
-        if let Some(rest) = token.strip_prefix('`') {
-            let (code, after) = rest.split_once('`')?;
-            if code.is_empty() || code.chars().any(char::is_control) || after.starts_with('`') {
+        if token.starts_with('`') {
+            let matched = find_inline_code(token, 0)?;
+            let code = matched.code?;
+            let delimiter = matched.delimiter?;
+            // Django can close the full opening run on a later line.
+            if matched.start != 0 || code.starts_with('`') || code.chars().any(char::is_control) {
                 return None;
             }
             html.push_str("<code>");
             html.push_str(&escape_code(code));
             html.push_str("</code>");
-            line = after;
-        } else {
-            if !before.is_empty() && !before.ends_with([' ', '(']) {
+            line = &token[delimiter.len() * 2 + code.len()..];
+            continue;
+        }
+        if !before.is_empty() && !before.ends_with([' ', '(']) {
+            return None;
+        }
+        if token.starts_with('[') {
+            let (link, after) = token.split_at(token.find(')')? + 1);
+            if let Some((path, anchor)) = document(link, realm_url, explicit) {
+                html.push_str(&anchor);
+                uploads.insert(path.to_owned());
+                line = after;
+            } else if !explicit {
+                line = autolinks::named(html, uploads, token, realm_url)?;
+            } else {
                 return None;
             }
-            if token.starts_with('[') {
-                let (link, after) = token.split_at(token.find(')')? + 1);
-                if let Some((path, anchor)) = document(link, realm_url, explicit) {
-                    html.push_str(&anchor);
-                    uploads.insert(path.to_owned());
-                    line = after;
-                } else if !explicit {
-                    line = autolinks::named(html, uploads, token, realm_url)?;
-                } else {
-                    return None;
-                }
-            } else {
-                line = emphasis(context.emoji, html, token)?;
-            }
+        } else {
+            line = emphasis(context.emoji, html, token)?;
         }
         markers.record(&token[..token.len() - line.len()]);
     }
@@ -1285,7 +1297,7 @@ mod tests {
         assert!(body.unaffected_by("#D(?P<id>[0-9]+)"));
         assert!(body.unaffected_by("zulip-(?P<id>[0-9]+)"));
         assert!(
-            !Body::parse("# `#D23`", 500)
+            Body::parse("# `#D23`", 500)
                 .unwrap()
                 .unaffected_by("#D(?P<id>[0-9]+)")
         );
@@ -1408,6 +1420,28 @@ mod tests {
     }
 
     #[test]
+    fn multi_backtick_code_preserves_source_and_ignores_markup() {
+        let body = Body::parse(
+            "` outer ` ```    space    ``` and `` `<&nbsp;>` #123 [file](/user_uploads/1/a.txt) ``.",
+            10000,
+        )
+        .unwrap();
+        assert_eq!(
+            body.html,
+            "<p><code> outer </code> <code>    space    </code> and <code> `&lt;&amp;nbsp;&gt;` #123 [file](/user_uploads/1/a.txt) </code>.</p>"
+        );
+        assert!(body.uploads.is_empty());
+        assert!(body.unaffected_by("#[0-9]+"));
+        assert_eq!(
+            render("`a``b`").as_deref(),
+            Some("<p><code>a``b</code></p>")
+        );
+        for content in ["unclosed ``code", "before ``a` b\nc`` d``"] {
+            assert!(render(content).is_none());
+        }
+    }
+
+    #[test]
     fn mixes_disjoint_spans_and_escapes_text_once() {
         assert_eq!(
             render("سلام، **دنیا**! `x` و *y*."),
@@ -1427,6 +1461,17 @@ mod tests {
             body.html,
             r#"<p>See <a href="/user_uploads/1/a.pdf">فایل</a> and <code>[x](/user_uploads/1/b.txt)</code>.</p>"#
         );
+    }
+
+    #[test]
+    fn keeps_references_outside_inline_code_and_escapes_literal_ampersands() {
+        assert_eq!(
+            render("A & B &amp; &lt; &#38; &#x1F680; `<&amp;>`").as_deref(),
+            Some("<p>A &amp; B &amp; &lt; &#38; &#x1F680; <code>&lt;&amp;amp;&gt;</code></p>")
+        );
+        assert_eq!(render("A &amp B").as_deref(), Some("<p>A &amp;amp B</p>"));
+        assert_eq!(render("س &amp; ص").as_deref(), Some("<p>س &amp; ص</p>"));
+        assert!(render("A &bad-name; B").is_none());
     }
 
     #[test]
@@ -1627,7 +1672,7 @@ mod tests {
             render(line).unwrap(),
             "<p>سلام؛ <strong>دُنیا</strong>، Καλημέρα！你好。नमस्ते cafe\u{301} ١٢٫٥ €</p>"
         );
-        for ambiguous in ["ℹ️", "1️⃣", "café.com", "سلام <script>", "س &amp; ص"] {
+        for ambiguous in ["ℹ️", "1️⃣", "café.com", "سلام <script>"] {
             assert!(render(ambiguous).is_none(), "{ambiguous}");
         }
     }
@@ -1650,8 +1695,6 @@ mod tests {
             "a\n####### b",
             "`hello` <b>",
             "```code",
-            "`a``b`",
-            "a &amp; b",
             "۱. @**مثال**",
             "1. example\n\n    indented",
             "> ```\n> x\n> ```",

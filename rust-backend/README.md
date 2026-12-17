@@ -881,6 +881,13 @@ calendar dates are escaped. Unsupported separators and incomplete
 timestamps go to Django. Code spans preserve the literal syntax.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
+Inline code supports matching runs of backticks on one line. The delimiter
+length can exceed the length of any backtick run inside the code. Text inside
+the span retains its spaces and cannot claim uploads or trigger linkifiers.
+Spans that need to close across lines still go to Django.
+The writer preserves complete named and decimal HTML references and
+hexadecimal references with a lowercase `x`. It escapes literal
+ampersands and displays references inside code as literal text.
 The writer also accepts source and configuration files such as `.rs`,
 `.py`, `.yaml` and `.toml`. Simple download queries and fragments
 stay in the rendered URL. The attachment lookup uses only the path,

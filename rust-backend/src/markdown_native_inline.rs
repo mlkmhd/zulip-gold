@@ -1212,22 +1212,24 @@ impl<G: FnMut(usize, &str) -> Option<()>, C: FnMut(&State) -> Option<()>> Engine
     }
 }
 
+pub(crate) fn inline_entity_length(text: &str) -> Option<usize> {
+    let body = text.strip_prefix('&')?.as_bytes();
+    let (prefix, accepts): (usize, fn(&u8) -> bool) = if body.starts_with(b"#x") {
+        (2, u8::is_ascii_hexdigit)
+    } else if body.starts_with(b"#") {
+        (1, u8::is_ascii_digit)
+    } else {
+        (0, u8::is_ascii_alphanumeric)
+    };
+    let length = body[prefix..].iter().take_while(|c| accepts(c)).count();
+    (length > 0 && body.get(prefix + length) == Some(&b';')).then_some(1 + prefix + length + 1)
+}
+
 fn find_entity(data: &str) -> Option<(usize, usize)> {
-    for (start, _) in data.match_indices('&') {
-        let body = &data.as_bytes()[start + 1..];
-        let (prefix, accepts): (usize, fn(&u8) -> bool) = if body.starts_with(b"#x") {
-            (2, u8::is_ascii_hexdigit)
-        } else if body.starts_with(b"#") {
-            (1, u8::is_ascii_digit)
-        } else {
-            (0, u8::is_ascii_alphanumeric)
-        };
-        let length = body[prefix..].iter().take_while(|c| accepts(c)).count();
-        if length > 0 && body.get(prefix + length) == Some(&b';') {
-            return Some((start, start + 1 + prefix + length + 1));
-        }
-    }
-    None
+    data.match_indices('&').find_map(|(start, _)| {
+        let length = inline_entity_length(&data[start..])?;
+        Some((start, start + length))
+    })
 }
 
 fn find_not_strong(data: &str) -> Option<(usize, usize)> {
