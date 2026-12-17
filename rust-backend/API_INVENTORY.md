@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۹۱ از ۱۷۱ عملیات OpenAPI (۵۳٫۲٪)
-و ۹۲ از ۱۹۰ عملیات صریح وب (۴۸٫۴٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۹۲ از ۱۷۱ عملیات OpenAPI (۵۳٫۸٪)
+و ۹۷ از ۱۹۰ عملیات صریح وب (۵۱٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -46,6 +46,7 @@
 | `POST /api/v1/messages/flags` و alias وب                                                                             | افزودن و برداشتن ستاره، جمع‌کردن و پنهان‌کردن پیش‌نمایش، ایجاد رسید تاریخی با مجوز و اعلان خصوصی        | Rust و nginx آزمایشی با واگذاری پرچم‌های پشتیبانی‌نشده به Django                     | Django               |
 | `POST /api/v1/mark_stream_as_read` و `POST /api/v1/mark_topic_as_read` و alias وب                                       | ثبت خواندن با کنترل دسترسی، به‌روزرسانی شمارنده‌های ساعتی و حذف اعلان موبایل                           | Rust و nginx آزمایشی با واگذاری ورودی پشتیبانی‌نشده به Django                        | Django               |
 | `POST /api/v1/mark_all_as_read` و alias وب                                                                            | ثبت خواندن گروهی در بسته‌های ۲۰۰۰تایی، شمارنده‌های ساعتی و حذف اعلان موبایل                            | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
+| `PATCH /api/v1/settings`، تنظیمات نمایشی وب و aliasهای API و وب                                                       | تنظیمات بولی حساب، ثبت ممیزی، رویداد خصوصی و پاک‌سازی کش پروفایل                                      | Rust و nginx آزمایشی با واگذاری تنظیمات پشتیبانی‌نشده به Django                       | Django               |
 | `GET /api/v1/users/me/subscriptions` و نام مستعار وب با `HEAD` متناظر                                                 | اشتراک‌های حساب جاری با سه حالت فهرست اعضا، کنترل دسترسی، Redis و RabbitMQ                            | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{user_id}` و نام مستعار وب با `HEAD` متناظر                                                        | پروفایل کاربر با شناسهٔ عددی، آواتار، کنترل دسترسی، Redis و RabbitMQ                                  | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
 | `GET /api/v1/users/{email}` و نام مستعار وب با `HEAD` متناظر                                                          | پروفایل کاربر با ایمیل و نام مستعار، آواتار، کنترل دسترسی، Redis و RabbitMQ                           | Rust مستقیم و nginx آزمایشی، با پایلوت جداگانه                                    | Django               |
@@ -835,7 +836,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/scheduled_messages/{scheduled_message_id}`     | `delete-scheduled-message`             | `zerver.views.scheduled_messages.delete_scheduled_messages`                    | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/scheduled_messages/{scheduled_message_id}`     | `update-scheduled-message`             | `zerver.views.scheduled_messages.update_scheduled_message_backend`             | Rust آزمایشی برای زمان و پیام  |
 | `GET`    | `/api/v1/server_settings`                               | `get-server-settings`                  | `zerver.views.auth.api_get_server_settings`                                    | Rust اختیاری                   |
-| `PATCH`  | `/api/v1/settings`                                      | `update-settings`                      | `zerver.views.user_settings.json_change_settings`                              | Django                         |
+| `PATCH`  | `/api/v1/settings`                                      | `update-settings`                      | `zerver.views.user_settings.json_change_settings`                              | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/streams`                                       | `get-streams`                          | `zerver.views.streams.get_streams_backend`                                     | Rust اختیاری                   |
 | `DELETE` | `/api/v1/streams/{stream_id}`                           | `archive-stream`                       | `zerver.views.streams.deactivate_stream_backend`                               | Django                         |
 | `GET`    | `/api/v1/streams/{stream_id}`                           | `get-stream-by-id`                     | `zerver.views.streams.get_stream_backend`                                      | Rust اختیاری                   |
@@ -938,10 +939,10 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/remotes/server/register`                  | `zilencer.views.register_remote_server`                                               | Django (push)              | —                            |
 | `POST`   | `/api/v1/remotes/server/register/transfer`         | `zilencer.views.transfer_remote_server_registration`                                  | Django (push)              | —                            |
 | `POST`   | `/api/v1/remotes/server/register/verify_challenge` | `zilencer.views.verify_registration_transfer_challenge_ack_endpoint`                  | Django (push)              | —                            |
-| `PATCH`  | `/api/v1/settings/display`                         | `zerver.views.user_settings.json_change_settings`                                     | Django                     | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/settings/notifications`                   | `zerver.views.user_settings.json_change_settings`                                     | Django                     | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/settings/web_display_preferences`         | `zerver.views.user_settings.update_web_display_preferences`                           | Django                     | `intentionally_undocumented` |
-| `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Django                     | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/display`                         | `zerver.views.user_settings.json_change_settings`                                     | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/notifications`                   | `zerver.views.user_settings.json_change_settings`                                     | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/web_display_preferences`         | `zerver.views.user_settings.update_web_display_preferences`                           | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
+| `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Django                     | —                            |
 | `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Django                     | `intentionally_undocumented` |
 | `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Django                     | —                            |
@@ -1038,11 +1039,11 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/scheduled_messages`                            | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` آزمایشی برای پیام ساده            |
 | `/json/scheduled_messages/{scheduled_message_id}`     | `DELETE`, `PATCH`        | `DELETE` در Rust اختیاری، `PATCH` آزمایشی برای زمان، متن و مقصد |
 | `/json/self-hosted-billing`                           | `GET`                    | Django (مخصوص وب)                                               |
-| `/json/settings`                                      | `PATCH`                  | Django                                                          |
-| `/json/settings/display`                              | `PATCH`                  | Django                                                          |
-| `/json/settings/notifications`                        | `PATCH`                  | Django                                                          |
-| `/json/settings/web_display_preferences`              | `PATCH`                  | Django                                                          |
-| `/json/settings/web_ui_version`                       | `PATCH`                  | Django                                                          |
+| `/json/settings`                                      | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
+| `/json/settings/display`                              | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
+| `/json/settings/notifications`                        | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
+| `/json/settings/web_display_preferences`              | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
+| `/json/settings/web_ui_version`                       | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
 | `/json/streams`                                       | `GET`                    | Rust اختیاری                                                    |
 | `/json/streams/{stream_id}`                           | `DELETE`, `GET`, `PATCH` | GET: Rust اختیاری؛ DELETE/PATCH: Django                         |
 | `/json/streams/{stream_id}/delete_topic`              | `POST`                   | Django                                                          |

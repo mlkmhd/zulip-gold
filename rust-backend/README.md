@@ -1886,6 +1886,27 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update own user settings through Rust
+
+Set `ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST` to a JSON file with the
+loopback Memcached `address` and Django wire `key_prefixes`. The
+listener accepts supported boolean settings through `PATCH /api/v1/settings`
+and its legacy display and notification aliases. It also accepts
+`web_display_preferences` and `web_ui_version` under `/settings`.
+All five paths have signed-session web aliases.
+
+Changed account settings record the previous and new values and publish a
+private `user_settings/update` event after commit. Web-only preferences
+flush the profile cache as Django does. Other settings, changes targeting
+other users and unsupported input go to Django before accounting.
+
+Configure PostgreSQL, Redis and RabbitMQ, plus signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the web aliases. Include
+`user-settings-write-map.conf` and `user-settings-write-routes.conf`
+for the verified staging host. Run `check_realm_domain_writes.py --user-settings`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Mark messages as read through Rust
 
 Set `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` to Django's

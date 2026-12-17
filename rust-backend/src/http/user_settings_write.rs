@@ -1,0 +1,334 @@
+use std::{fs, io, net::SocketAddr, path::Path};
+
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha1_smol::Sha1;
+use tokio_postgres::{Error, Transaction};
+
+use crate::{draft_text::is_python_whitespace, memcached};
+
+use super::form::Form;
+
+const BOOLEAN_FIELDS: &[&str] = &[
+    "automatically_follow_topics_where_mentioned",
+    "display_emoji_reaction_users",
+    "enable_desktop_notifications",
+    "enable_followed_topic_audible_notifications",
+    "enable_followed_topic_desktop_notifications",
+    "enable_followed_topic_email_notifications",
+    "enable_followed_topic_push_notifications",
+    "enable_followed_topic_wildcard_mentions_notify",
+    "enable_login_emails",
+    "enable_marketing_emails",
+    "enable_offline_email_notifications",
+    "enable_offline_push_notifications",
+    "enable_online_push_notifications",
+    "enable_sounds",
+    "enable_stream_audible_notifications",
+    "enable_stream_desktop_notifications",
+    "enable_stream_email_notifications",
+    "enable_stream_push_notifications",
+    "enter_sends",
+    "fluid_layout_width",
+    "high_contrast_mode",
+    "hide_ai_features",
+    "left_side_userlist",
+    "message_content_in_email_notifications",
+    "pm_content_in_desktop_notifications",
+    "receives_typing_notifications",
+    "send_private_typing_notifications",
+    "send_read_receipts",
+    "send_stream_typing_notifications",
+    "starred_message_counts",
+    "translate_emoticons",
+    "twenty_four_hour_time",
+    "web_escape_navigates_to_home_view",
+    "web_inbox_show_channel_folders",
+    "web_left_sidebar_show_channel_folders",
+    "web_left_sidebar_unreads_count_summary",
+    "web_navigate_to_sent_message",
+    "web_suggest_update_timezone",
+    "wildcard_mentions_notify",
+];
+
+const DELEGATED_FIELDS: &[&str] = &[
+    "allow_private_data_export",
+    "automatically_follow_topics_policy",
+    "automatically_unmute_topics_in_muted_streams_policy",
+    "color_scheme",
+    "default_language",
+    "demote_inactive_streams",
+    "desktop_icon_count_display",
+    "email",
+    "email_address_visibility",
+    "email_notifications_batching_period_seconds",
+    "emojiset",
+    "enable_digest_emails",
+    "enable_drafts_synchronization",
+    "full_name",
+    "new_password",
+    "notification_sound",
+    "old_password",
+    "presence_enabled",
+    "realm_name_in_email_notifications_policy",
+    "resolved_topic_notice_auto_read_policy",
+    "target_users",
+    "timezone",
+    "user_list_style",
+    "web_animate_image_previews",
+    "web_channel_default_view",
+    "web_font_size_px",
+    "web_home_view",
+    "web_line_height_percent",
+    "web_mark_read_on_scroll_policy",
+    "web_stream_unreads_count_display_policy",
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    General,
+    Display,
+    Version,
+}
+
+enum Setting {
+    Boolean(bool),
+    Text(String),
+}
+
+pub(super) struct Change {
+    target: Target,
+    values: Vec<(&'static str, Setting)>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    address: SocketAddr,
+    key_prefixes: Vec<String>,
+}
+
+pub(super) struct UserCache {
+    keys: Vec<String>,
+}
+
+pub(super) fn django_fallback(browser: bool) -> Response {
+    let location = if browser {
+        "@zulip_django_user_settings_web"
+    } else {
+        "@zulip_django_user_settings_api"
+    };
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", location)],
+    )
+        .into_response()
+}
+
+impl Change {
+    pub fn from_form(form: &Form, target: Target) -> Option<Self> {
+        let mut values = Vec::new();
+        match target {
+            Target::General => {
+                if DELEGATED_FIELDS
+                    .iter()
+                    .any(|field| form.value(field).is_some())
+                {
+                    return None;
+                }
+                for &field in BOOLEAN_FIELDS {
+                    if let Some(value) = form.json_bool(field).ok()? {
+                        values.push((field, Setting::Boolean(value)));
+                    }
+                }
+            }
+            Target::Display => {
+                for (field, allowed) in [
+                    (
+                        "web_calendar",
+                        &["auto", "gregory", "persian", "islamic-civil", "hebrew"][..],
+                    ),
+                    (
+                        "web_font",
+                        &[
+                            "auto", "default", "vazir", "sahel", "samim", "yekan", "nazanin",
+                        ][..],
+                    ),
+                ] {
+                    if let Some(value) = form.value(field) {
+                        if !allowed.contains(&value) {
+                            return None;
+                        }
+                        values.push((field, Setting::Text(value.to_owned())));
+                    }
+                }
+                if let Some(value) = form.json_bool("web_left_sidebar_show_avatars").ok()? {
+                    values.push(("web_left_sidebar_show_avatars", Setting::Boolean(value)));
+                }
+            }
+            Target::Version => {
+                let version = form.value("version")?;
+                if !matches!(version, "classic" | "modern") {
+                    return None;
+                }
+                values.push(("web_ui_version", Setting::Text(version.to_owned())));
+            }
+        }
+        Some(Self { target, values })
+    }
+
+    pub fn activity_name(&self) -> &'static str {
+        match self.target {
+            Target::General => "json_change_settings",
+            Target::Display => "update_web_display_preferences",
+            Target::Version => "update_web_ui_version",
+        }
+    }
+
+    pub fn processed(&self, form: &Form) -> Vec<&'static str> {
+        let fields = match self.target {
+            Target::General => BOOLEAN_FIELDS,
+            Target::Display => &["web_calendar", "web_font", "web_left_sidebar_show_avatars"],
+            Target::Version => &["version"],
+        };
+        let mut processed = fields.to_vec();
+        if form.has_query_client() {
+            processed.push("client");
+        }
+        processed
+    }
+
+    pub fn is_general(&self) -> bool {
+        matches!(self.target, Target::General)
+    }
+
+    pub fn setting_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.values.iter().map(|(field, _)| *field)
+    }
+
+    pub async fn update(
+        &self,
+        transaction: &Transaction<'_>,
+        user: i32,
+        realm: i32,
+        field: &'static str,
+    ) -> Result<Option<Value>, Error> {
+        let Some((_, value)) = self.values.iter().find(|(name, _)| *name == field) else {
+            return Ok(None);
+        };
+        let query = format!(
+            "SELECT to_jsonb({field})::text FROM zulip.zerver_userprofile
+             WHERE id = $1 AND realm_id = $2 AND is_active FOR NO KEY UPDATE",
+        );
+        let previous = transaction.query_one(&query, &[&user, &realm]).await?;
+        let previous: Value =
+            serde_json::from_str(previous.try_get(0)?).expect("database formatted JSON value");
+        let result = match value {
+            Setting::Boolean(value) => json!(value),
+            Setting::Text(value) => json!(value),
+        };
+        if self.is_general() && result == previous {
+            return Ok(None);
+        }
+        let query = format!("UPDATE zulip.zerver_userprofile SET {field} = $1 WHERE id = $2");
+        match value {
+            Setting::Boolean(value) => transaction.execute(&query, &[value, &user]).await?,
+            Setting::Text(value) => transaction.execute(&query, &[value, &user]).await?,
+        };
+        if !self.is_general() {
+            return Ok(None);
+        }
+        let audit = json!({"property": field, "1": previous, "2": result});
+        transaction.execute(
+            "INSERT INTO zulip.zerver_realmauditlog (
+                 realm_id, event_type, event_time, acting_user_id, modified_user_id, extra_data, backfilled
+             ) VALUES ($1, 132, clock_timestamp(), $2, $2, CAST($3 AS text)::jsonb, false)",
+            &[&realm, &user, &audit.to_string()],
+        ).await?;
+        Ok(Some(
+            json!({"type": "user_settings", "op": "update", "property": field, "value": result}),
+        ))
+    }
+}
+
+impl UserCache {
+    pub async fn prepare(
+        transaction: &Transaction<'_>,
+        user: i32,
+        realm: i32,
+        full: bool,
+    ) -> Result<Option<Self>, Error> {
+        let Some(row) = transaction
+            .query_opt(
+                "SELECT email, delivery_email, api_key FROM zulip.zerver_userprofile
+             WHERE id = $1 AND realm_id = $2 AND is_active AND NOT is_bot FOR NO KEY UPDATE",
+                &[&user, &realm],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let hash = |input: &str| Sha1::from(input.trim_matches(is_python_whitespace)).digest();
+        let email = hash(row.try_get("email")?);
+        let delivery = hash(row.try_get("delivery_email")?);
+        let api_key: &str = row.try_get("api_key")?;
+        let mut keys = vec![
+            format!("user_profile_by_id:{user}"),
+            format!("user_profile_narrow_by_id:{user}"),
+            format!("user_profile_by_api_key:{api_key}"),
+            format!("user_profile:{email}:{realm}"),
+            format!("user_profile_by_delivery_email:{delivery}:{realm}"),
+        ];
+        if full {
+            keys.extend([
+                format!("realm_user_dicts:{realm}"),
+                format!("active_user_ids:{realm}"),
+                format!("active_non_guest_user_ids:{realm}"),
+                format!("active_guest_user_ids:{realm}"),
+                format!("single_user_display_recipient:{user}"),
+            ]);
+            for row in transaction
+                .query(
+                    "SELECT recipient_id FROM zulip.zerver_subscription WHERE user_profile_id = $1",
+                    &[&user],
+                )
+                .await?
+            {
+                let recipient: i32 = row.try_get(0)?;
+                keys.push(format!("display_recipient_dict:{recipient}"));
+            }
+        }
+        Ok(Some(Self { keys }))
+    }
+
+    pub async fn invalidate(&self, path: &Path) -> io::Result<()> {
+        let path = path.to_owned();
+        let suffixes = self.keys.clone();
+        tokio::task::spawn_blocking(move || {
+            let manifest: Manifest = serde_json::from_slice(&fs::read(path)?)?;
+            if manifest.key_prefixes.is_empty()
+                || manifest.key_prefixes.iter().any(String::is_empty)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Missing user cache prefixes",
+                ));
+            }
+            let keys = manifest
+                .key_prefixes
+                .iter()
+                .flat_map(|prefix| {
+                    suffixes
+                        .iter()
+                        .map(move |suffix| format!("{prefix}{suffix}"))
+                })
+                .collect::<Vec<_>>();
+            memcached::delete_keys(manifest.address, &keys)
+        })
+        .await?
+    }
+}

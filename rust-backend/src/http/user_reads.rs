@@ -78,6 +78,9 @@ use super::{
     typing_write::{self, Outcome as TypingOutcome, Typing},
     unicode_lowercase::UnicodeLowercase,
     user_directory::{self, DirectorySelection, UserIdsError},
+    user_settings_write::{
+        self, Change as UserSettingsChange, Target as UserSettingsTarget, UserCache,
+    },
     user_status_read::{self, ReadOutcome as StatusReadOutcome},
     user_status_write::{self, StatusWrite, Target as StatusTarget},
     visible_target::event_viewers,
@@ -111,6 +114,7 @@ enum Endpoint {
     MessageRender,
     MessageFlags,
     MarkChannelRead,
+    UserSettings,
     ChannelId,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
@@ -170,6 +174,7 @@ enum WriteOperation<'a> {
     WriteMessageFlags(&'a MessageFlagChange),
     MarkChannelRead(&'a ChannelReadSelection),
     MarkAllRead,
+    UserSettings(&'a UserSettingsChange),
     UpdatePresence(PresenceUpdate),
     WriteTyping(&'a Typing),
     CreateNavigationView,
@@ -257,6 +262,7 @@ impl Endpoint {
             Self::MessageRender => "render_message_backend",
             Self::MessageFlags => "update_message_flags",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
+            Self::UserSettings => unreachable!("setting writes select the activity name"),
             Self::ChannelId => "json_get_stream_id",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -472,6 +478,7 @@ impl Endpoint {
             | Self::MessageRender
             | Self::MessageFlags
             | Self::MarkChannelRead
+            | Self::UserSettings
             | Self::PresencePing
             | Self::Typing
             | Self::MessageHistory(..)
@@ -839,6 +846,7 @@ pub(super) struct UserReads {
     alert_word_cache_manifest: Option<Arc<FsPath>>,
     linkifier_cache_manifest: Option<Arc<FsPath>>,
     realm_emoji_cache_manifest: Option<Arc<FsPath>>,
+    user_settings_cache_manifest: Option<Arc<FsPath>>,
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
@@ -942,6 +950,7 @@ impl UserReads {
                         || settings.profile_data_writes
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.realm_emoji_cache_manifest.is_some()
+                        || settings.user_settings_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
@@ -1004,6 +1013,9 @@ impl UserReads {
             None if settings.realm_emoji_cache_manifest.is_some() => {
                 return Err("Realm emoji writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.user_settings_cache_manifest.is_some() => {
+                return Err("User settings writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.user_status_writes => {
                 return Err("User status writes require ZULIP_RUST_AMQP_URL".into());
             }
@@ -1065,6 +1077,7 @@ impl UserReads {
             alert_word_cache_manifest: settings.alert_word_cache_manifest.map(Arc::from),
             linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
             realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
+            user_settings_cache_manifest: settings.user_settings_cache_manifest.map(Arc::from),
             alert_word_lowercase,
             channel_topics_lowercase,
             sessions,
@@ -1775,6 +1788,96 @@ impl UserReads {
         Ok(())
     }
 
+    async fn save_user_settings(
+        &self,
+        change: &UserSettingsChange,
+        user: i32,
+        realm: i32,
+    ) -> Result<(), ApiError> {
+        let fields: Vec<_> = change.setting_names().collect();
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        if change.is_general() {
+            for field in fields {
+                self.save_user_settings_in_transaction(
+                    change,
+                    writer.transaction().await?,
+                    user,
+                    realm,
+                    &[field],
+                )
+                .await?;
+            }
+        } else {
+            self.save_user_settings_in_transaction(
+                change,
+                writer.transaction().await?,
+                user,
+                realm,
+                &fields,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn save_user_settings_in_transaction(
+        &self,
+        change: &UserSettingsChange,
+        transaction: tokio_postgres::Transaction<'_>,
+        user: i32,
+        realm: i32,
+        fields: &[&'static str],
+    ) -> Result<(), ApiError> {
+        let cache = UserCache::prepare(&transaction, user, realm, change.is_general())
+            .await?
+            .ok_or(ApiError::MissingAuthentication)?;
+        let mut events = Vec::new();
+        for field in fields {
+            events.extend(change.update(&transaction, user, realm, field).await?);
+        }
+        if change.is_general() && events.is_empty() {
+            transaction.commit().await?;
+            return Ok(());
+        }
+        let path = self
+            .user_settings_cache_manifest
+            .as_ref()
+            .expect("settings cache configured");
+        let invalidate = |error| {
+            eprintln!("Could not invalidate profile cache for user {user}: {error}");
+            ApiError::UserSettingsCacheUnavailable
+        };
+        cache.invalidate(path).await.map_err(invalidate)?;
+        transaction.commit().await?;
+        let invalidation = cache.invalidate(path).await.map_err(invalidate);
+        if !events.is_empty() {
+            let publisher = self.activity.as_ref().expect("setting activity configured");
+            let queue = publisher
+                .notification_queue(realm, user)
+                .await
+                .ok_or(ApiError::NotificationUnavailable)?;
+            for event in events {
+                publisher
+                    .notify_user(queue, user, event)
+                    .await
+                    .map_err(|error| {
+                        eprintln!(
+                            "Could not confirm settings notification for user {user}: {error}"
+                        );
+                        ApiError::NotificationUnavailable
+                    })?;
+            }
+        }
+        invalidation
+    }
+
     async fn invalidate_realm_emoji_cache(&self, realm: i32) -> Result<(), ApiError> {
         let manifest = self
             .realm_emoji_cache_manifest
@@ -1915,6 +2018,7 @@ enum ApiError {
     LinkifierDuplicatePattern,
     LinkifierCacheUnavailable,
     RealmEmojiCacheUnavailable,
+    UserSettingsCacheUnavailable,
     RealmOwnerRequired,
     InvalidChannelId,
     SubscriptionRequired(i64),
@@ -3172,6 +3276,55 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_user_settings(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    user_settings_from_request(state, peer, request, UserSettingsTarget::General).await
+}
+
+pub(super) async fn write_web_display_preferences(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    user_settings_from_request(state, peer, request, UserSettingsTarget::Display).await
+}
+
+pub(super) async fn write_web_ui_version(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    user_settings_from_request(state, peer, request, UserSettingsTarget::Version).await
+}
+
+async fn user_settings_from_request(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    target: UserSettingsTarget,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return user_settings_write::django_fallback(browser);
+    };
+    let Some(change) = UserSettingsChange::from_form(&form, target) else {
+        return user_settings_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::UserSettings(&change), Ok(form))),
+        Some(Endpoint::UserSettings),
+    )
+    .await
+}
+
 pub(super) async fn write_message_flags(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3830,6 +3983,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMessageFlags(_)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
+            Some(WriteOperation::UserSettings(change)) => change.activity_name(),
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
@@ -3900,6 +4054,10 @@ async fn respond_with_target(
                     .expect("web write route configured")
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
+            }
+            if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_))) {
+                delegate = true;
+                return Ok(String::new());
             }
             if matches!(endpoint, Endpoint::RealmExports) {
                 let outcome = state.read_realm_exports(&database, user.id, user.realm_id).await?;
@@ -4013,6 +4171,10 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_))) {
+                delegate = true;
+                return Ok(String::new());
+            }
             if matches!(endpoint, Endpoint::RealmExports) {
                 let outcome = state.read_realm_exports(&database, user.id, user.realm_id).await?;
                 if matches!(outcome, realm_exports::Outcome::Delegate) {
@@ -4156,6 +4318,11 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::UserSettings(change) = write {
+                state.save_user_settings(change, user_id, realm_id).await?;
+                let extra = ignored_parameters(&form, &change.processed(&form));
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if matches!(write, WriteOperation::MarkAllRead) {
                 let complete = state.mark_all_read(user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, &["client"]);
@@ -4764,6 +4931,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::MarkChannelRead(_)
                 | WriteOperation::MarkAllRead
+                | WriteOperation::UserSettings(_)
                 | WriteOperation::UpdatePresence(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
@@ -4850,6 +5018,7 @@ async fn respond_with_target(
             Endpoint::Typing => typing_write::django_fallback(browser),
             Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
             Endpoint::InvitationList => invitation_write::django_fallback(browser),
+            Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
@@ -5176,6 +5345,7 @@ fn error_response(
             | Endpoint::MessageRender
             | Endpoint::MessageFlags
             | Endpoint::MarkChannelRead
+            | Endpoint::UserSettings
             | Endpoint::ChannelId
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
@@ -5346,6 +5516,11 @@ fn error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "SERVICE_UNAVAILABLE",
             "Realm emoji cache unavailable",
+        ),
+        ApiError::UserSettingsCacheUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "User settings cache unavailable",
         ),
         ApiError::InvitationBot => (
             StatusCode::BAD_REQUEST,

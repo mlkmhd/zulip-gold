@@ -108,6 +108,7 @@ mod unicode_lowercase;
 mod user_agent;
 pub mod user_directory;
 mod user_reads;
+mod user_settings_write;
 mod user_status_read;
 mod user_status_write;
 mod user_topics;
@@ -165,6 +166,7 @@ pub struct UserReadConfig<'a> {
     pub alert_word_cache_manifest: Option<&'a Path>,
     pub linkifier_cache_manifest: Option<&'a Path>,
     pub realm_emoji_cache_manifest: Option<&'a Path>,
+    pub user_settings_cache_manifest: Option<&'a Path>,
     pub alert_word_lowercase_file: Option<&'a Path>,
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
@@ -336,6 +338,7 @@ pub async fn router_with_user_reads(
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
+    let user_settings_writes = config.user_settings_cache_manifest.is_some();
     if realm_exports
         && (!browser_enabled
             || !config
@@ -400,6 +403,7 @@ pub async fn router_with_user_reads(
                 || realm_playground_writes
                 || linkifier_writes
                 || realm_emoji_writes
+                || user_settings_writes
                 || subscription_writes
                 || invitation_writes
                 || message_flag_writes
@@ -625,6 +629,36 @@ pub async fn router_with_user_reads(
                 .route(message_read_all::SESSION_PATH, all)
                 .route(message_read_write::CHANNEL_SESSION_PATH, channel)
                 .route(message_read_write::TOPIC_SESSION_PATH, topic);
+        }
+    }
+    if user_settings_writes {
+        let general = patch(user_reads::write_user_settings)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let display = patch(user_reads::write_web_display_preferences)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let version = patch(user_reads::write_web_ui_version)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        for path in [
+            "/api/v1/settings",
+            "/api/v1/settings/display",
+            "/api/v1/settings/notifications",
+        ] {
+            routes = routes.route(path, general.clone());
+        }
+        routes = routes
+            .route("/api/v1/settings/web_display_preferences", display.clone())
+            .route("/api/v1/settings/web_ui_version", version.clone());
+        if browser_enabled && web_writes_enabled {
+            for path in [
+                "/json/settings",
+                "/json/settings/display",
+                "/json/settings/notifications",
+            ] {
+                routes = routes.route(path, general.clone());
+            }
+            routes = routes
+                .route("/json/settings/web_display_preferences", display)
+                .route("/json/settings/web_ui_version", version);
         }
     }
     if message_render_pilot {

@@ -300,6 +300,9 @@ def main() -> None:
     additional.add_argument(
         "--message-read-all", action="store_true", help="replay marking all messages read"
     )
+    additional.add_argument(
+        "--user-settings", action="store_true", help="replay user settings writes"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -341,6 +344,7 @@ def main() -> None:
         or args.message_flags
         or args.message_read
         or args.message_read_all
+        or args.user_settings
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -478,6 +482,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.user_settings:
+        from check_user_settings_writes import CACHE_FLAG, cache_environment
+        from check_user_settings_writes import MAP as USER_SETTINGS_MAP
+        from check_user_settings_writes import exercise as exercise_user_settings
+
+        flag, routes_map, check = CACHE_FLAG, USER_SETTINGS_MAP, exercise_user_settings
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (
@@ -519,7 +529,11 @@ def main() -> None:
                 ActivityObserver(channel, broker.shards),
                 {user.id: QuotaCounter(redis, quota, user.id) for user in (primary, secondary)},
                 {
-                    **(cache_environment(stage) if args.linkifiers or args.emoji else {flag: "1"}),
+                    **(
+                        cache_environment(stage)
+                        if args.linkifiers or args.emoji or args.user_settings
+                        else {flag: "1"}
+                    ),
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
                     "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
                     "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,

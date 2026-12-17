@@ -212,6 +212,7 @@ async fn verify_tcp(root: &Path) {
         typing_channel_limit: None,
         linkifier_cache_manifest: None,
         realm_emoji_cache_manifest: None,
+        user_settings_cache_manifest: None,
         realm_asset_policy: None,
         invitation_policy: None,
         invitation_writes: false,
