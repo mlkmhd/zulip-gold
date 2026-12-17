@@ -80,8 +80,10 @@ fn emphasis<'a>(emoji: &Emoji<'_>, html: &mut String, input: &'a str) -> Option<
     };
     let span = find_emphasis(input, kind)?;
     if !span.before.is_empty()
-        // Linkifiers run before emphasis and can insert child elements.
-        || span.text.contains(['#', '-'])
+        // All supported linkifiers require an ASCII numeric ID. Other
+        // patterns still check the recorded emphasis markers below.
+        || span.text.contains('#')
+        || (span.text.contains('-') && span.text.bytes().any(|b| b.is_ascii_digit()))
         || span.text.starts_with(' ')
         || span.text.ends_with(' ')
         || (!span.after.is_empty()
@@ -178,6 +180,9 @@ fn inline(
                 return None;
             }
             line = context.mentions.channels.render(html, token)?;
+            if line.starts_with("**") {
+                markers.record("#");
+            }
             at_start = false;
             continue;
         }

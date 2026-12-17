@@ -814,11 +814,33 @@ def guest_edits(
                 )
                 assert row.rendered_content.count("<strong>") == 66
                 announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                references = "#**Denmark** #**core team>secret@۷** #**missing-channel** #**Verona**"
+                guest_links = request(
+                    proxy, guest, "PATCH", detail, upstream, body=urlencode({"content": references})
+                )
+                row.refresh_from_db()
+                assert row.content == references
+                assert row.rendered_content == (
+                    "<p>#<strong>Denmark</strong> #<strong>core team&gt;secret@۷</strong> "
+                    "#<strong>missing-channel</strong> "
+                    f'<a class="stream" data-stream-id="{subscribed.id}" '
+                    f'href="/#narrow/channel/{subscribed.id}-Verona">#Verona</a></p>'
+                )
+                announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
             finally:
                 attachment.delete()
                 cancel(proxy, guest, notices, id)
             events.count += notices.count
-            return [denied, inactive_denied, document, not_subscribed, moved, hidden_mention, mixed]
+            return [
+                denied,
+                inactive_denied,
+                document,
+                not_subscribed,
+                moved,
+                hidden_mention,
+                mixed,
+                guest_links,
+            ]
     finally:
         realm.can_access_all_users_group_id = original
         realm.save(update_fields=["can_access_all_users_group"])
@@ -1782,6 +1804,15 @@ def channel_edits(
             public.topics_policy = StreamTopicsPolicyEnum.empty_topic_only.value
             public.save(update_fields=["topics_policy"])
             denied("Only the general chat topic is allowed in this channel.")
+            row = update(
+                API,
+                topic="(no topic)",
+                content="#**Denmark>no topic** #**Denmark>old@17** #**denmark**",
+            )
+            assert row.rendered_content == (
+                "<p>#<strong>Denmark&gt;no topic</strong> #<strong>Denmark&gt;old@17</strong> "
+                "#<strong>denmark</strong></p>"
+            )
             public.deactivated = True
             public.save(update_fields=["deactivated"])
             denied("Not authorized to send to channel 'Denmark'", path=WEB)
@@ -3493,7 +3524,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (258 if channel_writes else 130 if direct_writes else 16)
+    assert events.count == (262 if channel_writes else 130 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -154,10 +154,21 @@ impl Channels {
         } else {
             (body, None, None)
         };
-        let channel = self.0.get(name)?;
-        if channel.empty_only && topic.is_some_and(|topic| !topic.is_empty()) {
-            return None;
-        }
+        // A failed lookup leaves the original stars for ordinary Markdown
+        // emphasis. Use only the sender's text, never a hidden row's ID.
+        let channel = self
+            .0
+            .get(name)
+            .filter(|channel| !channel.empty_only || topic.is_none_or(str::is_empty));
+        let Some(channel) = channel else {
+            // A channel whose literal name includes '>' may still match the
+            // lower-priority channel-only pattern.
+            if topic.is_some() && self.0.contains_key(body) {
+                return None;
+            }
+            html.push('#');
+            return token.get(1..);
+        };
         let anchor = match (topic, message) {
             (Some(topic), None) => *channel.anchors.get(topic)?,
             _ => None,
@@ -200,8 +211,13 @@ mod tests {
     fn uses_exact_names_and_keeps_history_separate_from_message_links() {
         let links = fixture(false);
         let mut html = String::new();
-        assert!(links.render(&mut html, "#**team chat**").is_none());
-        assert!(links.render(&mut html, "#**Hidden**").is_none());
+        assert_eq!(
+            links.render(&mut html, "#**team chat**"),
+            Some("**team chat**")
+        );
+        assert_eq!(links.render(&mut html, "#**Hidden**"), Some("**Hidden**"));
+        assert_eq!(html, "##");
+        html.clear();
         assert_eq!(links.render(&mut html, "#**Team chat>a & b**!"), Some("!"));
         assert_eq!(
             html,
@@ -232,14 +248,37 @@ mod tests {
     }
 
     #[test]
-    fn empty_only_channels_decline_nonempty_topics() {
+    fn empty_only_channels_leave_nonempty_topics_for_emphasis() {
         let links = fixture(true);
         let mut html = String::new();
         for token in ["#**Team chat>a & b**", "#**Team chat>test@07**"] {
-            assert!(links.render(&mut html, token).is_none());
+            assert_eq!(links.render(&mut html, token), token.get(1..));
         }
+        assert_eq!(html, "##");
+        html.clear();
         links.render(&mut html, "#**Team chat>@07**").unwrap();
         assert!(html.contains("/topic//near/07"));
         assert!(html.ends_with("<em>general chat</em> @ 💬</a>"));
+    }
+
+    #[test]
+    fn unresolved_channel_links_preserve_only_emphasized_input() {
+        use crate::http::{
+            scheduled_body::Body, scheduled_emoji::Emoji, scheduled_mentions::Mentions,
+        };
+        let mut mentions = Mentions::default();
+        mentions.channels = fixture(true);
+        let body = Body::render_message(
+            "#**team chat** #**Hidden>a & b** #**Team chat>test@07**".into(),
+            None,
+            &Emoji::default(),
+            "",
+            &mentions,
+        )
+        .unwrap();
+        assert_eq!(
+            body.html,
+            "<p>#<strong>team chat</strong> #<strong>Hidden&gt;a &amp; b</strong> #<strong>Team chat&gt;test@07</strong></p>"
+        );
     }
 }

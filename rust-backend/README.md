@@ -948,8 +948,11 @@ message in public history or the sender's latest matching receipt in
 protected history. A single query checks the history of all accessible
 topic links, including mixed public and protected channels. Explicit
 IDs keep their original digits. The writer needs read access to
-`zulip.zerver_usermessage`. Unknown or inaccessible channels and
-nonempty topics in empty-topic-only channels go to Django.
+`zulip.zerver_usermessage`. For an unknown or inaccessible channel,
+the original text can render as ordinary bold Markdown after a literal
+`#`. The output contains no resolved channel ID or history. This also
+applies to nonempty topics in empty-topic-only channels. Ambiguous
+names containing `>` and unsupported emphasis still go to Django.
 
 Ordered lists preserve the initial number, including Persian digits
 and leading zeros. Unordered lists can mix `*`, `+` and `-` markers.

@@ -43,6 +43,7 @@ user mentions with Unicode decimal IDs and guest visibility filtering,
 ordinary emphasis for unresolved references and silent quoted mentions,
 custom and system group mentions with batched recursive permission checks,
 channel and topic links with batched history checks and explicit message links,
+ordinary emphasis for missing or inaccessible channel references,
 the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.

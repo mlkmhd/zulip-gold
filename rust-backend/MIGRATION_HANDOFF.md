@@ -14762,3 +14762,25 @@ Both Clippy configurations, focused type and lint checks, 415 Rust tests
 (17 ignored) and 333 serial Django tests passed. Alert words matching
 the notification, unsupported channel markup and missing settings still
 require Django. The independent route counts are unchanged.
+
+### Channel references without a visible destination
+
+The scheduled writer now renders ordinary emphasis when the typed
+channel name has no accessible exact match or a named topic cannot
+exist under the empty-topic-only policy. The guest rehearsal mixed
+a visible channel with a public channel outside the guest's access,
+a private channel and an unknown name. The stored HTML revealed
+only the supplied text for the last three. The API also checked an
+explicit message ID under the empty-topic-only policy.
+
+Of 2,772 Markdown probes, 2,548 rendered in Rust and matched Django
+on HTML and attachment candidates. The other 224 declined the request.
+The private TLS run passed 673 requests, 262 events and rollback.
+Accounting passed 57 requests, each with a single Redis charge and
+activity, and 24 success events. Both Clippy runs, focused type and
+lint checks, 416 Rust tests (17 ignored) and 333 Django tests passed.
+
+Over 24 warmed samples per side, the median DM creation took 14.02 ms
+in Rust and 20.48 ms in Django. Session-authenticated edits took
+15.25 ms and 25.88 ms respectively. The benchmark checked the exact
+HTML and event recipients on each iteration.
