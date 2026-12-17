@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۵۵ از ۱۷۱ عملیات OpenAPI (۳۲٫۲٪)
-و ۵۵ از ۱۹۰ عملیات صریح وب (۲۸٫۹٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۵۶ از ۱۷۱ عملیات OpenAPI (۳۲٫۷٪)
+و ۵۶ از ۱۹۰ عملیات صریح وب (۲۹٫۵٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -59,6 +59,7 @@
 | `PATCH /api/v1/drafts/{draft_id}` و alias وب                                                                          | بررسی مالکیت و گیرنده، ویرایش اتمیک و رویداد مالک                                                     | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/realm/linkifiers` و alias وب با `HEAD` متناظر                                                            | خواندن لینک‌سازهای سازمان با ترتیب اولویت از PostgreSQL                                               | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/realm/domains` و alias وب با `HEAD` متناظر                                                               | خواندن دامنه‌های مجاز ایمیل سازمان از PostgreSQL                                                      | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
+| `GET /api/v1/export/realm` و alias وب با `HEAD` متناظر                                                                 | فهرست خروجی سازمان برای مدیر با نشانی ذخیره‌سازی محلی                                                | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `GET /api/v1/user_groups` و alias وب با `HEAD` متناظر                                                                 | فهرست گروه‌های سازمان با مجوز غیرمهمان، Basic/نشست، سهمیه و فعالیت                                    | Rust مستقیم و nginx آزمایشی با پایلوت خاموشِ پیش‌فرض                              | Django               |
 | `GET /api/v1/user_groups/{user_group_id}/members` و `GET /api/v1/user_groups/{user_group_id}/subgroups` و aliasهای وب | اعضا یا زیرگروه‌های مستقیم و بازگشتی با همان مجوز غیرمهمان، سهمیه و فعالیت                            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/user_groups/{user_group_id}/members/{user_id}` و alias وب با `HEAD` متناظر                               | عضویت مستقیم یا بازگشتی کاربر فعال همان سازمان، Basic/نشست، سهمیه و فعالیت                            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
@@ -738,7 +739,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/drafts/{draft_id}`                             | `edit-draft`                           | `zerver.views.drafts.edit_draft`                                               | Rust اختیاری                   |
 | `DELETE` | `/api/v1/events`                                        | `delete-queue`                         | `zerver.tornado.views.cleanup_event_queue`                                     | Tornado                        |
 | `GET`    | `/api/v1/events`                                        | `get-events`                           | `zerver.tornado.views.get_events`                                              | Tornado                        |
-| `GET`    | `/api/v1/export/realm`                                  | `get-realm-exports`                    | `zerver.views.realm_export.get_realm_exports`                                  | Django                         |
+| `GET`    | `/api/v1/export/realm`                                  | `get-realm-exports`                    | `zerver.views.realm_export.get_realm_exports`                                  | Rust اختیاری برای ذخیرهٔ محلی  |
 | `POST`   | `/api/v1/export/realm`                                  | `export-realm`                         | `zerver.views.realm_export.export_realm`                                       | Django                         |
 | `GET`    | `/api/v1/export/realm/consents`                         | `get-realm-export-consents`            | `zerver.views.realm_export.get_users_export_consents`                          | Rust اختیاری                   |
 | `DELETE` | `/api/v1/export/realm/{export_id}`                      | `delete-realm-export`                  | `zerver.views.realm_export.delete_realm_export`                                | Django                         |
@@ -960,7 +961,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/drafts`                                        | `GET`, `POST`            | Rust اختیاری برای هر روش                                        |
 | `/json/drafts/{draft_id}`                             | `DELETE`, `PATCH`        | Rust اختیاری برای هر روش                                        |
 | `/json/events`                                        | `DELETE`, `GET`          | Tornado                                                         |
-| `/json/export/realm`                                  | `GET`, `POST`            | Django                                                          |
+| `/json/export/realm`                                  | `GET`, `POST`            | `GET` در Rust اختیاری برای ذخیرهٔ محلی، `POST` در Django       |
 | `/json/export/realm/consents`                         | `GET`                    | Rust اختیاری                                                    |
 | `/json/export/realm/{export_id}`                      | `DELETE`                 | Django                                                          |
 | `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |

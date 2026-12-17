@@ -58,6 +58,7 @@ mod read_receipts;
 pub mod realm_assets;
 mod realm_domains;
 mod realm_emoji;
+mod realm_exports;
 pub mod realm_presence;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
@@ -118,6 +119,7 @@ pub struct UserReadConfig<'a> {
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
     pub export_consents_read_pilot: bool,
+    pub local_export_origins: HashMap<i32, String>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -277,6 +279,16 @@ pub async fn router_with_user_reads(
     let export_consents_read_pilot = config.export_consents_read_pilot;
     if export_consents_read_pilot && !browser_enabled {
         return Err("Export consents read pilot requires signed Django sessions".into());
+    }
+    let realm_exports = !config.local_export_origins.is_empty();
+    if realm_exports
+        && (!browser_enabled
+            || !config
+                .local_export_origins
+                .values()
+                .all(|origin| realm_exports::valid_origin(origin)))
+    {
+        return Err("Realm export reads require signed Django sessions and HTTP(S) origins".into());
     }
     let channel_topics = config.channel_topics_lowercase_file.is_some();
     let emoji_reads = config.emoji_url_base.is_some();
@@ -534,6 +546,11 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(export_consents::PATH, read.clone())
             .route(export_consents::SESSION_PATH, read);
+    }
+    if realm_exports {
+        routes = routes
+            .route(realm_exports::PATH, get(user_reads::get))
+            .route(realm_exports::SESSION_PATH, get(user_reads::get));
     }
     if realm_asset_reads {
         let read = get(user_reads::get_realm_asset);

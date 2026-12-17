@@ -202,6 +202,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")? {
                 return Err("Export consents read pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if optional_env("ZULIP_RUST_LOCAL_EXPORT_ORIGINS")?.is_some() {
+                return Err("Realm export reads require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE").is_some() {
                 return Err("Channel topic reads require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -538,6 +541,10 @@ async fn user_read_router(
             channel_list_read_pilot: enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?,
             read_receipts_read_pilot: enabled("ZULIP_RUST_READ_RECEIPTS_READ_PILOT")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
+            local_export_origins: optional_env("ZULIP_RUST_LOCAL_EXPORT_ORIGINS")?
+                .map(|config| serde_json::from_str(&config))
+                .transpose()?
+                .unwrap_or_default(),
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,

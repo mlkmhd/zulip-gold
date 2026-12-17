@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     error::Error,
     fmt::Display,
     io,
@@ -42,7 +43,7 @@ use super::{
     peer_profile_card::{self, CardSelection},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
-    realm_domains, realm_emoji,
+    realm_domains, realm_emoji, realm_exports,
     reminder_write::{self, ReminderWrite},
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
@@ -98,6 +99,7 @@ enum Endpoint {
     ChannelList,
     ReadReceipts(Option<i64>),
     ExportConsents,
+    RealmExports,
     InvitationList,
     UserGroups,
     UserTopics,
@@ -183,6 +185,7 @@ impl Endpoint {
             Self::ChannelList => "get_streams_backend",
             Self::ReadReceipts(_) => "read_receipts",
             Self::ExportConsents => "get_users_export_consents",
+            Self::RealmExports => "get_realm_exports",
             Self::InvitationList => "get_user_invites",
             Self::UserGroups => "get_user_groups",
             Self::UserTopics => "update_user_topic",
@@ -577,6 +580,7 @@ impl Endpoint {
                     .ok_or(ApiError::AdministratorRequired)?;
                 ("export_consents", serde_json::to_string(&consents))
             }
+            Self::RealmExports => unreachable!("realm exports are read before accounting"),
             Self::ReadReceipts(id) => {
                 let form = Form::from_query(query).map_err(ApiError::Form)?;
                 let id = id.ok_or(ApiError::InvalidMessage)?;
@@ -731,6 +735,7 @@ pub(super) struct UserReads {
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
+    local_export_origins: Arc<HashMap<i32, String>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -876,12 +881,25 @@ impl UserReads {
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
             invitation_policy: settings.invitation_policy.map(Arc::new),
+            local_export_origins: settings.local_export_origins.into(),
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
             scheduled_writes: settings.scheduled_writes,
         })
+    }
+
+    async fn read_realm_exports(
+        &self,
+        database: &Client,
+        user_id: i32,
+        realm_id: i32,
+    ) -> Result<realm_exports::Outcome, ApiError> {
+        let Some(origin) = self.local_export_origins.get(&realm_id) else {
+            return Ok(realm_exports::Outcome::Delegate);
+        };
+        Ok(realm_exports::read(database, user_id, realm_id, origin).await?)
     }
 
     async fn update_dm_pin(&self, pin: Pin, user_id: i32, realm_id: i32) -> Result<(), ApiError> {
@@ -2047,6 +2065,7 @@ async fn respond_with_target(
         | user_topics::SESSION_PATH
         | user_topics::MUTED_PATH
         | user_topics::MUTED_SESSION_PATH => Endpoint::UserTopics,
+        realm_exports::PATH | realm_exports::SESSION_PATH => Endpoint::RealmExports,
         scheduled_messages::PATH | scheduled_messages::SESSION_PATH => Endpoint::ScheduledMessages,
         scheduled_messages::REMINDERS_PATH | scheduled_messages::SESSION_REMINDERS_PATH => {
             Endpoint::Reminders
@@ -2063,7 +2082,7 @@ async fn respond_with_target(
     let mut clear_session_cookie = false;
     let mut rate_limit = None;
     let mut asset_reply = None;
-    let mut delegate_scheduled = false;
+    let mut delegate = false;
     let data = async {
         let (requested_write, form) = match form {
             Some((write, form)) => (Some(write), Some(form.map_err(ApiError::Form)?)),
@@ -2114,6 +2133,7 @@ async fn respond_with_target(
         };
         let mut scheduled_writer = None;
         let mut prepared = Preparation::Delegate;
+        let mut exports = None;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
@@ -2158,11 +2178,19 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
+            if matches!(endpoint, Endpoint::RealmExports) {
+                let outcome = state.read_realm_exports(&database, user.id, user.realm_id).await?;
+                if matches!(outcome, realm_exports::Outcome::Delegate) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                exports = Some(outcome);
+            }
             if let Some(write @ (WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_))) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = prepare_scheduled_operation(write, writer.transaction().await?, user.id, user.realm_id, &state).await?;
                 if matches!(prepared, Preparation::Delegate) {
-                    delegate_scheduled = true;
+                    delegate = true;
                     return Ok(String::new());
                 }
             }
@@ -2198,11 +2226,19 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if matches!(endpoint, Endpoint::RealmExports) {
+                let outcome = state.read_realm_exports(&database, user.id, user.realm_id).await?;
+                if matches!(outcome, realm_exports::Outcome::Delegate) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                exports = Some(outcome);
+            }
             if let Some(write @ (WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_))) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = prepare_scheduled_operation(write, writer.transaction().await?, user.id, user.realm_id, &state).await?;
                 if matches!(prepared, Preparation::Delegate) {
-                    delegate_scheduled = true;
+                    delegate = true;
                     return Ok(String::new());
                 }
             }
@@ -2224,6 +2260,16 @@ async fn respond_with_target(
             }
             (database, user.id, user.realm_id, user.is_bot, client_id)
         };
+        if let Some(exports) = exports {
+            return match exports {
+                realm_exports::Outcome::Exports(exports) => Ok(format!(
+                    "{{\"result\":\"success\",\"msg\":\"\",\"exports\":{}}}\n",
+                    serde_json::to_string(&exports).expect("realm exports can serialize"),
+                )),
+                realm_exports::Outcome::NotAdministrator => Err(ApiError::AdministratorRequired),
+                realm_exports::Outcome::Delegate => unreachable!("delegation precedes accounting"),
+            };
+        }
         if matches!(endpoint, Endpoint::BotStorage) && !is_bot {
             return Err(ApiError::BotRequired);
         }
@@ -2754,11 +2800,11 @@ async fn respond_with_target(
         ))
     }
     .await;
-    if delegate_scheduled {
-        return if matches!(endpoint, Endpoint::Reminders) {
-            reminder_write::django_fallback(browser)
-        } else {
-            scheduled_messages::django_fallback(browser)
+    if delegate {
+        return match endpoint {
+            Endpoint::Reminders => reminder_write::django_fallback(browser),
+            Endpoint::RealmExports => realm_exports::django_fallback(browser),
+            _ => scheduled_messages::django_fallback(browser),
         };
     }
     let mut response = match (data, asset_reply) {
@@ -3093,6 +3139,7 @@ fn error_response(
             | Endpoint::ChannelList
             | Endpoint::ReadReceipts(_)
             | Endpoint::ExportConsents
+            | Endpoint::RealmExports
             | Endpoint::InvitationList
             | Endpoint::UserGroups
             | Endpoint::UserTopics

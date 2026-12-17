@@ -1884,6 +1884,27 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Read local realm exports through Rust
+
+For deployments with local upload storage, set `ZULIP_RUST_LOCAL_EXPORT_ORIGINS`
+to a JSON object mapping realm IDs to their canonical HTTP or HTTPS origins.
+For example, `{"42":"https://zulip.testserver"}` enables local export URLs
+for realm 42. Configure signed Django sessions for the web alias.
+
+The listener serves GET and HEAD on `/api/v1/export/realm` and
+`/json/export/realm`. It reads exports for the authenticated administrator's
+organization, excluding rows without an acting user. A request for an
+unconfigured organization or unsupported stored path delegates to Django
+before recording activity or quota. S3 deployments use Django's export
+URL signing.
+
+For staging, scope `realm-exports-map.conf` to the verified host, then
+include `realm-exports-routes.conf` in `app.d/`. Run
+`rust-backend/tests/check_realm_exports.py` in the same private fixture as
+the [topic visibility replay](#update-topic-visibility-through-rust).
+Omit the memcached argument. Remove the route include, validate nginx and
+reload to roll back.
+
 ## Update topic visibility through Rust
 
 Set `ZULIP_RUST_USER_TOPIC_WRITES=1` to enable `POST /api/v1/user_topics`
