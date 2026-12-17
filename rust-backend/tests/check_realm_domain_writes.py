@@ -335,6 +335,9 @@ def main() -> None:
     additional.add_argument(
         "--message-sends", "--send-self", action="store_true", help="replay immediate message sends"
     )
+    additional.add_argument(
+        "--channel-email", action="store_true", help="replay channel email addresses"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -374,6 +377,7 @@ def main() -> None:
         or args.message_fetch
         or args.flag_narrow
         or args.message_sends
+        or args.channel_email
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -386,6 +390,7 @@ def main() -> None:
         assert primary.is_realm_owner and secondary.is_realm_admin and not secondary.is_realm_owner
 
     typing_channel_limit = None
+    email_gateway_pattern = None
     cache_environment: Callable[[Path], dict[str, str]] | None = None
     if args.playgrounds:
         from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
@@ -521,6 +526,14 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.channel_email:
+        from check_channel_email import CONFIG, EMAIL_PATTERN
+        from check_channel_email import MAP as CHANNEL_EMAIL_MAP
+        from check_channel_email import email_environment as cache_environment
+        from check_channel_email import exercise as exercise_channel_email
+
+        flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
+        email_gateway_pattern = EMAIL_PATTERN
     elif args.message_sends:
         from check_message_send import CACHE_FLAG, cache_environment
         from check_message_send import MAP as MESSAGE_SEND_MAP
@@ -612,6 +625,7 @@ def main() -> None:
                 shared_test_cache=True,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,
+                email_gateway_pattern=email_gateway_pattern,
             ) as proxy,
         ):
             check(

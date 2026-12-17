@@ -181,6 +181,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     "User-group membership read pilot requires ZULIP_RUST_DATABASE_URL".into(),
                 );
             }
+            if env::var_os("ZULIP_RUST_CHANNEL_EMAIL_GATEWAY").is_some() {
+                return Err("Channel email addresses require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")? {
                 return Err("Channel ID read pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -628,6 +631,9 @@ async fn user_read_router(
                 "ZULIP_RUST_USER_GROUP_MEMBERSHIP_READ_PILOT",
             )?,
             channel_id_read_pilot: enabled("ZULIP_RUST_CHANNEL_ID_READ_PILOT")?,
+            channel_email: optional_env("ZULIP_RUST_CHANNEL_EMAIL_GATEWAY")?
+                .map(|config| serde_json::from_str(&config))
+                .transpose()?,
             own_profile_rehearsal,
             peer_profile_rehearsal,
             peer_email_rehearsal,

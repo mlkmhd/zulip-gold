@@ -2487,6 +2487,25 @@ ZULIP_RUST_HTTP_BIN="$checkout/rust-backend/target/debug/zulip-http" \
   --redis-server /usr/bin/redis-server --memcached /usr/bin/memcached
 ```
 
+## Read channel email addresses through Rust
+
+Set `ZULIP_RUST_CHANNEL_EMAIL_GATEWAY` on the private HTTP listener to a
+JSON object such as `{"pattern":"%s@example.invalid","gateway":"relay@example.invalid"}`
+using the same address pattern and gateway as Django. `GET` and `HEAD` serve
+`/api/v1/streams/{stream_id}/email_address` and the corresponding `/json/`
+route with [Django session settings](#read-alert-words-with-a-django-session).
+The endpoint checks channel access, posting permission, and bot ownership
+before creating or reusing the channel email token. Responses carrying the
+address use `Cache-Control: private, no-store`.
+
+The pilot handles ordinary public channels, private channels with an active
+subscription, and supported ASCII names. Django handles unsupported inputs and
+channel policies. Enable the private nginx `channel-email-map.conf` and
+`channel-email-routes.conf` includes together. Reload nginx after removing both
+includes to restore Django routing. Run `tests/check_realm_domain_writes.py
+--channel-email` in the isolated staging fixture to compare response bodies,
+accounting, token creation and reuse, and rollback.
+
 ## Read organization icon and logo redirects through Rust
 
 Set `ZULIP_RUST_REALM_ASSET_POLICY` to a JSON file on the Rust listener.

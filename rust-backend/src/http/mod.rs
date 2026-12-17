@@ -20,6 +20,8 @@ mod attachments;
 mod bot_reads;
 mod bot_storage;
 pub mod channel_details;
+mod channel_email;
+pub use channel_email::ChannelEmailConfig;
 mod channel_folder_write;
 mod channel_folders;
 pub mod channel_icon;
@@ -138,6 +140,7 @@ pub struct UserReadConfig<'a> {
     pub user_group_detail_read_pilot: bool,
     pub user_group_membership_read_pilot: bool,
     pub channel_id_read_pilot: bool,
+    pub channel_email: Option<ChannelEmailConfig>,
     pub user_status_read_pilot: bool,
     pub user_status_writes: bool,
     pub user_status_emoji: Option<Arc<ScheduledEmoji>>,
@@ -270,6 +273,7 @@ pub async fn router_with_user_reads(
         return Err("User-group membership read pilot requires signed Django sessions".into());
     }
     let channel_id_read_pilot = config.channel_id_read_pilot;
+    let channel_email_enabled = config.channel_email.is_some();
     if channel_id_read_pilot && !browser_enabled {
         return Err("Channel ID read pilot requires signed Django sessions".into());
     }
@@ -861,6 +865,13 @@ pub async fn router_with_user_reads(
                 membership.clone(),
             )
             .route("/json/user_groups/{id}/members/{user_id}", membership);
+    }
+    if channel_email_enabled {
+        let email = get(user_reads::get_channel_email);
+        routes = routes.route(channel_email::PATH, email.clone());
+        if browser_enabled {
+            routes = routes.route(channel_email::SESSION_PATH, email);
+        }
     }
     if channel_id_read_pilot {
         routes = routes

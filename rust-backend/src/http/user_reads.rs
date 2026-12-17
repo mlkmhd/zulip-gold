@@ -27,6 +27,7 @@ use super::{
     WebPostScheme,
     activity::{ActivityPublisher, client_name},
     alert_words, attachments, bot_reads, bot_storage, channel_details,
+    channel_email::{self, ChannelEmailConfig},
     channel_folder_write::{self, Change as ChannelFolderChange},
     channel_folders,
     channel_icon::{self, Selection as IconSelection},
@@ -127,6 +128,7 @@ enum Endpoint {
     MarkChannelRead,
     UserSettings,
     ChannelId,
+    ChannelEmail(channel_email::Request),
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
@@ -298,6 +300,7 @@ impl Endpoint {
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
             Self::UserSettings => unreachable!("setting writes select the activity name"),
             Self::ChannelId => "json_get_stream_id",
+            Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
             Self::OwnProfile => "get_profile_backend",
@@ -519,6 +522,7 @@ impl Endpoint {
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::SubscriptionSettings
+            | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
             | Self::MessageFlagsNarrow
@@ -887,6 +891,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 pub(super) struct UserReads {
     database: Arc<Database>,
     external_host: Arc<str>,
+    channel_email: Option<ChannelEmailConfig>,
     emoji_url_base: Option<Arc<str>>,
     user_status_emoji: Option<Arc<ScheduledEmoji>>,
     presence_writes: Option<PresenceWritePolicy>,
@@ -968,6 +973,9 @@ impl UserReads {
                     return Err("Invalid scheduled message realm host".into());
                 }
             }
+        }
+        if let Some(config) = &settings.channel_email {
+            config.validate()?;
         }
         if let Some(policy) = &settings.presence_writes {
             policy.validate()?;
@@ -1176,6 +1184,7 @@ impl UserReads {
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
             scheduled_writes: settings.scheduled_writes,
+            channel_email: settings.channel_email,
         })
     }
 
@@ -2539,6 +2548,34 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn get_channel_email(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let browser = uri.path().starts_with("/json/");
+    let (Ok(channel), Ok(form)) = (id.parse::<i64>(), Form::from_query(uri.query())) else {
+        return channel_email::django_fallback(browser);
+    };
+    let Some(selection) = channel_email::Request::from_query(channel, &form) else {
+        return channel_email::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::ChannelEmail(selection)),
+    )
+    .await
 }
 
 pub(super) async fn get_channel_members(
@@ -4512,6 +4549,8 @@ async fn respond_with_target(
         let mut matches = None;
         let mut page = None;
         let mut flag_window = None;
+        let mut email_writer = None;
+        let mut channel_email = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -4622,6 +4661,15 @@ async fn respond_with_target(
                     matches = selection.read(&database, user.id, user.realm_id, &request_client).await?;
                 }
                 if matches.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Endpoint::ChannelEmail(selection) = endpoint {
+                let config = state.channel_email.as_ref().expect("channel email configured");
+                let writer = email_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                channel_email = selection.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                if channel_email.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -4808,6 +4856,15 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
+            if let Endpoint::ChannelEmail(selection) = endpoint {
+                let config = state.channel_email.as_ref().expect("channel email configured");
+                let writer = email_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                channel_email = selection.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                if channel_email.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Endpoint::ReadMessage(selection) = endpoint {
                 let avatars = state.own_profile_rehearsal.as_deref().or(state.peer_profile_rehearsal.as_deref());
                 let result = selection.read(&database, user.id, user.realm_id, &request_client, avatars).await?;
@@ -4929,6 +4986,13 @@ async fn respond_with_target(
                 Outcome::Delegate => unreachable!("delegated before accounting"),
             };
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"));
+        }
+        if let Some(prepared) = channel_email {
+            let email = prepared.email().await?.ok_or(ApiError::DatabaseUnavailable)?;
+            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+            let extra = ignored_parameters(&form, channel_email::FIELDS);
+            let email = serde_json::to_string(&email).expect("channel email serializes");
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"email\":{email}{extra}}}\n"));
         }
         if let Some(page) = page {
             let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
@@ -5784,6 +5848,7 @@ async fn respond_with_target(
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
+            Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::Typing => typing_write::django_fallback(browser),
@@ -6129,6 +6194,7 @@ fn error_response(
             | Endpoint::MarkChannelRead
             | Endpoint::UserSettings
             | Endpoint::ChannelId
+            | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
             | Endpoint::OwnProfile

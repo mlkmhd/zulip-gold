@@ -728,6 +728,7 @@ async fn verify_private_http(
         user_group_detail_read_pilot: false,
         user_group_membership_read_pilot: false,
         channel_id_read_pilot: false,
+        channel_email: None,
         user_status_read_pilot: false,
         user_status_writes: false,
         user_status_emoji: None,
