@@ -410,6 +410,9 @@ def main() -> None:
         "--user-name-writes", action="store_true", help="replay user name updates"
     )
     additional.add_argument(
+        "--user-deactivate", action="store_true", help="replay account deactivation"
+    )
+    additional.add_argument(
         "--user-reactivate", action="store_true", help="replay human account reactivation"
     )
     additional.add_argument(
@@ -484,6 +487,7 @@ def main() -> None:
         or args.attachment_upload
         or args.realm_asset_writes
         or args.user_name_writes
+        or args.user_deactivate
         or args.user_reactivate
         or args.invite_resend
         or args.bot_settings_write
@@ -750,6 +754,13 @@ def main() -> None:
         from check_avatar_reset import exercise as exercise_avatar_reset
 
         flag, routes_map, check = CONFIG, AVATAR_RESET_MAP, exercise_avatar_reset
+    elif args.user_deactivate:
+        from check_user_deactivate import CONFIG
+        from check_user_deactivate import MAP as USER_DEACTIVATE_MAP
+        from check_user_deactivate import deactivate_environment as cache_environment
+        from check_user_deactivate import exercise as exercise_user_deactivate
+
+        flag, routes_map, check = CONFIG, USER_DEACTIVATE_MAP, exercise_user_deactivate
     elif args.user_reactivate:
         from check_user_reactivate import CONFIG
         from check_user_reactivate import MAP as USER_REACTIVATE_MAP

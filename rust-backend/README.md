@@ -2925,6 +2925,27 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Deactivate ordinary accounts through Rust
+
+Set `ZULIP_RUST_USER_DEACTIVATE_CACHE_MANIFEST` and
+`ZULIP_RUST_USER_DEACTIVATE_SESSION_CACHE_PREFIX`. Use an empty prefix for
+Django's database-only sessions and `django.contrib.sessions.cached_db`
+for the standard cached session engine. This pilot uses the configured
+Django signing key and serves deployments with billing, push bouncer
+updates and session signing key fallbacks disabled.
+
+Rust accepts selected administrator, self-service and bot deactivations
+on the API and browser aliases. It records the audit, clears scheduled
+mail recipients, expires outstanding invitations, removes signed
+sessions and cache entries, and sends the subscription and user events.
+Django handles channel privacy cases, ownership changes, bot cascades,
+content removal and custom deactivation email.
+
+Use `user-deactivate-map.conf` in place of the peer profile, own profile
+and bot settings maps. Include those three route files and
+`user-deactivate-routes.conf`. Run `check_realm_domain_writes.py
+--user-deactivate` to compare the side effects and routing rollback.
+
 ## Reactivate human accounts through Rust
 
 Set `ZULIP_RUST_USER_REACTIVATE_CACHE_MANIFEST` to enable POST on

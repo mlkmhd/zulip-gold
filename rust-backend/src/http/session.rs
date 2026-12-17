@@ -18,6 +18,13 @@ use tokio_postgres::Client;
 
 use super::{SessionConfig, csrf, database::Database};
 
+fn session_user_id(session: &Value) -> Option<i32> {
+    match session.get("_auth_user_id")? {
+        Value::String(id) => id.parse::<i32>().ok(),
+        value => i32::try_from(value.as_i64()?).ok(),
+    }
+}
+
 const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
@@ -120,10 +127,7 @@ impl Sessions {
             return Ok(anonymous);
         };
         let auth = session.get("_auth_user_backend").and_then(Value::as_str);
-        let user = session.get("_auth_user_id").and_then(|value| match value {
-            Value::String(id) => id.parse::<i32>().ok(),
-            _ => i32::try_from(value.as_i64()?).ok(),
-        });
+        let user = session_user_id(&session);
         let (Some(backend), Some(id)) = (auth, user) else {
             return Ok(anonymous);
         };
@@ -167,6 +171,10 @@ impl Sessions {
             },
             db,
         ))
+    }
+
+    pub(super) fn signed_user_id(&self, signed: &str) -> Option<i32> {
+        session_user_id(&self.decode(signed)?)
     }
 
     fn decode(&self, signed: &str) -> Option<Value> {

@@ -783,6 +783,8 @@ async fn verify_private_http(
         message_interaction_cache_manifest: None,
         default_channels_writes: false,
         realm_asset_policy: None,
+        user_deactivation_cache_manifest: None,
+        user_deactivation_session_cache_prefix: None,
         user_reactivation_cache_manifest: None,
         bot_settings_cache_manifest: None,
         realm_settings_cache_manifest: None,

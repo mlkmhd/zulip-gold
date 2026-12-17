@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
     api_key_write::CacheManifest, realm_write::RealmWrite, user_settings_write::UserCache,
@@ -60,30 +60,124 @@ pub(super) async fn prepare<'tx>(
     if groups.iter().any(|(_, named)| !named) {
         return Ok(None);
     }
-    let channels = tx
-        .query(
-            "SELECT s.id,s.invite_only,s.is_web_public,s.deactivated,s.recipient_id
-         FROM zulip.zerver_stream s
-         JOIN zulip.zerver_subscription sub ON sub.recipient_id=s.recipient_id
-           AND sub.user_profile_id=$1 AND sub.active
-         WHERE s.realm_id=$2 ORDER BY s.id FOR NO KEY UPDATE OF s",
-            &[&target, &realm],
-        )
-        .await?;
+    let channels = channels(tx, realm, target).await?;
     if channels.iter().any(|channel| {
         channel.get::<_, bool>("invite_only") && !channel.get::<_, bool>("deactivated")
     }) {
         return Ok(None);
     }
 
+    let change = LifecycleChange::Reactivate;
+    set_active(tx, target, &channels, change).await?;
+    record_audit(&write, target, &row, change).await?;
+    let viewer_ids =
+        visible_target::event_viewers(tx, realm, target, row.try_get("public_profiles")?).await?;
+    let active_users = active_users(tx, realm).await?;
+    let everyone = active_users
+        .iter()
+        .map(|user| user.get::<_, i32>("id"))
+        .collect::<Vec<_>>();
+    let administrators = active_users
+        .iter()
+        .filter(|user| {
+            !user.get::<_, bool>("is_bot") && matches!(user.get::<_, i16>("role"), 100 | 200)
+        })
+        .map(|user| user.get::<_, i32>("id"))
+        .collect();
+    let consented: bool = row.try_get("allow_private_data_export")?;
+    let mut events = vec![
+        (
+            viewer_ids,
+            json!({"type":"realm_user","op":"update","person":{"user_id":target,"is_active":true}}),
+        ),
+        (
+            administrators,
+            json!({"type":"realm_export_consent","user_id":target,"consented":consented}),
+        ),
+    ];
+    events.extend(peer_events(tx, target, &channels, &active_users, change).await?);
+    for (group, _) in groups {
+        events.push((
+            everyone.clone(),
+            json!({"type":"user_group","op":"add_members","group_id":group,"user_ids":[target]}),
+        ));
+    }
+    let email: &str = row.try_get("email")?;
+    if manifest.is_cross_realm_bot(email) {
+        return Ok(None);
+    }
+    let keys = profile_keys(
+        target,
+        realm,
+        email,
+        row.try_get("delivery_email")?,
+        row.try_get("api_key")?,
+    );
+    Ok(Some(Prepared {
+        transaction: write.transaction,
+        cache: UserCache::from_keys(keys),
+        events,
+    }))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LifecycleChange {
+    Reactivate,
+    Deactivate,
+}
+
+impl LifecycleChange {
+    fn active(self) -> bool {
+        matches!(self, Self::Reactivate)
+    }
+
+    fn delta(self) -> i32 {
+        if self.active() { 1 } else { -1 }
+    }
+
+    fn audit(self) -> i16 {
+        if self.active() { 104 } else { 103 }
+    }
+
+    fn peer_operation(self) -> &'static str {
+        if self.active() {
+            "peer_add"
+        } else {
+            "peer_remove"
+        }
+    }
+}
+
+pub(super) async fn channels(
+    tx: &Transaction<'_>,
+    realm: i32,
+    target: i32,
+) -> Result<Vec<Row>, Error> {
+    tx.query(
+        "SELECT s.id,s.invite_only,s.is_web_public,s.deactivated,s.recipient_id,s.subscriber_count
+         FROM zulip.zerver_stream s
+         JOIN zulip.zerver_subscription sub ON sub.recipient_id=s.recipient_id
+           AND sub.user_profile_id=$1 AND sub.active
+         WHERE s.realm_id=$2 ORDER BY s.id FOR NO KEY UPDATE OF s",
+        &[&target, &realm],
+    )
+    .await
+}
+
+pub(super) async fn set_active(
+    tx: &Transaction<'_>,
+    target: i32,
+    channels: &[Row],
+    change: LifecycleChange,
+) -> Result<(), Error> {
     tx.execute(
-        "UPDATE zulip.zerver_userprofile SET is_active=true WHERE id=$1",
-        &[&target],
+        "UPDATE zulip.zerver_userprofile SET is_active=$2 WHERE id=$1",
+        &[&target, &change.active()],
     )
     .await?;
     tx.execute(
-        "UPDATE zulip.zerver_subscription SET is_user_active=true WHERE user_profile_id=$1",
-        &[&target],
+        "UPDATE zulip.zerver_subscription SET is_user_active=$2 WHERE user_profile_id=$1",
+        &[&target, &change.active()],
     )
     .await?;
     let channel_ids: Vec<i64> = channels
@@ -91,10 +185,21 @@ pub(super) async fn prepare<'tx>(
         .map(|channel| channel.try_get("id"))
         .collect::<Result<_, _>>()?;
     tx.execute(
-        "UPDATE zulip.zerver_stream SET subscriber_count=subscriber_count+1 WHERE id=ANY($1)",
-        &[&channel_ids],
+        "UPDATE zulip.zerver_stream SET subscriber_count=subscriber_count+$2 WHERE id=ANY($1)",
+        &[&channel_ids, &change.delta()],
     )
     .await?;
+    Ok(())
+}
+
+pub(super) async fn record_audit(
+    write: &RealmWrite<'_>,
+    target: i32,
+    row: &Row,
+    change: LifecycleChange,
+) -> Result<(), Error> {
+    let tx = &write.transaction;
+    let (realm, actor) = (write.realm, write.actor);
     let roles = tx
         .query_one(
             "SELECT count(*) FILTER (WHERE NOT is_bot AND role=100),
@@ -145,38 +250,34 @@ pub(super) async fn prepare<'tx>(
     tx.execute(
         "INSERT INTO zulip.zerver_realmauditlog
             (realm_id,acting_user_id,event_type,event_time,extra_data,backfilled,modified_user_id)
-         VALUES ($1,$2,104,clock_timestamp(),CAST($3 AS text)::jsonb,false,$4)",
-        &[&realm, &actor, &role_counts.to_string(), &target],
+         VALUES ($1,$2,$5,clock_timestamp(),CAST($3 AS text)::jsonb,false,$4)",
+        &[
+            &realm,
+            &actor,
+            &role_counts.to_string(),
+            &target,
+            &change.audit(),
+        ],
     )
     .await?;
-    let viewer_ids =
-        visible_target::event_viewers(tx, realm, target, row.try_get("public_profiles")?).await?;
-    let active_users = tx.query(
+    Ok(())
+}
+
+pub(super) async fn active_users(tx: &Transaction<'_>, realm: i32) -> Result<Vec<Row>, Error> {
+    tx.query(
         "SELECT id,role,is_bot FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active ORDER BY id",
         &[&realm],
-    ).await?;
-    let everyone = active_users
-        .iter()
-        .map(|user| user.get::<_, i32>("id"))
-        .collect::<Vec<_>>();
-    let administrators = active_users
-        .iter()
-        .filter(|user| {
-            !user.get::<_, bool>("is_bot") && matches!(user.get::<_, i16>("role"), 100 | 200)
-        })
-        .map(|user| user.get::<_, i32>("id"))
-        .collect();
-    let consented: bool = row.try_get("allow_private_data_export")?;
-    let mut events = vec![
-        (
-            viewer_ids,
-            json!({"type":"realm_user","op":"update","person":{"user_id":target,"is_active":true}}),
-        ),
-        (
-            administrators,
-            json!({"type":"realm_export_consent","user_id":target,"consented":consented}),
-        ),
-    ];
+    ).await
+}
+
+pub(super) async fn peer_events(
+    tx: &Transaction<'_>,
+    target: i32,
+    channels: &[Row],
+    active_users: &[Row],
+    change: LifecycleChange,
+) -> Result<Vec<(Vec<i32>, Value)>, Error> {
+    let mut events = Vec::new();
     let non_guests = active_users
         .iter()
         .filter(|u| u.get::<_, i16>("role") != 600 && u.get::<_, i32>("id") != target)
@@ -186,7 +287,7 @@ pub(super) async fn prepare<'tx>(
     let mut public_non_guest = Vec::new();
     for channel in channels
         .iter()
-        .filter(|channel| !channel.get::<_, bool>("deactivated"))
+        .filter(|channel| !change.active() || !channel.get::<_, bool>("deactivated"))
     {
         let id: i64 = channel.try_get("id")?;
         if channel.try_get::<_, bool>("is_web_public")? {
@@ -209,39 +310,33 @@ pub(super) async fn prepare<'tx>(
                     .filter(|&guest| guest != target),
             );
             peers.sort_unstable();
-            events.push((peers, peer_event(target, vec![id])));
+            events.push((peers, peer_event(change, target, vec![id])));
         }
     }
     if !web_public.is_empty() {
         events.push((
-            everyone
+            active_users
                 .iter()
-                .copied()
+                .map(|u| u.get::<_, i32>("id"))
                 .filter(|&id| id != target)
                 .collect(),
-            peer_event(target, web_public),
+            peer_event(change, target, web_public),
         ));
     }
     if !public_non_guest.is_empty() {
-        events.push((non_guests, peer_event(target, public_non_guest)));
+        events.push((non_guests, peer_event(change, target, public_non_guest)));
     }
-    for (group, _) in groups {
-        events.push((
-            everyone.clone(),
-            json!({"type":"user_group","op":"add_members","group_id":group,"user_ids":[target]}),
-        ));
-    }
-    let email: &str = row.try_get("email")?;
-    if manifest.is_cross_realm_bot(email) {
-        return Ok(None);
-    }
-    let mut keys = UserCache::profile_keys(
-        target,
-        realm,
-        email,
-        row.try_get("delivery_email")?,
-        row.try_get("api_key")?,
-    );
+    Ok(events)
+}
+
+pub(super) fn profile_keys(
+    target: i32,
+    realm: i32,
+    email: &str,
+    delivery: &str,
+    api_key: &str,
+) -> Vec<String> {
+    let mut keys = UserCache::profile_keys(target, realm, email, delivery, api_key);
     keys.extend([
         format!("realm_user_dicts:{realm}"),
         format!("active_user_ids:{realm}"),
@@ -250,15 +345,11 @@ pub(super) async fn prepare<'tx>(
         format!("realm_alert_words:{realm}"),
         format!("realm_alert_words_automaton:{realm}"),
     ]);
-    Ok(Some(Prepared {
-        transaction: write.transaction,
-        cache: UserCache::from_keys(keys),
-        events,
-    }))
+    keys
 }
 
-fn peer_event(target: i32, streams: Vec<i64>) -> Value {
-    json!({"type":"subscription","op":"peer_add","user_ids":[target],"stream_ids":streams})
+fn peer_event(change: LifecycleChange, target: i32, streams: Vec<i64>) -> Value {
+    json!({"type":"subscription","op":change.peer_operation(),"user_ids":[target],"stream_ids":streams})
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

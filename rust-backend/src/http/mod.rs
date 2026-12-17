@@ -130,6 +130,7 @@ mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_channels;
 mod scheduled_emoji;
+mod user_deactivate;
 mod user_name_write;
 mod user_reactivate;
 pub use scheduled_emoji::ScheduledEmoji;
@@ -228,6 +229,8 @@ pub struct UserReadConfig<'a> {
     pub profile_data_writes: bool,
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
+    pub user_deactivation_cache_manifest: Option<&'a Path>,
+    pub user_deactivation_session_cache_prefix: Option<&'a str>,
     pub user_reactivation_cache_manifest: Option<&'a Path>,
     pub bot_settings_cache_manifest: Option<&'a Path>,
     pub realm_settings_cache_manifest: Option<&'a Path>,
@@ -322,6 +325,18 @@ pub async fn router_with_user_reads(
     let bot_settings_writes = config.bot_settings_cache_manifest.is_some();
     if bot_settings_writes && config.own_profile_rehearsal.is_none() {
         return Err("Bot settings writes require ZULIP_RUST_OWN_PROFILE_PILOT_DIR".into());
+    }
+    let user_deactivations = config.user_deactivation_cache_manifest.is_some();
+    if user_deactivations
+        && (!browser_enabled
+            || !matches!(
+                config.user_deactivation_session_cache_prefix,
+                Some("" | "django.contrib.sessions.cached_db")
+            ))
+    {
+        return Err(
+            "User deactivation requires the Django signing key and session cache mode".into(),
+        );
     }
     let user_reactivations = config.user_reactivation_cache_manifest.is_some();
     let invite_resends = config.invite_resend_policy.is_some();
@@ -559,6 +574,7 @@ pub async fn router_with_user_reads(
                 || realm_export_writes
                 || realm_export_deletes
                 || bot_settings_writes
+                || user_deactivations
                 || user_reactivations
                 || invite_resends
                 || realm_settings_writes
@@ -1371,6 +1387,24 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if user_deactivations {
+        let own = axum::routing::delete(user_reads::deactivate_own_account)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let user = axum::routing::delete(user_reads::deactivate_user_account)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let bot = axum::routing::delete(user_reads::deactivate_bot_account)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(user_deactivate::OWN_PATH, own.clone())
+            .route(user_deactivate::USER_PATH, user.clone())
+            .route(user_deactivate::BOT_PATH, bot.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(user_deactivate::OWN_SESSION_PATH, own)
+                .route(user_deactivate::USER_SESSION_PATH, user)
+                .route(user_deactivate::BOT_SESSION_PATH, bot);
         }
     }
     if user_reactivations {

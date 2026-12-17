@@ -26,6 +26,7 @@ use super::invite_resend;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::realm_settings_write::{self, Change as RealmSettingsChange};
+use super::user_deactivate::{self, Target as DeactivationTarget};
 use super::user_name_write::{self, Change as UserNameChange};
 use super::user_reactivate;
 use super::user_topics::{self, TopicUpdate};
@@ -215,6 +216,7 @@ enum Endpoint {
     RealmExportWrite,
     RealmExportDelete,
     InvitationList,
+    UserDeactivation(DeactivationTarget),
     UserReactivation,
     InviteResend,
     MultiuseInviteWrite,
@@ -269,6 +271,7 @@ enum WriteOperation<'a> {
     ProfileData(&'a ProfileDataChange),
     DeactivateEmoji(&'a str),
     RevokeInvitation(InviteKind, i64),
+    DeactivateUser(DeactivationTarget),
     ReactivateUser(i32),
     ResendInvite(i64),
     CreateMultiuseInvite(&'a MultiuseInviteChange),
@@ -471,6 +474,7 @@ impl Endpoint {
             Self::RealmExportWrite => "export_realm",
             Self::RealmExportDelete => "delete_realm_export",
             Self::InvitationList => "get_user_invites",
+            Self::UserDeactivation(target) => target.activity_name(),
             Self::UserReactivation => "reactivate_user_backend",
             Self::InviteResend => "resend_user_invite_email",
             Self::MultiuseInviteWrite => "generate_multiuse_invite_backend",
@@ -668,6 +672,7 @@ impl Endpoint {
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::RealmUserDefaults
+            | Self::UserDeactivation(_)
             | Self::UserReactivation
             | Self::InviteResend
             | Self::MultiuseInviteWrite
@@ -1092,6 +1097,8 @@ pub(super) struct UserReads {
     directory_rehearsal: Option<Arc<user_directory::Rehearsal>>,
     channel_icon_rehearsal: Option<Arc<channel_icon::Rehearsal>>,
     realm_asset_policy: Option<Arc<realm_assets::Policy>>,
+    user_deactivation_cache: Option<Arc<api_key_write::CacheManifest>>,
+    user_deactivation_session_cache_prefix: Option<String>,
     user_reactivation_cache: Option<Arc<api_key_write::CacheManifest>>,
     bot_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
     realm_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
@@ -1245,6 +1252,7 @@ impl UserReads {
                         || settings.channel_mutation_writes
                         || settings.realm_export_queue.is_some()
                         || settings.local_export_delete_root.is_some()
+                        || settings.user_deactivation_cache_manifest.is_some()
                         || settings.user_reactivation_cache_manifest.is_some()
                         || settings.bot_settings_cache_manifest.is_some()
                         || settings.realm_settings_cache_manifest.is_some()
@@ -1342,6 +1350,9 @@ impl UserReads {
                 || settings.avatar_reset_cache_manifest.is_some() =>
             {
                 return Err("User profile writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.user_deactivation_cache_manifest.is_some() => {
+                return Err("User deactivation requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.user_reactivation_cache_manifest.is_some() => {
                 return Err("User reactivation requires ZULIP_RUST_AMQP_URL".into());
@@ -1503,6 +1514,15 @@ impl UserReads {
                 .transpose()?
                 .map(Arc::new),
             avatar_changes_disabled: settings.avatar_changes_disabled,
+            user_deactivation_cache: settings
+                .user_deactivation_cache_manifest
+                .map(api_key_write::CacheManifest::load)
+                .transpose()?
+                .map(Arc::new),
+            user_deactivation_session_cache_prefix: settings
+                .user_deactivation_session_cache_prefix
+                .filter(|prefix| !prefix.is_empty())
+                .map(str::to_owned),
             user_reactivation_cache: settings
                 .user_reactivation_cache_manifest
                 .map(api_key_write::CacheManifest::load)
@@ -5028,6 +5048,69 @@ pub(super) async fn revoke_email_invitation(
     revoke_invitation(state, peer, &id, InviteKind::Email, request).await
 }
 
+pub(super) async fn deactivate_own_account(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    deactivate_account(state, peer, DeactivationTarget::Own, request).await
+}
+
+pub(super) async fn deactivate_user_account(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Ok(id) = id.parse() else {
+        return user_deactivate::django_fallback(
+            request.uri().path().starts_with("/json/"),
+            DeactivationTarget::User(0),
+        );
+    };
+    deactivate_account(state, peer, DeactivationTarget::User(id), request).await
+}
+
+pub(super) async fn deactivate_bot_account(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Ok(id) = id.parse() else {
+        return user_deactivate::django_fallback(
+            request.uri().path().starts_with("/json/"),
+            DeactivationTarget::Bot(0),
+        );
+    };
+    deactivate_account(state, peer, DeactivationTarget::Bot(id), request).await
+}
+
+async fn deactivate_account(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    target: DeactivationTarget,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return user_deactivate::django_fallback(browser, target);
+    };
+    if !form.ignored_parameters(&["client"]).is_empty() {
+        return user_deactivate::django_fallback(browser, target);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::DeactivateUser(target), Ok(form))),
+        Some(Endpoint::UserDeactivation(target)),
+    )
+    .await
+}
+
 pub(super) async fn reactivate_user(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5704,6 +5787,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
+            Some(WriteOperation::DeactivateUser(_)) => endpoint.activity_name(),
             Some(WriteOperation::ReactivateUser(_)) => endpoint.activity_name(),
             Some(WriteOperation::ResendInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::CreateMultiuseInvite(_)) => endpoint.activity_name(),
@@ -5815,6 +5899,7 @@ async fn respond_with_target(
         let mut prepared_export_delete = None;
         let mut prepared_attachment_delete = None;
         let mut prepared_attachment_upload = None;
+        let mut prepared_user_deactivation = None;
         let mut prepared_user_reactivation = None;
         let mut prepared_bot_settings = None;
         let mut prepared_realm_settings = None;
@@ -5920,6 +6005,14 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled).await?;
                 if prepared_avatar_reset.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::DeactivateUser(target)) = write {
+                let manifest = state.user_deactivation_cache.as_ref().expect("user deactivation cache is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_user_deactivation = user_deactivate::prepare(writer.transaction().await?, user.id, user.realm_id, target, manifest).await?;
+                if prepared_user_deactivation.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6344,6 +6437,14 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled).await?;
                 if prepared_avatar_reset.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::DeactivateUser(target)) = write {
+                let manifest = state.user_deactivation_cache.as_ref().expect("user deactivation cache is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_user_deactivation = user_deactivate::prepare(writer.transaction().await?, user.id, user.realm_id, target, manifest).await?;
+                if prepared_user_deactivation.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6819,6 +6920,33 @@ async fn respond_with_target(
                 }
                 let url = serde_json::to_string(&prepared.url).expect("avatar URL serializes");
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"avatar_url\":{url}}}\n"));
+            }
+            if let Some(prepared) = prepared_user_deactivation {
+                let activity = state.activity.as_ref().expect("user deactivation requires RabbitMQ");
+                let manifest = state.user_deactivation_cache.as_ref().expect("user deactivation cache is configured");
+                let signed = state.sessions.as_deref().expect("user deactivation requires signed session decoding");
+                let mut notifications = Vec::new();
+                for (recipients, event) in prepared.events {
+                    if recipients.is_empty() {
+                        continue;
+                    }
+                    let queues = activity.notification_queues(realm_id, &recipients)
+                        .await.ok_or(ApiError::NotificationUnavailable)?;
+                    notifications.push((queues, event));
+                }
+                let database = state.database.independent_client().await.map_err(ApiError::database_unavailable)?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                prepared.transaction.commit().await?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                user_deactivate::delete_sessions(&database, signed, manifest, prepared.id, state.user_deactivation_session_cache_prefix.as_deref())
+                    .await.map_err(ApiError::database_unavailable)?;
+                for (queues, event) in notifications {
+                    activity.notify_queues(queues, event).await.map_err(|error| {
+                        eprintln!("Could not confirm account deactivation for realm {realm_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
             if let Some(prepared) = prepared_user_reactivation {
                 let activity = state.activity.as_ref().expect("user reactivation requires RabbitMQ");
@@ -7978,6 +8106,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteOwnSubscription(_)
                 | WriteOperation::WritePushToken(_)
                 | WriteOperation::WritePushRegistration(_)
+                | WriteOperation::DeactivateUser(_)
                 | WriteOperation::ReactivateUser(_)
                 | WriteOperation::ResendInvite(_)
                 | WriteOperation::CreateMultiuseInvite(_)
@@ -8131,6 +8260,7 @@ async fn respond_with_target(
             Endpoint::DefaultChannels => default_channels_write::django_fallback(browser),
             Endpoint::MessageInteraction => message_interaction_write::django_fallback(browser),
             Endpoint::InvitationList => invitation_write::django_fallback(browser),
+            Endpoint::UserDeactivation(target) => user_deactivate::django_fallback(browser, target),
             Endpoint::UserReactivation => user_reactivate::django_fallback(browser),
             Endpoint::InviteResend => invite_resend::django_fallback(browser),
             Endpoint::MultiuseInviteWrite => multiuse_invite_write::django_fallback(browser),
@@ -8501,6 +8631,7 @@ fn error_response(
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
             | Endpoint::RealmUserDefaults
+            | Endpoint::UserDeactivation(_)
             | Endpoint::UserReactivation
             | Endpoint::InviteResend
             | Endpoint::MultiuseInviteWrite
