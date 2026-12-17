@@ -209,6 +209,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         bot_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),
+        realm_export_queue: None,
         realm_domain_writes: false,
         realm_user_default_writes: false,
         device_writes: false,

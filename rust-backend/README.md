@@ -2753,6 +2753,21 @@ include `realm-domains-routes.conf` in `app.d/`. Run
 fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
 Restore the read map, validate nginx and reload to roll back.
 
+## Request local realm exports through Rust
+
+Set `ZULIP_RUST_REALM_EXPORT_QUEUE` to the deployment's `deferred_work` or
+`deferred_work_high_latency` queue and configure `ZULIP_RUST_LOCAL_EXPORT_ORIGINS`.
+The two `POST /export/realm` aliases enforce administrator and owner permissions,
+check the seven-day request limit and the export size estimate, and commit a
+pending export. The listener then publishes the export list to active human
+administrators and sends a job to the existing export worker.
+
+Use `realm-export-write-map.conf` with `realm-exports-routes.conf` in staging.
+`check_realm_domain_writes.py --realm-export-requests` compares status and
+payload, authorization, quota, PostgreSQL, event recipients, deferred jobs and
+rollback. Failures with permissions or limits and remote-storage realms follow
+the Django path.
+
 ## Read local realm exports through Rust
 
 For deployments with local upload storage, set `ZULIP_RUST_LOCAL_EXPORT_ORIGINS`

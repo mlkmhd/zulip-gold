@@ -723,6 +723,12 @@ async fn user_read_router(
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
+            realm_export_queue: match optional_env("ZULIP_RUST_REALM_EXPORT_QUEUE")?.as_deref() {
+                None => None,
+                Some("deferred_work") => Some("deferred_work"),
+                Some("deferred_work_high_latency") => Some("deferred_work_high_latency"),
+                Some(_) => return Err("Invalid realm export queue".into()),
+            },
             local_export_origins: optional_env("ZULIP_RUST_LOCAL_EXPORT_ORIGINS")?
                 .map(|config| serde_json::from_str(&config))
                 .transpose()?

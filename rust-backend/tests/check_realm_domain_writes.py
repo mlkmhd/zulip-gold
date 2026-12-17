@@ -388,6 +388,9 @@ def main() -> None:
     additional.add_argument(
         "--attachment-urls", action="store_true", help="replay temporary attachment URLs"
     )
+    additional.add_argument(
+        "--realm-export-requests", action="store_true", help="replay requests for a realm export"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -671,6 +674,13 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
         email_gateway_pattern = EMAIL_PATTERN
+    elif args.realm_export_requests:
+        from check_realm_export_write import CONFIG
+        from check_realm_export_write import MAP as REALM_EXPORT_WRITE_MAP
+        from check_realm_export_write import exercise as exercise_realm_export
+        from check_realm_export_write import export_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, REALM_EXPORT_WRITE_MAP, exercise_realm_export
     elif args.attachment_urls:
         from check_attachment_url import CONFIG
         from check_attachment_url import MAP as ATTACHMENT_URL_MAP

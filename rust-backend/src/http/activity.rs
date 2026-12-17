@@ -84,6 +84,7 @@ impl ActivityPublisher {
         publishes_thumbnails: bool,
         publishes_activity_intervals: bool,
         mobile_notifications: Option<NonZeroU32>,
+        realm_export_queue: Option<&str>,
     ) -> Result<Self, Box<dyn Error>> {
         if settings.shards == 0 {
             return Err("ZULIP_RUST_USER_ACTIVITY_SHARDS must be positive".into());
@@ -111,6 +112,7 @@ impl ActivityPublisher {
         if let Some(shards) = mobile_notifications {
             queues.extend((0..shards.get()).map(|shard| mobile_queue_name(shard, shards)));
         }
+        queues.extend(realm_export_queue.map(str::to_owned));
         let connection = timeout(
             BROKER_TIMEOUT,
             BrokerConnection::open(settings.url, &queues),

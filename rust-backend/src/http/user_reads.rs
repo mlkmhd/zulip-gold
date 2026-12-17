@@ -87,7 +87,9 @@ use super::{
     read_receipts::{self, Outcome as ReadReceipts},
     realm_cache::{self, Entries},
     realm_domain_write::{self, Change as RealmDomainChange},
-    realm_domains, realm_emoji, realm_emoji_write, realm_exports,
+    realm_domains, realm_emoji, realm_emoji_write,
+    realm_export_write::{self, Change as RealmExportChange},
+    realm_exports,
     realm_linkifier_write::{self, Change as RealmLinkifierChange},
     realm_playgrounds::{self, Change as RealmPlaygroundChange},
     realm_user_defaults_write::{self, Change as RealmUserDefaultsChange},
@@ -191,6 +193,7 @@ enum Endpoint {
     FetchMessages,
     ExportConsents,
     RealmExports,
+    RealmExportWrite,
     InvitationList,
     MultiuseInviteWrite,
     UserGroups,
@@ -227,6 +230,7 @@ enum WriteOperation<'a> {
     WriteGroupCreate(&'a GroupCreateChange),
     WriteChannelCreate(&'a ChannelCreateChange),
     WriteChannelMutation(&'a ChannelMutationChange),
+    WriteRealmExport(&'a RealmExportChange),
     WriteGroupMembership(&'a GroupMembershipChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -316,6 +320,7 @@ impl WriteOperation<'_> {
                 | Self::WriteGroupDeactivate(_)
                 | Self::WriteGroupCreate(_)
                 | Self::WriteChannelCreate(_)
+                | Self::WriteRealmExport(_)
                 | Self::WritePushRegistration(_)
                 | Self::WriteApiKey(_)
                 | Self::WriteGroupMembership(_)
@@ -420,6 +425,7 @@ impl Endpoint {
             Self::FetchMessages => "get_messages_backend",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
+            Self::RealmExportWrite => "export_realm",
             Self::InvitationList => "get_user_invites",
             Self::MultiuseInviteWrite => "generate_multiuse_invite_backend",
             Self::UserGroups => "get_user_groups",
@@ -622,6 +628,7 @@ impl Endpoint {
             | Self::GroupCreateWrite
             | Self::ChannelCreateWrite
             | Self::ChannelMutationWrite(_)
+            | Self::RealmExportWrite
             | Self::GroupMembershipWrite
             | Self::DeviceWrite
             | Self::PushTokenWrite
@@ -1034,6 +1041,7 @@ pub(super) struct UserReads {
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
+    realm_export_queue: Option<&'static str>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -1162,6 +1170,7 @@ impl UserReads {
                         || settings.group_create_writes
                         || settings.channel_create_writes
                         || settings.channel_mutation_writes
+                        || settings.realm_export_queue.is_some()
                         || settings.group_membership_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
@@ -1190,6 +1199,7 @@ impl UserReads {
                         .is_some_and(|s| s.inline_image_preview.is_some()),
                     settings.presence_writes.is_some(),
                     settings.message_read_mobile_shards,
+                    settings.realm_export_queue,
                 )
                 .await?,
             ),
@@ -1234,6 +1244,9 @@ impl UserReads {
             }
             None if settings.group_membership_writes => {
                 return Err("User group membership writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.realm_export_queue.is_some() => {
+                return Err("Realm export requests require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.channel_create_writes || settings.channel_mutation_writes => {
                 return Err("Channel writes require ZULIP_RUST_AMQP_URL".into());
@@ -1376,6 +1389,7 @@ impl UserReads {
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
+            realm_export_queue: settings.realm_export_queue,
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -3837,6 +3851,30 @@ pub(super) async fn write_channel_mutation(
     .await
 }
 
+pub(super) async fn request_realm_export(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_exports::django_fallback(browser);
+    };
+    let Some(change) = RealmExportChange::from_form(&form) else {
+        return realm_exports::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteRealmExport(&change), Ok(form))),
+        Some(Endpoint::RealmExportWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_channel_create(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5204,7 +5242,7 @@ async fn respond_with_target(
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
-            Some(WriteOperation::WriteChannelCreate(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteChannelCreate(_) | WriteOperation::WriteRealmExport(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteChannelMutation(change)) => change.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
@@ -5316,6 +5354,7 @@ async fn respond_with_target(
         let mut prepared_group_create = None;
         let mut prepared_channel_create = None;
         let mut prepared_channel_mutation = None;
+        let mut prepared_realm_export = None;
         let mut message_content_writer = None;
         let mut prepared_message_delete = None;
         let mut prepared_message_content = None;
@@ -5399,6 +5438,17 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteRealmExport(change)) = write {
+                let Some(origin) = state.local_export_origins.get(&user.realm_id) else {
+                    delegate = true;
+                    return Ok(String::new());
+                };
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm_export = change.prepare(writer.transaction().await?, user.id, user.realm_id, origin).await?;
+                if prepared_realm_export.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5718,6 +5768,17 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteRealmExport(change)) = write {
+                let Some(origin) = state.local_export_origins.get(&user.realm_id) else {
+                    delegate = true;
+                    return Ok(String::new());
+                };
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm_export = change.prepare(writer.transaction().await?, user.id, user.realm_id, origin).await?;
+                if prepared_realm_export.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6080,6 +6141,24 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_realm_export {
+                let activity = state.activity.as_ref().expect("realm export requests require RabbitMQ");
+                let queue = state.realm_export_queue.expect("realm export queue is configured");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                prepared.transaction.commit().await?;
+                activity.notify_queues(queues, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm realm export event for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                activity.publish(queue, serde_json::json!({"type":"realm_export", "user_profile_id":user_id, "realm_export_id":prepared.id})).await.map_err(|error| {
+                    eprintln!("Could not confirm realm export job for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, realm_export_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"id\":{}{extra}}}
+", prepared.id));
+            }
             if let Some(prepared) = prepared_channel_mutation {
                 let WriteOperation::WriteChannelMutation(change) = write else {
                     unreachable!("prepared channel mutation requires a write");
@@ -7068,6 +7147,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteGroupCreate(_)
                 | WriteOperation::WriteChannelCreate(_)
                 | WriteOperation::WriteChannelMutation(_)
+                | WriteOperation::WriteRealmExport(_)
                 | WriteOperation::WriteGroupMembership(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
@@ -7161,7 +7241,9 @@ async fn respond_with_target(
     if delegate {
         return match endpoint {
             Endpoint::Reminders => reminder_write::django_fallback(browser),
-            Endpoint::RealmExports => realm_exports::django_fallback(browser),
+            Endpoint::RealmExports | Endpoint::RealmExportWrite => {
+                realm_exports::django_fallback(browser)
+            }
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
             Endpoint::DeviceWrite => device_write::django_fallback(),
@@ -7531,6 +7613,7 @@ fn error_response(
             | Endpoint::GroupCreateWrite
             | Endpoint::ChannelCreateWrite
             | Endpoint::ChannelMutationWrite(_)
+            | Endpoint::RealmExportWrite
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
             | Endpoint::MessageContentWrite

@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
-use tokio_postgres::{Client, Error};
+use tokio_postgres::{Error, GenericClient};
 
 pub(super) const PATH: &str = "/api/v1/export/realm";
 pub(super) const SESSION_PATH: &str = "/json/export/realm";
@@ -57,7 +57,7 @@ pub(super) fn valid_origin(origin: &str) -> bool {
 }
 
 pub(super) async fn read(
-    database: &Client,
+    database: &impl GenericClient,
     user_id: i32,
     realm_id: i32,
     origin: &str,
