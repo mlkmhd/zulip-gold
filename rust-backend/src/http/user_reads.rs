@@ -44,6 +44,7 @@ use super::{
     emoji_request::InvalidEmoji,
     export_consents,
     form::{Form, FormError},
+    group_create_write::{self, Change as GroupCreateChange},
     group_detail_request::{self, DetailKind, DetailReadError},
     group_listing_request::{self, ReadError as GroupReadError},
     group_membership_write::{self, Change as GroupMembershipChange},
@@ -128,6 +129,7 @@ enum Endpoint {
     PushTokenWrite,
     PushRegistrationWrite,
     GroupMetadataWrite,
+    GroupCreateWrite,
     GroupMembershipWrite,
     RealmPlaygrounds,
     RealmEmoji,
@@ -201,6 +203,7 @@ enum WriteOperation<'a> {
     WritePushToken(&'a PushTokenChange),
     WritePushRegistration(&'a PushRegistrationChange),
     WriteGroupMetadata(&'a GroupMetadataChange),
+    WriteGroupCreate(&'a GroupCreateChange),
     WriteGroupMembership(&'a GroupMembershipChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -279,6 +282,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::WriteGroupCreate(_)
                 | Self::WritePushRegistration(_)
                 | Self::WriteGroupMembership(_)
                 | Self::CreateMultiuseInvite(_)
@@ -320,6 +324,7 @@ impl Endpoint {
             Self::RealmDomains => "list_realm_domains",
             Self::RealmUserDefaults => "update_realm_user_settings_defaults",
             Self::GroupMetadataWrite => "edit_user_group",
+            Self::GroupCreateWrite => "add_user_group",
             Self::GroupMembershipWrite => "update_user_group_backend",
             Self::DeviceWrite | Self::PushTokenWrite => {
                 unreachable!("device writes select the activity name")
@@ -564,6 +569,7 @@ impl Endpoint {
             | Self::RealmUserDefaults
             | Self::MultiuseInviteWrite
             | Self::GroupMetadataWrite
+            | Self::GroupCreateWrite
             | Self::GroupMembershipWrite
             | Self::DeviceWrite
             | Self::PushTokenWrite
@@ -1092,6 +1098,7 @@ impl UserReads {
                         || settings.local_push_token_writes
                         || settings.push_registration_mobile_shards.is_some()
                         || settings.group_metadata_writes
+                        || settings.group_create_writes
                         || settings.group_membership_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
@@ -1162,6 +1169,9 @@ impl UserReads {
             }
             None if settings.group_membership_writes => {
                 return Err("User group membership writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.group_create_writes => {
+                return Err("User group creation requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.group_metadata_writes => {
                 return Err("User group metadata writes require ZULIP_RUST_AMQP_URL".into());
@@ -3674,6 +3684,30 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_group_create(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return group_create_write::django_fallback(browser);
+    };
+    let Some(change) = GroupCreateChange::from_form(&form) else {
+        return group_create_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteGroupCreate(&change), Ok(form))),
+        Some(Endpoint::GroupCreateWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_group_membership(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4776,7 +4810,7 @@ async fn respond_with_target(
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageContent(_)) => endpoint.activity_name(),
-            Some(WriteOperation::WriteGroupMembership(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
             Some(WriteOperation::CreateMultiuseInvite(_)) => endpoint.activity_name(),
@@ -4873,6 +4907,7 @@ async fn respond_with_target(
         let mut channel_email = None;
         let mut group_writer = None;
         let mut prepared_group_metadata = None;
+        let mut prepared_group_create = None;
         let mut message_content_writer = None;
         let mut prepared_message_content = None;
         let mut registration_writer = None;
@@ -4927,7 +4962,14 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
-            if let Some(WriteOperation::WriteGroupMembership(change)) = write {
+            if let Some(WriteOperation::WriteGroupCreate(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_group_create = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_group_create.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteGroupMembership(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_membership = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_group_membership.is_none() {
@@ -5172,7 +5214,14 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
-            if let Some(WriteOperation::WriteGroupMembership(change)) = write {
+            if let Some(WriteOperation::WriteGroupCreate(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_group_create = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_group_create.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteGroupMembership(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_membership = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_group_membership.is_none() {
@@ -5480,6 +5529,19 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_group_create {
+                let activity = state.activity.as_ref().expect("group creation requires RabbitMQ");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                prepared.transaction.commit().await?;
+                activity.notify_queues(queues, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm group creation event for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let id = prepared.id;
+                let extra = ignored_parameters(&form, group_create_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"group_id\":{id}{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_group_membership {
                 let activity = state.activity.as_ref().expect("group membership writes require RabbitMQ");
                 let queues = activity.notification_queues(realm_id, &prepared.recipients)
@@ -6328,6 +6390,7 @@ async fn respond_with_target(
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
+                | WriteOperation::WriteGroupCreate(_)
                 | WriteOperation::WriteGroupMembership(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
@@ -6428,6 +6491,7 @@ async fn respond_with_target(
             Endpoint::PushTokenWrite => push_token_write::django_fallback(browser),
             Endpoint::PushRegistrationWrite => push_registration_write::django_fallback(browser),
             Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
+            Endpoint::GroupCreateWrite => group_create_write::django_fallback(browser),
             Endpoint::GroupMembershipWrite => group_membership_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
@@ -6771,6 +6835,7 @@ fn error_response(
             | Endpoint::RealmUserDefaults
             | Endpoint::MultiuseInviteWrite
             | Endpoint::GroupMetadataWrite
+            | Endpoint::GroupCreateWrite
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
             | Endpoint::MessageContentWrite

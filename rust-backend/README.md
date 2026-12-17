@@ -2431,6 +2431,21 @@ includes together. Run `tests/check_realm_domain_writes.py --multiuse-invites`
 in the isolated staging fixture to check assignment permissions, expiry,
 confirmation rows, accounting, recipients and rollback.
 
+## Create user groups with default permissions through Rust
+
+Set `ZULIP_RUST_GROUP_CREATE_WRITES=1` for `POST /api/v1/user_groups/create`
+and `/json/user_groups/create`. The listener needs PostgreSQL and RabbitMQ.
+Browser requests use signed sessions and CSRF. Rust checks the permission
+to create groups and eligibility of the initial members. It stores the group,
+its default permissions and creator memberships, and its audit entries in a
+single transaction. The new group event goes to active users after commit.
+Django handles custom permissions, subgroups and validation errors.
+
+Use the private nginx `group-create-write-map.conf` and
+`group-create-write-routes.conf` includes together. Run
+`tests/check_realm_domain_writes.py --group-create` to compare creation,
+permissions, database rows, audit entries, events and rollback.
+
 ## Update supported user group memberships through Rust
 
 Set `ZULIP_RUST_GROUP_MEMBERSHIP_WRITES=1` to enable `POST` on

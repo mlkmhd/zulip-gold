@@ -33,6 +33,17 @@ pub(super) struct Prepared<'a> {
     pub recipients: Vec<i32>,
 }
 
+pub(super) fn supported_name(name: &str) -> bool {
+    !name
+        .trim_matches(crate::draft_text::is_python_whitespace)
+        .is_empty()
+        && !name.contains('\0')
+        && name.chars().count() <= 100
+        && !["@", "role:", "user:", "stream:", "channel:"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
 impl Change {
     pub fn from_form(id: i64, form: &Form) -> Option<Self> {
         if form.value("method").is_some()
@@ -47,14 +58,8 @@ impl Change {
         if name.is_none() && description.is_none() {
             return None;
         }
-        if name.is_some_and(|name| {
-            name.trim().is_empty()
-                || name.contains('\0')
-                || name.chars().count() > 100
-                || ["@", "role:", "user:", "stream:", "channel:"]
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
-        }) || description.is_some_and(|value| value.contains('\0'))
+        if name.is_some_and(|name| !supported_name(name))
+            || description.is_some_and(|value| value.contains('\0'))
         {
             return None;
         }

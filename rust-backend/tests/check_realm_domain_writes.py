@@ -360,6 +360,9 @@ def main() -> None:
     additional.add_argument(
         "--message-edits", action="store_true", help="replay direct message edits"
     )
+    additional.add_argument(
+        "--group-create", action="store_true", help="replay user group creation"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -408,6 +411,7 @@ def main() -> None:
         or args.group_membership
         or args.push_registration
         or args.message_edits
+        or args.group_create
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -577,6 +581,12 @@ def main() -> None:
         from check_multiuse_invite_write import policy_environment as cache_environment
 
         flag, routes_map, check = CONFIG, MULTIUSE_INVITE_MAP, exercise_multiuse_invite
+    elif args.group_create:
+        from check_group_create_write import CONFIG
+        from check_group_create_write import MAP as GROUP_CREATE_MAP
+        from check_group_create_write import exercise as exercise_group_creation
+
+        flag, routes_map, check = CONFIG, GROUP_CREATE_MAP, exercise_group_creation
     elif args.group_membership:
         from check_group_membership import CONFIG
         from check_group_membership import MAP as GROUP_MEMBERSHIP_MAP
