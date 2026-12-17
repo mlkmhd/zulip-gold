@@ -23,6 +23,7 @@ use tokio_postgres::Client;
 use super::avatar_reset;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
+use super::realm_settings_write::{self, Change as RealmSettingsChange};
 use super::user_name_write::{self, Change as UserNameChange};
 use super::user_topics::{self, TopicUpdate};
 use super::{
@@ -183,6 +184,7 @@ enum Endpoint {
     UserDirectory,
     ChannelIcon(Option<i64>),
     RealmIcon,
+    RealmSettingsWrite,
     RealmAssetWrite,
     UserNameWrite,
     AvatarReset,
@@ -234,6 +236,7 @@ enum WriteOperation<'a> {
     WriteMessageInteraction(&'a MessageInteraction),
     RealmDomain(&'a RealmDomainChange),
     RealmUserDefaults(&'a RealmUserDefaultsChange),
+    WriteRealmSettings(&'a RealmSettingsChange),
     WriteRealmAsset(&'a RealmAssetChange),
     WriteUserName(&'a UserNameChange),
     ResetAvatar,
@@ -430,6 +433,7 @@ impl Endpoint {
             Self::RealmIcon => "get_icon_backend",
             Self::UserNameWrite => unreachable!("user name changes select the activity name"),
             Self::AvatarReset => "delete_avatar_backend",
+            Self::RealmSettingsWrite => "update_realm",
             Self::RealmAssetWrite => unreachable!("realm asset writes select the activity name"),
             Self::RealmLogo => "get_logo_backend",
             Self::SinglePresence => "get_presence_backend",
@@ -660,6 +664,7 @@ impl Endpoint {
             | Self::ChannelMutationWrite(_)
             | Self::RealmExportWrite
             | Self::RealmExportDelete
+            | Self::RealmSettingsWrite
             | Self::RealmAssetWrite
             | Self::UserNameWrite
             | Self::AvatarReset
@@ -1070,6 +1075,7 @@ pub(super) struct UserReads {
     directory_rehearsal: Option<Arc<user_directory::Rehearsal>>,
     channel_icon_rehearsal: Option<Arc<channel_icon::Rehearsal>>,
     realm_asset_policy: Option<Arc<realm_assets::Policy>>,
+    realm_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
     realm_asset_cache: Option<Arc<api_key_write::CacheManifest>>,
     user_name_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_reset_cache: Option<Arc<api_key_write::CacheManifest>>,
@@ -1216,6 +1222,7 @@ impl UserReads {
                         || settings.channel_mutation_writes
                         || settings.realm_export_queue.is_some()
                         || settings.local_export_delete_root.is_some()
+                        || settings.realm_settings_cache_manifest.is_some()
                         || settings.realm_asset_cache_manifest.is_some()
                         || settings.user_name_cache_manifest.is_some()
                         || settings.avatar_reset_cache_manifest.is_some()
@@ -1309,6 +1316,9 @@ impl UserReads {
                 || settings.avatar_reset_cache_manifest.is_some() =>
             {
                 return Err("User profile writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.realm_settings_cache_manifest.is_some() => {
+                return Err("Realm settings writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.realm_asset_cache_manifest.is_some() => {
                 return Err("Realm asset writes require ZULIP_RUST_AMQP_URL".into());
@@ -1458,6 +1468,11 @@ impl UserReads {
                 .transpose()?
                 .map(Arc::new),
             avatar_changes_disabled: settings.avatar_changes_disabled,
+            realm_settings_cache: settings
+                .realm_settings_cache_manifest
+                .map(api_key_write::CacheManifest::load)
+                .transpose()?
+                .map(Arc::new),
             realm_asset_cache: settings
                 .realm_asset_cache_manifest
                 .map(api_key_write::CacheManifest::load)
@@ -4010,6 +4025,30 @@ pub(super) async fn reset_avatar(
     .await
 }
 
+pub(super) async fn update_realm_settings(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_settings_write::django_fallback(browser);
+    };
+    let Some(change) = RealmSettingsChange::from_form(&form) else {
+        return realm_settings_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteRealmSettings(&change), Ok(form))),
+        Some(Endpoint::RealmSettingsWrite),
+    )
+    .await
+}
+
 pub(super) async fn delete_realm_asset(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5524,6 +5563,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteChannelCreate(_) | WriteOperation::WriteRealmExport(_) | WriteOperation::DeleteRealmExport(_) | WriteOperation::DeleteAttachment(_) | WriteOperation::UploadAttachment(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteChannelMutation(change)) => change.activity_name(),
+            Some(WriteOperation::WriteRealmSettings(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteRealmAsset(change)) => change.activity_name(),
             Some(WriteOperation::WriteUserName(change)) => change.activity_name(),
             Some(WriteOperation::ResetAvatar) => endpoint.activity_name(),
@@ -5642,6 +5682,7 @@ async fn respond_with_target(
         let mut prepared_export_delete = None;
         let mut prepared_attachment_delete = None;
         let mut prepared_attachment_upload = None;
+        let mut prepared_realm_settings = None;
         let mut prepared_realm_asset = None;
         let mut prepared_user_name = None;
         let mut prepared_avatar_reset = None;
@@ -5744,6 +5785,14 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled).await?;
                 if prepared_avatar_reset.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteRealmSettings(change)) = write {
+                let manifest = state.realm_settings_cache.as_ref().expect("realm settings cache is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm_settings = change.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                if prepared_realm_settings.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6134,6 +6183,14 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled).await?;
                 if prepared_avatar_reset.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteRealmSettings(change)) = write {
+                let manifest = state.realm_settings_cache.as_ref().expect("realm settings cache is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm_settings = change.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                if prepared_realm_settings.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6575,6 +6632,28 @@ async fn respond_with_target(
                 }
                 let url = serde_json::to_string(&prepared.url).expect("avatar URL serializes");
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"avatar_url\":{url}}}\n"));
+            }
+            if let Some(mut prepared) = prepared_realm_settings {
+                if prepared.events.is_empty() {
+                    prepared.transaction.commit().await?;
+                } else {
+                    let activity = state.activity.as_ref().expect("realm settings writes require RabbitMQ");
+                    let manifest = state.realm_settings_cache.as_ref().expect("realm settings cache is configured");
+                    let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                        .await.ok_or(ApiError::NotificationUnavailable)?;
+                    manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                    prepared.transaction.commit().await?;
+                    manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                    for event in prepared.events {
+                        activity.notify_queues(queues.clone(), event).await.map_err(|error| {
+                            eprintln!("Could not confirm realm settings change for realm {realm_id}: {error}");
+                            ApiError::NotificationUnavailable
+                        })?;
+                    }
+                }
+                prepared.changed.insert("result".to_owned(), serde_json::json!("success"));
+                prepared.changed.insert("msg".to_owned(), serde_json::json!(""));
+                return Ok(format!("{}\n", serde_json::Value::Object(prepared.changed)));
             }
             if let Some(prepared) = prepared_realm_asset {
                 let activity = state.activity.as_ref().expect("realm asset writes require RabbitMQ");
@@ -7661,6 +7740,7 @@ async fn respond_with_target(
                 | WriteOperation::DeleteRealmExport(_)
                 | WriteOperation::DeleteAttachment(_)
                 | WriteOperation::UploadAttachment(_)
+                | WriteOperation::WriteRealmSettings(_)
                 | WriteOperation::WriteRealmAsset(_)
                 | WriteOperation::WriteUserName(_)
                 | WriteOperation::ResetAvatar
@@ -7781,6 +7861,7 @@ async fn respond_with_target(
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
             Endpoint::AttachmentUpload => attachment_upload::django_fallback(browser),
+            Endpoint::RealmSettingsWrite => realm_settings_write::django_fallback(browser),
             Endpoint::RealmAssetWrite => realm_asset_write::django_fallback(browser),
             Endpoint::UserNameWrite => user_name_write::django_fallback(browser),
             Endpoint::AvatarReset => avatar_reset::django_fallback(browser),
@@ -8174,6 +8255,7 @@ fn error_response(
             | Endpoint::ChannelMutationWrite(_)
             | Endpoint::RealmExportWrite
             | Endpoint::RealmExportDelete
+            | Endpoint::RealmSettingsWrite
             | Endpoint::RealmAssetWrite
             | Endpoint::UserNameWrite
             | Endpoint::AvatarReset

@@ -2925,6 +2925,21 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Update boolean organization settings through Rust
+
+Set `ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST` to opt in to
+`PATCH /api/v1/realm` and `PATCH /json/realm` for basic boolean
+settings. The listener applies the administrator and plan checks,
+records old and new values in the audit log, refreshes cached active
+profiles and publishes realm events in Django's field order. Changes
+to spectator access also invalidate the visibility of live and
+archived attachments. Requests containing other settings go to Django.
+
+Enable `realm-settings-write-map.conf` and
+`realm-settings-write-routes.conf` together for private staging.
+`check_realm_domain_writes.py --realm-settings-write` checks both aliases,
+audit and event order, cache effects and routing rollback.
+
 ## Reset realm icons and logos through Rust
 
 Configure `ZULIP_RUST_REALM_ASSET_POLICY` and

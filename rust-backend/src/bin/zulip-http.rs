@@ -783,6 +783,9 @@ async fn user_read_router(
                 .as_deref()
                 .map(Path::new),
             avatar_changes_disabled: enabled("ZULIP_RUST_AVATAR_CHANGES_DISABLED")?,
+            realm_settings_cache_manifest: env::var_os("ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST")
+                .as_deref()
+                .map(Path::new),
             realm_asset_cache_manifest: env::var_os("ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST")
                 .as_deref()
                 .map(Path::new),

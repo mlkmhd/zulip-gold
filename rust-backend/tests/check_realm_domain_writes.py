@@ -409,6 +409,9 @@ def main() -> None:
     additional.add_argument(
         "--user-name-writes", action="store_true", help="replay user name updates"
     )
+    additional.add_argument(
+        "--realm-settings-write", action="store_true", help="replay realm settings writes"
+    )
     additional.add_argument("--avatar-reset", action="store_true", help="replay own avatar resets")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
@@ -472,6 +475,7 @@ def main() -> None:
         or args.attachment_upload
         or args.realm_asset_writes
         or args.user_name_writes
+        or args.realm_settings_write
         or args.avatar_reset
         or args.thumbnail_status
     ):
@@ -734,6 +738,13 @@ def main() -> None:
         from check_avatar_reset import exercise as exercise_avatar_reset
 
         flag, routes_map, check = CONFIG, AVATAR_RESET_MAP, exercise_avatar_reset
+    elif args.realm_settings_write:
+        from check_realm_settings_write import CONFIG
+        from check_realm_settings_write import MAP as REALM_SETTINGS_WRITE_MAP
+        from check_realm_settings_write import exercise as exercise_realm_settings_writes
+        from check_realm_settings_write import settings_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, REALM_SETTINGS_WRITE_MAP, exercise_realm_settings_writes
     elif args.realm_asset_writes:
         from check_realm_asset_write import CONFIG
         from check_realm_asset_write import MAP as REALM_ASSET_WRITE_MAP

@@ -117,6 +117,7 @@ mod realm_exports;
 mod realm_linkifier_write;
 mod realm_playgrounds;
 pub mod realm_presence;
+mod realm_settings_write;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
 mod realm_user_defaults_write;
@@ -224,6 +225,7 @@ pub struct UserReadConfig<'a> {
     pub profile_data_writes: bool,
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
+    pub realm_settings_cache_manifest: Option<&'a Path>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
     pub user_name_cache_manifest: Option<&'a Path>,
     pub avatar_reset_cache_manifest: Option<&'a Path>,
@@ -311,6 +313,7 @@ pub async fn router_with_user_reads(
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
     let realm_asset_reads = config.realm_asset_policy.is_some();
+    let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
     let user_name_writes = config.user_name_cache_manifest.is_some();
     let avatar_resets = config.avatar_reset_cache_manifest.is_some();
@@ -543,6 +546,7 @@ pub async fn router_with_user_reads(
                 || attachment_urls
                 || realm_export_writes
                 || realm_export_deletes
+                || realm_settings_writes
                 || realm_asset_writes
                 || user_name_writes
                 || avatar_resets
@@ -1344,6 +1348,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(avatar_reset::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(avatar_reset::SESSION_PATH, write);
+        }
+    }
+    if realm_settings_writes {
+        let write = axum::routing::patch(user_reads::update_realm_settings)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(realm_settings_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(realm_settings_write::SESSION_PATH, write);
         }
     }
     if realm_asset_writes {
