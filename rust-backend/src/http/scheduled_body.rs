@@ -1,10 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    draft_text::{MESSAGE_TRUNCATION_SUFFIX, normalize_body},
-    markdown_code::escape_code,
-    markdown_emphasis::find_emphasis,
-    markdown_upload::local_upload_path,
+    draft_text::MESSAGE_TRUNCATION_SUFFIX, markdown_code::escape_code,
+    markdown_emphasis::find_emphasis, markdown_upload::local_upload_path,
 };
 
 fn word_char(ch: char) -> bool {
@@ -195,8 +193,15 @@ impl Body {
         Self::parse_for_realm(raw, max_length, None)
     }
 
-    pub fn parse_for_realm(raw: &str, max_length: usize, realm_url: Option<&str>) -> Option<Self> {
-        let content = normalize_body(raw, max_length).ok()?.into_owned();
+    #[cfg(test)]
+    fn parse_for_realm(raw: &str, max_length: usize, realm_url: Option<&str>) -> Option<Self> {
+        let content = crate::draft_text::normalize_body(raw, max_length)
+            .ok()?
+            .into_owned();
+        Self::render(content, realm_url)
+    }
+
+    pub fn render(content: String, realm_url: Option<&str>) -> Option<Self> {
         let mut html = String::new();
         let mut uploads = BTreeSet::new();
         let mut paragraph = false;

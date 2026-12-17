@@ -63,6 +63,7 @@ mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_messages;
 mod scheduled_permissions;
+mod scheduled_recipients;
 mod scheduled_write;
 mod session;
 pub mod single_presence;

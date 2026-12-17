@@ -1168,6 +1168,7 @@ enum ApiError {
     ScheduledJobNotFound(JobKind),
     ScheduledMessageAlreadySent,
     ScheduledBadRequest(&'static str),
+    ScheduledInvalidUser(i32),
     ScheduledChannel(ChannelError),
     ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
@@ -1715,6 +1716,7 @@ fn require_scheduled_write(
         Preparation::Ready(write) => Ok(write),
         Preparation::Missing => Err(ApiError::ScheduledJobNotFound(JobKind::Message)),
         Preparation::Delivered => Err(ApiError::ScheduledMessageAlreadySent),
+        Preparation::InvalidUser(id) => Err(ApiError::ScheduledInvalidUser(id)),
         Preparation::ChannelError(error) => Err(ApiError::ScheduledChannel(error)),
         Preparation::NeedsTime => Err(ApiError::ScheduledDeliveryTimeNotInFuture),
         Preparation::BadHeader(reason) | Preparation::Rejected(reason) => {
@@ -3012,6 +3014,11 @@ fn error_response(
             },
         ),
         ApiError::ScheduledBadRequest(reason) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", reason),
+        ApiError::ScheduledInvalidUser(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid user ID {user_id}",
+        ),
         ApiError::ScheduledMessageAlreadySent => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3042,6 +3049,7 @@ fn error_response(
     let message = match &error {
         ApiError::NoPresenceData(raw) => translated.replace("{user_id_or_email}", raw),
         ApiError::Csrf(reason) => translated.replace("{reason}", reason),
+        ApiError::ScheduledInvalidUser(id) => translated.replace("{user_id}", &id.to_string()),
         ApiError::InvalidChannelName(name)
         | ApiError::ScheduledChannel(ChannelError::Inaccessible(name)) => {
             translated.replace("{channel_name}", name)
@@ -3140,6 +3148,7 @@ fn error_response(
         | ApiError::DraftWrite(_)
         | ApiError::ScheduledChannel(_)
         | ApiError::ScheduledBadRequest(_)
+        | ApiError::ScheduledInvalidUser(_)
         | ApiError::ScheduledMessageAlreadySent
         | ApiError::ScheduledDeliveryTimeNotInFuture
         | ApiError::ScheduledJobNotFound(_) => (String::new(), "Accept-Language"),

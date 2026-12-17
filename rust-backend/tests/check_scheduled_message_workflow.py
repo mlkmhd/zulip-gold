@@ -532,14 +532,22 @@ def invalid_inputs(
             ),
             ("to=[]", "Invalid data type for channel ID"),
             ("type=direct&to=10", "Invalid data type for recipients"),
+            ("topic=bad%07topic&content=", "Invalid character in topic, at position 4!"),
+            ("to=0&content=%00", "Message must not contain null bytes"),
         ]
         creates = [
             ("type=channel&to=[]", "Invalid data type for channel ID"),
             ("type=stream&to=10", "Missing topic"),
         ]
+        destination = "type=channel&to=0&topic=Test"
     else:
+        missing = [999999999, 999999998, peer.id, 999999999]
+        reason = f"Invalid user ID {next(uid for uid in set(missing) if uid != peer.id)}"
+        invalid = urlencode({"to": json.dumps(missing)})
         cases = [
             ("", "Nothing to change"),
+            (f"{invalid}&content=", reason),
+            ("to=[-1,-2]&content=Test", f"Invalid user ID {next(iter({-1, -2}))}"),
             ("type=private", "Recipient required when updating type of scheduled message."),
             ("to=[]", "Message must have recipients"),
             (
@@ -550,22 +558,31 @@ def invalid_inputs(
         creates = [
             ("type=private&to=10", "Invalid data type for recipients"),
             ("type=direct&to=[]", "Message must have recipients"),
+            (f"type=direct&{invalid}", reason),
         ]
+        destination = f"type=direct&to=[{peer.id}]"
+    bad_content = [
+        ("content=", "Message must not be empty"),
+        ("content=%0A%1C%20", "Message must not be empty"),
+        ("content=abc%00def", "Message must not contain null bytes"),
+    ]
     for path in (API, WEB):
-        for fields, reason in cases:
+        for fields, reason in cases + bad_content:
             response = request(
                 proxy, owner, "PATCH", f"{path}/{id}", upstream, body=fields, status=400
             )
             assert json.loads(response[1])["msg"] == reason, fields
             replies.append(response)
-        for fields, reason in creates:
+        for fields, reason in [(f"{fields}&content=Test", reason) for fields, reason in creates] + [
+            (f"{destination}&{fields}", reason) for fields, reason in bad_content
+        ]:
             response = request(
                 proxy,
                 owner,
                 "POST",
                 path,
                 upstream,
-                body=f"{fields}&content=Test&scheduled_delivery_timestamp={when}",
+                body=f"{fields}&scheduled_delivery_timestamp={when}",
                 status=400,
             )
             assert json.loads(response[1])["msg"] == reason, fields
@@ -1163,6 +1180,16 @@ def check_accounting(
         activity.assert_empty()
         write("PATCH", detail, upstream, update, status=400, type="private")
         write("PATCH", f"{API}/{id}", upstream, update, status=400, to="[]")
+        write("PATCH", detail, upstream, update, status=400, content="\n ")
+        write(
+            "PATCH",
+            f"{API}/{id}",
+            upstream,
+            update,
+            status=400,
+            to="[999999999,999999998]",
+            content="\x00",
+        )
         events.assert_empty()
         file = Attachment.objects.create(
             realm=owner.user.realm,
@@ -1240,7 +1267,7 @@ def check_accounting(
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
     successes = 24 if check_channels else 15
-    requests = successes + (9 if check_channels else 6)
+    requests = successes + (15 if check_channels else 12)
     counter.verify_total(requests)
     assert events.count == successes
     assert activity.count == requests

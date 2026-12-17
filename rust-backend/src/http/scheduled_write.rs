@@ -10,10 +10,11 @@ use super::{
     scheduled_body::Body,
     scheduled_messages,
     scheduled_permissions::{self, ChannelError, Decision},
+    scheduled_recipients::invalid_user,
 };
 use crate::{
     client_defaults::default_read_by_sender,
-    draft_text::truncate,
+    draft_text::{BodyError, normalize_body, truncate},
     message_topic::{normalize_channel_topic, validate_topic},
     scheduled_fields::ScheduledJob,
     scheduled_input::{self, ArgumentKind, ScheduledArgument},
@@ -277,16 +278,43 @@ impl ScheduledWrite {
         } else if let Some(reason) = self.recipient_error(None) {
             return Ok(Preparation::Rejected(reason));
         }
-        // Absolute upload links use the authenticated realm's canonical
-        // origin. The proxy host and its TLS scheme may be different.
+        let target = target.expect("creation or locked job supplies target");
         let raw = self
             .content
             .as_deref()
             .or(previous_content.as_deref())
             .expect("content supplied by request or locked job");
-        let Some(body) = Body::parse_for_realm(
-            raw,
-            self.config.max_message_length,
+        let content = match normalize_body(raw, self.config.max_message_length) {
+            Ok(content) => content.into_owned(),
+            Err(error) => {
+                // Addressee.legacy_build validates the recipient IDs or
+                // topic before check_message normalizes the body. Neither
+                // group creation nor posting policy runs for a bad body.
+                match &target {
+                    Target::Direct(ids) => {
+                        if let Some(result) = invalid_user(&transaction, realm, ids).await? {
+                            return Ok(result);
+                        }
+                    }
+                    Target::Channel(_) => {
+                        let raw = topic.as_deref().expect("channel has a topic");
+                        if let Err(index) = normalize_channel_topic(raw, "general chat") {
+                            return Ok(Preparation::ChannelError(ChannelError::InvalidTopic(
+                                index,
+                            )));
+                        }
+                    }
+                }
+                return Ok(Preparation::Rejected(match error {
+                    BodyError::Empty => "Message must not be empty",
+                    BodyError::NullByte => "Message must not contain null bytes",
+                }));
+            }
+        };
+        // Absolute upload links use the authenticated realm's canonical
+        // origin. The proxy host and its TLS scheme may be different.
+        let Some(body) = Body::render(
+            content,
             self.config.realm_urls.get(&realm).map(String::as_str),
         ) else {
             return Ok(Preparation::Delegate);
@@ -302,7 +330,7 @@ impl ScheduledWrite {
                 return Ok(Preparation::Delegate);
             }
         }
-        let destination = match target.expect("creation or locked job supplies target") {
+        let destination = match target {
             Target::Direct(mut members) => {
                 let explicit_sender = self.target.is_some() && members.contains(&sender);
                 members.push(sender);
@@ -317,7 +345,14 @@ impl ScheduledWrite {
                 )
                 .await?
                 {
-                    Decision::Delegate => return Ok(Preparation::Delegate),
+                    Decision::Delegate => {
+                        if let Some(Target::Direct(ids)) = &self.target
+                            && let Some(result) = invalid_user(&transaction, realm, ids).await?
+                        {
+                            return Ok(result);
+                        }
+                        return Ok(Preparation::Delegate);
+                    }
                     Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
                     Decision::Allowed(()) => Destination::Direct(members),
                 }
@@ -379,6 +414,7 @@ pub(super) enum Preparation<'a> {
     Delivered,
     NeedsTime,
     BadHeader(&'static str),
+    InvalidUser(i32),
     Rejected(&'static str),
     ChannelError(ChannelError),
     Ready(Prepared<'a>),

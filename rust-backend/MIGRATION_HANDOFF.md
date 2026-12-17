@@ -13727,3 +13727,25 @@ Median session edits took 30.37 ms in Django and 12.62 ms in Rust.
 Each sample checked the attachment row and owner events. Rust passed
 346 tests with 17 ignored. Both Clippy configurations, focused mypy
 and lint passed. The serial Django suite passed 311 tests.
+
+### Invalid bodies and DM user IDs in scheduled writes
+
+The HTTP handler preserves recipient and topic errors ahead of body
+normalization failures. It rejects empty input, Python whitespace and
+embedded null bytes before channel lookup or DM group creation. When
+several user IDs are missing, the first reported ID depends on the
+order of CPython's integer set. A seeded comparison against Python 3.12
+matched 4096 lists of 1 to 1024 integers including duplicates, collisions
+and negative IDs. The multi-error path delegates longer lists. Requests
+involving other realms still use Django for cross-realm bot resolution.
+
+The isolated rehearsal passed 395 TLS requests and 120 owner events.
+It compared responses on both aliases and verified the stored jobs and
+empty event queue after rejected requests. Across the Django, Rust and
+rollback phases the accounting run saw 39 Redis charges, 39 activity
+records and 24 owner events. Median TLS times across 24 warmed samples
+for a POST with multiple invalid IDs were 12.46 ms for Django and
+10.31 ms for Rust. For a session PATCH with a null byte they were
+11.12 ms and 6.44 ms respectively. The Rust suite passed 347 tests
+with 17 ignored. Both Clippy configurations, focused mypy and lint
+passed. The serial Django suite passed 311 tests.

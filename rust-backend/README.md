@@ -803,6 +803,11 @@ active users and bots in the same realm. Use a JSON list of recipient IDs.
 Rust checks for empty edits and required fields on a type change before
 validating the delivery time. It checks the recipient shape after the
 delivery time and, for edits, after checking ownership and job state.
+Rust reports invalid user IDs and invalid topic characters before empty
+messages or null bytes. It checks channel existence after validating the
+body. For several missing IDs the first error follows CPython's integer
+set order. Such requests with more than 1024 input IDs go to Django,
+as do cross-realm recipients.
 Malformed JSON and unknown message types still go to Django.
 For guests, Rust checks visibility through group membership or shared
 subscriptions before creating a conversation. Realm-wide file visibility
