@@ -10,6 +10,7 @@ use std::{
 
 use axum::{
     Extension,
+    body::Body,
     extract::{ConnectInfo, Path, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, uri::Authority},
     response::{IntoResponse, Response},
@@ -17,6 +18,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio_postgres::Client;
 
+use super::realm_assets::{self, Asset};
 use super::{
     DraftWriteConfig, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
@@ -82,6 +84,8 @@ enum Endpoint {
     EmailPeerProfile,
     UserDirectory,
     ChannelIcon(Option<i64>),
+    RealmIcon,
+    RealmLogo,
     SinglePresence,
     RealmPresence,
     OwnSubscriptions,
@@ -159,6 +163,8 @@ impl Endpoint {
             Self::EmailPeerProfile => "get_user_by_email",
             Self::UserDirectory => "get_members_backend",
             Self::ChannelIcon(_) => "serve_channel_icon",
+            Self::RealmIcon => "get_icon_backend",
+            Self::RealmLogo => "get_logo_backend",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
             Self::OwnSubscriptions => "list_subscriptions_backend",
@@ -346,7 +352,9 @@ impl Endpoint {
                     serde_json::to_string(&payload).expect("realm presence serializes to JSON");
                 return Ok(body[1..body.len() - 1].to_owned());
             }
-            Self::ChannelIcon(_) => unreachable!("channel icons return a binary response"),
+            Self::ChannelIcon(_) | Self::RealmIcon | Self::RealmLogo => {
+                unreachable!("asset reads return a separate response")
+            }
             Self::UserDirectory => {
                 return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
@@ -708,6 +716,7 @@ pub(super) struct UserReads {
     peer_email_rehearsal: Option<Arc<peer_profile_card::EmailRehearsal>>,
     directory_rehearsal: Option<Arc<user_directory::Rehearsal>>,
     channel_icon_rehearsal: Option<Arc<channel_icon::Rehearsal>>,
+    realm_asset_policy: Option<Arc<realm_assets::Policy>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
@@ -848,6 +857,7 @@ impl UserReads {
             peer_email_rehearsal: settings.peer_email_rehearsal.map(Arc::new),
             directory_rehearsal: settings.directory_rehearsal.map(Arc::new),
             channel_icon_rehearsal: settings.channel_icon_rehearsal.map(Arc::new),
+            realm_asset_policy: settings.realm_asset_policy.map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
@@ -1289,6 +1299,22 @@ pub(super) async fn get(
     headers: HeaderMap,
 ) -> Response {
     respond(state, peer, uri, headers, None, None).await
+}
+
+pub(super) async fn get_realm_asset(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let response = respond(state, peer, uri, headers, None, None).await;
+    if method == Method::HEAD && response.status() == StatusCode::FOUND {
+        // Django's HEAD redirect omits Content-Length. Axum sets it from
+        // the size hint before stripping the body.
+        return response.map(|body| Body::from_stream(body.into_data_stream()));
+    }
+    response
 }
 
 pub(super) async fn get_group_detail(
@@ -1861,6 +1887,8 @@ async fn respond_with_target(
             Endpoint::RealmPresence
         }
         realm_emoji::PATH | realm_emoji::SESSION_PATH => Endpoint::RealmEmoji,
+        realm_assets::ICON_PATH | realm_assets::ICON_SESSION_PATH => Endpoint::RealmIcon,
+        realm_assets::LOGO_PATH | realm_assets::LOGO_SESSION_PATH => Endpoint::RealmLogo,
         custom_profile_fields::PATH | custom_profile_fields::SESSION_PATH => {
             Endpoint::CustomProfileFields
         }
@@ -1883,7 +1911,7 @@ async fn respond_with_target(
     let browser = browser_session.is_some();
     let mut clear_session_cookie = false;
     let mut rate_limit = None;
-    let mut icon_reply = None;
+    let mut asset_reply = None;
     let mut delegate_scheduled = false;
     let data = async {
         let (requested_write, form) = match form {
@@ -1949,7 +1977,7 @@ async fn respond_with_target(
                             "SELECT id FROM zulip.zerver_realm WHERE string_id = $1 AND NOT deactivated",
                             &[&subdomain],
                         ).await?.ok_or(ApiError::MissingAuthentication)?.try_get::<_, i32>(0)?;
-                        icon_reply = Some(channel_icon_reply(&state, &database, None, realm, channel, uri.query()).await?);
+                        asset_reply = Some(channel_icon_reply(&state, &database, None, realm, channel, uri.query()).await?);
                         return Ok(String::new());
                     }
                     if matches!(endpoint, Endpoint::UserDirectory) && requested_write.is_none() {
@@ -2505,7 +2533,23 @@ async fn respond_with_target(
             ));
         }
         if let Endpoint::ChannelIcon(channel) = endpoint {
-            icon_reply = Some(channel_icon_reply(&state, &database, Some(user_id), realm_id, channel, uri.query()).await?);
+            asset_reply = Some(channel_icon_reply(&state, &database, Some(user_id), realm_id, channel, uri.query()).await?);
+            return Ok(String::new());
+        }
+        if matches!(endpoint, Endpoint::RealmIcon | Endpoint::RealmLogo) {
+            let asset = if matches!(endpoint, Endpoint::RealmLogo) {
+                let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+                let night = form.json_bool("night").map_err(ApiError::Form)?
+                    .ok_or(ApiError::Form(FormError::Missing("night")))?;
+                Asset::Logo { night }
+            } else {
+                Asset::Icon
+            };
+            let policy = state.realm_asset_policy.as_deref().expect("realm asset policy configured");
+            let location = realm_assets::redirect_url(&database, realm_id, asset, policy, uri.query())
+                .await?.ok_or(ApiError::DeactivatedRealm)?;
+            let location = HeaderValue::try_from(location).expect("realm asset locations are URI encoded");
+            asset_reply = Some(AssetReply::Redirect(location));
             return Ok(String::new());
         }
         let fields = if matches!(endpoint, Endpoint::SinglePresence) {
@@ -2521,8 +2565,8 @@ async fn respond_with_target(
     if delegate_scheduled {
         return scheduled_messages::django_fallback(browser);
     }
-    let mut response = match (data, icon_reply) {
-        (Ok(_), Some(IconReply::Image(bytes))) => (
+    let mut response = match (data, asset_reply) {
+        (Ok(_), Some(AssetReply::Image(bytes))) => (
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, "image/png"),
@@ -2532,12 +2576,26 @@ async fn respond_with_target(
             bytes,
         )
             .into_response(),
-        (Ok(_), Some(IconReply::NotFound)) => (
+        (Ok(_), Some(AssetReply::NotFound)) => (
             StatusCode::NOT_FOUND,
             [
                 (header::CONTENT_TYPE, "text/html; charset=utf-8"),
                 (header::CACHE_CONTROL, NEVER_CACHE),
                 (header::VARY, "Accept-Language"),
+            ],
+            "",
+        )
+            .into_response(),
+        (Ok(_), Some(AssetReply::Redirect(location))) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, location),
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/html; charset=utf-8"),
+                ),
+                (header::CACHE_CONTROL, HeaderValue::from_static(NEVER_CACHE)),
+                (header::VARY, HeaderValue::from_static("Accept-Language")),
             ],
             "",
         )
@@ -2572,7 +2630,7 @@ async fn respond_with_target(
             );
             let error_language = if scheduled_value_error
                 || typed_value_error
-                    && (matches!(endpoint, Endpoint::ChannelList)
+                    && (matches!(endpoint, Endpoint::ChannelList | Endpoint::RealmLogo)
                         || matches!(uri.path(), dm_pin::PATH | dm_pin::SESSION_PATH))
             {
                 "en"
@@ -2662,9 +2720,10 @@ async fn presence_fields(
     Ok(json[1..json.len() - 1].to_owned())
 }
 
-enum IconReply {
+enum AssetReply {
     NotFound,
     Image(Vec<u8>),
+    Redirect(HeaderValue),
 }
 
 async fn channel_icon_reply(
@@ -2674,7 +2733,7 @@ async fn channel_icon_reply(
     realm: i32,
     channel: Option<i64>,
     query: Option<&str>,
-) -> Result<IconReply, ApiError> {
+) -> Result<AssetReply, ApiError> {
     let channel = channel.ok_or(ApiError::InvalidChannelId)?;
     let policy = state
         .channel_icon_rehearsal
@@ -2698,7 +2757,7 @@ async fn channel_icon_reply(
         }
     };
     match result {
-        IconSelection::NotFound => Ok(IconReply::NotFound),
+        IconSelection::NotFound => Ok(AssetReply::NotFound),
         IconSelection::InvalidChannel => Err(ApiError::InvalidChannelId),
         IconSelection::AuthenticationRequired => Err(ApiError::MissingAuthentication),
         IconSelection::Selected { key, .. } => {
@@ -2710,7 +2769,7 @@ async fn channel_icon_reply(
                         .await
                         .map_err(ApiError::database_unavailable)?
                         .map_err(ApiError::database_unavailable)?;
-                Ok(IconReply::Image(bytes))
+                Ok(AssetReply::Image(bytes))
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -2821,6 +2880,8 @@ fn error_response(
             | Endpoint::EmailPeerProfile
             | Endpoint::UserDirectory
             | Endpoint::ChannelIcon(_)
+            | Endpoint::RealmIcon
+            | Endpoint::RealmLogo
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
             | Endpoint::OwnSubscriptions

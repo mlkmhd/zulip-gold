@@ -14842,3 +14842,26 @@ Both Clippy runs, focused type and lint checks, 419 Rust tests
 (17 ignored) and 333 Django tests passed. Over 24 warmed samples per
 listener, a rejected POST took a median 13.28 ms in Rust and 15.02 ms
 in Django. The rejected session PATCH took 11.59 ms and 18.62 ms.
+
+## گام ۳ — خواندن آیکن و لوگوی سازمان
+
+مسیرهای `GET` و `HEAD` آیکن و لوگو با Basic Auth و نشست امضاشدهٔ
+Django در listener اختیاری Rust اجرا می‌شوند. سیاست اجرا نشانی‌های
+پیش‌فرض و پیشوند ذخیره‌سازی عمومی را از تنظیمات همان استقرار می‌گیرد.
+نسخهٔ فایل، Gravatar، لوگوی شب، طرح محدود و پارامترهای تکراری پرس‌وجو
+در مقایسه با Django بررسی شدند. راه‌اندازی و بازگشت این پایلوت در
+[راهنمای مسیرهای آیکن و لوگو](README.md#read-organization-icon-and-logo-redirects-through-rust)
+آمده است.
+
+۳۶ آزمون Django و مقایسهٔ HTTP مستقیم گذشتند. تمرین nginx با TLS
+خصوصی ۱۲۸ درخواست، ۱۲۰ بار ثبت سهمیه و فعالیت، قطع listener و بازگشت
+به Django را بررسی کرد. برای پاسخ خالی `HEAD`، uWSGI طول صفر می‌فرستد
+و Rust هدر طول را حذف می‌کند. وضعیت، مقصد تغییرمسیر و دیگر هدرهای
+مقایسه‌شده برابر بودند. این دو مسیر داخلی شمار عملیات وب مستقل را به
+۵۲ از ۱۹۰ رساندند. شمار OpenAPI همچنان ۵۲ از ۱۷۱ است.
+
+در ۱۲ نمونهٔ گرم هر مسیر، میانه‌های آیکن و لوگو به‌ترتیب برای Basic
+در Django برابر ۸٫۰۹ و ۹٫۶۹ میلی‌ثانیه و در Rust برابر ۴۹٫۱۱ و ۷٫۸۲
+میلی‌ثانیه بودند. برای نشست، اعداد به‌ترتیب ۲۹٫۴۷ و ۳۴٫۶۳ در Django و
+۸٫۲۳ و ۸٫۶۰ در Rust بودند. این اندازه‌گیری محلی با Redis و RabbitMQ
+انجام شد. اندازه‌گیری روی ingress و ذخیره‌سازی مقصد باقی است.

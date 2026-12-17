@@ -55,6 +55,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_NAVIGATION_VIEW_DETAILS", None)
     env.pop("ZULIP_RUST_DJANGO_SECRET_KEY_FILE", None)
     env.pop("ZULIP_RUST_EMOJI_URL_BASE", None)
+    env.pop("ZULIP_RUST_REALM_ASSET_POLICY", None)
     env.pop("ZULIP_RUST_USER_GROUP_READ_PILOT", None)
     env.pop("ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT", None)
     env.pop("ZULIP_RUST_CLIENT_IP_SOURCE", None)

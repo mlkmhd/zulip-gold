@@ -232,30 +232,25 @@ pub async fn read_public_branding(
 
     let subdomain: String = row.try_get("string_id").map_err(io::Error::other)?;
     let source: String = row.try_get("icon_source").map_err(io::Error::other)?;
-    let icon = if source == "U" {
-        let version: i32 = row.try_get("icon_version").map_err(io::Error::other)?;
-        let base = policy
-            .public_upload_base
-            .as_deref()
-            .unwrap_or("/user_avatars/");
-        if !base.ends_with('/') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid public icon base",
-            ));
-        }
-        format!("{base}{realm_id}/realm/icon.png?version={version}")
-    } else if policy.enable_gravatar {
-        use md5::{Digest, Md5};
-
-        let digest = Md5::digest(subdomain.to_lowercase().as_bytes());
-        format!(
-            "https://secure.gravatar.com/avatar/{:032x}?d=identicon",
-            u128::from_be_bytes(digest.into())
-        )
-    } else {
-        policy.default_icon_url.clone()
-    };
+    let base = policy
+        .public_upload_base
+        .as_deref()
+        .unwrap_or("/user_avatars/");
+    if source == "U" && !base.ends_with('/') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid public icon base",
+        ));
+    }
+    let icon = super::realm_assets::icon_url(
+        realm_id,
+        &subdomain,
+        &source,
+        row.try_get("icon_version").map_err(io::Error::other)?,
+        policy.enable_gravatar,
+        &policy.default_icon_url,
+        base,
+    );
 
     Ok(BrandingRead::Available(PublicBranding {
         realm_url: policy.realm_url(&subdomain),

@@ -1853,6 +1853,42 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Read organization icon and logo redirects through Rust
+
+Set `ZULIP_RUST_REALM_ASSET_POLICY` to a JSON file on the Rust listener.
+It enables GET and HEAD for `/api/v1/realm/icon`, `/api/v1/realm/logo`, and
+the corresponding `/json/` paths. Configure the same PostgreSQL, signed
+sessions, Redis quota and RabbitMQ activity as the other authenticated reads.
+Copy the staging Django settings into the policy. This example uses local
+storage and the default images.
+
+```json
+{
+  "enable_gravatar": true,
+  "default_icon_url": "/static/images/default-avatar.png?version=0",
+  "default_logo_url": "/static/images/logo/zulip-org-logo.svg?version=0",
+  "public_upload_base": "/user_avatars/"
+}
+```
+
+Use the effective URLs from the staging Django staticfiles storage or
+`DEFAULT_AVATAR_URI` and `DEFAULT_LOGO_URI`. For object storage, use the
+matching public asset URL prefix, including its trailing slash. Uploaded
+icons take precedence over Gravatar. Limited plans always use the default
+logo. On the logo route, `night` is a required JSON boolean. The `302`
+redirect preserves the original query, including repeated parameters.
+
+To rehearse routing through nginx, scope `realm-assets-map.conf` to the
+staging host and add `realm-assets-routes.conf` to its `app.d` directory.
+The map sends GET and HEAD to Rust and uses Django for uploads and
+deletions. To roll back, remove the route include, run `nginx -t`,
+and reload nginx. The listener enables these reads only with the policy file.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+  ./tools/test-backend zerver.tests.test_realm_asset_redirect_rust
+```
+
 ## Build an offline bundle for the staged read pilots
 
 The Python wheel and ordinary Zulip release archive do not provide the
@@ -1866,12 +1902,13 @@ python3 rust-backend/tools/build_standalone_bundle.py \
 ```
 
 The archive contains the executable and existing read-only nginx examples
-for twenty-five families: saved snippets, scheduled messages, reminders, realm
+for twenty-seven families: saved snippets, scheduled messages, reminders, realm
 domains, realm linkifiers, custom profile field definitions, channel folders,
 attachments, custom emoji, channel lookups by name, channel details, channel
 listing, channel members, subscribed channel IDs, channel subscription status,
 user-group listing, user-group members and subgroups, one user's group membership,
-user status, message read receipts, authenticated API channel topic history, and
+user status, message read receipts, organization icons and logos,
+authenticated API channel topic history, and
 read-only navigation views, draft lists, personal alert words, and bot storage.
 It contains an exact commit and SHA-256 manifest, but no settings, credentials,
 service installation, or route activation. The executable still expects the matching Zulip environment and,

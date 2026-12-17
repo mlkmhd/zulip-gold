@@ -53,6 +53,8 @@ pub mod peer_profile_card;
 pub mod public_settings;
 mod rate_limit;
 mod read_receipts;
+#[doc(hidden)]
+pub mod realm_assets;
 mod realm_domains;
 mod realm_emoji;
 pub mod realm_presence;
@@ -113,6 +115,7 @@ pub struct UserReadConfig<'a> {
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
     pub export_consents_read_pilot: bool,
+    pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
     pub rate_limit: Option<RateLimitConfig<'a>>,
@@ -181,6 +184,10 @@ pub async fn router_with_user_reads(
 ) -> Result<Router, Box<dyn Error>> {
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
+    let realm_asset_reads = config.realm_asset_policy.is_some();
+    if realm_asset_reads && !browser_enabled {
+        return Err("Realm asset reads require signed Django sessions".into());
+    }
     let user_group_read_pilot = config.user_group_read_pilot;
     if user_group_read_pilot && !browser_enabled {
         return Err("User-group read pilot requires signed Django sessions".into());
@@ -510,6 +517,14 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(export_consents::PATH, read.clone())
             .route(export_consents::SESSION_PATH, read);
+    }
+    if realm_asset_reads {
+        let read = get(user_reads::get_realm_asset);
+        routes = routes
+            .route(realm_assets::ICON_PATH, read.clone())
+            .route(realm_assets::ICON_SESSION_PATH, read.clone())
+            .route(realm_assets::LOGO_PATH, read.clone())
+            .route(realm_assets::LOGO_SESSION_PATH, read);
     }
     if channel_topics {
         routes = routes.route(channel_topics::PATH, get(user_reads::get_channel_topics));

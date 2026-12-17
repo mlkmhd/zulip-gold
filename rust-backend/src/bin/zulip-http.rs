@@ -130,6 +130,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_INVITATION_READ_POLICY").is_some() {
                 return Err("Invitation-list pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_REALM_ASSET_POLICY").is_some() {
+                return Err("Realm asset reads require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG").is_some() {
                 return Err("Local channel icon pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -528,6 +531,9 @@ async fn user_read_router(
             channel_list_read_pilot: enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?,
             read_receipts_read_pilot: enabled("ZULIP_RUST_READ_RECEIPTS_READ_PILOT")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
+            realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
+                .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
+                .transpose()?,
             invitation_policy,
             channel_topics_lowercase_file: channel_topics_lowercase_file.as_deref(),
             emoji_url_base: emoji_url_base.as_deref(),

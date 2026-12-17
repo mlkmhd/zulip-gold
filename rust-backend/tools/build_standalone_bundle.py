@@ -42,6 +42,8 @@ READ_CONFIGS = (
     "profile-fields-routes.conf",
     "read-receipts-map.conf",
     "read-receipts-routes.conf",
+    "realm-assets-map.conf",
+    "realm-assets-routes.conf",
     "realm-domains-map.conf",
     "realm-domains-routes.conf",
     "realm-emoji-map.conf",
