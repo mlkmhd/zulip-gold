@@ -2938,6 +2938,7 @@ def exercise(
         wait_until(current)
 
     def direct_edits(upstream: str) -> list[ReadResult]:
+        from zerver.lib.markdown import markdown_convert
         from zerver.lib.upload import get_emoji_url
         from zerver.models import Attachment, RealmEmoji, RealmFilter, ScheduledMessage
         from zerver.models.realm_emoji import get_name_keyed_dict_for_active_realm_emoji
@@ -3276,7 +3277,7 @@ def exercise(
                 row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert row.content == source and row.has_attachment == visible
                 assert list(row.attachment_set.all()) == ([attachment] if visible else [])
-                assert row.rendered_content == html
+                assert row.rendered_content == html, (source, row.rendered_content, html)
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
 
             href = f"user_uploads/{attachment.path_id}?download=1&version=2"
@@ -3344,6 +3345,25 @@ def exercise(
                 "A & B &amp; &lt; &#38; &#x1F680; `<&amp;>`",
                 "<p>A &amp; B &amp; &lt; &#38; &#x1F680; <code>&lt;&amp;amp;&gt;</code></p>",
             )
+            for outer, inner, path, visible in (
+                ("quote", "text", WEB, False),
+                ("spoiler Intro", "text", API, True),
+                ("quote", "quoted", WEB, True),
+                ("quote", "spoiler Secret", API, False),
+                ("spoiler Intro", "quote", WEB, True),
+                ("spoiler Intro", "spoiler Secret", API, False),
+            ):
+                nested = (
+                    f"{document}\n@**{name}|{peer.id}**\nA < B & #123"
+                    if inner == "text"
+                    else "**Nested**"
+                )
+                after = f"After {document}" if visible else "After"
+                source = f"First\n~~~{outer}\nBefore\n```{inner}\n{nested}\n```\n{after}\n~~~\nLast"
+                reference = markdown_convert(
+                    source, message_realm=owner.user.realm, acting_user=owner.user
+                )
+                check_document(path, visible, source, reference.rendered_content)
             for path, visible in ((WEB, False), (API, True)):
                 text = document if visible else f"`{document}`"
                 quote = f"{greeting}\n> ## فایل\n>\n>> {text}\n\n> End"
@@ -3595,7 +3615,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (276 if channel_writes else 136 if direct_writes else 16)
+    assert events.count == (288 if channel_writes else 148 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

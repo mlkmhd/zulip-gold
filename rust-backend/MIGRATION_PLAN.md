@@ -39,7 +39,7 @@ Successful writes report ignored query and form parameters on both aliases.
 The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
-unordered lists, indented and fenced plain code, fenced quotes and spoilers,
+unordered lists, indented and fenced plain code, nested fenced quotes and spoilers,
 multilingual text, combining marks, literal punctuation, Unicode and custom emoji,
 inline code with same-line backtick delimiters and literal attachment syntax,
 named and numeric HTML references in prose,

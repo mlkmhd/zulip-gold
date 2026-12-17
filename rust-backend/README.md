@@ -915,9 +915,11 @@ writer reads it from `zerver_realm` when the source includes a possible
 fence. The empty language, `text`, `txt` and `plain` are supported.
 The `quote` and `quoted` fence tags produce separate blockquotes.
 The `spoiler` tag renders its optional title and content independently.
-Mentions in spoilers still require the usual permissions. Nested
-fences, empty unclosed quotes, other languages, shebangs and syntax
-highlighting still go to Django.
+Mentions in spoilers still require the usual permissions. Plain code,
+quotes and spoilers can appear inside fenced quotes and spoilers when
+their block boundaries are supported. Fenced code stays literal at every
+level. Empty unclosed quotes, ambiguous closing quote markers, other
+languages, shebangs and syntax highlighting go to Django.
 Blockquotes accept up to 16 nested levels. A line without a quote
 marker can continue the previous quote. Blank lines between quotes
 start new blocks. Document links in a quote can claim attachments,

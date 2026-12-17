@@ -510,119 +510,99 @@ fn indented_code(html: &mut String, lines: &[&str]) -> Option<()> {
     Some(())
 }
 
-// A pair of adjacent fences vanishes before block parsing, so text
-// on either side still belongs to the same table, paragraph or code.
-fn omit_empty_fences<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
-    let mut lines = lines.peekable();
-    let mut active = None;
-    std::iter::from_fn(move || {
-        loop {
-            let line = lines.next()?;
-            if let Some(fence) = active {
-                if line.trim_end_matches(crate::draft_text::is_python_whitespace) == fence {
-                    active = None;
-                }
-            } else if line.starts_with(['`', '~'])
-                && let Some(header) = parse_fence_line(line)
-            {
-                if lines
-                    .next_if(|next| {
-                        next.trim_end_matches(crate::draft_text::is_python_whitespace)
-                            == header.fence
-                    })
-                    .is_some()
-                {
-                    continue;
-                }
-                active = Some(header.fence);
-            }
-            return Some(line);
-        }
-    })
-}
-
 // The whitespace normalizer strips STX from the input before expansion.
-// Only these internal markers can produce the three spoiler tags.
+// These internal placeholders stand for HTML stashed by the fence preprocessor.
 const SPOILER_START: &str = "\x02start";
 const SPOILER_BODY: &str = "\x02body";
 const SPOILER_END: &str = "\x02end";
+const FENCED_CODE: &str = "\x02code:";
 
-enum FenceKind {
-    Code,
-    Quote,
-    Spoiler,
-}
-
-// Quote and spoiler contents still go through Markdown. Separate them
-// from surrounding paragraphs before parsing blocks. Leave code literal.
 fn expand_markdown_fences<'a>(
-    lines: impl Iterator<Item = &'a str>,
+    mut lines: impl Iterator<Item = &'a str>,
     default_language: &str,
+    code_blocks: &mut Vec<String>,
 ) -> Option<Vec<std::borrow::Cow<'a, str>>> {
-    use FenceKind::{Code, Quote, Spoiler};
-    use std::borrow::Cow::{self, Borrowed, Owned};
-
-    let mut output: Vec<Cow<'a, str>> = Vec::new();
-    let mut active = None;
-    for line in lines {
-        if let Some((fence, ref kind)) = active {
-            if line.trim_end_matches(crate::draft_text::is_python_whitespace) == fence {
-                match kind {
-                    Quote => output.push(Borrowed("")),
-                    Spoiler => output.extend([Borrowed(""), Borrowed(SPOILER_END), Borrowed("")]),
-                    Code => output.push(Borrowed(line)),
-                }
-                active = None;
-            } else if matches!(kind, Code) {
-                output.push(Borrowed(line));
-            } else if parse_fence_line(line).is_some() {
-                // Nested fences use a separate handler stack.
-                return None;
-            } else if matches!(kind, Quote) {
-                output.push(Owned(format!("> {line}")));
-            } else {
-                output.push(Borrowed(line));
-            }
-        } else if let Some(header) = parse_fence_line(line) {
-            let lang = header.language.unwrap_or(default_language);
-            let kind = if lang.eq_ignore_ascii_case("quote") || lang.eq_ignore_ascii_case("quoted")
-            {
-                output.push(Borrowed(""));
-                Quote
-            } else if lang.eq_ignore_ascii_case("spoiler") {
-                output.extend([Borrowed(""), Borrowed(SPOILER_START), Borrowed("")]);
-                if let Some(title) = header.header {
-                    output.extend([Borrowed(title), Borrowed("")]);
-                }
-                output.extend([Borrowed(SPOILER_BODY), Borrowed("")]);
-                Spoiler
-            } else {
-                output.push(Borrowed(line));
-                Code
-            };
-            active = Some((header.fence, kind));
+    let mut output = Vec::new();
+    while let Some(line) = lines.next() {
+        if let Some(header) = parse_fence_line(line) {
+            output.extend(expand_fence(
+                &mut lines,
+                header,
+                default_language,
+                code_blocks,
+                0,
+            )?);
         } else {
-            output.push(Borrowed(line));
+            output.push(line.into());
         }
-    }
-    match active {
-        // A final opening marker with no content exposes the Markdown
-        // engine's two synthetic trailing blank lines as literal text.
-        Some((_, Quote)) if output.last().is_some_and(|line| line.is_empty()) => return None,
-        Some((_, Spoiler)) => output.extend([Borrowed(""), Borrowed(SPOILER_END)]),
-        _ => {}
     }
     Some(output)
 }
 
-fn fenced_code<'a>(
-    html: &mut String,
+fn expand_fence<'a>(
     lines: &mut impl Iterator<Item = &'a str>,
-    header: FenceHeader<'_>,
+    header: FenceHeader<'a>,
     default_language: &str,
-    paragraph: &mut bool,
-) -> Option<()> {
+    code_blocks: &mut Vec<String>,
+    depth: usize,
+) -> Option<Vec<std::borrow::Cow<'a, str>>> {
+    use std::borrow::Cow::{self, Borrowed, Owned};
+
+    if depth >= MAX_NESTING {
+        return None;
+    }
     let language = header.language.unwrap_or(default_language);
+    let quote = language.eq_ignore_ascii_case("quote") || language.eq_ignore_ascii_case("quoted");
+    let spoiler = language.eq_ignore_ascii_case("spoiler");
+    // Quote handlers inherit the realm language. Spoiler handlers do not.
+    let child_language = if quote { default_language } else { "" };
+    let mut body: Vec<Cow<'a, str>> = Vec::new();
+    let mut closed = false;
+    while let Some(line) = lines.next() {
+        if line.trim_end_matches(crate::draft_text::is_python_whitespace) == header.fence {
+            closed = true;
+            break;
+        }
+        if (quote || spoiler)
+            && let Some(nested) = parse_fence_line(line)
+        {
+            body.extend(expand_fence(
+                lines,
+                nested,
+                child_language,
+                code_blocks,
+                depth + 1,
+            )?);
+        } else {
+            body.push(Borrowed(line));
+        }
+    }
+    if body.is_empty() && closed {
+        return Some(Vec::new());
+    }
+    let mut output = vec![Borrowed("")];
+    if quote {
+        if body.is_empty() {
+            return None;
+        }
+        output.extend(body.iter().map(|line| Owned(format!("> {line}"))));
+    } else if spoiler {
+        output.extend([Borrowed(SPOILER_START), Borrowed("")]);
+        if let Some(title) = header.header {
+            output.extend([Borrowed(title), Borrowed("")]);
+        }
+        output.extend([Borrowed(SPOILER_BODY), Borrowed("")]);
+        output.extend(body);
+        output.extend([Borrowed(""), Borrowed(SPOILER_END)]);
+    } else {
+        output.push(Owned(format!("{FENCED_CODE}{}", code_blocks.len())));
+        code_blocks.push(render_fenced_code(&body, language)?);
+    }
+    output.push(Borrowed(""));
+    Some(output)
+}
+
+fn render_fenced_code(code: &[std::borrow::Cow<'_, str>], language: &str) -> Option<String> {
     let open = match language {
         "" => "<div class=\"codehilite\">",
         "text" => "<div class=\"codehilite\" data-code-language=\"Text only\">",
@@ -630,31 +610,19 @@ fn fenced_code<'a>(
         "txt" => "<div class=\"codehilite\" data-code-language=\"txt\">",
         _ => return None,
     };
-    let mut code = Vec::new();
-    for row in lines {
-        let row = row.trim_end_matches(crate::draft_text::is_python_whitespace);
-        if row == header.fence {
-            break;
-        }
-        code.push(row);
-    }
-    let joined = code.join("\n");
-    let source = joined.trim_matches('\n');
+    let source = code
+        .iter()
+        .map(|line| line.trim_end_matches(crate::draft_text::is_python_whitespace))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = source.trim_matches('\n');
     if source.starts_with('\u{feff}') || source.starts_with("::") || source.starts_with("#!") {
         return None;
     }
-    if *paragraph {
-        html.push_str("</p>");
-        *paragraph = false;
-    }
-    if !html.is_empty() {
-        html.push('\n');
-    }
-    html.push_str(open);
-    html.push_str("<pre><span></span><code>");
-    html.push_str(&escape_code(source));
-    html.push_str("\n</code></pre></div>");
-    Some(())
+    Some(format!(
+        "{open}<pre><span></span><code>{}\n</code></pre></div>",
+        escape_code(source),
+    ))
 }
 
 // A table's separator controls alignment and never reaches the inline
@@ -828,25 +796,25 @@ impl Body {
         };
         let lines = normalized_lines(source)
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"));
-        let lines = omit_empty_fences(lines);
         if source.windows(3).any(|s| s == b"```" || s == b"~~~") {
-            let expanded = expand_markdown_fences(lines, language)?;
+            let mut code_blocks = Vec::new();
+            let expanded = expand_markdown_fences(lines, language, &mut code_blocks)?;
             return Self::render_lines(
                 expanded.iter().map(|line| line.as_ref()),
                 realm_url,
                 context,
-                language,
+                &code_blocks,
                 0,
             );
         }
-        Self::render_lines(lines, realm_url, context, language, 0)
+        Self::render_lines(lines, realm_url, context, &[], 0)
     }
 
     fn render_lines<'a>(
         lines: impl Iterator<Item = &'a str>,
         realm_url: Option<&str>,
         context: &Inline<'_>,
-        language: &str,
+        code_blocks: &[String],
         depth: usize,
     ) -> Option<(String, BTreeSet<String>, Markers)> {
         let mut html = String::new();
@@ -856,7 +824,7 @@ impl Body {
         let mut lines = lines.peekable();
         while let Some(line) = lines.next() {
             if line.starts_with('\x02') {
-                if paragraph || depth != 0 {
+                if paragraph {
                     return None;
                 }
                 if !html.is_empty() {
@@ -866,19 +834,16 @@ impl Body {
                     SPOILER_START => r#"<div class="spoiler-block"><div class="spoiler-header">"#,
                     SPOILER_BODY => r#"</div><div class="spoiler-content" aria-hidden="true">"#,
                     SPOILER_END => "</div></div>",
-                    _ => return None,
+                    _ => {
+                        let index = line.strip_prefix(FENCED_CODE)?.parse::<usize>().ok()?;
+                        code_blocks.get(index)?
+                    }
                 });
                 continue;
             }
-            if line.starts_with(['`', '~'])
-                && let Some(header) = parse_fence_line(line)
-            {
-                // Fences run before quote markers are stripped.
-                if depth != 0 {
-                    return None;
-                }
-                fenced_code(&mut html, &mut lines, header, language, &mut paragraph)?;
-                continue;
+            if line.starts_with(['`', '~']) && parse_fence_line(line).is_some() {
+                // This fence was exposed by stripping an ordinary quote marker.
+                return None;
             }
             if !paragraph && line.starts_with("    ") {
                 let mut code = vec![line];
@@ -1013,7 +978,7 @@ impl Body {
                     quoted.into_iter(),
                     realm_url,
                     context,
-                    language,
+                    code_blocks,
                     depth + 1,
                 )?;
                 if paragraph {
@@ -1131,6 +1096,26 @@ mod tests {
                 .unwrap()
                 .contains("<code>~~~quote\nHi\n~~~\n</code>")
         );
+    }
+
+    #[test]
+    fn nested_fenced_code_keeps_its_lines_literal_inside_a_quote() {
+        let body = Body::parse(
+            "First\n~~~quote\nBefore\n```text\n[doc](/user_uploads/1/a.txt)\n@**all**\nx < y\n```\nAfter\n~~~\nLast",
+            1000,
+        )
+        .unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<p>First</p>\n<blockquote>\n<p>Before</p>\n",
+                "<div class=\"codehilite\" data-code-language=\"Text only\"><pre><span></span><code>",
+                "[doc](/user_uploads/1/a.txt)\n@**all**\nx &lt; y\n</code></pre></div>",
+                "\n<p>After</p>\n</blockquote>\n<p>Last</p>",
+            )
+        );
+        assert!(body.uploads.is_empty());
+        assert!(!body.wildcards().channel);
     }
 
     #[test]
