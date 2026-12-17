@@ -54,7 +54,7 @@ use super::{
     read_receipts::{self, Outcome as ReadReceipts},
     realm_cache::{self, Entries},
     realm_domain_write::{self, Change as RealmDomainChange},
-    realm_domains, realm_emoji, realm_exports,
+    realm_domains, realm_emoji, realm_emoji_write, realm_exports,
     realm_linkifier_write::{self, Change as RealmLinkifierChange},
     realm_playgrounds::{self, Change as RealmPlaygroundChange},
     realm_write::RealmWrite,
@@ -148,6 +148,7 @@ enum WriteOperation<'a> {
     ChannelFolder(&'a ChannelFolderChange),
     ProfileField(&'a ProfileFieldChange),
     ProfileData(&'a ProfileDataChange),
+    DeactivateEmoji(&'a str),
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     UpdatePresence(PresenceUpdate),
@@ -799,6 +800,7 @@ pub(super) struct UserReads {
     activity: Option<ActivityPublisher>,
     alert_word_cache_manifest: Option<Arc<FsPath>>,
     linkifier_cache_manifest: Option<Arc<FsPath>>,
+    realm_emoji_cache_manifest: Option<Arc<FsPath>>,
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
@@ -838,6 +840,9 @@ impl UserReads {
             .is_some_and(|base| !base.ends_with('/') || base.contains(['?', '#']))
         {
             return Err("ZULIP_RUST_EMOJI_URL_BASE must be a URL prefix ending in /".into());
+        }
+        if settings.realm_emoji_cache_manifest.is_some() && settings.emoji_url_base.is_none() {
+            return Err("Realm emoji writes require ZULIP_RUST_EMOJI_URL_BASE".into());
         }
         if let Some(config) = &settings.scheduled_writes {
             if let Some(alerts) = &config.bot_alerts {
@@ -898,6 +903,7 @@ impl UserReads {
                         || settings.profile_field_writes
                         || settings.profile_data_writes
                         || settings.linkifier_cache_manifest.is_some()
+                        || settings.realm_emoji_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
@@ -952,6 +958,9 @@ impl UserReads {
             None if settings.linkifier_cache_manifest.is_some() => {
                 return Err("Realm linkifier writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.realm_emoji_cache_manifest.is_some() => {
+                return Err("Realm emoji writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.user_status_writes => {
                 return Err("User status writes require ZULIP_RUST_AMQP_URL".into());
             }
@@ -999,6 +1008,7 @@ impl UserReads {
             activity,
             alert_word_cache_manifest: settings.alert_word_cache_manifest.map(Arc::from),
             linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
+            realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
             alert_word_lowercase,
             channel_topics_lowercase,
             sessions,
@@ -1503,6 +1513,19 @@ impl UserReads {
         Ok(())
     }
 
+    async fn invalidate_realm_emoji_cache(&self, realm: i32) -> Result<(), ApiError> {
+        let manifest = self
+            .realm_emoji_cache_manifest
+            .as_ref()
+            .expect("emoji cache manifest configured");
+        realm_cache::invalidate(manifest, Entries::Emoji, realm)
+            .await
+            .map_err(|error| {
+                eprintln!("Could not invalidate emoji cache for realm {realm}: {error}");
+                ApiError::RealmEmojiCacheUnavailable
+            })
+    }
+
     async fn record_activity(
         &self,
         database: &Client,
@@ -1629,6 +1652,7 @@ enum ApiError {
     MissingProfileField(i64),
     LinkifierDuplicatePattern,
     LinkifierCacheUnavailable,
+    RealmEmojiCacheUnavailable,
     RealmOwnerRequired,
     InvalidChannelId,
     InvalidTopicVisibilityPolicy,
@@ -2884,6 +2908,31 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn deactivate_realm_emoji(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if name.contains(['\0', '/']) {
+        return realm_emoji_write::django_fallback(browser);
+    }
+    let Ok(form) = Form::parse(request).await else {
+        return realm_emoji_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::DeactivateEmoji(&name), Ok(form))),
+        Some(Endpoint::RealmEmoji),
+    )
+    .await
+}
+
 pub(super) async fn write_edit_typing(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3327,6 +3376,7 @@ async fn respond_with_target(
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
+            Some(WriteOperation::DeactivateEmoji(_)) => "delete_emoji",
             None => endpoint.activity_name(),
         };
         let form_client = if requested_write.is_some_and(WriteOperation::is_post) {
@@ -3340,6 +3390,7 @@ async fn respond_with_target(
         let mut realm_writer = None;
         let mut prepared_realm = None;
         let mut prepared_profile = None;
+        let mut prepared_emoji = None;
         let mut exports = None;
         let mut message_preview = None;
         let mut typing_notice = None;
@@ -3432,6 +3483,13 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_profile = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_profile.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::DeactivateEmoji(name)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
+                if prepared_emoji.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -3533,6 +3591,13 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            } else if let Some(WriteOperation::DeactivateEmoji(name)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
+                if prepared_emoji.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             } else if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
@@ -3616,6 +3681,23 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(removal) = prepared_emoji {
+                let base = state.emoji_url_base.as_deref().expect("emoji URL configured");
+                let (event, recipients) = removal.apply(base).await?;
+                let publisher = state.activity.as_ref().expect("emoji activity configured");
+                let queues = publisher.notification_queues(realm_id, &recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                state.invalidate_realm_emoji_cache(realm_id).await?;
+                removal.commit().await?;
+                // Clear entries a reader may have repopulated before commit.
+                let cache = state.invalidate_realm_emoji_cache(realm_id).await;
+                publisher.notify_queues(queues, event).await.map_err(|error| {
+                    eprintln!("Could not confirm emoji notification for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                cache?;
+                return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
+            }
             if let WriteOperation::WriteTyping(typing) = write {
                 if let Some((event, audience)) = typing_notice {
                     state.activity.as_ref().expect("typing activity configured")
@@ -4157,6 +4239,7 @@ async fn respond_with_target(
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::ProfileData(_)
                 | WriteOperation::WriteTyping(_)
+                | WriteOperation::DeactivateEmoji(_)
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::UpdatePresence(_)
@@ -4243,6 +4326,7 @@ async fn respond_with_target(
             Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::Typing => typing_write::django_fallback(browser),
+            Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
@@ -4721,6 +4805,11 @@ fn error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "SERVICE_UNAVAILABLE",
             "Linkifier cache unavailable",
+        ),
+        ApiError::RealmEmojiCacheUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Realm emoji cache unavailable",
         ),
         ApiError::InvitationBot => (
             StatusCode::BAD_REQUEST,

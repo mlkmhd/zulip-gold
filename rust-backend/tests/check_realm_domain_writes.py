@@ -284,6 +284,7 @@ def main() -> None:
         "--profile-data", action="store_true", help="replay profile data writes"
     )
     additional.add_argument("--typing", action="store_true", help="replay typing notifications")
+    additional.add_argument("--emoji", action="store_true", help="replay realm emoji deactivation")
     for tool in (
         "nginx",
         "uwsgi",
@@ -319,6 +320,7 @@ def main() -> None:
         or args.presence
         or args.profile_data
         or args.typing
+        or args.emoji
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -405,6 +407,12 @@ def main() -> None:
 
         typing_channel_limit = CHANNEL_LIMIT
         flag, routes_map, check = "ZULIP_RUST_TYPING_CHANNEL_LIMIT", TYPING_MAP, exercise_typing
+    elif args.emoji:
+        from check_realm_emoji_writes import CACHE_FLAG, cache_environment
+        from check_realm_emoji_writes import MAP as EMOJI_MAP
+        from check_realm_emoji_writes import exercise as exercise_emoji
+
+        flag, routes_map, check = CACHE_FLAG, EMOJI_MAP, exercise_emoji
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (
@@ -446,7 +454,7 @@ def main() -> None:
                 ActivityObserver(channel, broker.shards),
                 {user.id: QuotaCounter(redis, quota, user.id) for user in (primary, secondary)},
                 {
-                    **(cache_environment(stage) if args.linkifiers else {flag: "1"}),
+                    **(cache_environment(stage) if args.linkifiers or args.emoji else {flag: "1"}),
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
                     "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
                     "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,

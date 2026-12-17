@@ -49,6 +49,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_BOT_READS", None)
     env.pop("ZULIP_RUST_PROFILE_FIELD_WRITES", None)
     env.pop("ZULIP_RUST_PROFILE_DATA_WRITES", None)
+    env.pop("ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST", None)
     env.pop("ZULIP_RUST_TYPING_CHANNEL_LIMIT", None)
     env.pop("ZULIP_RUST_PRESENCE_WRITE_CONFIG", None)
     env.pop("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE", None)

@@ -8,6 +8,7 @@ use crate::memcached;
 pub(super) enum Entries {
     AlertWords,
     Linkifiers,
+    Emoji,
 }
 
 impl Entries {
@@ -15,6 +16,7 @@ impl Entries {
         match self {
             Self::AlertWords => &["realm_alert_words", "realm_alert_words_automaton"],
             Self::Linkifiers => &["all_linkifiers_for_realm"],
+            Self::Emoji => &["realm_emoji"],
         }
     }
 }

@@ -1886,6 +1886,25 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Deactivate custom emoji through Rust
+
+Set `ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST` to a JSON file with the
+loopback Memcached `address` and Django wire `key_prefixes` for the
+`realm_emoji:{realm_id}` entry. Set `ZULIP_RUST_EMOJI_URL_BASE` to
+the upload backend's verified public emoji URL prefix. The listener
+uses the same prefix for reading emoji metadata.
+
+The pilot serves `DELETE /api/v1/realm/emoji/{name}` and
+`DELETE /json/realm/emoji/{name}`. The organization administrator or
+emoji author can deactivate a finished upload. The listener updates
+the record and audit in one transaction, clears the shared cache and
+publishes an update after commit. Uploads and validation errors use Django.
+
+Include `realm-emoji-write-map.conf` and `realm-emoji-write-routes.conf`
+for the verified staging host. Run `check_realm_domain_writes.py --emoji`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Send typing notifications through Rust
 
 Set `ZULIP_RUST_TYPING_CHANNEL_LIMIT` to Django's

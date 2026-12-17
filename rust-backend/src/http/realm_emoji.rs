@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use tokio_postgres::{Client, Error};
+use tokio_postgres::{Error, GenericClient};
 
 pub(super) const PATH: &str = "/api/v1/realm/emoji";
 pub(super) const SESSION_PATH: &str = "/json/realm/emoji";
@@ -30,7 +30,7 @@ fn without_extension(file_name: &str) -> &str {
 }
 
 pub(super) async fn list(
-    database: &Client,
+    database: &impl GenericClient,
     realm_id: i32,
     url_base: &str,
 ) -> Result<BTreeMap<String, RealmEmoji>, Error> {

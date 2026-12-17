@@ -202,6 +202,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_TYPING_CHANNEL_LIMIT").is_some() {
                 return Err("Typing writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST").is_some() {
+                return Err("Realm emoji writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_PRESENCE_WRITE_CONFIG").is_some() {
                 return Err("Presence writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -385,6 +388,8 @@ async fn user_read_router(
     };
     let linkifier_cache_manifest =
         env::var_os("ZULIP_RUST_LINKIFIER_CACHE_MANIFEST").map(PathBuf::from);
+    let realm_emoji_cache_manifest =
+        env::var_os("ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST").map(PathBuf::from);
     let cookie_name = optional_env("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = optional_env("ZULIP_RUST_CSRF_COOKIE_NAME")?;
     let own_profile_rehearsal = env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR")
@@ -507,6 +512,7 @@ async fn user_read_router(
             database,
             alert_word_cache_manifest,
             linkifier_cache_manifest: linkifier_cache_manifest.as_deref(),
+            realm_emoji_cache_manifest: realm_emoji_cache_manifest.as_deref(),
             alert_word_lowercase_file,
             alert_word_posts,
             draft_deletes,

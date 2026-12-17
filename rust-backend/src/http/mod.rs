@@ -68,6 +68,7 @@ mod realm_cache;
 mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
+mod realm_emoji_write;
 mod realm_exports;
 mod realm_linkifier_write;
 mod realm_playgrounds;
@@ -153,6 +154,7 @@ pub struct UserReadConfig<'a> {
     pub activity: Option<ActivityConfig<'a>>,
     pub alert_word_cache_manifest: Option<&'a Path>,
     pub linkifier_cache_manifest: Option<&'a Path>,
+    pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub alert_word_lowercase_file: Option<&'a Path>,
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
@@ -319,6 +321,7 @@ pub async fn router_with_user_reads(
     let realm_domain_writes = config.realm_domain_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
+    let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
     if realm_exports
         && (!browser_enabled
             || !config
@@ -382,6 +385,7 @@ pub async fn router_with_user_reads(
                 || realm_domain_writes
                 || realm_playground_writes
                 || linkifier_writes
+                || realm_emoji_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -541,6 +545,14 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(typing_write::SESSION_PATH, compose)
                 .route(typing_write::SESSION_EDIT_PATH, edit);
+        }
+    }
+    if realm_emoji_writes {
+        let removal = delete(user_reads::deactivate_realm_emoji)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(realm_emoji_write::DETAIL_PATH, removal.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(realm_emoji_write::SESSION_DETAIL_PATH, removal);
         }
     }
     if message_render_pilot {

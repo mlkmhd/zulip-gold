@@ -42,6 +42,10 @@ impl<'a> RealmWrite<'a> {
         })
     }
 
+    pub fn has_actor(&self) -> bool {
+        self.role.is_some()
+    }
+
     pub fn is_owner(&self) -> bool {
         self.role == Some(100)
     }
