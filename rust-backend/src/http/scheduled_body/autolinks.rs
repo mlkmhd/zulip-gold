@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use crate::markdown_autolinks::{Matcher, Spec};
 use crate::markdown_links::{self, Policy};
 
-use super::{Emoji, MAX_UPLOADS, document_extension, word_char};
+use super::{Inline, MAX_UPLOADS, document_extension, word_char};
 
 // The reference matcher sorts by descending TLD length. Verify this snapshot
 // against the pinned tlds package in tests/check_autolink_parity.py.
@@ -189,8 +189,14 @@ pub(super) fn named<'a>(
     Some(&token[link.end..])
 }
 
+pub(super) fn custom(html: &mut String, target: &str, label: &str) -> Option<()> {
+    let href = markdown_links::sanitize(target, &POLICY).ok()??;
+    // No origin means anchor() must decline any potential upload.
+    anchor(html, &mut BTreeSet::new(), &href, label, None, None)
+}
+
 pub(super) fn text(
-    emoji: &Emoji<'_>,
+    context: &Inline<'_>,
     html: &mut String,
     uploads: &mut BTreeSet<String>,
     mut input: &str,
@@ -216,7 +222,9 @@ pub(super) fn text(
             {
                 return None;
             }
-            emoji.text(html, &input[..range.start], at_start, false)?;
+            context
+                .rules
+                .text(context.emoji, html, &input[..range.start], at_start, false)?;
             let raw = &input[range.clone()];
             let href = markdown_links::sanitize(raw, &POLICY).ok()??;
             anchor(html, uploads, &href, raw, None, realm_url)?;
@@ -224,5 +232,7 @@ pub(super) fn text(
             input = &input[range.end..];
         }
     }
-    emoji.text(html, input, at_start, at_end)
+    context
+        .rules
+        .text(context.emoji, html, input, at_start, at_end)
 }

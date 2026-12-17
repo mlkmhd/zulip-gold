@@ -7,7 +7,7 @@ use super::{
     dm_recipient::group_recipient,
     form::Form,
     scheduled_attachments,
-    scheduled_body::Body,
+    scheduled_body::{Body, Linkifiers},
     scheduled_mentions::Mentions,
     scheduled_messages,
     scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
@@ -334,28 +334,29 @@ impl ScheduledWrite {
         else {
             return Ok(Preparation::Delegate);
         };
+        let filters = transaction
+            .query(
+                r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter
+               WHERE realm_id = $1 ORDER BY "order""#,
+                &[&realm],
+            )
+            .await?;
+        let mut rules = Linkifiers::default();
+        for filter in &filters {
+            rules.add(filter.try_get(0)?, filter.try_get(1)?);
+        }
         // Absolute upload links use the authenticated realm's canonical
         // origin. The proxy host and its TLS scheme may be different.
-        let Some(mut body) = Body::render_message(
+        let Some(mut body) = Body::render_with_rules(
             content,
             self.config.realm_urls.get(&realm).map(String::as_str),
             &emoji,
             &language,
             &mentions,
+            &rules,
         ) else {
             return Ok(Preparation::Delegate);
         };
-        for rule in transaction
-            .query(
-                "SELECT pattern FROM zulip.zerver_realmfilter WHERE realm_id = $1",
-                &[&realm],
-            )
-            .await?
-        {
-            if !body.unaffected_by(rule.try_get(0)?) {
-                return Ok(Preparation::Delegate);
-            }
-        }
         let Some(thumbnails) = scheduled_previews::prepare(
             &transaction,
             realm,

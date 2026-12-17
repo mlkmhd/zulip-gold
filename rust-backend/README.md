@@ -940,12 +940,19 @@ Rust handles continuation lines, blank lines between items and nested
 lists of the same type. Lists and quotes share a 16-level nesting
 limit. A nested change of list type or a separate indented paragraph
 following a list still requires Django.
-For each custom linkifier, Rust checks for a mandatory `#` or `-`
-in the literal prefix of its pattern. Heading delimiters, horizontal
-rules and table separators are removed before this check. If a linkifier
-cannot be ruled out by the absence of that character in inline text, nginx passes the
-request to Django. This includes checks on the original message when
-editing only its recipients.
+
+Rust reads custom linkifiers in realm order on every render. It
+recognizes up to 32 patterns with a literal ASCII prefix containing
+`#` or `-` and an ID capture of `(?P<id>[0-9]+)` or
+`(?P<id>[0-9]{2,8})`. A repository capture of
+`(?P<repo>[a-zA-Z-_0-9]+)#` can precede the ID. The HTTPS template
+must have a fixed host and simple path substitutions. Links in code
+and labels of existing links are left alone. For any other pattern
+the writer checks whether a required `#` or `-` in the literal prefix
+is absent from the inline text. If it cannot exclude a match, nginx
+passes the request to Django. Recipient-only edits validate the
+original content again but preserve the previously stored HTML.
+
 For attachment changes, Rust checks access and updates the links in the
 scheduled message transaction. It publishes the owner's event after commit.
 An error confirming publication can occur after the message is saved.

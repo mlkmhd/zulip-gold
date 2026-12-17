@@ -14502,3 +14502,28 @@ with a channel link took 13.35 ms in Rust and 25.38 ms in Django.
 A session edit to a topic link took 15.56 ms and 49.94 ms respectively.
 The benchmark checked routing, saved text and HTML, ignored parameters
 and owner events.
+
+### Numeric linkifiers in scheduled messages
+
+Rust parses a bounded subset of realm linkifiers in configured order.
+It handles literal prefixes with mandatory punctuation, ASCII ID
+captures and an optional repository capture. Only simple substitutions
+on a fixed HTTPS host are supported. The normal URL policy still
+applies. Other regexes and URI templates require the existing exclusion
+check or Django fallback.
+
+Of 6,000 Markdown examples, 2,084 matched Django on HTML and attachment
+paths. The other 3,916 were delegated. The HTTPS test created a rule,
+changed its template and verified that a recipient edit preserved
+the original HTML while a content edit applied the new template.
+Headings, code, both aliases, rollback and the unsupported rule fallback
+were exercised across 627 requests and 216 owner events. Accounting
+checked 57 charges and activities on 57 requests, including 24 owner
+events. Both Clippy configurations, focused type and lint checks,
+407 Rust tests (17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with overlapping rules took 14.64 ms in Rust and 27.28 ms in Django.
+A session edit using the repository capture took 15.10 ms and
+32.62 ms respectively. The benchmark checked routing, saved text
+and HTML, ignored parameters and owner events.

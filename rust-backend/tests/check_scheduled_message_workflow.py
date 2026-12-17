@@ -1181,6 +1181,7 @@ def channel_edits(
         NamedUserGroup,
         Reaction,
         Realm,
+        RealmFilter,
         ScheduledMessage,
         Stream,
         Subscription,
@@ -1592,6 +1593,28 @@ def channel_edits(
                 responses.append(reply)
         wildcard_edits(groups)
         group_mentions(groups)
+        rule = RealmFilter.objects.create(
+            realm=owner.user.realm,
+            pattern="#Bug(?P<id>[0-9]+)",
+            url_template="https://example.com/issue/{id}",
+            order=79,
+        )
+        try:
+            row = update(API, content="## #Bug001\n\nSee #Bug124 and `#Bug25`")
+            assert row.rendered_content == (
+                '<h2><a href="https://example.com/issue/001">#Bug001</a></h2>\n'
+                '<p>See <a href="https://example.com/issue/124">#Bug124</a> and <code>#Bug25</code></p>'
+            )
+            rule.url_template = "https://example.com/new/{id}"
+            rule.save(update_fields=["url_template"])
+            # A recipient edit validates the original text again but
+            # only a content edit persists the new rendering.
+            row = update(WEB, to=public.id)
+            assert row.rendered_content.count("https://example.com/issue/") == 2
+            row = update(API, content=row.content)
+            assert row.rendered_content.count("https://example.com/new/") == 2
+        finally:
+            rule.delete()
         attachment = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -3024,7 +3047,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (210 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (216 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -19,7 +19,9 @@ use crate::{
 };
 
 mod autolinks;
+mod linkifiers;
 mod list;
+pub(super) use linkifiers::Linkifiers;
 
 const MAX_NESTING: usize = 16;
 const MAX_UPLOADS: usize = 16;
@@ -115,6 +117,7 @@ fn timestamp<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
 struct Inline<'a> {
     emoji: &'a Emoji<'a>,
     mentions: &'a Mentions,
+    rules: &'a Linkifiers<'a>,
 }
 
 fn inline(
@@ -157,15 +160,7 @@ fn inline(
         } else {
             before
         };
-        autolinks::text(
-            context.emoji,
-            html,
-            uploads,
-            before,
-            realm_url,
-            at_start,
-            false,
-        )?;
+        autolinks::text(context, html, uploads, before, realm_url, at_start, false)?;
         if token.starts_with('#') {
             if !((at_start && before.is_empty())
                 || before.ends_with([' ', '(', '\'', '"', '{', '/']))
@@ -230,15 +225,7 @@ fn inline(
         markers.record(&token[..token.len() - line.len()]);
     }
     markers.record(line);
-    autolinks::text(
-        context.emoji,
-        html,
-        uploads,
-        line,
-        realm_url,
-        at_start,
-        true,
-    )
+    autolinks::text(context, html, uploads, line, realm_url, at_start, true)
 }
 
 // Preserve encoded spaces and UTF-8 bytes literally. Django uses the
@@ -625,7 +612,8 @@ fn table(
 // Hash headings, rules and fences have priority over lists and quotes.
 fn continues_block(row: &str) -> bool {
     !row.is_empty()
-        && (!row.starts_with('#') || row.starts_with("#**"))
+        && (!row.starts_with('#')
+            || (row.len() > 1 && !row.starts_with("##") && parse_heading(row).is_none()))
         && parse_horizontal_rule(row).is_none()
         && parse_fence_line(row).is_none()
 }
@@ -671,6 +659,7 @@ impl Body {
         Self::render_message(content, realm_url, emoji, language, &Mentions::default())
     }
 
+    #[cfg(test)]
     pub fn render_message(
         content: String,
         realm_url: Option<&str>,
@@ -678,20 +667,43 @@ impl Body {
         language: &str,
         mentions: &Mentions,
     ) -> Option<Self> {
-        let context = Inline { emoji, mentions };
+        Self::render_with_rules(
+            content,
+            realm_url,
+            emoji,
+            language,
+            mentions,
+            &Linkifiers::default(),
+        )
+    }
+
+    pub fn render_with_rules(
+        content: String,
+        realm_url: Option<&str>,
+        emoji: &Emoji<'_>,
+        language: &str,
+        mentions: &Mentions,
+        rules: &Linkifiers<'_>,
+    ) -> Option<Self> {
+        let context = Inline {
+            emoji,
+            mentions,
+            rules,
+        };
         let (mut html, uploads, markers) =
             Self::render_blocks(&content, realm_url, &context, language)?;
         let ends_in_indented_code = html.ends_with('\n');
         if ends_in_indented_code {
             html.pop();
         }
-        Some(Self {
+        let body = Self {
             content,
             html,
             uploads,
             markers,
             ends_in_indented_code,
-        })
+        };
+        rules.covered(&body).then_some(body)
     }
 
     fn render_blocks(

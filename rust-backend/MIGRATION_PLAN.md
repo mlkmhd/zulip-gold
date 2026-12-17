@@ -36,6 +36,7 @@ The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code,
 multilingual text, combining marks, Unicode and custom emoji,
 automatic links for web addresses and email, explicit links with titles,
+ordered realm linkifiers for simple numeric ID and repository patterns,
 inline timestamps with UTC conversion,
 user mentions with guest visibility checks and silent quoted mentions,
 custom and system group mentions with recursive permission checks,
