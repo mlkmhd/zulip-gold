@@ -918,8 +918,9 @@ The `quote` and `quoted` fence tags produce separate blockquotes.
 The `spoiler` tag renders its optional title and content independently.
 Mentions in spoilers still require the usual permissions. Plain code,
 quotes and spoilers can appear inside fenced quotes and spoilers when
-their block boundaries are supported. Fenced code stays literal at every
-level. Empty unclosed quotes, ambiguous closing quote markers, other
+their block boundaries are supported. A plain fenced code block at the end
+of a quote keeps Django's paragraph and line break. Fenced code stays
+literal at every level. Empty unclosed quotes, ambiguous closing quote markers, other
 languages, shebangs and syntax highlighting go to Django.
 Blockquotes accept up to 16 nested levels. A line without a quote
 marker can continue the previous quote. Blank lines between quotes

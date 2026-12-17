@@ -1732,6 +1732,15 @@ def channel_edits(
             assert row.rendered_content.endswith(
                 "<p><strong>متن</strong></p>\n</blockquote>\n<p>After</p>"
             )
+            row = update(
+                WEB, content="Before\n````quote\nIntro\n\n```text\na < b\n```\n````\nAfter"
+            )
+            assert row.rendered_content == (
+                "<p>Before</p>\n<blockquote>\n<p>Intro</p>\n"
+                '<p><div class="codehilite" data-code-language="Text only">'
+                "<pre><span></span><code>a &lt; b\n</code></pre></div><br>\n</p>\n"
+                "</blockquote>\n<p>After</p>"
+            )
             realm.can_mention_many_users_group_id = groups["hamletcharacters"]
             realm.save(update_fields=["can_mention_many_users_group"])
             row = update(WEB, content=both)
@@ -3628,7 +3637,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    expected_events = 292 if channel_writes else 152 if direct_writes else 16
+    expected_events = 294 if channel_writes else 152 if direct_writes else 16
     assert events.count == expected_events, (events.count, expected_events)
     print(
         "Scheduled-message composition and rollback passed; "

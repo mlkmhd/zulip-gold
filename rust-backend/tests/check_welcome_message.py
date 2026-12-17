@@ -143,7 +143,7 @@ def exercise(
         request(fallback, "", status=400)
         request(fallback, "Member cannot send", actor=member, web=True, status=400)
         request(fallback, "The algorithms are documented here.")
-        request(fallback, "Example below:\n\n```\nExample\n```", web=True)
+        request(upstream, "Example below:\n\n```\nExample\n```", web=True)
         samples = [
             request(upstream, "Welcome to the team!"),
             request(upstream, "**Bienvenue** à l’équipe.\n\n- Un\n- Deux", web=True),

@@ -524,6 +524,7 @@ const SPOILER_START: &str = "\x02start";
 const SPOILER_BODY: &str = "\x02body";
 const SPOILER_END: &str = "\x02end";
 const FENCED_CODE: &str = "\x02code:";
+const QUOTED_TRAILING_CODE: &str = "\x02quoted-trailing-code:";
 
 fn expand_markdown_fences<'a>(
     mut lines: impl Iterator<Item = &'a str>,
@@ -592,6 +593,16 @@ fn expand_fence<'a>(
     if quote {
         if body.is_empty() {
             return None;
+        }
+        // A fenced code block introduces a trailing blank before the quote
+        // closes. Python-Markdown keeps that ending as an empty break in
+        // the paragraph around its stashed code element.
+        if let [.., code, blank] = body.as_mut_slice()
+            && blank.is_empty()
+            && let Some(index) = code.strip_prefix(FENCED_CODE)
+        {
+            *code = Owned(format!("{QUOTED_TRAILING_CODE}{index}"));
+            body.pop();
         }
         output.extend(body.iter().map(|line| Owned(format!("> {line}"))));
     } else if spoiler {
@@ -897,6 +908,13 @@ impl Body {
                 }
                 if !html.is_empty() {
                     html.push('\n');
+                }
+                if let Some(index) = line.strip_prefix(QUOTED_TRAILING_CODE) {
+                    let code = code_blocks.get(index.parse::<usize>().ok()?)?;
+                    html.push_str("<p>");
+                    html.push_str(code);
+                    html.push_str("<br>\n</p>");
+                    continue;
                 }
                 html.push_str(match line {
                     SPOILER_START => r#"<div class="spoiler-block"><div class="spoiler-header">"#,
