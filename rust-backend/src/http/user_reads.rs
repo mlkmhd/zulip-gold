@@ -192,6 +192,7 @@ enum Endpoint {
     MessageReport,
     UserCreate,
     BotCreate,
+    SessionApiKey,
     MessageContentWrite,
     MessageDeleteWrite,
     TopicDeleteWrite,
@@ -322,6 +323,7 @@ enum WriteOperation<'a> {
     MessageReport(&'a message_report::Input),
     UserCreate(&'a NewAccount),
     BotCreate(&'a bot_create::Input),
+    SessionApiKey(&'a str),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
     OAuthVideoCall(&'a oauth_video_call::Input),
     RegisterEvents(&'a event_register::Input),
@@ -402,6 +404,7 @@ impl WriteOperation<'_> {
                 | Self::MessageReport(_)
                 | Self::UserCreate(_)
                 | Self::BotCreate(_)
+                | Self::SessionApiKey(_)
                 | Self::CreateVideoCall(..)
                 | Self::OAuthVideoCall(_)
                 | Self::RegisterEvents(_)
@@ -496,6 +499,7 @@ impl Endpoint {
             Self::MessageReport => "report_message_backend",
             Self::UserCreate => "create_user_backend",
             Self::BotCreate => "add_bot_backend",
+            Self::SessionApiKey => "json_fetch_api_key",
             Self::MessageContentWrite => "update_message_backend",
             Self::MessageDeleteWrite => "delete_message_backend",
             Self::TopicDeleteWrite => "delete_in_topic",
@@ -800,6 +804,7 @@ impl Endpoint {
             | Self::MessageReport
             | Self::UserCreate
             | Self::BotCreate
+            | Self::SessionApiKey
             | Self::MessageContentWrite
             | Self::MessageDeleteWrite
             | Self::TopicDeleteWrite
@@ -3250,6 +3255,41 @@ pub(super) async fn fetch_dev_key(State(state): State<UserReads>, request: Reque
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
     response
+}
+
+pub(super) async fn fetch_session_key(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let Ok(form) = Form::parse_without_uploads(request).await else {
+        return password_api_key::session_fallback();
+    };
+    let Some(candidate) = form
+        .post_value("password")
+        .filter(|value| !value.is_empty() && value.len() <= 4096)
+    else {
+        return password_api_key::session_fallback();
+    };
+    let candidate = candidate.to_owned();
+    if form.value("method").is_some()
+        || !state
+            .password_api_key_policy
+            .as_ref()
+            .is_some_and(|policy| policy.enabled())
+    {
+        return password_api_key::session_fallback();
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::SessionApiKey(&candidate), Ok(form))),
+        Some(Endpoint::SessionApiKey),
+    )
+    .await
 }
 
 pub(super) async fn fetch_password_key(
@@ -6863,7 +6903,7 @@ async fn respond_with_target(
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
-            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_) | WriteOperation::UserCreate(_) | WriteOperation::BotCreate(_)) => endpoint.activity_name(),
+            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_) | WriteOperation::UserCreate(_) | WriteOperation::BotCreate(_) | WriteOperation::SessionApiKey(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_) | WriteOperation::WriteMessageNarrowFlags(..)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
@@ -6918,6 +6958,7 @@ async fn respond_with_target(
         let mut prepared_user_create = None;
         let mut create_bot_writer = None;
         let mut prepared_bot_create = None;
+        let mut pending_reauthentication = None;
         let mut prepared_oauth = None;
         let mut typing_notice = None;
         let mut history = None;
@@ -6969,7 +7010,7 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
-                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages | Endpoint::ChannelTopics(_)) {
+                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages | Endpoint::ChannelTopics(_) | Endpoint::SessionApiKey) {
                         delegate = true;
                         return Ok(String::new());
                     }
@@ -7005,6 +7046,15 @@ async fn respond_with_target(
                     .expect("web write route configured")
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
+            }
+            if let Some(WriteOperation::SessionApiKey(_)) = write {
+                let policy = state.password_api_key_policy.as_ref().expect("reauthentication configured");
+                let account = policy.session_account(&database, user.id, user.realm_id).await?;
+                let (Some(account), Some(slot)) = (account, policy.verification_slot()) else {
+                    delegate = true;
+                    return Ok(String::new());
+                };
+                pending_reauthentication = Some((account, slot));
             }
             if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
@@ -8788,6 +8838,42 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, message_content_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"detached_uploads\":[]{extra}}}\n"));
             }
+            if let (WriteOperation::SessionApiKey(password), Some((account, slot))) = (write, pending_reauthentication) {
+                let policy = state.password_api_key_policy.as_ref().expect("reauthentication configured");
+                let limiter = state.rate_limiter.as_ref().expect("reauthentication requires Redis");
+                let authentication = limiter.check_password_authentication(&account.email, policy.rules()).await
+                    .map_err(ApiError::database_unavailable)?;
+                let blocked = authentication.retry_after;
+                rate_limit = Some(match rate_limit.take() {
+                    Some(request) => request.combine(authentication),
+                    None => authentication,
+                });
+                if let Some(seconds) = blocked {
+                    return Err(ApiError::RateLimited(seconds));
+                }
+                let candidate = password.to_owned();
+                let hash = account.password_hash.clone();
+                let accepted = tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    password_api_key::verify(&candidate, &hash)
+                }).await.map_err(ApiError::database_unavailable)?;
+                let fresh = if accepted {
+                    policy.session_account(&database, user_id, realm_id).await?
+                        .filter(|fresh| fresh.password_hash == account.password_hash && fresh.email == account.email)
+                } else {
+                    None
+                };
+                let outcome = if fresh.is_some() { "success" } else { "failed" };
+                eprintln!("Session API authentication realm_id={realm_id};user_id={user_id};outcome={outcome}");
+                let Some(fresh) = fresh else {
+                    return Err(ApiError::BadRequest("Password is incorrect."));
+                };
+                limiter.clear_password_authentication(&account.email).await.map_err(ApiError::database_unavailable)?;
+                let email = serde_json::to_string(&fresh.email).expect("email serializes");
+                let key = serde_json::to_string(&fresh.api_key).expect("API key serializes");
+                let extra = ignored_parameters(&form, password_api_key::SESSION_FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{key},\"email\":{email}{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_bot_create {
                 let policy = state.bot_create_policy.as_ref().expect("bot creation configured");
                 let activity = state.activity.as_ref().expect("bot creation requires RabbitMQ");
@@ -9759,6 +9845,7 @@ async fn respond_with_target(
                 | WriteOperation::MessageReport(_)
                 | WriteOperation::UserCreate(_)
                 | WriteOperation::BotCreate(_)
+                | WriteOperation::SessionApiKey(_)
                 | WriteOperation::CreateVideoCall(..)
                 | WriteOperation::OAuthVideoCall(_)
                 | WriteOperation::RegisterEvents(_)
@@ -9919,6 +10006,7 @@ async fn respond_with_target(
             Endpoint::WelcomeMessage => welcome_message::django_fallback(browser),
             Endpoint::MessageReport => message_report::django_fallback(browser),
             Endpoint::UserCreate => user_create::django_fallback(browser),
+            Endpoint::SessionApiKey => password_api_key::session_fallback(),
             Endpoint::FetchMessages | Endpoint::SendMessage => {
                 message_fetch_read::django_fallback(browser)
             }
@@ -10325,6 +10413,7 @@ fn error_response(
             | Endpoint::MessageReport
             | Endpoint::UserCreate
             | Endpoint::BotCreate
+            | Endpoint::SessionApiKey
             | Endpoint::MessageFlags
             | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead

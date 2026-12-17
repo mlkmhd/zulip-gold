@@ -8,12 +8,14 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
-use tokio_postgres::{Client, Error};
+use tokio_postgres::{Client, Error, Row};
 
 use super::form::Form;
 
 pub(super) const PATH: &str = "/api/v1/fetch_api_key";
+pub(super) const SESSION_PATH: &str = "/json/fetch_api_key";
 pub(super) const FIELDS: &[&str] = &["username", "password", "client"];
+pub(super) const SESSION_FIELDS: &[&str] = &["password", "client"];
 const PARAMETERS: &str = "$argon2id$v=19$m=102400,t=2,p=8$";
 
 #[derive(Deserialize)]
@@ -92,6 +94,35 @@ impl Policy {
         ).await? else {
             return Ok(None);
         };
+        self.decode_account(row)
+    }
+
+    pub(super) async fn session_account(
+        &self,
+        db: &Client,
+        user_id: i32,
+        realm_id: i32,
+    ) -> Result<Option<Account>, Error> {
+        let Some(row) = db
+            .query_opt(
+                "SELECT u.id,u.delivery_email,u.api_key,u.password,u.enable_login_emails
+             FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id=u.realm_id
+             WHERE u.id=$1 AND r.id=$2 AND u.is_active AND NOT r.deactivated
+               AND NOT u.is_bot AND NOT u.is_mirror_dummy
+               AND EXISTS (
+                   SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
+                   WHERE m.realm_id=r.id AND m.name='Email'
+               )",
+                &[&user_id, &realm_id],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.decode_account(row)
+    }
+
+    fn decode_account(&self, row: Row) -> Result<Option<Account>, Error> {
         let django_hash: &str = row.try_get("password")?;
         let Some(password_hash) = current_hash(django_hash) else {
             return Ok(None);
@@ -174,6 +205,14 @@ pub(super) fn django_fallback() -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
         [("x-accel-redirect", "@zulip_django_password_api_key")],
+    )
+        .into_response()
+}
+
+pub(super) fn session_fallback() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", "@zulip_django_session_api_key")],
     )
         .into_response()
 }

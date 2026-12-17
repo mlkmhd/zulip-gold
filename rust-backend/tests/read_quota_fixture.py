@@ -94,7 +94,13 @@ class QuotaCounter:
         )
 
     def record_allowed(
-        self, before: QuotaSample, reply: ReadResult, label: str, *, status: int = 200
+        self,
+        before: QuotaSample,
+        reply: ReadResult,
+        label: str,
+        *,
+        status: int = 200,
+        check_headers: bool = True,
     ) -> None:
         assert reply[0] == status
         assert (before.arrival is None) == (self.count == 0), (label, "unexpected bucket")
@@ -107,6 +113,8 @@ class QuotaCounter:
             assert before.arrival > after.time, (label, "fixture unexpectedly refilled")
             assert abs(after.arrival - before.arrival - self.step) < 1e-6, (label, "Redis charge")
         self.count += 1
+        if not check_headers:
+            return
         headers = reply[2]
         assert headers["X-RateLimit-Limit"] == str(self.limit), (label, "limit")
         assert headers["X-RateLimit-Remaining"] == str(self.limit - self.count), (

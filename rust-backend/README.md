@@ -2893,6 +2893,21 @@ Use `dev-user-list-map.conf` and `dev-user-list-routes.conf` in the
 private development proxy. Run `check_realm_domain_writes.py --dev-user-list`
 to compare directory contents, headers and rollback in an isolated fixture.
 
+## Confirm a browser password before returning an API key
+
+`POST /json/fetch_api_key` supports existing signed Django sessions
+with CSRF protection and current built-in Argon2id credentials.
+Rust checks the live account and organization, records the request in
+the regular API quota, and shares Django's username authentication
+bucket. It clears the authentication history on success and returns
+the current API key. Passwordless or custom authentication uses Django.
+
+Use the same `ZULIP_RUST_PASSWORD_API_KEY_CONFIG` used for the API key
+exchange, with signed Django sessions and `ZULIP_RUST_WEB_POST_SCHEME`.
+Enable `session-api-key-map.conf` and `session-api-key-routes.conf` in
+staging. Run `check_realm_domain_writes.py --session-api-key` to compare
+password errors, combined Redis limits, activity and the routing rollback.
+
 ## Exchange a development login for an API key through Rust
 
 `POST /api/v1/dev_fetch_api_key` supports new sessions on development

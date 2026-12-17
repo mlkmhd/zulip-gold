@@ -346,6 +346,7 @@ def main() -> None:
     additional.add_argument("--dev-user-list", action="store_true")
     additional.add_argument("--api-jwt", action="store_true")
     additional.add_argument("--password-api-key", action="store_true")
+    additional.add_argument("--session-api-key", action="store_true")
     additional.add_argument("--dev-api-key", action="store_true")
     additional.add_argument("--push-test", action="store_true")
     additional.add_argument("--push-e2ee-test", action="store_true")
@@ -1108,6 +1109,12 @@ def main() -> None:
         from check_password_api_key import exercise as exercise_password_api_key
 
         flag, routes_map, check = CONFIG, PASSWORD_API_KEY_MAP, exercise_password_api_key
+    elif args.session_api_key:
+        from check_session_api_key import CONFIG
+        from check_session_api_key import MAP as SESSION_API_KEY_MAP
+        from check_session_api_key import exercise as exercise_session_api_key
+
+        flag, routes_map, check = CONFIG, SESSION_API_KEY_MAP, exercise_session_api_key
     elif args.remote_push_registration:
         from check_remote_push_registration import CONFIG
         from check_remote_push_registration import MAP as REMOTE_REGISTRATION_MAP
@@ -1207,7 +1214,7 @@ def main() -> None:
                 enqueue_email=args.realm_deactivate or args.user_create,
                 loopback_service_settings=loopback_settings,
                 jwt_keys=jwt_keys,
-                password_api_key_fixture=args.password_api_key,
+                password_api_key_fixture=args.password_api_key or args.session_api_key,
                 dev_api_key_fixture=args.dev_api_key,
                 user_creation_fixture=args.user_create,
                 remote_registration_quota=args.remote_push_registration,

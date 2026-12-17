@@ -758,6 +758,7 @@ pub async fn router_with_user_reads(
                 || message_sends
                 || user_creates
                 || bot_creates
+                || password_api_key
                 || video_call_writes
                 || oauth_video_call_writes
                 || event_register
@@ -1120,6 +1121,13 @@ pub async fn router_with_user_reads(
             post(user_reads::fetch_password_key)
                 .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT)),
         );
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(
+                password_api_key::SESSION_PATH,
+                post(user_reads::fetch_session_key)
+                    .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT)),
+            );
+        }
     }
     if api_jwt {
         routes = routes.route(

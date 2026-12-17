@@ -241,6 +241,17 @@ pub(super) struct RateLimit {
 }
 
 impl RateLimit {
+    pub(super) fn combine(mut self, other: Self) -> Self {
+        self.limit = self.limit.min(other.limit);
+        self.remaining = self.remaining.min(other.remaining);
+        self.reset = self
+            .retry_after
+            .unwrap_or(self.reset)
+            .max(other.retry_after.unwrap_or(other.reset));
+        self.retry_after = None;
+        self
+    }
+
     pub(super) fn set_headers(&self, headers: &mut HeaderMap) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

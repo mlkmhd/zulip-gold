@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۲ از ۱۹۰ عملیات صریح
-وب (۹۵٫۸٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۳ از ۱۹۰ عملیات صریح
+وب (۹۶٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -1022,7 +1022,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/export/realm`                                  | `GET`, `POST`            | `GET` و `POST` در Rust اختیاری برای ذخیرهٔ محلی با واگذاری به Django       |
 | `/json/export/realm/consents`                         | `GET`                    | Rust اختیاری                                                    |
 | `/json/export/realm/{export_id}`                      | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
-| `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |
+| `/json/fetch_api_key`                                 | `POST`                   | Rust آزمایشی برای نشست و گذرواژهٔ Argon2id با واگذاری به Django |
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
 | `/json/invites`                                       | `GET`, `POST`            | Rust آزمایشی با واگذاری به Django                         |
 | `/json/invites/multiuse`                              | `POST`                   | Rust آزمایشی با واگذاری                                        |
