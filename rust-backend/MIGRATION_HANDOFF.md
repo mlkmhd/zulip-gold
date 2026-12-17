@@ -14279,3 +14279,27 @@ took 14.89 ms in Rust and 26.19 ms in Django. Session edits with a
 bare domain and an email address took 14.91 ms and 30.37 ms
 respectively. The benchmark checked upstream selection, original text,
 rendered HTML, ignored parameters and owner events.
+
+### Named links and minimized attributes in scheduled messages
+
+The writer now uses the native Markdown parser for ordinary links with
+optional titles. Labels remain literal. An empty label displays the
+sanitized URL. Uploads still use the separate attachment validator.
+Scheme-relative targets, reply syntax, ambiguous escapes and external
+media still go to Django. A title or image alt matching its attribute
+name uses Django's minimized form.
+
+Of 24,635 generated messages, 10,907 rendered natively with matching
+HTML and attachment paths, including 1,440 pending and ready preview
+cases. The remaining 13,728 delegated. The isolated run verified 566
+HTTPS requests, 170 private events, rollback, persistence, attachment
+removal and an empty embed queue. The accounting run counted one
+Redis charge and activity per authenticated request across 57 requests
+and 24 owner events. Both Clippy configurations, focused type and lint
+checks, 389 Rust tests (17 ignored) and 311 serial Django tests passed.
+
+Over 24 warmed samples per implementation, median API creation with
+a titled link took 17.29 ms in Rust and 27.59 ms in Django. Session
+edits with named web and email links took 17.69 ms and 33.74 ms
+respectively. The benchmark checked the selected upstream, persisted
+content, HTML, ignored parameters and owner events.

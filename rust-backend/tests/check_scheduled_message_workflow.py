@@ -2298,6 +2298,7 @@ def exercise(
             greeting = "دُرود؛ Καλημέρα！你好。नमस्ते cafe\u0301"
             caption += f"\n\n{greeting}"
             caption += "\nSee example.com/help or email help@example.org."
+            caption += '\n[راهنما](https://example.org/help?lang=fa&v=1 "نسخهٔ جدید")'
             # URL embeds are queued at delivery, not when scheduling.
             assert (
                 events.channel.queue_declare("embed_links", durable=True).method.message_count == 0
@@ -2336,7 +2337,8 @@ def exercise(
                 f"\n<ul>\n<li>Top<ul>\n<li>{rocket}</li>\n</ul>\n</li>\n<li>End</li>\n</ul>"
                 f"\n<p>{greeting}<br>\n"
                 'See <a href="http://example.com/help">example.com/help</a> or email '
-                '<a href="mailto:help@example.org">help@example.org</a>.</p>'
+                '<a href="mailto:help@example.org">help@example.org</a>.<br>\n'
+                '<a href="https://example.org/help?lang=fa&amp;v=1" title="نسخهٔ جدید">راهنما</a></p>'
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits: list[ReadResult] = []
@@ -2368,6 +2370,13 @@ def exercise(
                 True,
                 f"File {absolute}.",
                 f'<p>File <a href="{escaped_href}">{escaped_url}</a>.</p>',
+            )
+            check_document(
+                WEB,
+                False,
+                "[A & B](example.org/docs) [Email](team@example.org) [Help](/help)",
+                '<p><a href="http://example.org/docs">A &amp; B</a> '
+                '<a href="mailto:team@example.org">Email</a> <a href="/help">Help</a></p>',
             )
             assert (
                 events.channel.queue_declare("embed_links", passive=True).method.message_count == 0
@@ -2618,7 +2627,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (168 if channel_writes else 108 if direct_writes else 16)
+    assert events.count == (170 if channel_writes else 110 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

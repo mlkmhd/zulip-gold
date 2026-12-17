@@ -23,6 +23,16 @@ mod list;
 const MAX_NESTING: usize = 16;
 const MAX_UPLOADS: usize = 16;
 
+// Python-Markdown emits only the attribute name when the escaped value
+// equals the name. These labels and URLs contain no stashed entities.
+pub(super) fn attribute(name: &str, value: &str) -> String {
+    if name == value {
+        return name.to_owned();
+    }
+    let escaped = escape_code(value).replace('"', "&quot;");
+    format!(r#"{name}="{escaped}""#)
+}
+
 fn word_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '\u{200c}' | '\u{200d}')
 }
@@ -131,14 +141,19 @@ fn inline(
             }
             if token.starts_with('[') {
                 let (link, after) = token.split_at(token.find(')')? + 1);
-                let (path, anchor) = document(link, realm_url, explicit)?;
-                html.push_str(&anchor);
-                uploads.insert(path.to_owned());
-                // Bound sequential attachment lookups on the shared writer.
-                if uploads.len() > MAX_UPLOADS {
+                if let Some((path, anchor)) = document(link, realm_url, explicit) {
+                    html.push_str(&anchor);
+                    uploads.insert(path.to_owned());
+                    // Bound sequential attachment lookups on the shared writer.
+                    if uploads.len() > MAX_UPLOADS {
+                        return None;
+                    }
+                    line = after;
+                } else if !explicit {
+                    line = autolinks::named(html, uploads, token, realm_url)?;
+                } else {
                     return None;
                 }
-                line = after;
             } else {
                 line = emphasis(emoji, html, token)?;
             }
@@ -1090,6 +1105,47 @@ mod tests {
         assert_eq!(body.content, "سلام\n[message truncated]");
         assert_eq!(body.html, "<p>سلام<br>\n[message truncated]</p>");
         assert!(body.uploads.is_empty());
+    }
+
+    #[test]
+    fn matching_title_attribute_is_minimized() {
+        assert_eq!(
+            render("[Docs](example.org 'title')").unwrap(),
+            r#"<p><a href="http://example.org" title>Docs</a></p>"#
+        );
+    }
+
+    #[test]
+    fn named_links_use_atomic_labels_and_escape_titles() {
+        let body = Body::parse(
+            r#"[A & B](example.org/doc "FAQ & Help") [**team**](a@example.org) [](https://example.org/a(b))"#,
+            500,
+        ).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                r#"<p><a href="http://example.org/doc" title="FAQ &amp; Help">A &amp; B</a> "#,
+                r#"<a href="mailto:a@example.org">**team**</a> "#,
+                r#"<a href="https://example.org/a(b)">https://example.org/a(b)</a></p>"#
+            )
+        );
+        assert!(body.uploads.is_empty());
+    }
+
+    #[test]
+    fn named_links_cannot_bypass_upload_or_scheme_validation() {
+        for raw in [
+            "[x](javascript:alert(1))",
+            "[x](file:///a.txt)",
+            "[x](/a/../user_uploads/1/a.txt)",
+            "[x](//example.com)",
+            "[x](https://example.org/a.png)",
+            "[x](https://example.org/user_uploads/1/a.txt)",
+            "[x](https://example.org/ \"x\" onload=\"y\")",
+            "[@**A**](https://example.org/)",
+        ] {
+            assert!(Body::parse(raw, 500).is_none(), "{raw}");
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use tokio_postgres::{Error, Transaction};
 
-use super::scheduled_body::Body;
+use super::scheduled_body::{Body, attribute};
 
 // manifest_and_get_user_upload_previews scans the Markdown source before
 // parsing blocks. Even an upload inside a code span can queue a thumbnail.
@@ -217,7 +217,8 @@ fn render_images(
                     if seen.insert(path) {
                         rewritten |= data.metadata != "[]";
                         let image = data.tag(path, None)?;
-                        previews.push_str(&format!(r#"<div class="message_inline_image"><a href="/user_uploads/{path}" title="{title}">{image}</a></div>"#));
+                        let title = attribute("title", title);
+                        previews.push_str(&format!(r#"<div class="message_inline_image"><a href="/user_uploads/{path}" {title}>{image}</a></div>"#));
                     }
                 }
             }
@@ -263,7 +264,7 @@ impl Image<'_> {
             _ => String::new(),
         };
         let mut image = if let Some(title) = alt {
-            format!(r#"<img alt="{title}""#)
+            format!("<img {}", attribute("alt", title))
         } else {
             "<img".to_owned()
         };
@@ -358,6 +359,16 @@ mod tests {
         unsafe_metadata[1]["extension"] = serde_json::json!("x\" onload=\"y");
         assert!(transcode(&unsafe_metadata.to_string(), Some("image/tiff")).is_none());
         assert!(transcode("[{}]", Some("image/tiff")).is_none());
+    }
+
+    #[test]
+    fn matching_image_attributes_are_minimized() {
+        for metadata in ["[]", "[{}]"] {
+            let mut image = body("[title](/user_uploads/1/a.png) ![alt](/user_uploads/1/a.png)");
+            render_image(&mut image, "1/a.png", Some("image/png"), 1, 2, 1, metadata).unwrap();
+            assert!(image.html.contains(" title><img"));
+            assert!(image.html.contains("<img alt class="));
+        }
     }
 
     #[test]

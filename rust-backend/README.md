@@ -865,6 +865,11 @@ external media previews, unsupported suffixes, ambiguous boundaries and
 file URLs still use Django. When upgrading the pinned `tlds` package, run
 `tests/check_autolink_parity.py` as described below with the additional
 `--update-scheduled-tlds` option and rebuild the listener.
+Explicit Markdown links can also carry a label and an optional title.
+The writer retains literal label text, uses the sanitized URL for
+an empty label and supports ordinary root-relative links and fragments.
+The upload parser still controls local file claims. Ambiguous escapes,
+reply links and labels requiring mention expansion go to Django.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
 The writer also accepts source and configuration files such as `.rs`,

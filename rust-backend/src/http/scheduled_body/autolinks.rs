@@ -1,5 +1,5 @@
-//! Automatic links on ordinary scheduled-message text. This runs before
-//! emoji conversion, but never sees code or explicit Markdown link targets.
+//! Links in scheduled messages. Labels remain atomic, so they bypass
+//! automatic linking, emphasis and emoji conversion.
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -52,20 +52,21 @@ fn safe_suffix(path: &str) -> bool {
 fn anchor(
     html: &mut String,
     uploads: &mut BTreeSet<String>,
-    raw: &str,
+    href: &str,
+    label: &str,
+    title: Option<&str>,
     realm_url: Option<&str>,
 ) -> Option<()> {
     // Limit the accepted grammar to characters with unambiguous HTML
     // serialization. In particular, leave entity and escape handling to
     // the full renderer.
-    if !raw
+    if !href
         .chars()
         .all(|c| word_char(c) || "._-/:?=+%&@#(),".contains(c))
     {
         return None;
     }
-    let href = markdown_links::sanitize(raw, &POLICY).ok()??;
-    let parts = markdown_links::split(&href).ok()?;
+    let parts = markdown_links::split(href).ok()?;
     // The preview processor guesses video types from the entire URL,
     // but checks image extensions on the path alone.
     if parts.scheme == "mailto" {
@@ -92,8 +93,12 @@ fn anchor(
     {
         return None;
     }
-    let mut target = href.as_str();
-    if !matches!(parts.scheme.as_str(), "mailto" | "bitcoin") {
+    let mut target = href;
+    if parts.scheme.is_empty() {
+        if !parts.netloc.is_empty() || markdown_links::attachment_path(href, None).ok()?.is_some() {
+            return None;
+        }
+    } else if !matches!(parts.scheme.as_str(), "mailto" | "bitcoin") {
         if parts.netloc.is_empty() || parts.netloc.contains('@') {
             return None;
         }
@@ -110,7 +115,7 @@ fn anchor(
             // document links, including the attachment lookup limit.
             let origin = realm_url?;
             let host = origin.split_once("://")?.1;
-            let path = crate::markdown_upload::local_upload_path(&href, Some(host))?;
+            let path = crate::markdown_upload::local_upload_path(href, Some(host))?;
             if !document_extension(path.rsplit_once('.')?.1) || !super::valid_escapes(path) {
                 return None;
             }
@@ -129,12 +134,59 @@ fn anchor(
             target = local;
         }
     }
-    html.push_str("<a href=\"");
-    html.push_str(&target.replace('&', "&amp;"));
-    html.push_str("\">");
-    html.push_str(&raw.replace('&', "&amp;"));
+    html.push_str("<a ");
+    html.push_str(&super::attribute("href", target));
+    if let Some(title) = title {
+        html.push(' ');
+        html.push_str(&super::attribute("title", title));
+    }
+    html.push('>');
+    html.push_str(&label.replace('&', "&amp;"));
     html.push_str("</a>");
     Some(())
+}
+
+pub(super) fn named<'a>(
+    html: &mut String,
+    uploads: &mut BTreeSet<String>,
+    token: &'a str,
+    realm_url: Option<&str>,
+) -> Option<&'a str> {
+    let link = markdown_links::prepare(token, 0, None, &POLICY).ok()??;
+    let consumed = &token[..link.end];
+    // Keep the stricter upload grammar in document(). Escapes, nested
+    // markup and reply links require Django's earlier inline processors.
+    let literal = |s: &str| {
+        s.chars()
+            .all(|c| super::text_char(c) || " ._*/:+?!&=@#(),-%".contains(c))
+    };
+    // sanitize() can turn a scheme-relative URL into a plain HTTP URL.
+    // Leave those ambiguous destinations to the full renderer.
+    if consumed.split_once("](")?.1.trim_start().starts_with("//")
+        || consumed.contains("user_uploads/")
+        || consumed.contains(['\\', '<', '>', '\x60'])
+        || ["***", "@*", "@_*", "#*", "#_*"]
+            .iter()
+            .any(|&marker| consumed.contains(marker))
+        || link.reply
+        || !literal(&link.text)
+        || link
+            .title
+            .as_deref()
+            .is_some_and(|s| s.is_empty() || !literal(s) || s == "zulip-message-reply")
+        || (link.text == link.href && link.href.contains("/#"))
+    {
+        return None;
+    }
+    anchor(
+        html,
+        uploads,
+        &link.href,
+        &link.text,
+        link.title.as_deref(),
+        realm_url,
+    )?;
+    Some(&token[link.end..])
 }
 
 pub(super) fn text(
@@ -165,7 +217,9 @@ pub(super) fn text(
                 return None;
             }
             emoji.text(html, &input[..range.start], at_start, false)?;
-            anchor(html, uploads, &input[range.clone()], realm_url)?;
+            let raw = &input[range.clone()];
+            let href = markdown_links::sanitize(raw, &POLICY).ok()??;
+            anchor(html, uploads, &href, raw, None, realm_url)?;
             at_start = false;
             input = &input[range.end..];
         }
