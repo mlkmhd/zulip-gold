@@ -337,6 +337,7 @@ def main() -> None:
     additional.add_argument("--welcome-message", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
     additional.add_argument("--video-call-create", action="store_true")
+    additional.add_argument("--event-register", action="store_true")
     additional.add_argument(
         "--message-sends", "--send-self", action="store_true", help="replay immediate message sends"
     )
@@ -512,6 +513,7 @@ def main() -> None:
         or args.user_name_writes
         or args.bigbluebutton_link
         or args.video_call_create
+        or args.event_register
         or args.user_deactivate
         or args.user_reactivate
         or args.invite_resend
@@ -825,6 +827,12 @@ def main() -> None:
         from check_user_reactivate import reactivate_environment as cache_environment
 
         flag, routes_map, check = CONFIG, USER_REACTIVATE_MAP, exercise_user_reactivate
+    elif args.event_register:
+        from check_event_register import CONFIG as REGISTER_CONFIG
+        from check_event_register import MAP as REGISTER_MAP
+        from check_event_register import exercise as exercise_event_register
+
+        flag, routes_map, check = REGISTER_CONFIG, REGISTER_MAP, exercise_event_register
     elif args.video_call_create:
         from check_video_call_create import MAP as VIDEO_MAP
         from check_video_call_create import exercise as exercise_video_call
@@ -1012,6 +1020,19 @@ def main() -> None:
         secret.touch(mode=0o600)
         secret.write_text(settings.SECRET_KEY)
         video_settings = None
+        event_register_worker = None
+        if args.event_register:
+            from check_event_register import tornado_worker
+
+            tornado = stack.enter_context(tornado_worker(stage))
+            event_port, event_secret, config = tornado
+            event_register_worker = (event_port, event_secret)
+
+            def register_environment(_: Path) -> dict[str, str]:
+                return config
+
+            cache_environment = register_environment
+            check = partial(check, tornado)
         if args.video_call_create:
             from check_video_call_create import mock_provider
 
@@ -1040,6 +1061,7 @@ def main() -> None:
                 closed_realm_creation=args.invite_resend or args.invite_create,
                 disable_billing=args.invite_create,
                 video_call_settings=video_settings,
+                event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,

@@ -2471,6 +2471,24 @@ Use the staging `message-history-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Register a selected event queue through Rust
+
+Set `ZULIP_RUST_EVENT_REGISTER_CONFIG` to a private JSON file containing
+`shared_secret`, `default_port`, the effective `zulip_version`,
+`zulip_feature_level` and `zulip_merge_base`. For a split installation,
+include `realm_ports` keyed by realm ID with ports in Django's sharding order.
+Use Django's shared secret and route only to the matching loopback Tornado
+workers. Use the existing authenticated rate-limit and activity configuration.
+
+The pilot handles authenticated clients asking for selected initial data.
+It allocates the queue, reads the selected message cursor, alert words,
+saved snippets, scheduled messages and reminders, and applies intervening
+Tornado events. The future event list and the initial fetch list are independent.
+Django handles the complete initial state, spectators, narrow filters and soft
+reactivation. Use `event-register-map.conf` with `event-register-routes.conf`
+and run `check_realm_domain_writes.py --event-register` against the private
+fixture with a disposable Tornado worker.
+
 ## Send welcome bot test messages through Rust
 
 Set `ZULIP_RUST_WELCOME_BOT_EMAIL` to Django's `WELCOME_BOT` and include

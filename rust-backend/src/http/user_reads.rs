@@ -132,7 +132,7 @@ use super::{
     user_status_write::{self, StatusWrite, Target as StatusTarget},
     visible_target::event_viewers,
 };
-use super::{invite_create, video_call_create, welcome_message};
+use super::{event_register, invite_create, video_call_create, welcome_message};
 
 use crate::draft_input::{self, ParseError};
 
@@ -191,6 +191,7 @@ enum Endpoint {
     ChannelEmail(channel_email::Request),
     BigBlueButtonLink,
     VideoCallCreate(video_call_create::Provider),
+    EventRegister,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
@@ -301,6 +302,7 @@ enum WriteOperation<'a> {
     SendMessage(&'a message_send::Input),
     SendWelcomeMessage(&'a str),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
+    RegisterEvents(&'a event_register::Input),
     WriteMessageContent(&'a MessageContentChange),
     WriteMessageDelete(i32),
     WriteTopicDelete(&'a TopicDelete),
@@ -373,6 +375,7 @@ impl WriteOperation<'_> {
                 | Self::SendMessage(_)
                 | Self::SendWelcomeMessage(_)
                 | Self::CreateVideoCall(..)
+                | Self::RegisterEvents(_)
                 | Self::WriteMessageFlags(_)
                 | Self::WriteTopicDelete(_)
                 | Self::WriteGroupSubgroups(_)
@@ -469,6 +472,7 @@ impl Endpoint {
             Self::ChannelId => "json_get_stream_id",
             Self::BigBlueButtonLink => "get_bigbluebutton_url",
             Self::VideoCallCreate(provider) => provider.activity_name(),
+            Self::EventRegister => "events_register_backend",
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -740,6 +744,7 @@ impl Endpoint {
             | Self::SubscriptionSettings
             | Self::BigBlueButtonLink
             | Self::VideoCallCreate(_)
+            | Self::EventRegister
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
@@ -1161,6 +1166,7 @@ pub(super) struct UserReads {
     own_subscription_write_limit: Option<usize>,
     invite_resend_policy: Option<Arc<invite_resend::Policy>>,
     video_call_policy: Option<Arc<video_call_create::Policy>>,
+    event_register_policy: Option<Arc<event_register::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1415,6 +1421,9 @@ impl UserReads {
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.event_register_policy.is_some() => {
+                return Err("Event registration requires ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.video_call_policy.is_some() => {
                 return Err("Video call creation requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -1619,6 +1628,7 @@ impl UserReads {
             own_subscription_write_limit: settings.own_subscription_write_limit,
             invite_resend_policy: settings.invite_resend_policy.map(Arc::new),
             video_call_policy: settings.video_call_policy.map(Arc::new),
+            event_register_policy: settings.event_register_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -3013,6 +3023,38 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn register_events(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if (browser && !headers.contains_key(header::COOKIE))
+        || (!browser && !headers.contains_key(header::AUTHORIZATION))
+    {
+        return event_register::django_fallback(browser);
+    }
+    let Some(form) = scheduled_messages::write_form(request).await else {
+        return event_register::django_fallback(browser);
+    };
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok());
+    let Some(input) = event_register::Input::from_form(&form, user_agent) else {
+        return event_register::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::RegisterEvents(&input), Ok(form))),
+        Some(Endpoint::EventRegister),
+    )
+    .await
 }
 
 pub(super) async fn create_nextcloud_call(
@@ -6084,7 +6126,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
-            Some(WriteOperation::CreateVideoCall(..)) => endpoint.activity_name(),
+            Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
@@ -6716,6 +6758,12 @@ async fn respond_with_target(
                 }
                 prepared_attachment = Some(tx);
             }
+            if let Some(WriteOperation::RegisterEvents(input)) = write
+                && !input.supported(&database, user.id, user.realm_id).await?
+            {
+                delegate = true;
+                return Ok(String::new());
+            }
             if !attachment_url {
                 // The browser dispatcher checks the quota before account state and activity.
                 state.limit(user.id, &user.rate_limits, &mut rate_limit).await?;
@@ -7185,6 +7233,12 @@ async fn respond_with_target(
                 }
                 prepared_attachment = Some(tx);
             }
+            if let Some(WriteOperation::RegisterEvents(input)) = write
+                && !input.supported(&database, user.id, user.realm_id).await?
+            {
+                delegate = true;
+                return Ok(String::new());
+            }
             let client = &request_client;
             // Basic Auth records activity before the quota check.
             let client_id = state
@@ -7305,6 +7359,18 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::RegisterEvents(input) = write {
+                let policy = state.event_register_policy.as_ref().expect("event registration configured");
+                let client = if browser && !request_client.starts_with("Zulip") { "website" } else { &request_client };
+                let fields = input.register(&database, policy, (user_id, realm_id), client).await.map_err(|error| {
+                    eprintln!("Tornado event registration failed for {user_id}: {error}");
+                    ApiError::BadRequest("Could not allocate event queue")
+                })?;
+                let data = serde_json::to_string(&fields).expect("registration state serializes");
+                let fields = &data[1..data.len() - 1];
+                let extra = ignored_parameters(&form, event_register::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
+            }
             if let WriteOperation::CreateVideoCall(provider, input) = write {
                 let policy = state.video_call_policy.as_deref().expect("video call creation configured");
                 let profile: Option<(String, String)> = if matches!(provider, video_call_create::Provider::ConstructorGroups) {
@@ -8639,6 +8705,7 @@ async fn respond_with_target(
                 | WriteOperation::SendMessage(_)
                 | WriteOperation::SendWelcomeMessage(_)
                 | WriteOperation::CreateVideoCall(..)
+                | WriteOperation::RegisterEvents(_)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
@@ -8744,6 +8811,7 @@ async fn respond_with_target(
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::BigBlueButtonLink => bigbluebutton_link::django_fallback(browser),
             Endpoint::VideoCallCreate(_) => video_call_create::django_fallback(browser),
+            Endpoint::EventRegister => event_register::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
@@ -9189,6 +9257,7 @@ fn error_response(
             | Endpoint::ChannelId
             | Endpoint::BigBlueButtonLink
             | Endpoint::VideoCallCreate(_)
+            | Endpoint::EventRegister
             | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)

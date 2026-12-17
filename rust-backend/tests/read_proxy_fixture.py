@@ -328,6 +328,7 @@ def private_read_proxy(
     closed_realm_creation: bool = False,
     disable_billing: bool = False,
     video_call_settings: dict[str, str] | None = None,
+    event_register_worker: tuple[int, str] | None = None,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -479,12 +480,25 @@ http {{
                 for key, value in video_call_settings.items()
             )
         )
+    tornado_settings = ""
+    if event_register_worker is not None:
+        assert settings.TEST_SUITE and not settings.PRODUCTION
+        tornado_port, tornado_secret = event_register_worker
+        assert 0 < tornado_port < 65536
+        tornado_settings = (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.USING_TORNADO = True\n"
+            f"settings.TORNADO_PORTS = [{tornado_port}]\n"
+            f"settings.SHARED_SECRET = {tornado_secret!r}\n"
+        )
     wsgi.write_text(
         "from django.core.wsgi import get_wsgi_application\n"
         + cache_settings
         + quota_settings
         + activity_settings
         + call_settings
+        + tornado_settings
         + (
             "from django.conf import settings\n"
             "assert settings.TEST_SUITE and not settings.PRODUCTION\n"

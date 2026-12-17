@@ -100,6 +100,7 @@ mod avatar_reset;
 mod avatar_upload;
 mod bigbluebutton_link;
 mod bot_settings_write;
+pub mod event_register;
 mod invite_create;
 pub mod invite_resend;
 pub mod local_images;
@@ -239,6 +240,7 @@ pub struct UserReadConfig<'a> {
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub bigbluebutton_links: bool,
     pub video_call_policy: Option<video_call_create::Policy>,
+    pub event_register_policy: Option<event_register::Policy>,
     pub user_deactivation_cache_manifest: Option<&'a Path>,
     pub user_deactivation_session_cache_prefix: Option<&'a str>,
     pub user_reactivation_cache_manifest: Option<&'a Path>,
@@ -339,6 +341,7 @@ pub async fn router_with_user_reads(
     let browser_enabled = config.session.is_some();
     let bigbluebutton_links = config.bigbluebutton_links;
     let video_call_writes = config.video_call_policy.is_some();
+    let event_register = config.event_register_policy.is_some();
     if bigbluebutton_links && !browser_enabled {
         return Err("BigBlueButton links require the Django signing key".into());
     }
@@ -694,6 +697,7 @@ pub async fn router_with_user_reads(
                 || message_render_pilot
                 || message_sends
                 || video_call_writes
+                || event_register
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -1510,6 +1514,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if event_register {
+        let register =
+            post(user_reads::register_events).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(event_register::PATH, register.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(event_register::SESSION_PATH, register);
         }
     }
     if video_call_writes {
