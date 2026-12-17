@@ -65,7 +65,6 @@ pub(crate) fn channel_topic_link(channel: &str, topic: &str, url: &str) -> Strin
     .expect("replacing ASCII characters preserves valid UTF-8")
 }
 
-#[cfg(any(feature = "python", test))]
 pub(crate) fn direct_recipient_mentions<'a>(
     sender_id: i32,
     recipients: impl IntoIterator<Item = (i32, &'a str)>,

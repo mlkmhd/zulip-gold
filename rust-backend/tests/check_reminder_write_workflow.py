@@ -50,19 +50,24 @@ def exercise(
     counter: QuotaCounter,
     environment: dict[str, str],
 ) -> None:
-    from zerver.models import Message, ScheduledMessage, Stream, UserMessage
+    from zerver.models import Message, ScheduledMessage, Stream, UserMessage, UserProfile
     from zerver.models.clients import get_client
     from zerver.models.recipients import get_or_create_direct_message_group
 
     participant = owner.user
     client = get_client("website")
     group = get_or_create_direct_message_group([owner.id])
+    othello = UserProfile.objects.get(realm=participant.realm, delivery_email="othello@zulip.com")
+    cordelia = UserProfile.objects.get(realm=participant.realm, delivery_email="cordelia@zulip.com")
+    iago = UserProfile.objects.get(realm=participant.realm, delivery_email="iago@zulip.com")
+    pair = get_or_create_direct_message_group([owner.id, othello.id])
+    conversation = get_or_create_direct_message_group([owner.id, othello.id, cordelia.id, iago.id])
     stream = Stream.objects.get(realm=participant.realm, name="Denmark")
     timestamp = int(time()) + 86400
     messages = Message.objects.bulk_create(
         [
             Message(
-                sender=participant,
+                sender=sender,
                 realm=participant.realm,
                 recipient_id=recipient,
                 subject=subject,
@@ -72,12 +77,20 @@ def exercise(
                 date_sent=now(),
                 is_channel_message=subject != Message.DM_TOPIC,
             )
-            for content, recipient, subject in (
-                ("A synthetic note سلام.", group.recipient_id, Message.DM_TOPIC),
-                ("First line\n\n```\ncode\n```", group.recipient_id, Message.DM_TOPIC),
-                ("/poll Synthetic question", group.recipient_id, Message.DM_TOPIC),
-                ("Without a receipt", group.recipient_id, Message.DM_TOPIC),
-                ("Synthetic channel message", stream.recipient_id, "Reminder pilot"),
+            for content, sender, recipient, subject in (
+                ("A synthetic note سلام.", participant, group.recipient_id, Message.DM_TOPIC),
+                ("First line\n\n```\ncode\n```", participant, group.recipient_id, Message.DM_TOPIC),
+                ("/poll Synthetic question", participant, group.recipient_id, Message.DM_TOPIC),
+                ("Without a receipt", participant, group.recipient_id, Message.DM_TOPIC),
+                ("Synthetic channel message", participant, stream.recipient_id, "Reminder pilot"),
+                ("A synthetic incoming DM", othello, pair.recipient_id, Message.DM_TOPIC),
+                (
+                    "/todo Synthetic group list",
+                    cordelia,
+                    conversation.recipient_id,
+                    Message.DM_TOPIC,
+                ),
+                ("Synthetic group text", participant, conversation.recipient_id, Message.DM_TOPIC),
             )
         ]
     )
@@ -177,6 +190,9 @@ def exercise(
             create(API, targets[2], "Poll", upstream)[0],
             create(API, targets[1], "Nested fence", fallback)[0],
             create(WEB, targets[4], "Channel", fallback)[0],
+            create(WEB, targets[5], "One-on-one", upstream)[0],
+            create(API, targets[6], "", upstream)[0],
+            create(WEB, targets[7], "", upstream)[0],
         ]
         replies.extend(
             request(
@@ -204,7 +220,10 @@ def exercise(
 
     try:
         UserMessage.objects.bulk_create(
-            [UserMessage(user_profile=participant, message=message) for message in messages[:3]]
+            [
+                UserMessage(user_profile=participant, message=message)
+                for message in messages[:3] + messages[5:]
+            ]
         )
         wait_until(lambda: proxy.request("POST", owner.host, {}, API)[0] == 401, timeout=30)
         expected, django_ms = replay(proxy.django_address, proxy.django_address)
@@ -249,8 +268,8 @@ def exercise(
             == expected[1]
         )
         activity.assert_empty()
-        counter.verify_total(29)
-        assert events.count == 23
+        counter.verify_total(35)
+        assert events.count == 29
         print(
             f"{proxy.requests} reminder TLS requests, {activity.count} quota charges and activities, "
             f"{events.count} ordered owner events"

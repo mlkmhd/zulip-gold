@@ -21,7 +21,7 @@ pub(crate) fn encode_channel(channel_id: i64, channel_name: &str, with_operator:
     format!("{operator}{channel_id}-{encoded_name}")
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub(crate) fn format_sorted_user_ids(user_ids: &mut [i64]) -> String {
     user_ids.sort_unstable();
     user_ids
@@ -31,7 +31,7 @@ pub(crate) fn format_sorted_user_ids(user_ids: &mut [i64]) -> String {
         .join(",")
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub(crate) fn encode_user_ids(mut user_ids: Vec<i64>, with_operator: bool) -> String {
     let mut slug = format_sorted_user_ids(&mut user_ids);
     if user_ids.len() >= 3 {
