@@ -44,6 +44,10 @@ impl TornadoRouting {
         let user_id = usize::try_from(user_id).ok()?;
         Some(&queues[user_id % queues.len()])
     }
+
+    pub fn queues_for_realm(&self, realm_id: i32) -> Option<&[String]> {
+        self.realm_queues.get(&realm_id).map(Vec::as_slice)
+    }
 }
 
 fn valid_queue(queue: &str) -> bool {

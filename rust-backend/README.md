@@ -1886,6 +1886,26 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Send typing notifications through Rust
+
+Set `ZULIP_RUST_TYPING_CHANNEL_LIMIT` to Django's
+`MAX_STREAM_SIZE_FOR_TYPING_NOTIFICATIONS` to route
+`POST /api/v1/typing` and `POST /api/v1/messages/{id}/typing` and their web
+aliases. The listener checks the sender's settings, access and edit
+deadline, and sends events to the eligible members of the conversation.
+Typing for large channels returns a success response without an event.
+
+The pilot covers organization-local human senders and supported channel
+and direct-message recipients. Cross-organization recipients, bot senders
+and validation failures go to Django before accounting. Configure
+PostgreSQL, Redis and RabbitMQ, plus signed Django sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the web aliases.
+
+Use the staging `typing-write-map.conf` and `typing-write-routes.conf`
+for the verified host. Run `check_realm_domain_writes.py --typing` with
+the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Update own custom profile values through Rust
 
 Set `ZULIP_RUST_PROFILE_DATA_WRITES=1` for `PATCH` and `DELETE` on

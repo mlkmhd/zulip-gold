@@ -204,6 +204,33 @@ impl ActivityPublisher {
         Ok(())
     }
 
+    pub(super) async fn notify_typing(
+        &self,
+        realm: i32,
+        recipients: &[i32],
+        event: Value,
+    ) -> Result<(), ActivityError> {
+        if recipients.is_empty() {
+            // Django emits an empty event when the realm has a single Tornado queue.
+            let queue = match &self.0.tornado_routing {
+                None => DEFAULT_QUEUE,
+                Some(routing) => match routing.queues_for_realm(realm) {
+                    Some([only]) => only,
+                    Some(_) => return Ok(()),
+                    None => return Err("Missing Tornado routing for typing event".into()),
+                },
+            };
+            return self
+                .publish(queue, serde_json::json!({"event": event, "users": []}))
+                .await;
+        }
+        let queues = self
+            .notification_queues(realm, recipients)
+            .await
+            .ok_or("Missing Tornado routing for typing event")?;
+        self.notify_queues(queues, event).await
+    }
+
     pub(super) async fn notify_user(
         &self,
         queue: &str,

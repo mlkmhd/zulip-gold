@@ -96,6 +96,7 @@ pub mod single_presence;
 mod subscribed_channels;
 mod subscription_status;
 mod tornado_routing;
+mod typing_write;
 mod unicode_lowercase;
 mod user_agent;
 pub mod user_directory;
@@ -144,6 +145,7 @@ pub struct UserReadConfig<'a> {
     pub channel_folder_writes: bool,
     pub profile_field_writes: bool,
     pub profile_data_writes: bool,
+    pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -273,6 +275,7 @@ pub async fn router_with_user_reads(
     let channel_folder_writes = config.channel_folder_writes;
     let profile_field_writes = config.profile_field_writes;
     let profile_data_writes = config.profile_data_writes;
+    let typing_writes = config.typing_channel_limit.is_some();
     if user_status_read_pilot && !browser_enabled {
         return Err("User status read pilot requires signed Django sessions".into());
     }
@@ -384,6 +387,7 @@ pub async fn router_with_user_reads(
                 || channel_folder_writes
                 || profile_field_writes
                 || profile_data_writes
+                || typing_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -523,6 +527,20 @@ pub async fn router_with_user_reads(
         routes = routes.route(profile_data_write::PATH, profile_data.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(profile_data_write::SESSION_PATH, profile_data);
+        }
+    }
+    if typing_writes {
+        let compose =
+            post(user_reads::write_typing).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let edit =
+            post(user_reads::write_edit_typing).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(typing_write::PATH, compose.clone())
+            .route(typing_write::EDIT_PATH, edit.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(typing_write::SESSION_PATH, compose)
+                .route(typing_write::SESSION_EDIT_PATH, edit);
         }
     }
     if message_render_pilot {

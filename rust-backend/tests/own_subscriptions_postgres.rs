@@ -150,6 +150,7 @@ async fn verify_tcp(root: &Path) {
         channel_folder_writes: false,
         profile_field_writes: false,
         profile_data_writes: false,
+        typing_channel_limit: None,
         linkifier_cache_manifest: None,
         realm_asset_policy: None,
         invitation_policy: None,

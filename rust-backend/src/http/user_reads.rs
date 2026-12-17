@@ -67,6 +67,7 @@ use super::{
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
+    typing_write::{self, Outcome as TypingOutcome, Typing},
     unicode_lowercase::UnicodeLowercase,
     user_directory::{self, DirectorySelection, UserIdsError},
     user_status_read::{self, ReadOutcome as StatusReadOutcome},
@@ -113,6 +114,7 @@ enum Endpoint {
     SinglePresence,
     RealmPresence,
     PresencePing,
+    Typing,
     OwnSubscriptions,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
@@ -149,6 +151,7 @@ enum WriteOperation<'a> {
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     UpdatePresence(PresenceUpdate),
+    WriteTyping(&'a Typing),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -185,6 +188,7 @@ impl WriteOperation<'_> {
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
                 | Self::UpdatePresence(_)
+                | Self::WriteTyping(_)
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -234,6 +238,7 @@ impl Endpoint {
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
             Self::PresencePing => "update_active_status_backend",
+            Self::Typing => unreachable!("typing writes select the activity name"),
             Self::OwnSubscriptions => "list_subscriptions_backend",
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
@@ -430,6 +435,7 @@ impl Endpoint {
             | Self::ProfileData
             | Self::MessageRender
             | Self::PresencePing
+            | Self::Typing
             | Self::MessageHistory(..)
             | Self::Bots
             | Self::BotKey(_) => {
@@ -787,6 +793,7 @@ pub(super) struct UserReads {
     emoji_url_base: Option<Arc<str>>,
     user_status_emoji: Option<Arc<ScheduledEmoji>>,
     presence_writes: Option<PresenceWritePolicy>,
+    typing_channel_limit: Option<u32>,
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
@@ -893,6 +900,7 @@ impl UserReads {
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
+                        || settings.typing_channel_limit.is_some()
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -950,6 +958,9 @@ impl UserReads {
             None if settings.presence_writes.is_some() => {
                 return Err("Presence writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.typing_channel_limit.is_some() => {
+                return Err("Typing writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -982,6 +993,7 @@ impl UserReads {
             emoji_url_base: settings.emoji_url_base.map(Arc::from),
             user_status_emoji: settings.user_status_emoji,
             presence_writes: settings.presence_writes,
+            typing_channel_limit: settings.typing_channel_limit,
             locales,
             rate_limiter,
             activity,
@@ -2864,6 +2876,54 @@ pub(super) async fn write_profile_data(
     .await
 }
 
+pub(super) async fn write_typing(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    typing_from_request(state, peer, request, None).await
+}
+
+pub(super) async fn write_edit_typing(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return typing_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    typing_from_request(state, peer, request, Some(id)).await
+}
+
+async fn typing_from_request(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    edit: Option<i64>,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return typing_write::django_fallback(browser);
+    };
+    let Some(typing) = Typing::from_form(&form, edit) else {
+        return typing_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteTyping(&typing), Ok(form))),
+        Some(Endpoint::Typing),
+    )
+    .await
+}
+
 pub(super) async fn render_message_preview(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3266,6 +3326,7 @@ async fn respond_with_target(
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
+            Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
             None => endpoint.activity_name(),
         };
         let form_client = if requested_write.is_some_and(WriteOperation::is_post) {
@@ -3281,6 +3342,7 @@ async fn respond_with_target(
         let mut prepared_profile = None;
         let mut exports = None;
         let mut message_preview = None;
+        let mut typing_notice = None;
         let mut history = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
@@ -3353,6 +3415,17 @@ async fn respond_with_target(
                 if message_preview.is_none() {
                     delegate = true;
                     return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::WriteTyping(typing)) = write {
+                let limit = state.typing_channel_limit.expect("typing enabled");
+                match typing.prepare(&database, user.id, user.realm_id, limit as usize).await? {
+                    TypingOutcome::Delegate => {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
+                    TypingOutcome::Notify(event, audience) => typing_notice = Some((event, audience)),
+                    TypingOutcome::Quiet => {}
                 }
             }
             if let Some(WriteOperation::ProfileData(change)) = write {
@@ -3440,6 +3513,17 @@ async fn respond_with_target(
                 if message_preview.is_none() {
                     delegate = true;
                     return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::WriteTyping(typing)) = write {
+                let limit = state.typing_channel_limit.expect("typing enabled");
+                match typing.prepare(&database, user.id, user.realm_id, limit as usize).await? {
+                    TypingOutcome::Delegate => {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
+                    TypingOutcome::Notify(event, audience) => typing_notice = Some((event, audience)),
+                    TypingOutcome::Quiet => {}
                 }
             }
             if let Some(WriteOperation::ProfileData(change)) = write {
@@ -3532,6 +3616,17 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::WriteTyping(typing) = write {
+                if let Some((event, audience)) = typing_notice {
+                    state.activity.as_ref().expect("typing activity configured")
+                        .notify_typing(realm_id, &audience, event).await.map_err(|error| {
+                            eprintln!("Could not confirm typing notification for realm {realm_id}: {error}");
+                            ApiError::NotificationUnavailable
+                        })?;
+                }
+                let extra = ignored_parameters(&form, &typing.processed());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_profile {
                 let (recipients, events) = prepared.apply(user_id, realm_id).await?;
                 if !events.is_empty() {
@@ -4061,6 +4156,7 @@ async fn respond_with_target(
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::ProfileData(_)
+                | WriteOperation::WriteTyping(_)
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::UpdatePresence(_)
@@ -4146,6 +4242,7 @@ async fn respond_with_target(
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
+            Endpoint::Typing => typing_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
@@ -4483,6 +4580,7 @@ fn error_response(
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
             | Endpoint::PresencePing
+            | Endpoint::Typing
             | Endpoint::OwnSubscriptions
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)

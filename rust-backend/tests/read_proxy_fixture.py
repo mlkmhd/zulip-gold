@@ -320,6 +320,7 @@ def private_read_proxy(
     django_json_server_errors: bool = False,
     shared_test_cache: bool = False,
     presence_visibility_limits: bool = False,
+    typing_channel_limit: int | None = None,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -465,6 +466,13 @@ http {{
             "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
             "settings.CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE = True\n"
             if presence_visibility_limits
+            else ""
+        )
+        + (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            f"settings.MAX_STREAM_SIZE_FOR_TYPING_NOTIFICATIONS = {typing_channel_limit}\n"
+            if typing_channel_limit is not None
             else ""
         )
         + "application = get_wsgi_application()\n"

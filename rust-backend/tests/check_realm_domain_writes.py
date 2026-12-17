@@ -283,6 +283,7 @@ def main() -> None:
     additional.add_argument(
         "--profile-data", action="store_true", help="replay profile data writes"
     )
+    additional.add_argument("--typing", action="store_true", help="replay typing notifications")
     for tool in (
         "nginx",
         "uwsgi",
@@ -317,6 +318,7 @@ def main() -> None:
         or args.profile_fields
         or args.presence
         or args.profile_data
+        or args.typing
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -328,6 +330,7 @@ def main() -> None:
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="iago@zulip.com")
         assert primary.is_realm_owner and secondary.is_realm_admin and not secondary.is_realm_owner
 
+    typing_channel_limit = None
     if args.playgrounds:
         from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
         from check_realm_playground_writes import exercise as exercise_playgrounds
@@ -395,6 +398,13 @@ def main() -> None:
             PROFILE_DATA_MAP,
             exercise_profile_data,
         )
+    elif args.typing:
+        from check_typing_writes import CHANNEL_LIMIT
+        from check_typing_writes import MAP as TYPING_MAP
+        from check_typing_writes import exercise as exercise_typing
+
+        typing_channel_limit = CHANNEL_LIMIT
+        flag, routes_map, check = "ZULIP_RUST_TYPING_CHANNEL_LIMIT", TYPING_MAP, exercise_typing
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (
@@ -425,6 +435,7 @@ def main() -> None:
                 activity=broker,
                 shared_test_cache=True,
                 presence_visibility_limits=args.presence,
+                typing_channel_limit=typing_channel_limit,
             ) as proxy,
         ):
             check(
