@@ -93,8 +93,10 @@ class QuotaCounter:
             None if value is None else float(value), seconds + microseconds / 1_000_000
         )
 
-    def record_allowed(self, before: QuotaSample, reply: ReadResult, label: str) -> None:
-        assert reply[0] == 200
+    def record_allowed(
+        self, before: QuotaSample, reply: ReadResult, label: str, *, status: int = 200
+    ) -> None:
+        assert reply[0] == status
         assert (before.arrival is None) == (self.count == 0), (label, "unexpected bucket")
         after = self.sample()
         assert after.arrival is not None

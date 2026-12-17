@@ -800,6 +800,10 @@ Keep the named Django locations in `scheduled-messages-routes.conf`.
 
 The pilot accepts form POSTs and PATCHes on both aliases. It supports
 active human users in the same realm. Use a JSON list of recipient IDs.
+Rust checks for empty edits and required fields on a type change before
+validating the delivery time. It checks the recipient shape after the
+delivery time and, for edits, after checking ownership and job state.
+Malformed JSON and unknown message types still go to Django.
 For guests, Rust checks visibility through group membership or shared
 subscriptions before creating a conversation. Realm-wide file visibility
 alone does not authorize guest access. Rust checks the participants'
@@ -854,7 +858,8 @@ containing the channel name still go to Django.
 For a separate accounting check, add `--redis-server /usr/bin/redis-server`
 to the rehearsal command. It starts an isolated Redis and measures one
 user's writes before enabling Rust, with routing enabled and after
-restoring Django. Use `--channel-writes` to include both channel and DM
+restoring Django. It checks that rejected edits consume quota and record
+activity without publishing a message change. Use `--channel-writes` to include both channel and DM
 requests. Run the normal rehearsal without the Redis argument to check
 the broader edit and rollback matrix.
 

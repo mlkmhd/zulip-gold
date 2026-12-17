@@ -432,6 +432,81 @@ def guest_edits(
         realm.save(update_fields=["can_access_all_users_group"])
 
 
+def invalid_inputs(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    when: int,
+    upstream: str,
+    id: int,
+    *,
+    channel: bool,
+) -> list[ReadResult]:
+    from zerver.models import ScheduledMessage
+
+    jobs = ScheduledMessage.objects.filter(sender__in=(owner.user, peer.user)).order_by("id")
+    before = list(jobs.values())
+    replies = []
+    if channel:
+        cases = [
+            (
+                "type=channel&scheduled_delivery_timestamp=1",
+                "Recipient required when updating type of scheduled message.",
+            ),
+            (
+                "type=stream&to=[]&scheduled_delivery_timestamp=1",
+                "Topic required when updating scheduled message type to channel.",
+            ),
+            ("to=[]", "Invalid data type for channel ID"),
+            ("type=direct&to=10", "Invalid data type for recipients"),
+        ]
+        creates = [
+            ("type=channel&to=[]", "Invalid data type for channel ID"),
+            ("type=stream&to=10", "Missing topic"),
+        ]
+    else:
+        cases = [
+            ("", "Nothing to change"),
+            ("type=private", "Recipient required when updating type of scheduled message."),
+            ("to=[]", "Message must have recipients"),
+            (
+                "type=direct&to=10&scheduled_delivery_timestamp=1",
+                "Scheduled delivery time must be in the future.",
+            ),
+        ]
+        creates = [
+            ("type=private&to=10", "Invalid data type for recipients"),
+            ("type=direct&to=[]", "Message must have recipients"),
+        ]
+    for path in (API, WEB):
+        for fields, reason in cases:
+            response = request(
+                proxy, owner, "PATCH", f"{path}/{id}", upstream, body=fields, status=400
+            )
+            assert json.loads(response[1])["msg"] == reason, fields
+            replies.append(response)
+        for fields, reason in creates:
+            response = request(
+                proxy,
+                owner,
+                "POST",
+                path,
+                upstream,
+                body=f"{fields}&content=Test&scheduled_delivery_timestamp={when}",
+                status=400,
+            )
+            assert json.loads(response[1])["msg"] == reason, fields
+            replies.append(response)
+        # A foreign job hides even the stored recipient type.
+        replies.append(
+            request(proxy, peer, "PATCH", f"{path}/{id}", upstream, body="to=[]", status=404)
+        )
+    assert list(jobs.values()) == before
+    events.assert_empty()
+    return replies
+
+
 def channel_edits(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -473,7 +548,7 @@ def channel_edits(
         row.topic_name() == "" and row.rendered_content == "<p>Channel <strong>message</strong></p>"
     )
     announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
-    responses = []
+    responses = invalid_inputs(proxy, owner, peer, events, when, upstream, id, channel=True)
 
     def update(path: str, **fields: str | int) -> None:
         response = request(proxy, owner, "PATCH", f"{path}/{id}", upstream, body=urlencode(fields))
@@ -620,7 +695,13 @@ def check_accounting(
         wait_until(ready)
 
         def write(
-            method: str, url: str, expected: str, query: str, **fields: str | int
+            method: str,
+            url: str,
+            expected: str,
+            query: str,
+            *,
+            status: int = 200,
+            **fields: str | int,
         ) -> ReadResult:
             before = counter.sample()
             start = int(time())
@@ -631,8 +712,9 @@ def check_accounting(
                 url + "?client=ZulipMigration",
                 expected,
                 body=urlencode(fields) if fields else None,
+                status=status,
             )
-            counter.record_allowed(before, reply, query)
+            counter.record_allowed(before, reply, query, status=status)
             activity.expect(
                 user_id=owner.id,
                 client_id=Client.objects.get(name="ZulipMigration").id,
@@ -670,6 +752,9 @@ def check_accounting(
         assert before.arrival == counter.sample().arrival
         events.assert_empty()
         activity.assert_empty()
+        write("PATCH", detail, upstream, update, status=400, type="private")
+        write("PATCH", f"{API}/{id}", upstream, update, status=400, to="[]")
+        events.assert_empty()
         write("PATCH", detail, upstream, update, content=EDITED)
         row.refresh_from_db()
         assert row.content == EDITED
@@ -726,11 +811,14 @@ def check_accounting(
         phase(f"127.0.0.1:{port}")
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
-    expected = 21 if check_channels else 12
-    counter.verify_total(expected)
-    assert events.count == activity.count == expected
+    successes = 21 if check_channels else 12
+    requests = successes + 6
+    counter.verify_total(requests)
+    assert events.count == successes
+    assert activity.count == requests
     print(
-        f"{expected} scheduled writes passed with one Redis charge, activity and owner event each."
+        f"{requests} scheduled requests passed with one Redis charge and activity each, "
+        f"and {successes} owner events for successful writes."
     )
 
 
@@ -784,6 +872,7 @@ def exercise(
         assert row.to_dict()["to"] == [owner.id]
         announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
         detail = f"{API}/{id}"
+        invalid = invalid_inputs(proxy, owner, peer, events, when, upstream, id, channel=False)
         denied = request(proxy, peer, "PATCH", detail, upstream, body="content=denied", status=404)
         past = request(
             proxy,
@@ -970,6 +1059,7 @@ def exercise(
         finally:
             attachment.delete()
         return [
+            *invalid,
             denied,
             past,
             sent,

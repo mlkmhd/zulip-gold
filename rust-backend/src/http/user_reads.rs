@@ -1150,7 +1150,7 @@ enum ApiError {
     DmConversationNotFound,
     ScheduledJobNotFound(JobKind),
     ScheduledMessageAlreadySent,
-    ScheduledPermissionDenied(&'static str),
+    ScheduledBadRequest(&'static str),
     ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
 }
@@ -1697,7 +1697,9 @@ fn require_scheduled_write(
         Preparation::Missing => Err(ApiError::ScheduledJobNotFound(JobKind::Message)),
         Preparation::Delivered => Err(ApiError::ScheduledMessageAlreadySent),
         Preparation::NeedsTime => Err(ApiError::ScheduledDeliveryTimeNotInFuture),
-        Preparation::Denied(reason) => Err(ApiError::ScheduledPermissionDenied(reason)),
+        Preparation::BadHeader(reason) | Preparation::Rejected(reason) => {
+            Err(ApiError::ScheduledBadRequest(reason))
+        }
         Preparation::Delegate => unreachable!("delegation precedes recording activity"),
     }
 }
@@ -2158,7 +2160,12 @@ async fn respond_with_target(
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
             if let WriteOperation::ScheduleMessage(input) = write {
-                let delivery = input.timestamp.map(delivery_time).transpose()?;
+                // Django checks the edit header before the delivery time,
+                // but validates recipient shape only after locking the job.
+                let delivery = match prepared {
+                    Preparation::BadHeader(_) => None,
+                    _ => input.timestamp.map(delivery_time).transpose()?,
+                };
                 let prepared = require_scheduled_write(prepared)?;
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
                 let queue = activity.notification_queue(realm_id, user_id).await
@@ -2957,9 +2964,7 @@ fn error_response(
             "BAD_REQUEST",
             "Scheduled message does not exist",
         ),
-        ApiError::ScheduledPermissionDenied(reason) => {
-            (StatusCode::BAD_REQUEST, "BAD_REQUEST", reason)
-        }
+        ApiError::ScheduledBadRequest(reason) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", reason),
         ApiError::ScheduledMessageAlreadySent => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3063,7 +3068,7 @@ fn error_response(
         | ApiError::DraftNotFound
         | ApiError::DraftSchema(_)
         | ApiError::DraftWrite(_)
-        | ApiError::ScheduledPermissionDenied(_)
+        | ApiError::ScheduledBadRequest(_)
         | ApiError::ScheduledMessageAlreadySent
         | ApiError::ScheduledDeliveryTimeNotInFuture
         | ApiError::ScheduledJobNotFound(_) => (String::new(), "Accept-Language"),

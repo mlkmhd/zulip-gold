@@ -17,6 +17,9 @@ use crate::{
     message_topic::{normalize_channel_topic, validate_topic},
     scheduled_fields::ScheduledJob,
     scheduled_input::{self, ArgumentKind, ScheduledArgument},
+    scheduled_validation::{
+        PatchHeaderError, RecipientError, classify_patch_header, classify_recipient,
+    },
 };
 
 const STREAM: i16 = 2;
@@ -42,7 +45,7 @@ pub(super) struct ScheduledWrite {
     pub id: Option<i64>,
     pub timestamp: Option<i64>,
     target: Option<Target>,
-    explicit_type: bool,
+    explicit_type: Option<&'static str>,
     topic: Option<String>,
     read_by_sender: Option<bool>,
     body: Option<Body>,
@@ -80,28 +83,27 @@ impl ScheduledWrite {
             }
             _ => return None,
         };
-        let kind = form.value("type");
-        let explicit_type = kind.is_some();
-        if id.is_none() && !explicit_type {
-            return None;
-        }
+        let explicit_type = match form.value("type") {
+            Some("direct" | "private") => Some("direct"),
+            Some("channel" | "stream") if config.channels => Some("channel"),
+            None if id.is_some() => None,
+            _ => return None,
+        };
+        // The schema allows both shapes. For edits without an explicit
+        // type, their meaning depends on the locked job.
         let target = match form.value("to") {
-            None if id.is_some() && !explicit_type => None,
+            None if id.is_some() => None,
             None => return None,
             Some(raw) => Some(
-                match (kind, scheduled_input::parse(raw, ArgumentKind::Recipients)?) {
-                    (Some("direct" | "private") | None, ScheduledArgument::Recipients(ids))
-                        if !ids.is_empty() =>
-                    {
-                        Target::Direct(
-                            ids.into_iter()
-                                .map(i32::try_from)
-                                .collect::<Result<_, _>>()
-                                .ok()?,
-                        )
-                    }
-                    (Some("channel" | "stream") | None, ScheduledArgument::Integer(id))
-                        if config.channels && (!explicit_type || topic.is_some()) =>
+                match scheduled_input::parse(raw, ArgumentKind::Recipients)? {
+                    ScheduledArgument::Recipients(ids) => Target::Direct(
+                        ids.into_iter()
+                            .map(i32::try_from)
+                            .collect::<Result<_, _>>()
+                            .ok()?,
+                    ),
+                    ScheduledArgument::Integer(id)
+                        if config.channels || explicit_type.is_some() =>
                     {
                         Target::Channel(id)
                     }
@@ -122,7 +124,7 @@ impl ScheduledWrite {
         };
         let body = match form.value("content") {
             Some(content) => Some(Body::parse(content, config.max_message_length)?),
-            None if id.is_some() && (target.is_some() || topic.is_some()) => None,
+            None if id.is_some() => None,
             None => return None,
         };
         Some(Self {
@@ -137,6 +139,51 @@ impl ScheduledWrite {
         })
     }
 
+    fn patch_header_error(&self) -> Option<&'static str> {
+        let error = classify_patch_header(
+            self.explicit_type,
+            self.target.is_some(),
+            self.topic.is_some(),
+            self.body.is_some(),
+            self.timestamp.is_some(),
+        )
+        .expect("type checked while parsing")
+        .err()?;
+        Some(match error {
+            PatchHeaderError::NothingToChange => "Nothing to change",
+            PatchHeaderError::RecipientRequired => {
+                "Recipient required when updating type of scheduled message."
+            }
+            PatchHeaderError::TopicRequired => {
+                "Topic required when updating scheduled message type to channel."
+            }
+        })
+    }
+
+    fn recipient_error(&self, previous_type: Option<i16>) -> Option<&'static str> {
+        let length = match self.target.as_ref()? {
+            Target::Direct(ids) => Some(ids.len()),
+            Target::Channel(_) => None,
+        };
+        let kind = self
+            .explicit_type
+            .unwrap_or(if previous_type == Some(STREAM) {
+                "channel"
+            } else {
+                "direct"
+            });
+        match classify_recipient(kind, length) {
+            Err(RecipientError::ChannelList) => Some("Invalid data type for channel ID"),
+            Err(RecipientError::DirectInteger) => Some("Invalid data type for recipients"),
+            Err(RecipientError::EmptyDirectList) => Some("Message must have recipients"),
+            Err(RecipientError::InvalidType) => unreachable!("type checked while parsing"),
+            Ok(_) if previous_type.is_none() && kind == "channel" && self.topic.is_none() => {
+                Some("Missing topic")
+            }
+            Ok(_) => None,
+        }
+    }
+
     // Before charging quota or publishing activity, decide whether the complete
     // request can be handled here. Hold an edit lock through validation and save.
     pub async fn prepare<'a>(
@@ -145,6 +192,11 @@ impl ScheduledWrite {
         sender: i32,
         realm: i32,
     ) -> Result<Preparation<'a>, Error> {
+        if self.id.is_some()
+            && let Some(reason) = self.patch_header_error()
+        {
+            return Ok(Preparation::BadHeader(reason));
+        }
         let mut previous_body = None;
         let mut target = self.target.clone();
         let mut topic = self.topic.clone();
@@ -168,6 +220,9 @@ impl ScheduledWrite {
             }
             if job.try_get::<_, bool>("failed")? && self.timestamp.is_none() {
                 return Ok(Preparation::NeedsTime);
+            }
+            if let Some(reason) = self.recipient_error(Some(kind)) {
+                return Ok(Preparation::Rejected(reason));
             }
             let recipient: i32 = job.try_get("recipient_id")?;
             let stream: Option<i64> = job.try_get("stream_id")?;
@@ -201,12 +256,6 @@ impl ScheduledWrite {
                 previous_body =
                     Body::parse(job.try_get("content")?, self.config.max_message_length);
             }
-            if !self.explicit_type
-                && let Some(requested) = &target
-                && matches!(requested, Target::Channel(_)) != (kind == STREAM)
-            {
-                return Ok(Preparation::Delegate);
-            }
             if target.is_none() {
                 target = Some(if kind == STREAM {
                     let Some(stream) = stream else {
@@ -225,6 +274,8 @@ impl ScheduledWrite {
                 });
             }
             topic.get_or_insert(previous_topic);
+        } else if let Some(reason) = self.recipient_error(None) {
+            return Ok(Preparation::Rejected(reason));
         }
         let Some(body) = self.body.as_ref().or(previous_body.as_ref()) else {
             return Ok(Preparation::Delegate);
@@ -284,7 +335,7 @@ impl ScheduledWrite {
         };
         match decision {
             Decision::Delegate => return Ok(Preparation::Delegate),
-            Decision::Denied(reason) => return Ok(Preparation::Denied(reason)),
+            Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
             Decision::Allowed => {}
         }
         Ok(Preparation::Ready(Prepared {
@@ -297,13 +348,14 @@ impl ScheduledWrite {
 }
 
 // Only Ready owns the transaction and can write. Report rejections to
-// the client after normal activity, quota and delivery time validation.
+// the client after normal activity and quota accounting.
 pub(super) enum Preparation<'a> {
     Delegate,
     Missing,
     Delivered,
     NeedsTime,
-    Denied(&'static str),
+    BadHeader(&'static str),
+    Rejected(&'static str),
     Ready(Prepared<'a>),
 }
 
@@ -413,13 +465,53 @@ mod tests {
         assert!(parse("topic=Hello", false, Some(1)).is_none());
         assert!(parse("topic=Hello", true, Some(1)).is_some());
         for invalid in [
-            "type=stream&to=10",
-            "type=channel&to=%5B10%5D&topic=News",
-            "type=private&to=10",
             "topic=New&subject=Old",
-            "type=channel&topic=Hello",
+            "type=invalid",
+            "to=[false]",
+            "to=1.5",
         ] {
             assert!(parse(invalid, true, Some(1)).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn checks_patch_header_before_target_shape() {
+        for (fields, message) in [
+            ("", "Nothing to change"),
+            (
+                "type=channel",
+                "Recipient required when updating type of scheduled message.",
+            ),
+            (
+                "type=stream&to=[]",
+                "Topic required when updating scheduled message type to channel.",
+            ),
+        ] {
+            let input = parse(fields, true, Some(1)).unwrap();
+            assert_eq!(input.patch_header_error(), Some(message));
+        }
+    }
+
+    #[test]
+    fn checks_explicit_or_inherited_recipient_type() {
+        for (fields, previous, message) in [
+            (
+                "type=channel&to=[10]&topic=News",
+                DM_GROUP,
+                "Invalid data type for channel ID",
+            ),
+            (
+                "type=private&to=10",
+                STREAM,
+                "Invalid data type for recipients",
+            ),
+            ("to=[]", DM_GROUP, "Message must have recipients"),
+            ("to=[]", STREAM, "Invalid data type for channel ID"),
+            ("to=10", DM_GROUP, "Invalid data type for recipients"),
+        ] {
+            let input = parse(fields, true, Some(1)).unwrap();
+            assert_eq!(input.patch_header_error(), None);
+            assert_eq!(input.recipient_error(Some(previous)), Some(message));
         }
     }
 }

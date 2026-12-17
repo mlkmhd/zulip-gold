@@ -13,14 +13,12 @@ pub(crate) fn delivery_time_is_future(timestamp: i64, now_microseconds: i64) -> 
     delivery_time_is_in_range(timestamp).then(|| timestamp * MICROS_PER_SECOND > now_microseconds)
 }
 
-#[cfg(any(feature = "python", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecipientKind {
     Channel,
     Direct,
 }
 
-#[cfg(any(feature = "python", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecipientError {
     InvalidType,
@@ -29,7 +27,6 @@ pub(crate) enum RecipientError {
     EmptyDirectList,
 }
 
-#[cfg(any(feature = "python", test))]
 pub(crate) fn classify_recipient(
     message_type: &str,
     list_length: Option<usize>,
@@ -44,7 +41,6 @@ pub(crate) fn classify_recipient(
     }
 }
 
-#[cfg(feature = "python")]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PatchHeaderError {
     NothingToChange,
@@ -53,7 +49,6 @@ pub(crate) enum PatchHeaderError {
 }
 
 /// Classify the presence of already parsed edit fields, not recipient ownership or shape.
-#[cfg(feature = "python")]
 pub(crate) fn classify_patch_header(
     message_type: Option<&str>,
     has_recipient: bool,
@@ -142,7 +137,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "python")]
     #[test]
     fn keeps_patch_header_error_precedence_and_aliases() {
         use PatchHeaderError::*;

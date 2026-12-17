@@ -13608,3 +13608,20 @@ handoff. The guest could move the message to a subscribed channel.
 Over 24 warmed sequential samples with the private TLS proxy and Redis
 rate limiting disabled, median guest POST latency was 27.06 ms for
 Django and 14.88 ms for Rust. Session PATCH took 33.36 ms and 17.05 ms.
+
+### Scheduled message input errors over Rust HTTP
+
+The channel and DM rehearsal passed 254 TLS requests with 74 owner
+events, including rollback. Both aliases returned matching errors for
+empty edits, incomplete type changes, mismatched recipient shapes, empty
+DM lists and missing channel topics. The checks covered competing errors
+for an expired delivery time and a foreign job. Stored rows stayed
+unchanged. The separate accounting run verified 27 Redis charges and
+activity records across Django, Rust and rollback. Only the 21 successful
+writes generated owner notifications.
+
+For 24 warmed sequential API requests per case with rate limiting off,
+the median Django and Rust times were 2.96 and 3.80 ms for a missing
+recipient on a type change, 7.81 and 4.48 ms for an empty recipient list
+on an existing DM, and 3.00 and 3.79 ms for creation without a channel
+topic. Both checks that precede job lookup were slower in Rust.
