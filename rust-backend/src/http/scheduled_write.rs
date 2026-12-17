@@ -293,10 +293,19 @@ impl ScheduledWrite {
         }
         let destination = match target.expect("creation or locked job supplies target") {
             Target::Direct(mut members) => {
+                let explicit_sender = self.target.is_some() && members.contains(&sender);
                 members.push(sender);
                 members.sort_unstable();
                 members.dedup();
-                match scheduled_permissions::check(&transaction, sender, realm, &members).await? {
+                match scheduled_permissions::check(
+                    &transaction,
+                    sender,
+                    realm,
+                    &members,
+                    explicit_sender,
+                )
+                .await?
+                {
                     Decision::Delegate => return Ok(Preparation::Delegate),
                     Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
                     Decision::Allowed(()) => Destination::Direct(members),

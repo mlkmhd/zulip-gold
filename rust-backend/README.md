@@ -799,7 +799,7 @@ This also enables timestamp-only edits. Use
 Keep the named Django locations in `scheduled-messages-routes.conf`.
 
 The pilot accepts form POSTs and PATCHes on both aliases. It supports
-active human users in the same realm. Use a JSON list of recipient IDs.
+active users and bots in the same realm. Use a JSON list of recipient IDs.
 Rust checks for empty edits and required fields on a type change before
 validating the delivery time. It checks the recipient shape after the
 delivery time and, for edits, after checking ownership and job state.
@@ -810,6 +810,9 @@ alone does not authorize guest access. Rust checks the participants'
 send permissions, then the sender's right to initiate the conversation
 or the presence of a sent message. A rejected request that would create
 a new recipient group goes to Django to preserve group creation semantics.
+After visibility checks, bot senders and senders addressing only bots
+or themselves are exempt from the two DM policies. Adding another human
+recipient to a DM sent by a human restores the regular policy checks.
 The renderer accepts simple paragraphs separated by blank lines.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF or text files. Rust normalizes and truncates the text before
@@ -830,7 +833,8 @@ account or locked job run after authentication and before charging quota
 or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-writes-reads-and-rollback)
 with `--direct-writes` on an exclusive disposable database. It temporarily
 changes DM policies and adds a ticket linkifier in the synthetic realm,
-restoring both on exit. The fixture and uWSGI share a temporary Django
+restoring both on exit. Use a realm with one active generic bot and no
+pending messages for the bot. The fixture and uWSGI share a temporary Django
 file cache so policy changes invalidate cached user profiles.
 For rollback, restore the original read map, test and reload nginx,
 then restart the listener with the write flags disabled.
@@ -849,6 +853,10 @@ for localized invalid-topic errors. During the guest cases the fixture
 limits access to the full user directory to members, then restores
 the original permission. Polonius must subscribe to Verona, be absent
 from Denmark and have no existing conversation with Imported User.
+For the bot cases, the generic bot's owner must be an organization
+owner subscribed to core team. The bot itself must be unsubscribed.
+The rehearsal temporarily changes the channel's posting and topic
+creation groups and the bot's last reminder time.
 
 Use an integer channel ID and a topic for creation or a change to
 channel type. For content or recipient changes Rust checks channel
@@ -859,8 +867,10 @@ It retains the DM pilot's limits on Markdown and linkifiers. For active
 human senders it handles missing, archived and inaccessible channels.
 Posting and access checks precede topic creation and topic policy.
 The empty-topic label uses the sender's language. The surrounding
-error message uses the language of the request. Channel requests from
-bots still go to Django for bot owner notifications.
+error message uses the language of the request. For generic bots with
+an active owner in the same realm, Rust checks the owner's subscription
+and posting and topic creation groups. A missing channel or a channel
+with no active subscribers still requires Django for bot owner notices.
 
 For a separate accounting check, add `--redis-server /usr/bin/redis-server`
 to the rehearsal command. It starts an isolated Redis and measures one

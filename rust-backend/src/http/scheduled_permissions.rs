@@ -5,7 +5,8 @@ use crate::{
     direct_message_group::{FIND_GROUP_SQL, member_hash},
     role_permissions::has_system_group_permission,
     send_permissions::{
-        CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL, HAS_INACCESSIBLE_RECIPIENTS_SQL,
+        CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL, CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL,
+        HAS_INACCESSIBLE_RECIPIENTS_SQL, RECURSIVE_GROUP_IDS_SQL,
     },
 };
 
@@ -61,9 +62,10 @@ pub(super) async fn check(
     sender: i32,
     realm: i32,
     members: &[i32],
+    explicit_sender: bool,
 ) -> Result<Decision, Error> {
     let people = tx.query(
-        "SELECT u.id, u.role,
+        "SELECT u.id, u.role, u.is_bot,
                 statement_timestamp() - u.date_joined < r.waiting_period_threshold * interval '24 hours' AS provisional,
                 r.can_access_all_users_group_id AS visibility_id,
                 r.direct_message_permission_group_id AS permission_id,
@@ -78,7 +80,7 @@ pub(super) async fn check(
            ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
           AND initiator.is_system_group AND initiator.realm_id = r.id
          WHERE r.id = $1 AND NOT r.deactivated AND u.id = ANY($2)
-           AND u.is_active AND NOT u.is_bot
+           AND u.is_active
          ORDER BY u.id",
         &[&realm, &members],
     ).await?;
@@ -102,10 +104,17 @@ pub(super) async fn check(
             .await?
             .try_get(0)?;
         if !unrestricted {
+            // Django checks the requested recipients. The sender added
+            // for the group hash need not have an existing subscription.
+            let recipients: Vec<_> = members
+                .iter()
+                .copied()
+                .filter(|&id| explicit_sender || id != sender)
+                .collect();
             let inaccessible: bool = tx
                 .query_one(
                     &postgres_sql(HAS_INACCESSIBLE_RECIPIENTS_SQL),
-                    &[&members, &sender, &3i16, &2i16],
+                    &[&recipients, &sender, &3i16, &2i16],
                 )
                 .await?
                 .try_get(0)?;
@@ -115,6 +124,18 @@ pub(super) async fn check(
                 ));
             }
         }
+    }
+    // Bot senders and conversations with no other human are exempt
+    // from both DM policies, after the recipient visibility check.
+    let mut other_human = false;
+    for person in &people {
+        if person.try_get::<_, i32>("id")? != sender && !person.try_get::<_, bool>("is_bot")? {
+            other_human = true;
+            break;
+        }
+    }
+    if sender_row.try_get::<_, bool>("is_bot")? || !other_human {
+        return Ok(Decision::Allowed(()));
     }
     let permission = sender_row.try_get("permission")?;
     let authorized = permitted(
@@ -173,6 +194,14 @@ pub(super) async fn check(
     })
 }
 
+async fn channel_groups(tx: &Transaction<'_>, user: i32) -> Result<Vec<i64>, Error> {
+    tx.query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&user])
+        .await?
+        .iter()
+        .map(|g| g.try_get(0))
+        .collect()
+}
+
 // Apply Django's checks in order. A posting restriction takes precedence
 // over access to the channel, followed by topic creation and topic policy.
 pub(super) async fn channel(
@@ -183,19 +212,20 @@ pub(super) async fn channel(
     topic: &str,
 ) -> Result<Decision<i32, ChannelError>, Error> {
     use crate::{
-        message_topic::channel_topic_policy_violation,
-        send_permissions::{CHANNEL_TOPIC_EXISTS_SQL, RECURSIVE_GROUP_IDS_SQL},
+        message_topic::channel_topic_policy_violation, send_permissions::CHANNEL_TOPIC_EXISTS_SQL,
     };
 
     let Some(row) = tx.query_opt(
         "SELECT s.id, s.recipient_id, s.name, s.deactivated, u.default_language,
+                CASE WHEN u.is_bot THEN u.bot_owner_id END AS owner_id,
                 s.topics_policy, r.topics_policy AS realm_policy,
                 s.can_send_message_group_id, s.can_create_topic_group_id,
                 s.can_subscribe_group_id, s.can_add_subscribers_group_id,
                 (s.history_public_to_subscribers AND u.role <> 600) AS history_access,
                 ((NOT s.invite_only AND u.role <> 600) OR s.is_web_public OR u.can_forge_sender OR EXISTS (
                      SELECT 1 FROM zulip.zerver_subscription sub
-                     WHERE sub.recipient_id = s.recipient_id AND sub.user_profile_id = u.id AND sub.active
+                     WHERE sub.recipient_id = s.recipient_id AND sub.active
+                       AND (sub.user_profile_id = u.id OR (u.is_bot AND sub.user_profile_id = u.bot_owner_id))
                 )) AS accessible,
                 (SELECT usergroup_ptr_id FROM zulip.zerver_namedusergroup
                  WHERE realm_id = r.id AND is_system_group AND name = 'role:everyone') AS everyone
@@ -203,12 +233,35 @@ pub(super) async fn channel(
          JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
          LEFT JOIN zulip.zerver_stream s ON s.realm_id = r.id AND s.id = $1
          WHERE r.id = $2 AND u.id = $3 AND NOT r.deactivated
-           AND u.is_active AND NOT u.is_bot",
+           AND u.is_active AND (NOT u.is_bot OR (u.bot_type = 1 AND EXISTS (
+               SELECT 1 FROM zulip.zerver_userprofile owner
+               WHERE owner.id = u.bot_owner_id AND owner.realm_id = r.id AND owner.is_active
+           )))",
         &[&stream, &realm, &sender],
     ).await? else {
         return Ok(Decision::Delegate);
     };
-    if row.try_get::<_, Option<i64>>("id")?.is_none() {
+    let owner: Option<i32> = row.try_get("owner_id")?;
+    if owner.is_some() {
+        // A missing or empty channel can send a rate-limited message to
+        // the owner, even if the request eventually fails.
+        let Some(id) = row
+            .try_get::<_, Option<i64>>("id")?
+            .and_then(|id| i32::try_from(id).ok())
+        else {
+            return Ok(Decision::Delegate);
+        };
+        let occupied: bool = tx
+            .query_one(
+                &postgres_sql(CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL),
+                &[&id, &2i16],
+            )
+            .await?
+            .try_get(0)?;
+        if !occupied {
+            return Ok(Decision::Delegate);
+        }
+    } else if row.try_get::<_, Option<i64>>("id")?.is_none() {
         return Ok(Decision::Denied(ChannelError::Missing(stream)));
     }
     let Some(recipient) = row.try_get::<_, Option<i32>>("recipient_id")? else {
@@ -237,13 +290,16 @@ pub(super) async fn channel(
     if !archived && accessible && send == everyone && create == everyone {
         return policy();
     }
-    let groups = tx
-        .query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&sender])
-        .await?
-        .iter()
-        .map(|g| g.try_get(0))
-        .collect::<Result<Vec<i64>, _>>()?;
-    if send != everyone && !groups.contains(&send) {
+    let groups = channel_groups(tx, sender).await?;
+    let owner_groups = match owner {
+        Some(owner) => channel_groups(tx, owner).await?,
+        None => Vec::new(),
+    };
+    // Owner groups can grant posting or topic creation. Only the
+    // sender's own groups count for access through channel history.
+    let permitted =
+        |group| group == everyone || groups.contains(&group) || owner_groups.contains(&group);
+    if !permitted(send) {
         return Ok(Decision::Denied(ChannelError::Posting));
     }
     if archived
@@ -256,7 +312,7 @@ pub(super) async fn channel(
             row.try_get("name")?,
         )));
     }
-    if create != everyone && !groups.contains(&create) {
+    if !permitted(create) {
         let exists: bool = tx
             .query_one(
                 &postgres_sql(CHANNEL_TOPIC_EXISTS_SQL),

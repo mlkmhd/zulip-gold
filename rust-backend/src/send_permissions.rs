@@ -33,7 +33,6 @@ pub(crate) const CHANNEL_TOPIC_EXISTS_SQL: &str = "
     )
 ";
 
-#[cfg(feature = "python")]
 pub(crate) const CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL: &str = "
     SELECT EXISTS (
         SELECT 1 FROM zulip.zerver_subscription AS s

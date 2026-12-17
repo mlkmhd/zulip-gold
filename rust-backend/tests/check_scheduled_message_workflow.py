@@ -245,8 +245,82 @@ def cancel(proxy: PrivateReadProxy, owner: Actor, events: Events, id: int) -> No
     announce(events, {"op": "remove", "scheduled_message_id": id})
 
 
+def bot_edits(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    when: int,
+    upstream: str,
+) -> list[ReadResult]:
+    """Run with both human DM policies set to Nobody."""
+    from zerver.models import ScheduledMessage, Subscription, UserProfile
+    from zerver.models.recipients import get_direct_message_group
+
+    account = UserProfile.objects.get(
+        realm=owner.user.realm, is_active=True, bot_type=UserProfile.DEFAULT_BOT
+    )
+    assert not ScheduledMessage.objects.filter(sender=account).exists()
+    results = []
+    with actor(account) as bot:
+        for author, recipient in ((bot, owner), (owner, bot)):
+            notices = Events(events.channel, author)
+            job = create(proxy, author, recipient, notices, when, upstream)
+            id = job["scheduled_message_id"]
+            detail = f"{API}/{id}"
+            try:
+                # First create the group as a bot. A human with the same
+                # participants must still pass both organization policies.
+                allowed = author.id == bot.id
+                response = request(
+                    proxy,
+                    author,
+                    "PATCH",
+                    detail,
+                    upstream,
+                    body=urlencode({"to": json.dumps([recipient.id, peer.id]), "content": EDITED}),
+                    status=200 if allowed else 400,
+                )
+                results.append(response)
+                members = sorted([bot.id, owner.id, peer.id])
+                group = get_direct_message_group(members)
+                assert group is not None and group.recipient_id is not None
+                assert (
+                    sorted(
+                        Subscription.objects.filter(
+                            recipient_id=group.recipient_id, active=True, is_user_active=True
+                        ).values_list("user_profile_id", flat=True)
+                    )
+                    == members
+                )
+                row = ScheduledMessage.objects.get(id=id, sender=author.user)
+                if allowed:
+                    assert row.recipient_id == group.recipient_id and row.content == EDITED
+                    announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                else:
+                    assert (
+                        json.loads(response[1])["msg"]
+                        == "Direct messages are disabled in this organization."
+                    )
+                    assert row.to_dict() == job
+                    notices.assert_empty()
+                    edit(proxy, owner, bot, notices, id, EDITED, when + 60, upstream)
+            finally:
+                request(proxy, author, "DELETE", detail, proxy.django_address)
+                assert not ScheduledMessage.objects.filter(id=id).exists()
+                announce(notices, {"op": "remove", "scheduled_message_id": id})
+                events.count += notices.count
+    return results
+
+
 def check_dm_permissions(
-    proxy: PrivateReadProxy, owner: Actor, events: Events, id: int, upstream: str
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    peer: Actor,
+    events: Events,
+    id: int,
+    when: int,
+    upstream: str,
 ) -> list[ReadResult]:
     from django.utils.timezone import now
 
@@ -288,7 +362,8 @@ def check_dm_permissions(
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
 
     try:
-        policy(groups[SystemGroups.NOBODY], groups[SystemGroups.EVERYONE])
+        policy(groups[SystemGroups.NOBODY], groups[SystemGroups.NOBODY])
+        results.extend(bot_edits(proxy, owner, peer, events, when, upstream))
         attempt("Disabled", "Direct messages are disabled in this organization.")
         policy(groups[SystemGroups.OWNERS], groups[SystemGroups.EVERYONE])
         attempt("Restricted", "This conversation does not include any users who can authorize it.")
@@ -503,6 +578,116 @@ def invalid_inputs(
     return replies
 
 
+def bot_channel_edits(
+    proxy: PrivateReadProxy, owner: Actor, events: Events, when: int, upstream: str
+) -> list[ReadResult]:
+    from django.utils.timezone import now
+
+    from zerver.models import (
+        Message,
+        NamedUserGroup,
+        ScheduledMessage,
+        Stream,
+        Subscription,
+        UserProfile,
+    )
+    from zerver.models.groups import SystemGroups
+
+    realm = owner.user.realm
+    account = UserProfile.objects.get(realm=realm, is_active=True, bot_type=UserProfile.DEFAULT_BOT)
+    assert account.bot_owner is not None and account.bot_owner.is_realm_owner
+    assert not ScheduledMessage.objects.filter(sender=account).exists()
+    stream = Stream.objects.get(realm=realm, name="core team", invite_only=True)
+    assert stream.recipient_id is not None
+    subscribed = Subscription.objects.filter(recipient_id=stream.recipient_id, active=True)
+    assert subscribed.filter(user_profile=account.bot_owner).exists()
+    assert not subscribed.filter(user_profile=account).exists()
+    groups = dict(NamedUserGroup.objects.filter(realm_for_sharding=realm).values_list("name", "id"))
+    owners = groups[SystemGroups.OWNERS]
+    nobody = groups[SystemGroups.NOBODY]
+    original = stream.can_send_message_group_id, stream.can_create_topic_group_id
+    reminder = account.last_reminder
+    responses = []
+
+    def policy(send: int, create: int) -> None:
+        stream.can_send_message_group_id, stream.can_create_topic_group_id = send, create
+        stream.save(update_fields=["can_send_message_group", "can_create_topic_group"])
+
+    try:
+        policy(owners, owners)
+        # A recent alert suppresses a new owner DM on the missing-channel path.
+        account.last_reminder = now()
+        account.save(update_fields=["last_reminder"])
+        with actor(account) as bot:
+            notices = Events(events.channel, bot)
+            fields = {
+                "type": "channel",
+                "topic": "Scheduled bot",
+                "content": INITIAL,
+                "scheduled_delivery_timestamp": when,
+            }
+            fallback = (
+                upstream
+                if upstream == proxy.django_address
+                else f"{upstream} : {proxy.django_address}"
+            )
+            messages = Message.objects.filter(realm=realm).count()
+            missing = request(
+                proxy, bot, "POST", API, fallback, body=urlencode({**fields, "to": 0}), status=400
+            )
+            assert json.loads(missing[1])["code"] == "STREAM_DOES_NOT_EXIST"
+            assert Message.objects.filter(realm=realm).count() == messages
+            notices.assert_empty()
+            responses.append(missing)
+            result = request(
+                proxy, bot, "POST", API, upstream, body=urlencode({**fields, "to": stream.id})
+            )
+            id = json.loads(result[1])["scheduled_message_id"]
+            detail = f"{API}/{id}"
+            try:
+                row = ScheduledMessage.objects.get(id=id, sender=account)
+                assert row.stream_id == stream.id and row.content == INITIAL
+                announce(notices, {"op": "add", "scheduled_messages": [row.to_dict()]})
+                for send, create, error in [
+                    (nobody, owners, "You do not have permission to post in this channel."),
+                    (
+                        owners,
+                        nobody,
+                        "You do not have permission to create new topics in this channel.",
+                    ),
+                    (owners, owners, ""),
+                ]:
+                    policy(send, create)
+                    reply = request(
+                        proxy,
+                        bot,
+                        "PATCH",
+                        detail,
+                        upstream,
+                        body=urlencode({"content": EDITED}),
+                        status=400 if error else 200,
+                    )
+                    assert json.loads(reply[1])["msg"] == error
+                    responses.append(reply)
+                    row.refresh_from_db()
+                    if error:
+                        assert row.content == INITIAL
+                        notices.assert_empty()
+                    else:
+                        assert row.content == EDITED
+                        announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+            finally:
+                request(proxy, bot, "DELETE", detail, proxy.django_address)
+                assert not ScheduledMessage.objects.filter(id=id).exists()
+                announce(notices, {"op": "remove", "scheduled_message_id": id})
+                events.count += notices.count
+    finally:
+        policy(*original)
+        account.last_reminder = reminder
+        account.save(update_fields=["last_reminder"])
+    return responses
+
+
 def channel_edits(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -542,12 +727,13 @@ def channel_edits(
     announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
     responses = invalid_inputs(proxy, owner, peer, events, when, upstream, id, channel=True)
 
-    def update(path: str, **fields: str | int) -> None:
+    def update(path: str, **fields: str | int) -> ScheduledMessage:
         response = request(proxy, owner, "PATCH", f"{path}/{id}", upstream, body=urlencode(fields))
         assert json.loads(response[1]) == OK
         responses.append(response)
-        row.refresh_from_db()
-        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        updated = ScheduledMessage.objects.get(id=id, sender=owner.user)
+        announce(events, {"op": "update", "scheduled_message": updated.to_dict()})
+        return updated
 
     def denied(reason: str, *, topic: str = "Synthetic new topic", path: str = API) -> None:
         before = row.to_dict()
@@ -647,17 +833,17 @@ def channel_edits(
             is_realm_public=False,
         )
         try:
-            update(API, content=f"[report](/user_uploads/{attachment.path_id})")
+            row = update(API, content=f"[report](/user_uploads/{attachment.path_id})")
             attachment.refresh_from_db()
             assert row.has_attachment and row.attachment_set.get() == attachment
             assert attachment.is_realm_public is False
-            update(WEB, content="No document")
+            row = update(WEB, content="No document")
             assert not row.has_attachment and not row.attachment_set.exists()
         finally:
             attachment.delete()
-        update(WEB, subject=" (no topic) ")
+        row = update(WEB, subject=" (no topic) ")
         assert row.topic_name() == "(no topic)"
-        update(API, topic="آ" * 61, content="Another message")
+        row = update(API, topic="آ" * 61, content="Another message")
         assert row.topic_name() == "آ" * 57 + "..." and row.content == "Another message"
         invalid = request(
             proxy,
@@ -690,7 +876,7 @@ def channel_edits(
             assert "5" in reason and not reason.isascii(), reason
             responses.append(invalid)
         events.assert_empty()
-        update(
+        row = update(
             WEB,
             type="stream",
             to=private.id,
@@ -699,12 +885,12 @@ def channel_edits(
         )
         assert row.stream_id == private.id and row.recipient_id == private.recipient_id
         assert row.topic_name() == "Private" and row.scheduled_timestamp.timestamp() == when + 60
-        update(API, type="direct", to=json.dumps([peer.id]))
+        row = update(API, type="direct", to=json.dumps([peer.id]))
         assert row.stream_id is None and row.topic_name() == Message.DM_TOPIC
         assert row.to_dict()["to"] == [peer.id]
-        update(WEB, topic="Ignored")
+        row = update(WEB, topic="Ignored")
         assert row.topic_name() == Message.DM_TOPIC
-        update(API, type="channel", to=public.id, topic="Back", content="Moved")
+        row = update(API, type="channel", to=public.id, topic="Back", content="Moved")
         assert row.stream_id == public.id and row.recipient_id == public.recipient_id
         assert row.topic_name() == "Back" and row.content == "Moved"
     finally:
@@ -745,9 +931,12 @@ def check_accounting(
     counter: QuotaCounter,
     listener: dict[str, str],
 ) -> None:
-    from zerver.models import Client, RealmFilter, ScheduledMessage, Stream
+    from zerver.models import Client, RealmFilter, ScheduledMessage, Stream, UserProfile
 
     check_channels = listener["ZULIP_RUST_SCHEDULED_CHANNEL_WRITES"] == "1"
+    bot = UserProfile.objects.get(
+        realm=owner.user.realm, is_active=True, bot_type=UserProfile.DEFAULT_BOT
+    )
 
     def phase(upstream: str) -> None:
         consecutive = 0
@@ -826,6 +1015,10 @@ def check_accounting(
         row.refresh_from_db()
         assert row.content == EDITED
         announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
+        row.refresh_from_db()
+        assert row.to_dict()["to"] == [bot.id] and row.content == EDITED
+        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
         rule = RealmFilter.objects.create(
             realm=owner.user.realm,
             pattern="Ticket (?P<id>[0-9]+)",
@@ -880,7 +1073,7 @@ def check_accounting(
         phase(f"127.0.0.1:{port}")
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
-    successes = 21 if check_channels else 12
+    successes = 24 if check_channels else 15
     requests = successes + (9 if check_channels else 6)
     counter.verify_total(requests)
     assert events.count == successes
@@ -963,7 +1156,7 @@ def exercise(
         )
         failed = request(proxy, owner, "PATCH", detail, upstream, body="content=failed", status=400)
         assert json.loads(failed[1])["msg"] == "Scheduled delivery time must be in the future."
-        row.refresh_from_db()
+        row = ScheduledMessage.objects.get(id=id, sender=owner.user)
         assert row.content == "سلام **دنیا**." and row.failure_message == "Synthetic failure"
         events.assert_empty()
         move = request(
@@ -980,7 +1173,7 @@ def exercise(
                 }
             ),
         )
-        row.refresh_from_db()
+        row = ScheduledMessage.objects.get(id=id, sender=owner.user)
         assert row.to_dict()["to"] == [peer.id]
         assert (
             not row.failed
@@ -989,7 +1182,7 @@ def exercise(
         )
         assert row.content == "سلام **دنیا**." and not row.read_by_sender
         announce(events, {"op": "update", "scheduled_message": row.to_dict()})
-        policies = check_dm_permissions(proxy, owner, events, id, upstream)
+        policies = check_dm_permissions(proxy, owner, peer, events, id, when, upstream)
         attachment = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -1003,7 +1196,7 @@ def exercise(
             linked = request(
                 proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
             )
-            row.refresh_from_db()
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             attachment.refresh_from_db()
             assert attachment.is_realm_public is False
             assert row.has_attachment and row.attachment_set.get() == attachment
@@ -1015,7 +1208,7 @@ def exercise(
             retained = request(
                 proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
             )
-            row.refresh_from_db()
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             assert row.has_attachment and row.attachment_set.get() == attachment
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             extra = Attachment.objects.create(
@@ -1032,7 +1225,7 @@ def exercise(
                 multiple = request(
                     proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": content})
                 )
-                row.refresh_from_db()
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert set(row.attachment_set.all()) == {attachment, extra}
                 anchor = f'<a href="/user_uploads/{attachment.path_id}">doc.txt</a>'
                 other = f'<a href="/user_uploads/{extra.path_id}">second</a>'
@@ -1050,7 +1243,7 @@ def exercise(
                     upstream,
                     body=urlencode({"content": f"See: **one** {link} & *two* {second}. `x < y`"}),
                 )
-                row.refresh_from_db()
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert set(row.attachment_set.all()) == {attachment, extra}
                 assert row.rendered_content == (
                     f"<p>See: <strong>one</strong> {anchor} &amp; <em>two</em> {other}. "
@@ -1065,7 +1258,7 @@ def exercise(
                     upstream,
                     body=urlencode({"content": f"{link} `{second}`"}),
                 )
-                row.refresh_from_db()
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert row.has_attachment and row.attachment_set.get() == attachment
                 assert row.rendered_content == f"<p>{anchor} <code>{second}</code></p>"
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
@@ -1074,7 +1267,7 @@ def exercise(
             cleared = request(
                 proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": "An *edit*"})
             )
-            row.refresh_from_db()
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             assert not row.has_attachment and not row.attachment_set.exists()
             assert row.rendered_content == "<p>An <em>edit</em></p>"
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
@@ -1087,7 +1280,7 @@ def exercise(
                 upstream,
                 body=urlencode({"content": f"{long_message}\n{link}"}),
             )
-            row.refresh_from_db()
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             suffix = "\n[message truncated]"
             prefix = long_message[: -len(suffix)]
             assert row.content == prefix + suffix
@@ -1099,7 +1292,7 @@ def exercise(
             private = request(
                 proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
             )
-            row.refresh_from_db()
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             assert (
                 row.content == link and not row.has_attachment and not row.attachment_set.exists()
             )
@@ -1120,7 +1313,7 @@ def exercise(
                     fallback,
                     body=urlencode({"content": "Ticket 123"}),
                 )
-                row.refresh_from_db()
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert 'href="https://example.com/ticket/123"' in row.rendered_content
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
                 # A recipient-only edit must check the previous text.
@@ -1132,7 +1325,7 @@ def exercise(
                     fallback,
                     body=urlencode({"to": json.dumps([peer.id])}),
                 )
-                row.refresh_from_db()
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert 'href="https://example.com/ticket/123"' in row.rendered_content
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             finally:
@@ -1220,6 +1413,7 @@ def exercise(
     reference_edits = direct_edits(django_address) if direct_writes else []
     if channel_writes:
         reference_edits.extend(channel_edits(proxy, owner, peer, events, when, django_address))
+        reference_edits.extend(bot_channel_edits(proxy, owner, events, when, django_address))
         reference_edits.extend(guest_edits(proxy, owner, events, when, django_address))
     original, response, original_writes = compose(django_address)
     cancel(proxy, owner, events, original["scheduled_message_id"])
@@ -1235,6 +1429,7 @@ def exercise(
             edits = direct_edits(rust)
             if channel_writes:
                 edits.extend(channel_edits(proxy, owner, peer, events, when, rust))
+                edits.extend(bot_channel_edits(proxy, owner, events, when, rust))
                 edits.extend(guest_edits(proxy, owner, events, when, rust))
             for actual, expected in zip(edits, reference_edits, strict=True):
                 assert actual[:2] == expected[:2]
@@ -1274,7 +1469,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (78 if channel_writes else 50 if direct_writes else 16)
+    assert events.count == (96 if channel_writes else 62 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

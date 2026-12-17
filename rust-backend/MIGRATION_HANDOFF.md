@@ -13665,3 +13665,38 @@ Over 24 warmed POST samples per case without rate limiting or concurrent
 compilation, the median Django and Rust times were 10.38 and 5.02 ms for
 a missing channel on the API and 6.79 and 4.43 ms for an invalid topic
 on the browser alias. Bot owner notices still require Django.
+
+### Bot permissions for scheduled HTTP writes
+
+The isolated channel rehearsal passed 303 TLS requests with 96 owner
+events. With both DM policies set to Nobody, a generic bot could schedule
+a DM and add another human. A human could schedule and edit a DM to the
+bot, but could not move it to the same three-person group. Both runs
+checked active subscriptions, preserved the rejected job and compared
+the owner and content of every add, update and remove event.
+
+A generic bot outside the private core team channel posted through its
+owner's subscription and group permissions. Posting and topic creation
+restrictions were checked independently. A missing channel went through
+the authenticated Django handoff while the owner's alert was rate
+limited. No extra message was created. Missing and empty channels
+requiring bot notices still depend on Django.
+
+The accounting run included changing the recipient to a bot before and
+after rollback. It verified 33 Redis charges and activity records and 24
+owner events for the 24 successful writes.
+
+Median API timings in milliseconds over 24 warmed samples per case
+with rate limiting disabled were as follows.
+
+| Case                        | Django POST | Rust POST | Django PATCH | Rust PATCH |
+| --------------------------- | ----------: | --------: | -----------: | ---------: |
+| Bot sending a DM            |       18.22 |     10.08 |        20.14 |       9.88 |
+| Human sending a DM to a bot |       15.86 |      9.94 |        18.68 |       9.65 |
+| Bot in a private channel    |       51.88 |     10.79 |        54.28 |      10.51 |
+
+The final rehearsal after type-checking the fixture passed 302 TLS
+requests and 96 owner events. The Rust suite passed 345 tests with
+17 ignored. The serial Django run passed 311 tests. Both modified
+Python fixtures passed focused mypy and lint checks. Repository-wide
+mypy reported 60 errors in 13 other files unchanged from `64dc0f51d2`.
