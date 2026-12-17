@@ -3036,6 +3036,28 @@ together. Run `check_realm_domain_writes.py --bigbluebutton-link` to verify
 API and browser responses, Django signature verification, Unicode meeting
 names and routing rollback.
 
+## Deactivate ordinary organizations through Rust
+
+Set `ZULIP_RUST_REALM_DEACTIVATE_CONFIG` to a private JSON file with
+`billing_enabled` and `push_bouncer` set to `false` and
+`email_always_enqueued` set to `true`. Supply the effective Django
+`support_email`, `installation_name`, `default_time_zone`, retention limits
+`min_deletion_days` and `max_deletion_days`, and `tzdata_file` from Django's
+time zone search path. Use the existing Django signing and user deactivation
+cache settings and the effective session cache prefix.
+
+An authenticated human owner can deactivate an ordinary organization with
+a supported deletion delay through either HTTP alias. Rust records the role
+counts and deactivation audit, removes scheduled email rows and signed
+sessions, evicts profile and organization caches, and publishes the realm
+event and the owners' localized email jobs. Demo organizations, immediate
+data scrubbing, billing and push bouncer deployments use Django.
+
+Enable `realm-deactivate-map.conf` and `realm-deactivate-routes.conf`
+together. Run `check_realm_domain_writes.py --realm-deactivate` in the private
+fixture. It checks both aliases, owner permissions, retention dates, audit,
+session deletion, cached audience, queued emails and routing rollback.
+
 ## Deactivate ordinary accounts through Rust
 
 Set `ZULIP_RUST_USER_DEACTIVATE_CACHE_MANIFEST` and

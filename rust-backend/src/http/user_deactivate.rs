@@ -188,7 +188,7 @@ pub(super) async fn delete_sessions(
     database: &Client,
     auth: &Sessions,
     manifest: &CacheManifest,
-    user: i32,
+    users: &std::collections::HashSet<i32>,
     cache_key_prefix: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut after = String::new();
@@ -207,7 +207,10 @@ pub(super) async fn delete_sessions(
         let mut matches = Vec::<String>::new();
         for row in &rows {
             let signed = row.try_get::<_, &str>("session_data")?;
-            if auth.signed_user_id(signed) == Some(user) {
+            if auth
+                .signed_user_id(signed)
+                .is_some_and(|user| users.contains(&user))
+            {
                 matches.push(row.try_get("session_key")?);
             }
         }

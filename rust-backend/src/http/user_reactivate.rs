@@ -200,6 +200,20 @@ pub(super) async fn record_audit(
 ) -> Result<(), Error> {
     let tx = &write.transaction;
     let (realm, actor) = (write.realm, write.actor);
+    let roles = json!({"10":role_count(write, row).await?});
+    tx.execute(
+        "INSERT INTO zulip.zerver_realmauditlog
+            (realm_id,acting_user_id,event_type,event_time,extra_data,backfilled,modified_user_id)
+         VALUES ($1,$2,$5,clock_timestamp(),CAST($3 AS text)::jsonb,false,$4)",
+        &[&realm, &actor, &roles.to_string(), &target, &change.audit()],
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn role_count(write: &RealmWrite<'_>, row: &Row) -> Result<Value, Error> {
+    let tx = &write.transaction;
+    let realm = write.realm;
     let roles = tx
         .query_one(
             "SELECT count(*) FILTER (WHERE NOT is_bot AND role=100),
@@ -242,25 +256,11 @@ pub(super) async fn record_audit(
             .await?
             .try_get(0)?,
     };
-    let role_counts = json!({"10":{
+    Ok(json!({
         "11":{"100":owners,"200":admins,"300":moderators,"400":members,"600":guests,
             "workplace_users":workplace,"non_workplace_users":total-workplace},
         "12":roles.try_get::<_, i64>(5)?,
-    }});
-    tx.execute(
-        "INSERT INTO zulip.zerver_realmauditlog
-            (realm_id,acting_user_id,event_type,event_time,extra_data,backfilled,modified_user_id)
-         VALUES ($1,$2,$5,clock_timestamp(),CAST($3 AS text)::jsonb,false,$4)",
-        &[
-            &realm,
-            &actor,
-            &role_counts.to_string(),
-            &target,
-            &change.audit(),
-        ],
-    )
-    .await?;
-    Ok(())
+    }))
 }
 
 pub(super) async fn active_users(tx: &Transaction<'_>, realm: i32) -> Result<Vec<Row>, Error> {

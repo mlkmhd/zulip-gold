@@ -327,6 +327,7 @@ def private_read_proxy(
     local_uploads: Path | None = None,
     closed_realm_creation: bool = False,
     disable_billing: bool = False,
+    enqueue_email: bool = False,
     video_call_settings: dict[str, str] | None = None,
     event_register_worker: tuple[int, str] | None = None,
 ) -> Iterator[PrivateReadProxy]:
@@ -497,6 +498,13 @@ http {{
         + cache_settings
         + quota_settings
         + activity_settings
+        + (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.EMAIL_ALWAYS_ENQUEUED = True\n"
+            if enqueue_email
+            else ""
+        )
         + call_settings
         + tornado_settings
         + (

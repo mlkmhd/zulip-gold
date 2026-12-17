@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۵۴ از ۱۷۱ عملیات OpenAPI (۹۰٫۱٪) و ۱۶۸ از ۱۹۰ عملیات صریح
-وب (۸۸٫۴٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۵۵ از ۱۷۱ عملیات OpenAPI (۹۰٫۶٪) و ۱۶۹ از ۱۹۰ عملیات صریح
+وب (۸۸٫۹٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -123,6 +123,7 @@
 | `POST /api/v1/users/me/api_key/regenerate` و `POST /api/v1/bots/{id}/api_key/regenerate` با alias وب ربات               | تولید کلید، ثبت ممیزی، پاک‌سازی نشست دستگاه و کش اعتبارسنجی، پیام حذف توکن‌های push                  | Rust و nginx آزمایشی با واگذاری به Django                                           | Django               |
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
 | `POST /api/v1/register` و alias وب | تخصیص صف واقعی Tornado، وضعیت اولیهٔ انتخاب‌شدهٔ پیام، واژهٔ هشدار، متن ذخیره‌شده، ارسال زمان‌بندی‌شده و یادآور | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/realm/deactivate` و alias وب | غیرفعال‌سازی سازمان عادی به درخواست مالک، ممیزی، پاک‌سازی نشست و کار ایمیل مالک | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/test_welcome_bot_custom_message` و alias وب | پیام خصوصی آزمایشی مدیر با ربات خوش‌آمدگویی، ثبت رسید و رویداد بدون اعلان بیرونی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/messages` و alias وب با `HEAD` متناظر                                                                 | صفحهٔ تاریخچه از روی رسید، شناسهٔ صریح، لنگر عددی و سقف دیدپذیری سازمان                              | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `GET /api/v1/messages/matches_narrow` و alias وب با `HEAD` متناظر                                                   | تطبیق فیلترهای پیام بر اساس رسید و دسترسی کنونی، HTML ذخیره‌شده و عنوان موضوع                       | Rust و nginx آزمایشی با واگذاری جست‌وجو و فیلتر پشتیبانی‌نشده به Django              | Django               |
@@ -821,7 +822,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/navigation_views/{fragment}`                   | `remove-navigation-view`               | `zerver.views.navigation_views.remove_navigation_view`                         | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/navigation_views/{fragment}`                   | `edit-navigation-view`                 | `zerver.views.navigation_views.update_navigation_view`                         | Rust اختیاری                   |
 | `POST`   | `/real-time`                                            | —                                      | —                                                                              | مستندات                        |
-| `POST`   | `/api/v1/realm/deactivate`                              | `deactivate-realm`                     | `zerver.views.realm.deactivate_realm`                                          | Django                         |
+| `POST`   | `/api/v1/realm/deactivate`                              | `deactivate-realm`                     | `zerver.views.realm.deactivate_realm`                                          | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/realm/domains`                                 | `get-realm-domains`                    | `zerver.views.realm_domains.list_realm_domains`                                | Rust اختیاری                   |
 | `POST`   | `/api/v1/realm/domains`                                 | `add-realm-domain`                     | `zerver.views.realm_domains.create_realm_domain`                               | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/realm/domains/{domain}`                        | `delete-realm-domain`                  | `zerver.views.realm_domains.delete_realm_domain`                               | Rust آزمایشی با واگذاری       |
@@ -1035,7 +1036,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/navigation_views`                              | `GET`, `POST`            | Rust اختیاری                                                    |
 | `/json/navigation_views/{fragment}`                   | `DELETE`, `PATCH`        | Rust اختیاری                                                    |
 | `/json/realm`                                         | `PATCH`                  | Rust آزمایشی با واگذاری                                                          |
-| `/json/realm/deactivate`                              | `POST`                   | Django                                                          |
+| `/json/realm/deactivate`                              | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/realm/domains`                                 | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |
 | `/json/realm/domains/{domain}`                        | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/emoji`                                   | `GET`                    | Rust اختیاری                                                    |

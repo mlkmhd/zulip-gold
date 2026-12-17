@@ -132,7 +132,7 @@ use super::{
     user_status_write::{self, StatusWrite, Target as StatusTarget},
     visible_target::event_viewers,
 };
-use super::{event_register, invite_create, video_call_create, welcome_message};
+use super::{event_register, invite_create, realm_deactivate, video_call_create, welcome_message};
 
 use crate::draft_input::{self, ParseError};
 
@@ -192,6 +192,7 @@ enum Endpoint {
     BigBlueButtonLink,
     VideoCallCreate(video_call_create::Provider),
     EventRegister,
+    RealmDeactivate,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
@@ -303,6 +304,7 @@ enum WriteOperation<'a> {
     SendWelcomeMessage(&'a str),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
     RegisterEvents(&'a event_register::Input),
+    DeactivateRealm(&'a realm_deactivate::Change),
     WriteMessageContent(&'a MessageContentChange),
     WriteMessageDelete(i32),
     WriteTopicDelete(&'a TopicDelete),
@@ -376,6 +378,7 @@ impl WriteOperation<'_> {
                 | Self::SendWelcomeMessage(_)
                 | Self::CreateVideoCall(..)
                 | Self::RegisterEvents(_)
+                | Self::DeactivateRealm(_)
                 | Self::WriteMessageFlags(_)
                 | Self::WriteTopicDelete(_)
                 | Self::WriteGroupSubgroups(_)
@@ -473,6 +476,7 @@ impl Endpoint {
             Self::BigBlueButtonLink => "get_bigbluebutton_url",
             Self::VideoCallCreate(provider) => provider.activity_name(),
             Self::EventRegister => "events_register_backend",
+            Self::RealmDeactivate => "deactivate_realm",
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -745,6 +749,7 @@ impl Endpoint {
             | Self::BigBlueButtonLink
             | Self::VideoCallCreate(_)
             | Self::EventRegister
+            | Self::RealmDeactivate
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
@@ -1167,6 +1172,7 @@ pub(super) struct UserReads {
     invite_resend_policy: Option<Arc<invite_resend::Policy>>,
     video_call_policy: Option<Arc<video_call_create::Policy>>,
     event_register_policy: Option<Arc<event_register::Policy>>,
+    realm_deactivate_policy: Option<Arc<realm_deactivate::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1629,6 +1635,7 @@ impl UserReads {
             invite_resend_policy: settings.invite_resend_policy.map(Arc::new),
             video_call_policy: settings.video_call_policy.map(Arc::new),
             event_register_policy: settings.event_register_policy.map(Arc::new),
+            realm_deactivate_policy: settings.realm_deactivate_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -3023,6 +3030,30 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn deactivate_realm(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_deactivate::django_fallback(browser);
+    };
+    let Some(change) = realm_deactivate::Change::from_form(&form) else {
+        return realm_deactivate::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::DeactivateRealm(&change), Ok(form))),
+        Some(Endpoint::RealmDeactivate),
+    )
+    .await
 }
 
 pub(super) async fn register_events(
@@ -6126,7 +6157,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
-            Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_)) => endpoint.activity_name(),
+            Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_) | WriteOperation::DeactivateRealm(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
@@ -6227,6 +6258,7 @@ async fn respond_with_target(
         let mut prepared_invitation = None;
         let mut prepared_invite_resend = None;
         let mut prepared_invite_create = None;
+        let mut prepared_realm_deactivation = None;
         let mut prepared_multiuse_invite = None;
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
@@ -6690,6 +6722,15 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
                 if prepared_emoji.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::DeactivateRealm(change)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let policy = state.realm_deactivate_policy.as_deref().expect("realm deactivation configured");
+                let manifest = state.user_deactivation_cache.as_deref().expect("deactivation cache configured");
+                prepared_realm_deactivation = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, manifest, &state.locales).await?;
+                if prepared_realm_deactivation.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7168,6 +7209,15 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            } else if let Some(WriteOperation::DeactivateRealm(change)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let policy = state.realm_deactivate_policy.as_deref().expect("realm deactivation configured");
+                let manifest = state.user_deactivation_cache.as_deref().expect("deactivation cache configured");
+                prepared_realm_deactivation = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, manifest, &state.locales).await?;
+                if prepared_realm_deactivation.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             } else if let Some(WriteOperation::CreateEmailInvite(change)) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invite_resend_policy.as_deref().expect("initial invitations configured");
@@ -7445,7 +7495,7 @@ async fn respond_with_target(
                 manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
                 prepared.transaction.commit().await?;
                 manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
-                user_deactivate::delete_sessions(&database, signed, manifest, prepared.id, state.user_deactivation_session_cache_prefix.as_deref())
+                user_deactivate::delete_sessions(&database, signed, manifest, &std::collections::HashSet::from([prepared.id]), state.user_deactivation_session_cache_prefix.as_deref())
                     .await.map_err(ApiError::database_unavailable)?;
                 for (queues, event) in notifications {
                     activity.notify_queues(queues, event).await.map_err(|error| {
@@ -8017,6 +8067,36 @@ async fn respond_with_target(
                 let ids = serde_json::to_string(&change.requested).expect("message IDs serialize");
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":{ignored}{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_realm_deactivation {
+                let activity = state.activity.as_ref().expect("realm deactivation activity configured");
+                let manifest = state.user_deactivation_cache.as_deref().expect("deactivation cache configured");
+                let signed = state.sessions.as_deref().expect("Django sessions configured");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                manifest.invalidate(&prepared.realm_cache).await.map_err(ApiError::database_unavailable)?;
+                prepared.transaction.commit().await?;
+                let profiles = manifest.invalidate(&prepared.cache).await;
+                let realm_cache = manifest.invalidate(&prepared.realm_cache).await;
+                let notice = activity.notify_queues(queues, serde_json::json!({"type":"realm","op":"deactivated","realm_id":realm_id})).await;
+                let sessions = user_deactivate::delete_sessions(&database, signed, manifest, &prepared.users, state.user_deactivation_session_cache_prefix.as_deref()).await;
+                let mut email_failed = false;
+                for email in prepared.emails {
+                    if let Err(error) = activity.publish(invite_resend::QUEUE, email).await {
+                        eprintln!("Could not confirm deactivation email for realm {realm_id}: {error}");
+                        email_failed = true;
+                    }
+                }
+                profiles.map_err(ApiError::database_unavailable)?;
+                realm_cache.map_err(ApiError::database_unavailable)?;
+                sessions.map_err(ApiError::database_unavailable)?;
+                notice.map_err(|_| ApiError::NotificationUnavailable)?;
+                if email_failed {
+                    return Err(ApiError::NotificationUnavailable);
+                }
+                let extra = ignored_parameters(&form, realm_deactivate::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let Some(prepared) = prepared_invite_create {
                 let activity = state.activity.as_ref().expect("initial invitations require RabbitMQ");
@@ -8706,6 +8786,7 @@ async fn respond_with_target(
                 | WriteOperation::SendWelcomeMessage(_)
                 | WriteOperation::CreateVideoCall(..)
                 | WriteOperation::RegisterEvents(_)
+                | WriteOperation::DeactivateRealm(_)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
@@ -8812,6 +8893,7 @@ async fn respond_with_target(
             Endpoint::BigBlueButtonLink => bigbluebutton_link::django_fallback(browser),
             Endpoint::VideoCallCreate(_) => video_call_create::django_fallback(browser),
             Endpoint::EventRegister => event_register::django_fallback(browser),
+            Endpoint::RealmDeactivate => realm_deactivate::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
@@ -9258,6 +9340,7 @@ fn error_response(
             | Endpoint::BigBlueButtonLink
             | Endpoint::VideoCallCreate(_)
             | Endpoint::EventRegister
+            | Endpoint::RealmDeactivate
             | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)

@@ -116,6 +116,7 @@ mod realm_asset_write;
 #[doc(hidden)]
 pub mod realm_assets;
 mod realm_cache;
+pub mod realm_deactivate;
 mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
@@ -241,6 +242,7 @@ pub struct UserReadConfig<'a> {
     pub bigbluebutton_links: bool,
     pub video_call_policy: Option<video_call_create::Policy>,
     pub event_register_policy: Option<event_register::Policy>,
+    pub realm_deactivate_policy: Option<realm_deactivate::Policy>,
     pub user_deactivation_cache_manifest: Option<&'a Path>,
     pub user_deactivation_session_cache_prefix: Option<&'a str>,
     pub user_reactivation_cache_manifest: Option<&'a Path>,
@@ -342,6 +344,14 @@ pub async fn router_with_user_reads(
     let bigbluebutton_links = config.bigbluebutton_links;
     let video_call_writes = config.video_call_policy.is_some();
     let event_register = config.event_register_policy.is_some();
+    let realm_deactivates = config.realm_deactivate_policy.is_some();
+    if realm_deactivates
+        && (config.session.is_none() || config.user_deactivation_cache_manifest.is_none())
+    {
+        return Err(
+            "Realm deactivation requires the Django session and deactivation cache settings".into(),
+        );
+    }
     if bigbluebutton_links && !browser_enabled {
         return Err("BigBlueButton links require the Django signing key".into());
     }
@@ -698,6 +708,7 @@ pub async fn router_with_user_reads(
                 || message_sends
                 || video_call_writes
                 || event_register
+                || realm_deactivates
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -1514,6 +1525,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if realm_deactivates {
+        let deactivate =
+            post(user_reads::deactivate_realm).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(realm_deactivate::PATH, deactivate.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(realm_deactivate::SESSION_PATH, deactivate);
         }
     }
     if event_register {

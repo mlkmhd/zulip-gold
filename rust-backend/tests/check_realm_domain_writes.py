@@ -338,6 +338,7 @@ def main() -> None:
     additional.add_argument("--invite-create", action="store_true")
     additional.add_argument("--video-call-create", action="store_true")
     additional.add_argument("--event-register", action="store_true")
+    additional.add_argument("--realm-deactivate", action="store_true")
     additional.add_argument(
         "--message-sends", "--send-self", action="store_true", help="replay immediate message sends"
     )
@@ -813,6 +814,17 @@ def main() -> None:
         from check_bigbluebutton_link import exercise as exercise_bigbluebutton
 
         flag, routes_map, check = CONFIG, BIGBLUEBUTTON_MAP, exercise_bigbluebutton
+    elif args.realm_deactivate:
+        from check_realm_deactivate import CONFIG as REALM_DEACTIVATE_CONFIG
+        from check_realm_deactivate import MAP as REALM_DEACTIVATE_MAP
+        from check_realm_deactivate import deactivate_environment as cache_environment
+        from check_realm_deactivate import exercise as exercise_realm_deactivate
+
+        flag, routes_map, check = (
+            REALM_DEACTIVATE_CONFIG,
+            REALM_DEACTIVATE_MAP,
+            exercise_realm_deactivate,
+        )
     elif args.user_deactivate:
         from check_user_deactivate import CONFIG
         from check_user_deactivate import MAP as USER_DEACTIVATE_MAP
@@ -1059,7 +1071,8 @@ def main() -> None:
                 activity=broker,
                 shared_test_cache=True,
                 closed_realm_creation=args.invite_resend or args.invite_create,
-                disable_billing=args.invite_create,
+                disable_billing=args.invite_create or args.realm_deactivate,
+                enqueue_email=args.realm_deactivate,
                 video_call_settings=video_settings,
                 event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,

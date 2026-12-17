@@ -41,6 +41,9 @@ and incremental polling on both aliases.
 The [immediate-send pilot](README.md#send-messages-through-rust) uses the
 regular send endpoint, checks direct-message or channel permissions, and
 commits the message and receipts before publishing to Tornado queues.
+The [organization deactivation pilot](README.md#deactivate-ordinary-organizations-through-rust)
+verifies the retention date, owner authorization, audit, signed session
+removal, realm notification and queued owner email on both aliases.
 Successful writes report ignored query and form parameters on both aliases.
 The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.

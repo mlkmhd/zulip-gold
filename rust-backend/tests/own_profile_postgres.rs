@@ -787,6 +787,7 @@ async fn verify_private_http(
         bigbluebutton_links: false,
         video_call_policy: None,
         event_register_policy: None,
+        realm_deactivate_policy: None,
         user_deactivation_cache_manifest: None,
         user_deactivation_session_cache_prefix: None,
         user_reactivation_cache_manifest: None,
