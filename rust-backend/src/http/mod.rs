@@ -25,6 +25,7 @@ mod csrf;
 mod custom_profile_fields;
 mod database;
 mod dm_pin;
+mod dm_recipient;
 mod draft_writes;
 mod drafts;
 mod export_consents;
