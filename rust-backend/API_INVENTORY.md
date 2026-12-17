@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۵۳ از ۱۷۱ عملیات OpenAPI (۳۱٫۰٪)
-و ۵۳ از ۱۹۰ عملیات صریح وب (۲۷٫۹٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۵۴ از ۱۷۱ عملیات OpenAPI (۳۱٫۶٪)
+و ۵۴ از ۱۹۰ عملیات صریح وب (۲۸٫۴٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -88,6 +88,7 @@
 | `GET /api/v1/streams` و alias وب با `HEAD` متناظر                                                                     | فهرست کانال با فیلتر دیدپذیری، اشتراک و بایگانی؛ Basic/نشست، سهمیه و فعالیت                           | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/export/realm/consents` و alias وب با `HEAD` متناظر                                                       | گواهی رضایت اعضای فعال همان سازمان فقط برای مدیر یا مالک؛ Basic/نشست، سهمیه و فعالیت                  | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `POST /api/v1/user_topics` و alias وب                                                                                | تنظیم دیدپذیری موضوع با مجوز کانال و دو رویداد خصوصی پس از ثبت، Basic/نشست، سهمیه و فعالیت          | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
+| `PATCH /api/v1/users/me/subscriptions/muted_topics` و alias وب                                                       | mute و unmute قدیمی با نام یا شناسهٔ کانال و همان تراکنش و رویدادهای دیدپذیری                       | Rust و nginx آزمایشی، واگذاری فرم‌های پشتیبانی‌نشده به Django                   | Django               |
 | `POST /api/v1/users/me/status`، `POST /api/v1/users/{user_id}/status` و aliasهای وب                                   | قواعد به‌روزرسانی با `ZULIP_RUST_USER_STATUS`                                                         | Django                                                                            | Django               |
 | `POST /api/v1/register` و alias وب                                                                                    | قالب‌بندی وضعیت کاربران با `ZULIP_RUST_USER_STATUS` و پیش‌نویس‌ها با `ZULIP_RUST_DRAFT_SERIALIZATION` | Django                                                                            | Django               |
 | `GET /api/v1/bot_storage` و alias وب با `HEAD` متناظر                                                                 | خواندن همهٔ کلیدها یا کلیدهای درخواست‌شده برای ربات احرازشده                                          | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
@@ -864,7 +865,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/users/me/subscriptions`                        | `unsubscribe`                          | `zerver.views.streams.remove_subscriptions_backend`                            | Django                         |
 | `GET`    | `/api/v1/users/me/subscriptions`                        | `get-subscriptions`                    | `zerver.views.streams.list_subscriptions_backend`                              | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/me/subscriptions`                        | `subscribe`                            | `zerver.views.streams.add_subscriptions_backend`                               | Django                         |
-| `PATCH`  | `/api/v1/users/me/subscriptions/muted_topics`           | `mute-topic`                           | `zerver.views.user_topics.update_muted_topic`                                  | Django                         |
+| `PATCH`  | `/api/v1/users/me/subscriptions/muted_topics`           | `mute-topic`                           | `zerver.views.user_topics.update_muted_topic`                                  | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/me/subscriptions/properties`             | `update-subscription-settings`         | `zerver.views.streams.update_subscription_properties_backend`                  | Django                         |
 | `PATCH`  | `/api/v1/users/me/subscriptions/{stream_id}`            | `update-subscription-property`         | `zerver.views.streams.update_subscriptions_property`                           | Django                         |
 | `GET`    | `/api/v1/users/me/{stream_id}/topics`                   | `get-stream-topics`                    | `zerver.views.streams.get_topics_backend`                                      | Rust اختیاری                   |
@@ -1055,7 +1056,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Django                                                          |
 | `/json/users/me/status`                               | `POST`                   | Django                                                          |
 | `/json/users/me/subscriptions`                        | `DELETE`, `GET`, `POST`  | GET: Rust اختیاری؛ POST/DELETE: Django                          |
-| `/json/users/me/subscriptions/muted_topics`           | `PATCH`                  | Django                                                          |
+| `/json/users/me/subscriptions/muted_topics`           | `PATCH`                  | Rust اختیاری                                                    |
 | `/json/users/me/subscriptions/properties`             | `POST`                   | Django                                                          |
 | `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Django                                                          |
 | `/json/users/me/{stream_id}/topics`                   | `GET`                    | Django                                                          |

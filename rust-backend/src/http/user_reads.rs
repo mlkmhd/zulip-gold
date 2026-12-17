@@ -113,6 +113,7 @@ enum WriteOperation<'a> {
     EditDraft(Option<i64>),
     SetDmPin,
     UpdateUserTopic,
+    UpdateMutedTopic,
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -927,7 +928,13 @@ impl UserReads {
             .map_err(ApiError::database_unavailable)?;
         let transaction = writer.transaction().await?;
         match input.apply(&transaction, user_id, realm_id).await? {
-            user_topics::Outcome::InvalidChannel => Err(ApiError::InvalidChannelId),
+            user_topics::Outcome::InvalidChannel(error) => Err(match error {
+                user_topics::ChannelError::InvalidId => ApiError::InvalidChannelId,
+                user_topics::ChannelError::InvalidName(name) => {
+                    ApiError::InvalidChannelName(name.to_owned())
+                }
+                user_topics::ChannelError::NotMuted => ApiError::BadRequest("Topic is not muted"),
+            }),
             user_topics::Outcome::Unchanged => {
                 transaction.commit().await?;
                 Ok(())
@@ -1698,6 +1705,14 @@ pub(super) async fn update_user_topic(
     respond_write(state, peer, request, WriteOperation::UpdateUserTopic).await
 }
 
+pub(super) async fn update_muted_topic(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    respond_write(state, peer, request, WriteOperation::UpdateMutedTopic).await
+}
+
 pub(super) async fn edit_draft(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1910,12 +1925,19 @@ async fn respond_write(
     }) {
         return dm_pin::method_not_allowed(&headers);
     }
-    if matches!(write, WriteOperation::UpdateUserTopic)
-        && form
+    let delegate = match write {
+        WriteOperation::UpdateUserTopic => form
             .as_ref()
-            .is_ok_and(|f| f.value("topic").is_some_and(|topic| topic.contains('\0')))
-    {
-        return user_topics::django_fallback(uri.path() == user_topics::SESSION_PATH);
+            .is_ok_and(|f| f.value("topic").is_some_and(|topic| topic.contains('\0'))),
+        // Leave the deprecated endpoint's parameter errors to Django, before
+        // either backend records request activity or consumes rate-limit quota.
+        WriteOperation::UpdateMutedTopic => !form
+            .as_ref()
+            .is_ok_and(|f| TopicUpdate::from_legacy(f).is_some()),
+        _ => false,
+    };
+    if delegate {
+        return user_topics::django_fallback(uri.path().starts_with("/json/"));
     }
     respond(state, peer, uri, headers, Some((write, form)), None).await
 }
@@ -1962,7 +1984,10 @@ async fn respond_with_target(
         channel_folders::PATH | channel_folders::SESSION_PATH => Endpoint::ChannelFolders,
         channel_id::PATH | channel_id::SESSION_PATH => Endpoint::ChannelId,
         group_listing_request::PATH | group_listing_request::SESSION_PATH => Endpoint::UserGroups,
-        user_topics::PATH | user_topics::SESSION_PATH => Endpoint::UserTopics,
+        user_topics::PATH
+        | user_topics::SESSION_PATH
+        | user_topics::MUTED_PATH
+        | user_topics::MUTED_SESSION_PATH => Endpoint::UserTopics,
         scheduled_messages::PATH | scheduled_messages::SESSION_PATH => Endpoint::ScheduledMessages,
         scheduled_messages::REMINDERS_PATH | scheduled_messages::SESSION_REMINDERS_PATH => {
             Endpoint::Reminders
@@ -2003,6 +2028,7 @@ async fn respond_with_target(
             Some(WriteOperation::EditDraft(_)) => "edit_draft",
             Some(WriteOperation::SetDmPin) => "update_dm_conversation_pin",
             Some(WriteOperation::UpdateUserTopic) => endpoint.activity_name(),
+            Some(WriteOperation::UpdateMutedTopic) => "update_muted_topic",
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -2158,6 +2184,17 @@ async fn respond_with_target(
                 })?;
                 state.save_user_topic(input, user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, &["stream_id", "topic", "visibility_policy", "client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if matches!(write, WriteOperation::UpdateMutedTopic) {
+                let input = TopicUpdate::from_legacy(&form).expect("legacy form checked before authentication");
+                state.save_user_topic(input, user_id, realm_id).await?;
+                let processed: &[_] = if form.has_query_client() {
+                    &["op", "topic", "stream", "stream_id", "client"]
+                } else {
+                    &["op", "topic", "stream", "stream_id"]
+                };
+                let extra = ignored_parameters(&form, processed);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if matches!(write, WriteOperation::DeleteBotStorage | WriteOperation::UpdateBotStorage) {
@@ -2568,6 +2605,7 @@ async fn respond_with_target(
                 | WriteOperation::EditDraft(_)
                 | WriteOperation::SetDmPin
                 | WriteOperation::UpdateUserTopic
+                | WriteOperation::UpdateMutedTopic
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)

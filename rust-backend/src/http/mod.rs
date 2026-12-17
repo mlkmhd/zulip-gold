@@ -601,9 +601,14 @@ pub async fn router_with_user_reads(
             .options(dm_pin::options)
             .fallback(dm_pin::unsupported_method)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let muted_route = patch(user_reads::update_muted_topic)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         routes = routes.route(user_topics::PATH, route.clone());
+        routes = routes.route(user_topics::MUTED_PATH, muted_route.clone());
         if web_writes_enabled {
-            routes = routes.route(user_topics::SESSION_PATH, route);
+            routes = routes
+                .route(user_topics::SESSION_PATH, route)
+                .route(user_topics::MUTED_SESSION_PATH, muted_route);
         }
     }
     if browser_enabled {

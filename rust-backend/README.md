@@ -1863,8 +1863,9 @@ flag or restore the read-only nginx map, validate the config and reload nginx.
 ## Update topic visibility through Rust
 
 Set `ZULIP_RUST_USER_TOPIC_WRITES=1` to enable `POST /api/v1/user_topics`
-with Basic Auth. Configure signed Django sessions and
-`ZULIP_RUST_WEB_POST_SCHEME=https` for the `/json/user_topics` alias.
+and the deprecated `PATCH /api/v1/users/me/subscriptions/muted_topics` with
+Basic Auth. Configure signed Django sessions and
+`ZULIP_RUST_WEB_POST_SCHEME=https` for their `/json/` aliases.
 Use the same PostgreSQL, Redis and RabbitMQ services as the other writes.
 The listener needs read access to channel permissions and read, insert,
 update and delete access to `zulip.zerver_usertopic`.
@@ -1876,13 +1877,15 @@ produces no notification. A change commits before the private legacy
 `muted_topics` event and the `user_topic` event are published in that order.
 
 For nginx, scope `user-topics-write-map.conf` to the staging host and add
-`user-topics-write-routes.conf` to `app.d`. The map selects POST for the two
-aliases. The named Django locations receive requests containing a null byte
-in the topic before the listener records quota or activity. To roll back,
-remove the route include, run `nginx -t`, and reload nginx.
+`user-topics-write-routes.conf` to `app.d`. The map selects POST for
+`user_topics` and PATCH for `muted_topics`. The named Django locations receive
+unsupported legacy forms and requests containing a null byte in the topic
+before the listener records quota or activity. To roll back, remove the
+route include, run `nginx -t`, and reload nginx.
 
 Run the staged comparison in the [private Django fixture](#rehearse-saved-snippet-read-routing-and-rollback-locally)
 using only loopback networking.
+Add `--legacy` to replay the deprecated PATCH.
 
 ```sh
 ZULIP_RUST_HTTP_BIN="$checkout/rust-backend/target/debug/zulip-http" \

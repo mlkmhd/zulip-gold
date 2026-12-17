@@ -8,7 +8,7 @@ use jiter::JsonValue;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
-use crate::draft_recipients::CHANNEL_RECIPIENT_SQL;
+use crate::{draft_recipients::CHANNEL_RECIPIENT_SQL, draft_text::is_python_whitespace};
 
 use super::{
     database::postgres_sql,
@@ -17,15 +17,25 @@ use super::{
 
 pub(super) const PATH: &str = "/api/v1/user_topics";
 pub(super) const SESSION_PATH: &str = "/json/user_topics";
+pub(super) const MUTED_PATH: &str = "/api/v1/users/me/subscriptions/muted_topics";
+pub(super) const MUTED_SESSION_PATH: &str = "/json/users/me/subscriptions/muted_topics";
 
 const MAX_TOPIC_LENGTH: usize = 60;
 const INHERIT: i16 = 0;
+const MUTED: i16 = 1;
 const GUEST: i16 = 600;
 
+#[derive(Clone, Copy)]
+enum Channel<'a> {
+    Id(Option<i64>),
+    Name(&'a str),
+}
+
 pub(super) struct TopicUpdate<'a> {
-    stream: Option<i64>,
+    channel: Channel<'a>,
     topic: &'a str,
     policy: i16,
+    legacy: bool,
 }
 
 pub(super) enum InputError {
@@ -39,8 +49,15 @@ impl From<FormError> for InputError {
     }
 }
 
-pub(super) enum Outcome {
-    InvalidChannel,
+#[derive(Clone, Copy)]
+pub(super) enum ChannelError<'a> {
+    InvalidId,
+    InvalidName(&'a str),
+    NotMuted,
+}
+
+pub(super) enum Outcome<'a> {
+    InvalidChannel(ChannelError<'a>),
     Unchanged,
     Changed([Value; 2]),
 }
@@ -54,20 +71,49 @@ fn integer(form: &Form, name: &'static str) -> Result<Option<i64>, FormError> {
     }
 }
 
+fn topic(form: &Form) -> Result<&str, FormError> {
+    let topic = form.value("topic").ok_or(FormError::Missing("topic"))?;
+    if topic.chars().count() > MAX_TOPIC_LENGTH {
+        return Err(FormError::TooLong("topic", MAX_TOPIC_LENGTH));
+    }
+    Ok(if topic == "general chat" { "" } else { topic })
+}
+
 impl<'a> TopicUpdate<'a> {
     pub(super) fn from_form(form: &'a Form) -> Result<Self, InputError> {
-        let stream = integer(form, "stream_id")?;
-        let topic = form.value("topic").ok_or(FormError::Missing("topic"))?;
-        if topic.chars().count() > MAX_TOPIC_LENGTH {
-            return Err(FormError::TooLong("topic", MAX_TOPIC_LENGTH).into());
-        }
+        let channel = Channel::Id(integer(form, "stream_id")?);
+        let topic = topic(form)?;
         let policy = integer(form, "visibility_policy")?
             .filter(|value| (0..=3).contains(value))
             .ok_or(InputError::Policy)? as i16;
         Ok(Self {
-            stream,
-            topic: if topic == "general chat" { "" } else { topic },
+            channel,
+            topic,
             policy,
+            legacy: false,
+        })
+    }
+
+    pub(super) fn from_legacy(form: &'a Form) -> Option<Self> {
+        let policy = match form.value("op")? {
+            "add" => MUTED,
+            "remove" => INHERIT,
+            _ => return None,
+        };
+        let topic = topic(form).ok()?;
+        if topic.contains('\0') {
+            return None;
+        }
+        let channel = match (form.value("stream"), form.value("stream_id")) {
+            (Some(name), None) if !name.contains('\0') => Channel::Name(name),
+            (None, Some(_)) => Channel::Id(Some(integer(form, "stream_id").ok()??)),
+            _ => return None,
+        };
+        Some(Self {
+            channel,
+            topic,
+            policy,
+            legacy: true,
         })
     }
 
@@ -76,12 +122,32 @@ impl<'a> TopicUpdate<'a> {
         transaction: &Transaction<'_>,
         actor: i32,
         realm: i32,
-    ) -> Result<Outcome, Error> {
+    ) -> Result<Outcome<'a>, Error> {
         static CHANNEL_SQL: LazyLock<String> =
             LazyLock::new(|| postgres_sql(CHANNEL_RECIPIENT_SQL));
 
-        let Some(stream) = self.stream else {
-            return Ok(Outcome::InvalidChannel);
+        let missing = if self.legacy && self.policy == INHERIT {
+            ChannelError::NotMuted
+        } else {
+            match self.channel {
+                Channel::Id(_) => ChannelError::InvalidId,
+                Channel::Name(name) => ChannelError::InvalidName(name),
+            }
+        };
+        let stream = match self.channel {
+            Channel::Id(stream) => stream,
+            Channel::Name(name) => transaction
+                .query_opt(
+                    "SELECT id FROM zulip.zerver_stream
+                 WHERE realm_id = $1 AND UPPER(name::text) = UPPER($2::text)",
+                    &[&realm, &name.trim_matches(is_python_whitespace)],
+                )
+                .await?
+                .map(|row| row.try_get(0))
+                .transpose()?,
+        };
+        let Some(stream) = stream else {
+            return Ok(Outcome::InvalidChannel(missing));
         };
         // Serialize changes to one user's preferences and the snapshots sent
         // in the two owner events. Other users' preferences use different rows.
@@ -93,7 +159,7 @@ impl<'a> TopicUpdate<'a> {
             )
             .await?
         else {
-            return Ok(Outcome::InvalidChannel);
+            return Ok(Outcome::InvalidChannel(missing));
         };
         let guest = profile.try_get::<_, i16>(0)? == GUEST;
         let now = SystemTime::now();
@@ -106,7 +172,7 @@ impl<'a> TopicUpdate<'a> {
                 )
                 .await?
             else {
-                return Ok(Outcome::InvalidChannel);
+                return Ok(Outcome::InvalidChannel(missing));
             };
             transaction
                 .execute(
@@ -122,7 +188,7 @@ impl<'a> TopicUpdate<'a> {
                 .query_opt(CHANNEL_SQL.as_str(), &[&actor, &stream, &realm, &guest])
                 .await?
             else {
-                return Ok(Outcome::InvalidChannel);
+                return Ok(Outcome::InvalidChannel(missing));
             };
             let recipient: i32 = channel.try_get(0)?;
             // Django checks existing preferences with iexact, then upserts
