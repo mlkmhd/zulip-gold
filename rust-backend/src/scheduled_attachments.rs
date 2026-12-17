@@ -1,3 +1,4 @@
+#[cfg(feature = "python")]
 pub(crate) const LINK_SQL: &str = "
     INSERT INTO zulip.zerver_attachment_scheduled_messages
         (attachment_id, scheduledmessage_id)

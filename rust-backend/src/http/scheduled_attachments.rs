@@ -1,0 +1,98 @@
+use tokio_postgres::{Error, Transaction};
+
+use super::database::postgres_sql;
+use crate::{attachment_access, scheduled_attachments as sql};
+
+// This write path admits non-guest senders only. The existing permission
+// queries also cover receipts in other realms and private channel history.
+async fn claim(
+    tx: &Transaction<'_>,
+    job_id: i64,
+    sender: i32,
+    realm: i32,
+    path: &str,
+) -> Result<(), Error> {
+    let Some(mut file) = tx
+        .query_opt(&postgres_sql(sql::LOOK_UP_ATTACHMENT_SQL), &[&path])
+        .await?
+    else {
+        return Ok(());
+    };
+    let id: i64 = file.try_get("id")?;
+    if file
+        .try_get::<_, Option<bool>>("is_realm_public")?
+        .is_none()
+    {
+        tx.execute(
+            &postgres_sql(attachment_access::REFRESH_REALM_PUBLIC_SQL),
+            &[&realm, &id],
+        )
+        .await?;
+        let Some(refreshed) = tx
+            .query_opt(&postgres_sql(sql::RELOAD_ATTACHMENT_SQL), &[&id])
+            .await?
+        else {
+            return Ok(());
+        };
+        file = refreshed;
+    }
+    let public = file.try_get::<_, Option<bool>>("is_realm_public")? == Some(true)
+        && file.try_get::<_, i32>("realm_id")? == realm;
+    if file.try_get::<_, i32>("owner_id")? != sender && !public {
+        let allowed: bool = tx
+            .query_one(
+                &postgres_sql(attachment_access::MESSAGE_ACCESS_SQL),
+                &[&id, &sender, &false, &2i16],
+            )
+            .await?
+            .try_get(0)?;
+        if !allowed {
+            return Ok(());
+        }
+    }
+    tx.query_one(&postgres_sql(sql::LINK_EXISTING_SQL), &[&id, &job_id])
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn sync(
+    tx: &Transaction<'_>,
+    job_id: i64,
+    sender: i32,
+    realm: i32,
+    upload: Option<&str>,
+) -> Result<(), Error> {
+    let previous = tx
+        .query(
+            "SELECT a.path_id FROM zulip.zerver_attachment_scheduled_messages l
+         JOIN zulip.zerver_attachment a ON a.id = l.attachment_id
+         WHERE l.scheduledmessage_id = $1",
+            &[&job_id],
+        )
+        .await?;
+    let mut removed = Vec::new();
+    let mut added = upload;
+    for row in &previous {
+        let path: &str = row.try_get(0)?;
+        if Some(path) == upload {
+            added = None;
+        } else {
+            removed.push(path);
+        }
+    }
+    if !removed.is_empty() {
+        tx.execute(&postgres_sql(sql::UNLINK_SQL), &[&removed, &job_id])
+            .await?;
+    }
+    if let Some(path) = added {
+        claim(tx, job_id, sender, realm, path).await?;
+    }
+    tx.execute(
+        "UPDATE zulip.zerver_scheduledmessage SET has_attachment = EXISTS (
+             SELECT 1 FROM zulip.zerver_attachment_scheduled_messages WHERE scheduledmessage_id = $1
+         ) WHERE id = $1",
+        &[&job_id],
+    )
+    .await?;
+    Ok(())
+}

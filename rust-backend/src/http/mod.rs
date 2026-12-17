@@ -54,6 +54,8 @@ pub mod realm_presence;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
 mod saved_snippets;
+mod scheduled_attachments;
+mod scheduled_direct;
 mod scheduled_messages;
 mod session;
 pub mod single_presence;
@@ -108,6 +110,7 @@ pub struct UserReadConfig<'a> {
     pub reminder_deletes: bool,
     pub scheduled_message_deletes: bool,
     pub scheduled_message_reschedules: bool,
+    pub scheduled_direct_max_length: Option<usize>,
     pub bot_storage_deletes: bool,
     pub bot_storage_size_limit: Option<u64>,
     pub navigation_view_posts: bool,
@@ -253,7 +256,9 @@ pub async fn router_with_user_reads(
     let reminder_deletes = config.reminder_deletes;
     let dm_pin_writes = config.dm_pin_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
-    let scheduled_message_reschedules = config.scheduled_message_reschedules;
+    let scheduled_direct_writes = config.scheduled_direct_max_length.is_some();
+    let scheduled_message_reschedules =
+        config.scheduled_message_reschedules || scheduled_direct_writes;
     let bot_storage_deletes = config.bot_storage_deletes;
     let bot_storage_updates = config.bot_storage_size_limit.is_some();
     let navigation_view_posts = config.navigation_view_posts;
@@ -310,6 +315,12 @@ pub async fn router_with_user_reads(
         .clone()
         .post(user_reads::create_drafts)
         .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    let mut scheduled_route = get(user_reads::get);
+    if scheduled_direct_writes {
+        scheduled_route = scheduled_route
+            .post(user_reads::create_scheduled_message)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    }
     let mut routes = Router::new()
         .route(
             user_reads::ALERT_WORDS_PATH,
@@ -342,7 +353,7 @@ pub async fn router_with_user_reads(
         )
         .route(channel_folders::PATH, get(user_reads::get))
         .route(bot_storage::PATH, bot_storage_route.clone())
-        .route(scheduled_messages::PATH, get(user_reads::get))
+        .route(scheduled_messages::PATH, scheduled_route.clone())
         .route(scheduled_messages::REMINDERS_PATH, get(user_reads::get))
         .route("/health/rust-alert-words", get(user_reads::ready));
     if emoji_reads {
@@ -507,7 +518,7 @@ pub async fn router_with_user_reads(
     }
     if scheduled_message_reschedules {
         scheduled_message_detail_route =
-            scheduled_message_detail_route.patch(user_reads::reschedule_message);
+            scheduled_message_detail_route.patch(user_reads::edit_scheduled_message);
     }
     let scheduled_message_detail_route =
         scheduled_message_detail_route.layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
@@ -612,7 +623,14 @@ pub async fn router_with_user_reads(
                 },
             )
             .route(channel_folders::SESSION_PATH, get(user_reads::get))
-            .route(scheduled_messages::SESSION_PATH, get(user_reads::get))
+            .route(
+                scheduled_messages::SESSION_PATH,
+                if web_writes_enabled {
+                    scheduled_route
+                } else {
+                    get(user_reads::get)
+                },
+            )
             .route(
                 scheduled_messages::SESSION_REMINDERS_PATH,
                 get(user_reads::get),

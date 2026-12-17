@@ -11,10 +11,10 @@ pub mod stream_color;
 pub mod user_status;
 pub mod widget_text;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod attachment_access;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod client_defaults;
 
 #[cfg(any(feature = "http", feature = "python"))]
@@ -179,7 +179,7 @@ mod markdown_tables;
 #[cfg(feature = "python")]
 mod markdown_unescape;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod markdown_upload;
 
 #[cfg(any(feature = "python", test))]
@@ -590,7 +590,7 @@ mod reminder_quote;
 #[cfg(any(feature = "python", test))]
 mod role_permissions;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod scheduled_attachments;
 
 #[cfg(any(feature = "http", feature = "python"))]

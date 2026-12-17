@@ -7,7 +7,6 @@ pub(crate) fn parse_integer(input: &str) -> Option<i64> {
     }
 }
 
-#[cfg(any(feature = "python", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ScheduledArgument {
     Integer(i64),
@@ -15,7 +14,6 @@ pub(crate) enum ScheduledArgument {
     Boolean(bool),
 }
 
-#[cfg(any(feature = "python", test))]
 #[derive(Clone, Copy)]
 pub(crate) enum ArgumentKind {
     Integer,
@@ -23,7 +21,6 @@ pub(crate) enum ArgumentKind {
     Boolean,
 }
 
-#[cfg(any(feature = "python", test))]
 pub(crate) fn parse(input: &str, kind: ArgumentKind) -> Option<ScheduledArgument> {
     // Leave malformed JSON, schema errors, and arbitrary-size integers to Pydantic.
     if matches!(kind, ArgumentKind::Integer) {

@@ -8,6 +8,8 @@ import json
 import os
 import socket
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from time import time
 from typing import TYPE_CHECKING
@@ -40,11 +42,25 @@ ROOT = Path(__file__).resolve().parents[2]
 API = "/api/v1/scheduled_messages"
 WEB = "/json/scheduled_messages"
 MAP = "scheduled-messages-reschedule-map.conf"
+DIRECT_MAP = "scheduled-messages-direct-map.conf"
 ROUTE = "scheduled-messages-routes.conf"
 OK = {"result": "success", "msg": ""}
 INITIAL = "First synthetic scheduled message."
 EDITED = "Edited synthetic scheduled message."
 RETAINED = "Rescheduled after returning to Django."
+
+
+@contextmanager
+def without_linkifiers(owner: Actor) -> Iterator[None]:
+    from zerver.models import RealmFilter
+
+    filters = RealmFilter.objects.filter(realm=owner.user.realm)
+    original = list(filters)
+    filters.delete()
+    try:
+        yield
+    finally:
+        RealmFilter.objects.bulk_create(original)
 
 
 def announce(events: Events, event: dict[str, object]) -> None:
@@ -112,14 +128,14 @@ def same_card(
 
 
 def create(
-    proxy: PrivateReadProxy, owner: Actor, peer: Actor, events: Events, when: int
+    proxy: PrivateReadProxy, owner: Actor, peer: Actor, events: Events, when: int, upstream: str
 ) -> APIScheduledDirectMessageDict:
     result = request(
         proxy,
         owner,
         "POST",
         API,
-        proxy.django_address,
+        upstream,
         body=urlencode(
             {
                 "type": "direct",
@@ -243,6 +259,7 @@ def exercise(
     peer: Actor,
     events: Events,
     broker: PrivateActivity,
+    direct_writes: bool,
 ) -> None:
     when = int(time()) + 86_400
     django_address = proxy.django_address
@@ -262,16 +279,153 @@ def exercise(
 
         wait_until(current)
 
+    def direct_edits(upstream: str) -> list[ReadResult]:
+        from zerver.models import Attachment, ScheduledMessage
+
+        fallback = (
+            django_address if upstream == django_address else f"{upstream} : {django_address}"
+        )
+        body = urlencode(
+            {
+                "type": "private",
+                "to": json.dumps([owner.id, owner.id]),
+                "content": "سلام **دنیا**.",
+                "scheduled_delivery_timestamp": when,
+            }
+        )
+        result = request(proxy, owner, "POST", WEB, upstream, body=body)
+        id = json.loads(result[1])["scheduled_message_id"]
+        row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+        assert not row.read_by_sender
+        assert row.rendered_content == "<p>سلام <strong>دنیا</strong>.</p>"
+        assert row.to_dict()["to"] == [owner.id]
+        announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+        detail = f"{API}/{id}"
+        denied = request(proxy, peer, "PATCH", detail, fallback, body="content=denied", status=404)
+        events.assert_empty()
+        move = request(
+            proxy,
+            owner,
+            "PATCH",
+            detail,
+            upstream,
+            body=urlencode(
+                {
+                    "type": "direct",
+                    "to": json.dumps([peer.id, owner.id, peer.id]),
+                }
+            ),
+        )
+        row.refresh_from_db()
+        assert row.to_dict()["to"] == [peer.id]
+        assert row.content == "سلام **دنیا**." and not row.read_by_sender
+        announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+        attachment = Attachment.objects.create(
+            realm=owner.user.realm,
+            owner=owner.user,
+            path_id=f"{owner.user.realm_id}/synthetic/{id}/doc.txt",
+            is_realm_public=None,
+            file_name="doc.txt",
+            size=8,
+        )
+        try:
+            link = f"[doc.txt](/user_uploads/{attachment.path_id})"
+            linked = request(
+                proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
+            )
+            row.refresh_from_db()
+            attachment.refresh_from_db()
+            assert attachment.is_realm_public is False
+            assert row.has_attachment and row.attachment_set.get() == attachment
+            assert (
+                row.rendered_content
+                == f'<p><a href="/user_uploads/{attachment.path_id}">doc.txt</a></p>'
+            )
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            retained = request(
+                proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
+            )
+            row.refresh_from_db()
+            assert row.has_attachment and row.attachment_set.get() == attachment
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            cleared = request(
+                proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": "An *edit*"})
+            )
+            row.refresh_from_db()
+            assert not row.has_attachment and not row.attachment_set.exists()
+            assert row.rendered_content == "<p>An <em>edit</em></p>"
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            attachment.owner = peer.user
+            attachment.save(update_fields=["owner"])
+            private = request(
+                proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
+            )
+            row.refresh_from_db()
+            assert (
+                row.content == link and not row.has_attachment and not row.attachment_set.exists()
+            )
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            unsupported = request(
+                proxy,
+                owner,
+                "PATCH",
+                detail,
+                fallback,
+                body=urlencode({"content": "first\n\nsecond"}),
+            )
+            row.refresh_from_db()
+            assert row.rendered_content == "<p>first</p>\n<p>second</p>"
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            cancel(proxy, owner, events, id)
+            attachment.owner = owner.user
+            attachment.save(update_fields=["owner"])
+            created = request(
+                proxy,
+                owner,
+                "POST",
+                API,
+                upstream,
+                body=urlencode(
+                    {
+                        "type": "direct",
+                        "to": json.dumps([peer.id]),
+                        "content": link,
+                        "scheduled_delivery_timestamp": when,
+                        "read_by_sender": "true",
+                    }
+                ),
+            )
+            id = json.loads(created[1])["scheduled_message_id"]
+            row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+            assert row.has_attachment and row.attachment_set.get() == attachment
+            assert row.read_by_sender and row.content == link
+            announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+            cancel(proxy, owner, events, id)
+        finally:
+            attachment.delete()
+        return [denied, move, linked, retained, cleared, private, unsupported]
+
     def compose(
         upstream: str,
     ) -> tuple[APIScheduledDirectMessageDict, tuple[ReadResult, ...], tuple[ReadResult, ...]]:
-        initial = create(proxy, owner, peer, events, when)
+        initial = create(
+            proxy, owner, peer, events, when, upstream if direct_writes else django_address
+        )
         snapshot(proxy, owner, [initial], upstream)
         id = initial["scheduled_message_id"]
         edit_upstream = (
             django_address if upstream == django_address else f"{upstream} : {django_address}"
         )
-        edit(proxy, owner, peer, events, id, EDITED, when + 1_800, edit_upstream)
+        edit(
+            proxy,
+            owner,
+            peer,
+            events,
+            id,
+            EDITED,
+            when + 1_800,
+            upstream if direct_writes else edit_upstream,
+        )
         writes = reschedule(proxy, owner, peer, events, id, when + 3_600, upstream)
         revised = card(id, owner, peer, EDITED, when + 3_600)
         snapshot(proxy, peer, [], upstream)
@@ -279,6 +433,7 @@ def exercise(
 
     ready(django_address)
     proxy.assert_untrusted_tls_rejected(owner.host, API)
+    reference_edits = direct_edits(django_address) if direct_writes else []
     original, response, original_writes = compose(django_address)
     cancel(proxy, owner, events, original["scheduled_message_id"])
     snapshot(proxy, owner, [], django_address)
@@ -296,11 +451,17 @@ def exercise(
             "ZULIP_RUST_WEB_POST_SCHEME": "https",
             **rust_activity_environment(broker),
             "ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES": "1",
+            "ZULIP_RUST_SCHEDULED_DIRECT_WRITES": "1" if direct_writes else "0",
+            "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
         }
     ) as port:
         rust = f"127.0.0.1:{port}"
         proxy.enable_routes((ROUTE,), port, upstreams_per_route=2)
         ready(rust)
+        if direct_writes:
+            for actual, expected in zip(direct_edits(rust), reference_edits, strict=True):
+                assert actual[:2] == expected[:2]
+                compare_read_headers(actual, expected, "scheduled DM edits")
         revised, responses, writes = compose(rust)
         same_card(responses, response, same_id=False)
         for index, (actual, expected) in enumerate(zip(writes, original_writes, strict=True)):
@@ -336,7 +497,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == 16
+    assert events.count == (36 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -346,6 +507,7 @@ def exercise(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
+    parser.add_argument("--direct-writes", action="store_true")
     for name in ("nginx", "uwsgi", "venv", "openssl", "rabbitmq-server", "epmd"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
@@ -387,12 +549,21 @@ def main() -> None:
                 args.nginx,
                 args.uwsgi,
                 args.venv,
-                (MAP,),
+                (DIRECT_MAP if args.direct_writes else MAP,),
                 openssl_bin=args.openssl,
                 activity=broker,
             ) as proxy,
+            without_linkifiers(owner) if args.direct_writes else nullcontext(),
         ):
-            exercise(proxy, directory, owner, peer, Events(channel, owner), broker)
+            exercise(
+                proxy,
+                directory,
+                owner,
+                peer,
+                Events(channel, owner),
+                broker,
+                args.direct_writes,
+            )
 
 
 if __name__ == "__main__":

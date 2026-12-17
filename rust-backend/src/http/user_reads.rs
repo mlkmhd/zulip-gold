@@ -41,6 +41,7 @@ use super::{
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domains, realm_emoji,
     saved_snippets::{self, SnippetEvent},
+    scheduled_direct::DirectWrite,
     scheduled_messages::{self, JobKind, RescheduleOutcome},
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
@@ -112,6 +113,7 @@ enum WriteOperation<'a> {
     RemoveAlertWords,
     DeleteDraft(Option<i64>),
     DeleteScheduledJob(JobKind, Option<i64>),
+    ScheduleDirect(&'a DirectWrite),
     RescheduleMessage { id: i64, timestamp: i64 },
     DeleteBotStorage,
     UpdateBotStorage,
@@ -121,7 +123,8 @@ impl WriteOperation<'_> {
     fn is_post(self) -> bool {
         matches!(
             self,
-            Self::CreateSnippet
+            Self::ScheduleDirect(DirectWrite { id: None, .. })
+                | Self::CreateSnippet
                 | Self::CreateDrafts
                 | Self::SetDmPin
                 | Self::CreateNavigationView
@@ -709,6 +712,7 @@ pub(super) struct UserReads {
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
     draft_writes: Option<Arc<DraftWriteConfig>>,
+    scheduled_direct_max_length: Option<usize>,
 }
 
 impl UserReads {
@@ -763,6 +767,7 @@ impl UserReads {
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
+                        || settings.scheduled_direct_max_length.is_some()
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
@@ -790,7 +795,9 @@ impl UserReads {
             None if settings.scheduled_message_deletes => {
                 return Err("Scheduled message DELETE requires ZULIP_RUST_AMQP_URL".into());
             }
-            None if settings.scheduled_message_reschedules => {
+            None if settings.scheduled_message_reschedules
+                || settings.scheduled_direct_max_length.is_some() =>
+            {
                 return Err("Scheduled message rescheduling requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.navigation_view_posts || settings.navigation_view_details => {
@@ -822,6 +829,7 @@ impl UserReads {
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
+            scheduled_direct_max_length: settings.scheduled_direct_max_length,
         })
     }
 
@@ -1628,36 +1636,66 @@ pub(super) async fn delete_scheduled_job(
     .await
 }
 
-pub(super) async fn reschedule_message(
+pub(super) async fn create_scheduled_message(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_scheduled_message(state, peer, None, request).await
+}
+
+pub(super) async fn edit_scheduled_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return scheduled_messages::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_scheduled_message(state, peer, Some(id), request).await
+}
+
+async fn write_scheduled_message(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    id: Option<i64>,
+    request: Request,
+) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
     let browser = uri.path().starts_with("/json/");
-    let Some(id) = id
-        .parse::<i64>()
-        .ok()
-        .filter(|_| id.bytes().all(|byte| byte.is_ascii_digit()))
-    else {
+    let Some(form) = scheduled_messages::write_form(request).await else {
         return scheduled_messages::django_fallback(browser);
     };
-    let Some((form, timestamp)) = scheduled_messages::reschedule_form(request).await else {
-        return scheduled_messages::django_fallback(browser);
+    let direct;
+    let write = if let Some(id) = id
+        && let Some(timestamp) = scheduled_messages::reschedule_timestamp(&form)
+    {
+        WriteOperation::RescheduleMessage { id, timestamp }
+    } else {
+        let Some(input) = state
+            .scheduled_direct_max_length
+            .and_then(|limit| DirectWrite::from_form(&form, id, limit))
+        else {
+            return scheduled_messages::django_fallback(browser);
+        };
+        direct = input;
+        WriteOperation::ScheduleDirect(&direct)
     };
-    respond(
-        state,
-        peer,
-        uri,
-        headers,
-        Some((
-            WriteOperation::RescheduleMessage { id, timestamp },
-            Ok(form),
-        )),
-        None,
-    )
-    .await
+    respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
+}
+
+fn delivery_time(timestamp: i64) -> Result<SystemTime, ApiError> {
+    let seconds =
+        u64::try_from(timestamp).map_err(|_| ApiError::ScheduledDeliveryTimeNotInFuture)?;
+    let delivery = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    if delivery <= SystemTime::now() {
+        return Err(ApiError::ScheduledDeliveryTimeNotInFuture);
+    }
+    Ok(delivery)
 }
 
 pub(super) async fn write_saved_snippet_detail(
@@ -1754,6 +1792,7 @@ async fn respond_with_target(
     let mut clear_session_cookie = false;
     let mut rate_limit = None;
     let mut icon_reply = None;
+    let mut delegate_scheduled = false;
     let data = async {
         let (requested_write, form) = match form {
             Some((write, form)) => (Some(write), Some(form.map_err(ApiError::Form)?)),
@@ -1786,7 +1825,8 @@ async fn respond_with_target(
             Some(WriteOperation::RemoveAlertWords) => "remove_alert_words",
             Some(WriteOperation::DeleteDraft(_)) => "delete_draft",
             Some(WriteOperation::DeleteScheduledJob(kind, _)) => kind.delete_activity(),
-            Some(WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
+            Some(WriteOperation::ScheduleDirect(input)) if input.id.is_none() => "create_scheduled_message_backend",
+            Some(WriteOperation::ScheduleDirect(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             None => endpoint.activity_name(),
@@ -1796,6 +1836,8 @@ async fn respond_with_target(
         } else {
             None
         };
+        let mut scheduled_writer = None;
+        let mut prepared = None;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
@@ -1840,6 +1882,14 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
+            if let Some(WriteOperation::ScheduleDirect(input)) = write {
+                let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared.is_none() {
+                    delegate_scheduled = true;
+                    return Ok(String::new());
+                }
+            }
             // The browser dispatcher checks the quota before account state and activity.
             state
                 .limit(user.id, &user.rate_limits, &mut rate_limit)
@@ -1872,6 +1922,14 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if let Some(WriteOperation::ScheduleDirect(input)) = write {
+                let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared.is_none() {
+                    delegate_scheduled = true;
+                    return Ok(String::new());
+                }
+            }
             let client = client_name(form_client, uri.query(), &headers);
             // Basic Auth records activity before the quota check.
             let client_id = state
@@ -2085,16 +2143,32 @@ async fn respond_with_target(
                     })?;
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
-            if let WriteOperation::RescheduleMessage { id, timestamp } = write {
-                let offset = Duration::from_secs(timestamp.unsigned_abs());
-                let deliver_at = if timestamp < 0 {
-                    SystemTime::UNIX_EPOCH - offset
+            if let WriteOperation::ScheduleDirect(input) = write {
+                let delivery = input.timestamp.map(delivery_time).transpose()?;
+                let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
+                let queue = activity.notification_queue(realm_id, user_id).await
+                    .ok_or(ApiError::NotificationUnavailable)?;
+                let (id, job) = prepared.expect("scheduled DM validated before recording activity")
+                    .save(input, client_id.expect("scheduled write client"), delivery)
+                    .await?.ok_or(ApiError::DatabaseUnavailable)?;
+                drop(scheduled_writer);
+                let (event, fields) = if input.id.is_some() {
+                    (serde_json::json!({
+                        "type": "scheduled_messages", "op": "update", "scheduled_message": job,
+                    }), String::new())
                 } else {
-                    SystemTime::UNIX_EPOCH + offset
+                    (serde_json::json!({
+                        "type": "scheduled_messages", "op": "add", "scheduled_messages": [job],
+                    }), format!(",\"scheduled_message_id\":{id}"))
                 };
-                if deliver_at <= SystemTime::now() {
-                    return Err(ApiError::ScheduledDeliveryTimeNotInFuture);
-                }
+                activity.notify_user(queue, user_id, event).await.map_err(|error| {
+                    eprintln!("Could not confirm notification for scheduled message {id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{fields}}}\n"));
+            }
+            if let WriteOperation::RescheduleMessage { id, timestamp } = write {
+                let deliver_at = delivery_time(timestamp)?;
                 let activity = state
                     .activity
                     .as_ref()
@@ -2259,6 +2333,7 @@ async fn respond_with_target(
                 | WriteOperation::SetDmPin
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
+                | WriteOperation::ScheduleDirect(_)
                 | WriteOperation::RescheduleMessage { .. }
                 | WriteOperation::DeleteBotStorage
                 | WriteOperation::UpdateBotStorage => {
@@ -2311,6 +2386,9 @@ async fn respond_with_target(
         ))
     }
     .await;
+    if delegate_scheduled {
+        return scheduled_messages::django_fallback(browser);
+    }
     let mut response = match (data, icon_reply) {
         (Ok(_), Some(IconReply::Image(bytes))) => (
             StatusCode::OK,

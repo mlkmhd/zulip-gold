@@ -788,6 +788,33 @@ reschedule commits.
 To roll back PATCH routing, restore `scheduled-messages-map.conf` and
 reload nginx. Unset the listener flag and restart after the proxy switch.
 
+## Schedule direct messages through Rust HTTP
+
+Use the same PostgreSQL, AMQP, session and proxy settings as for
+[rescheduling](#reschedule-scheduled-messages-through-rust-http). Set
+`ZULIP_RUST_SCHEDULED_DIRECT_WRITES=1` and set
+`ZULIP_RUST_MAX_MESSAGE_LENGTH` to Django's `MAX_MESSAGE_LENGTH`.
+This also enables timestamp-only edits. Use
+`scheduled-messages-direct-map.conf` in place of the reschedule map.
+Keep the named Django locations in `scheduled-messages-routes.conf`.
+
+The pilot accepts form POSTs and PATCHes on both aliases. It supports
+active human users in the same realm, a non-guest sender, both DM
+permission groups set to Everyone, and no custom linkifiers. Use a JSON
+list of recipient IDs. The renderer accepts a restricted single paragraph
+with optional emphasis, or one local Markdown link to a PDF or text file.
+For attachment changes, Rust checks access and updates the links in the
+scheduled message transaction. It publishes the owner's event after commit.
+An error confirming publication can occur after the message is saved.
+
+nginx forwards unsupported shapes to Django. Checks that depend on the
+account or locked job run after authentication and before charging quota
+or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-writes-reads-and-rollback)
+with `--direct-writes` on an exclusive disposable database. It temporarily
+removes the synthetic realm's linkifiers and restores them on exit.
+For rollback, restore the original read map, test and reload nginx,
+then restart the listener with the write flags disabled.
+
 ### Rehearse reminder creation, cancellation, and read rollback
 
 Use the [same private Django and RabbitMQ fixture](#rehearse-draft-composition-and-rollback),

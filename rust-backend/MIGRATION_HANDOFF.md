@@ -13486,3 +13486,23 @@ other PATCH shapes before Rust authenticates or records activity.
 The full PATCH operation remains outside the independent route count.
 The [pilot instructions](README.md#reschedule-scheduled-messages-through-rust-http)
 describe how to load and remove the staging map.
+
+### Scheduled direct message creation and editing over Rust HTTP
+
+The [opt-in DM rehearsal](README.md#schedule-direct-messages-through-rust-http)
+ran 139 TLS requests with 36 private owner events. It compared the actual
+nginx upstream, status, response fields and database state. It checked
+Persian emphasis, self messages, duplicate recipients, changing the
+recipient, an explicit read flag, and the rendered HTML. A local upload
+was linked on creation and editing, retained, removed and then denied
+after ownership changed. The visibility cache was initially null.
+Another user's edit and a multi-paragraph message went to Django. After
+stopping Rust the fixture restored Django access to the retained job.
+
+For 24 warmed sequential requests per route through the same private
+TLS proxy, median API POST latency was 18.99 ms for Django and 13.10 ms
+for Rust. Session PATCH with emphasis took 23.68 ms and 15.16 ms
+respectively. These synthetic samples include PostgreSQL and RabbitMQ
+publication, with Redis rate limiting disabled. They do not measure
+concurrent load, retries or production. Neither operation counts as
+fully migrated while requests still require Django.

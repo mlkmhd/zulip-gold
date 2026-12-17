@@ -8,7 +8,7 @@ the corresponding behavior and side effects have been verified.
 | ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Pending                                                                  |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. DM pins and timestamp-only scheduled edits have HTTP pilots |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. HTTP pilots for DM pins, rescheduling and simple DM writes  |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
@@ -26,9 +26,10 @@ evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
 The [direct-message pin pilot](README.md#pin-direct-message-conversations-over-rust-http)
 passed isolated service checks and a full Zulip replay over both HTTP aliases.
 The [scheduled-message rescheduling pilot](README.md#reschedule-scheduled-messages-through-rust-http)
-handles timestamp-only edits. Scheduled creation and edits that change
-message text or routing still depend on native Markdown rendering and
-the remaining send policy and attachment integrations.
+handles timestamp-only edits. The [scheduled DM pilot](README.md#schedule-direct-messages-through-rust-http)
+also creates messages and changes text, document links and recipients
+for supported direct messages. Channel sends and the remaining Markdown,
+permission and upload cases still depend on Django.
 The [scheduled-write bridges](README.md#run-scheduled-job-database-operations-through-rust)
 cover restricted-channel access and use the current Django transaction
 for the locked reschedule and scheduled attachment claim.

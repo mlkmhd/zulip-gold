@@ -5,12 +5,12 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use tokio_postgres::{Client, Error, Row};
+use tokio_postgres::{Client, Error, Row, Transaction};
 
 use super::{database::postgres_sql, form::Form};
 use crate::{
     scheduled_fields::{MessageFields, Recipient, ScheduledJob},
-    scheduled_input::parse_integer,
+    scheduled_input::{self, ArgumentKind, ScheduledArgument},
     scheduled_validation::delivery_time_is_in_range,
     scheduled_writes::RESCHEDULE_SQL,
 };
@@ -36,7 +36,7 @@ const SELECT_JOB_FIELDS: &str = "
     FROM zulip.zerver_scheduledmessage AS m
     JOIN zulip.zerver_recipient AS r ON r.id = m.recipient_id";
 
-pub(super) async fn reschedule_form(request: Request) -> Option<(Form, i64)> {
+pub(super) async fn write_form(request: Request) -> Option<Form> {
     // Let Django parse encodings and edit fields outside this pilot's request shape.
     let mut content_types = request.headers().get_all(header::CONTENT_TYPE).iter();
     if !content_types
@@ -47,7 +47,10 @@ pub(super) async fn reschedule_form(request: Request) -> Option<(Form, i64)> {
     {
         return None;
     }
-    let form = Form::parse(request).await.ok()?;
+    Form::parse(request).await.ok()
+}
+
+pub(super) fn reschedule_timestamp(form: &Form) -> Option<i64> {
     if form.post_value("client").is_some()
         || !form
             .ignored_parameters(&[DELIVERY_TIMESTAMP, "client"])
@@ -55,9 +58,17 @@ pub(super) async fn reschedule_form(request: Request) -> Option<(Form, i64)> {
     {
         return None;
     }
-    let timestamp = parse_integer(form.value(DELIVERY_TIMESTAMP)?)?;
+    timestamp(form)
+}
+
+pub(super) fn timestamp(form: &Form) -> Option<i64> {
+    let ScheduledArgument::Integer(timestamp) =
+        scheduled_input::parse(form.value(DELIVERY_TIMESTAMP)?, ArgumentKind::Integer)?
+    else {
+        return None;
+    };
     // Keep Python datetime conversion errors on the Django path.
-    delivery_time_is_in_range(timestamp).then_some((form, timestamp))
+    delivery_time_is_in_range(timestamp).then_some(timestamp)
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
@@ -169,6 +180,19 @@ pub(super) enum RescheduleOutcome {
     NotUpdated,
 }
 
+pub(super) async fn read_message(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    id: i64,
+) -> Result<ScheduledJob, Error> {
+    static SELECT_SQL: LazyLock<String> =
+        LazyLock::new(|| format!("{SELECT_JOB_FIELDS} WHERE m.id = $2 AND m.sender_id = $3"));
+    let row = transaction
+        .query_one(SELECT_SQL.as_str(), &[&STREAM, &id, &user_id])
+        .await?;
+    ScheduledJob::from_row(&row, user_id, JobKind::Message)
+}
+
 pub(super) async fn reschedule(
     database: &mut Client,
     user_id: i32,
@@ -177,8 +201,6 @@ pub(super) async fn reschedule(
     client_id: i32,
 ) -> Result<RescheduleOutcome, Error> {
     static UPDATE_SQL: LazyLock<String> = LazyLock::new(|| postgres_sql(RESCHEDULE_SQL));
-    static SELECT_SQL: LazyLock<String> =
-        LazyLock::new(|| format!("{SELECT_JOB_FIELDS} WHERE m.id = $2"));
     let transaction = database.transaction().await?;
     let status = transaction
         .query_one(
@@ -194,12 +216,7 @@ pub(super) async fn reschedule(
         .await?;
     let status: &str = status.try_get(0)?;
     let outcome = match status {
-        "updated" => {
-            let row = transaction
-                .query_one(SELECT_SQL.as_str(), &[&STREAM, &id])
-                .await?;
-            RescheduleOutcome::Updated(ScheduledJob::from_row(&row, user_id, JobKind::Message)?)
-        }
+        "updated" => RescheduleOutcome::Updated(read_message(&transaction, user_id, id).await?),
         "missing" => RescheduleOutcome::Missing,
         "delivered" => RescheduleOutcome::Delivered,
         _ => RescheduleOutcome::NotUpdated,
