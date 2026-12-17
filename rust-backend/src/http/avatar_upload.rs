@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
 use super::{
-    local_images, local_storage::LocalStorage, own_profile::ProfileReadRehearsal,
+    form::Form, local_images, local_storage::LocalStorage, own_profile::ProfileReadRehearsal,
     own_profile_presentation::AvatarUploadUrls, realm_write::RealmWrite,
     user_settings_write::UserCache, visible_target,
 };
@@ -39,9 +39,9 @@ pub(super) struct Prepared<'a> {
 }
 
 impl Input {
-    pub(super) async fn from_multipart(request: Request, max_bytes: usize) -> Option<Self> {
-        let data = local_images::read_png(request, max_bytes).await?;
-        Some(Self { data })
+    pub(super) async fn from_multipart(request: Request, max_bytes: usize) -> Option<(Self, Form)> {
+        let (data, form) = local_images::read_png(request, max_bytes, &[]).await?;
+        Some((Self { data }, form))
     }
 
     pub(super) async fn prepare<'tx>(
@@ -101,7 +101,13 @@ impl Input {
         }
         let data = self.data.clone();
         let Ok(Some(images)) = tokio::task::spawn_blocking(move || {
-            let [small, medium] = local_images::render(&data, [100, 500])?;
+            let [small, medium] = local_images::render(
+                &data,
+                [
+                    local_images::Shape::Square(100),
+                    local_images::Shape::Square(500),
+                ],
+            )?;
             Some(Rendered {
                 data,
                 small,

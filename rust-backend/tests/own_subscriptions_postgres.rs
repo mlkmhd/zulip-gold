@@ -193,6 +193,7 @@ async fn verify_tcp(root: &Path) {
         user_reactivation_cache_manifest: None,
         bot_settings_cache_manifest: None,
         realm_settings_cache_manifest: None,
+        realm_asset_upload: None,
         realm_asset_cache_manifest: None,
         user_name_cache_manifest: None,
         avatar_upload: None,

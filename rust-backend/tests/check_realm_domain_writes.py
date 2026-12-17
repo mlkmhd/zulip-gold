@@ -404,6 +404,11 @@ def main() -> None:
         "--attachment-upload", action="store_true", help="replay ordinary local uploads"
     )
     additional.add_argument(
+        "--realm-asset-upload",
+        action="store_true",
+        help="replay PNG organization icon and logo uploads",
+    )
+    additional.add_argument(
         "--realm-asset-writes", action="store_true", help="replay realm icon and logo resets"
     )
     additional.add_argument(
@@ -506,6 +511,7 @@ def main() -> None:
         or args.bot_settings_write
         or args.realm_settings_write
         or args.channel_icon_upload
+        or args.realm_asset_upload
         or args.realm_emoji_upload
         or args.avatar_upload
         or args.avatar_reset
@@ -832,6 +838,13 @@ def main() -> None:
         from check_realm_settings_write import settings_environment as cache_environment
 
         flag, routes_map, check = CONFIG, REALM_SETTINGS_WRITE_MAP, exercise_realm_settings_writes
+    elif args.realm_asset_upload:
+        from check_realm_asset_upload import CONFIG
+        from check_realm_asset_upload import MAP as REALM_ASSET_UPLOAD_MAP
+        from check_realm_asset_upload import exercise as exercise_realm_asset_upload
+        from check_realm_asset_upload import upload_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, REALM_ASSET_UPLOAD_MAP, exercise_realm_asset_upload
     elif args.realm_asset_writes:
         from check_realm_asset_write import CONFIG
         from check_realm_asset_write import MAP as REALM_ASSET_WRITE_MAP
@@ -998,6 +1011,7 @@ def main() -> None:
                 or args.attachment_delete
                 or args.attachment_upload
                 or args.channel_icon_upload
+                or args.realm_asset_upload
                 or args.realm_emoji_upload
                 or args.avatar_upload
                 else None,

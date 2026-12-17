@@ -3096,6 +3096,23 @@ Use `realm-asset-write-map.conf` with `realm-assets-routes.conf` for staging.
 `check_realm_domain_writes.py --realm-asset-writes` verifies the versions,
 audit records, events, accounting and rollback against Django.
 
+## Upload PNG organization icons and logos through Rust
+
+Configure `ZULIP_RUST_REALM_ASSET_POLICY`,
+`ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST` and `ZULIP_RUST_REALM_ASSET_UPLOAD_CONFIG`
+for local uploads. The upload configuration supplies `local_root` for Django's
+local avatar directory and `max_icon_bytes` and `max_logo_bytes` for the two
+file size limits. Rust accepts one PNG from an organization administrator and
+renders the icon or the day or night logo using libvips 42. It records the
+version and audit, refreshes the profile cache and publishes the realm event.
+Django handles other image formats and deployments using object storage.
+
+Use `realm-asset-upload-map.conf` as the HTTP map for `realm-assets-routes.conf`.
+The map enables reads, resets and uploads for the same staging organization.
+Run `check_realm_domain_writes.py --realm-asset-upload` in the private fixture
+for both aliases, browser multipart CSRF, file bytes, audits, event audiences
+and routing rollback.
+
 ## Read organization icon and logo redirects through Rust
 
 Set `ZULIP_RUST_REALM_ASSET_POLICY` to a JSON file on the Rust listener.

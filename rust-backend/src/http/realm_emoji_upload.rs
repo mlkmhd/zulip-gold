@@ -82,8 +82,10 @@ impl Input {
             return Ok(None);
         }
         let data = self.data.clone();
-        let Ok(Some([png])) =
-            tokio::task::spawn_blocking(move || local_images::render(&data, [64])).await
+        let Ok(Some([png])) = tokio::task::spawn_blocking(move || {
+            local_images::render(&data, [local_images::Shape::Square(64)])
+        })
+        .await
         else {
             return Ok(None);
         };

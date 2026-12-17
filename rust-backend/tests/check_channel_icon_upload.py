@@ -94,7 +94,8 @@ def exercise(
     ) -> float:
         base = "/json" if web else "/api/v1"
         route = f"{base}/streams/{stream.id}/icon?client=website&extra=1"
-        headers = actor.web if web else actor.basic
+        headers = dict(actor.web if web else actor.basic)
+        token = headers.pop("X-CSRFToken", None)
         before = counters[actor.id].sample()
         old_key = stream.icon_key
         body = (
@@ -106,6 +107,12 @@ def exercise(
             + data
             + f"\r\n--{BOUNDARY}--\r\n".encode()
         )
+        if token is not None:
+            body = (
+                f"--{BOUNDARY}\r\n"
+                'Content-Disposition: form-data; name="csrfmiddlewaretoken"\r\n\r\n'
+                f"{token}\r\n"
+            ).encode() + body
         since = int(time())
         start = perf_counter()
         response, peer = proxy.observe(
@@ -140,7 +147,9 @@ def exercise(
             "result": "success",
             "msg": "",
             "icon_url": url,
-            "ignored_parameters_unsupported": ["extra"],
+            "ignored_parameters_unsupported": ["csrfmiddlewaretoken", "extra"]
+            if web
+            else ["extra"],
         }
         path = root / channel_icon_path(realm.id, stream.id, key)
         assert path.read_bytes() == expected[data]

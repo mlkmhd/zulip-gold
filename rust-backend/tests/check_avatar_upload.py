@@ -101,7 +101,8 @@ def exercise(
     ) -> float:
         user = actor.user
         route = WEB if web else API
-        headers = actor.web if web else actor.basic
+        headers = dict(actor.web if web else actor.basic)
+        token = headers.pop("X-CSRFToken", None)
         counter = counters[actor.id]
         before = counter.sample()
         key = user_profile_by_id_cache_key(user.id)
@@ -118,6 +119,12 @@ def exercise(
             + data
             + f"\r\n--{BOUNDARY}--\r\n".encode()
         )
+        if token is not None:
+            payload = (
+                f"--{BOUNDARY}\r\n"
+                'Content-Disposition: form-data; name="csrfmiddlewaretoken"\r\n\r\n'
+                f"{token}\r\n"
+            ).encode() + payload
         since = int(time())
         start = perf_counter()
         response, peer = proxy.observe(

@@ -38,6 +38,16 @@ impl Form {
         })
     }
 
+    pub(super) fn from_multipart_fields(
+        query: Option<&str>,
+        fields: HashMap<String, String>,
+    ) -> Result<Self, FormError> {
+        Ok(Self {
+            fields,
+            query: parse_urlencoded(query.unwrap_or("").as_bytes())?,
+        })
+    }
+
     pub async fn parse(request: Request) -> Result<Self, FormError> {
         let query = parse_urlencoded(request.uri().query().unwrap_or("").as_bytes())?;
         let content_type = request

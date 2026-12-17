@@ -817,6 +817,11 @@ async fn user_read_router(
             realm_settings_cache_manifest: env::var_os("ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST")
                 .as_deref()
                 .map(Path::new),
+            realm_asset_upload: env::var_os("ZULIP_RUST_REALM_ASSET_UPLOAD_CONFIG")
+                .map(|path| {
+                    _zulip_backend::http::realm_asset_upload::Config::from_file(Path::new(&path))
+                })
+                .transpose()?,
             realm_asset_cache_manifest: env::var_os("ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST")
                 .as_deref()
                 .map(Path::new),

@@ -4,12 +4,13 @@ use axum::{
 };
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use super::local_storage::LocalStorage;
+use super::{form::Form, local_storage::LocalStorage};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,25 +50,59 @@ impl Config {
     }
 }
 
-pub(super) async fn read_png(request: Request, max_bytes: usize) -> Option<Bytes> {
+pub(super) async fn read_png(
+    request: Request,
+    max_bytes: usize,
+    extra_fields: &[&str],
+) -> Option<(Bytes, Form)> {
+    let query = request.uri().query().map(str::to_owned);
     let mut multipart = Multipart::from_request(request, &()).await.ok()?;
-    let field = multipart.next_field().await.ok()??;
-    let filename = field.file_name()?;
-    if !filename.to_ascii_lowercase().ends_with(".png")
-        || field.content_type()? != "image/png"
-        || field.headers().contains_key("content-transfer-encoding")
-    {
-        return None;
+    let mut fields = HashMap::new();
+    let mut data = None;
+    while let Some(field) = multipart.next_field().await.ok()? {
+        if field.headers().contains_key("content-transfer-encoding") {
+            return None;
+        }
+        if field.file_name().is_some() {
+            if data.is_some() || field.content_type()? != "image/png" {
+                return None;
+            }
+            let value = field.bytes().await.ok()?;
+            if value.len() > max_bytes {
+                return None;
+            }
+            data = Some(value);
+        } else {
+            let name = field.name()?.to_owned();
+            if fields.contains_key(&name)
+                || !(matches!(name.as_str(), "client" | "csrfmiddlewaretoken")
+                    || extra_fields.contains(&name.as_str()))
+            {
+                return None;
+            }
+            let value = field.text().await.ok()?;
+            if value.len() > 4096 {
+                return None;
+            }
+            fields.insert(name, value);
+        }
     }
-    let data = field.bytes().await.ok()?;
-    if data.len() > max_bytes || multipart.next_field().await.ok()?.is_some() {
-        return None;
-    }
-    Some(data)
+    Some((
+        data?,
+        Form::from_multipart_fields(query.as_deref(), fields).ok()?,
+    ))
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum Shape {
+    Square(i32),
+    FitDown { width: i32, height: i32 },
+}
+
 // Render local PNG avatars with the same libvips operations as Django.
 #[cfg(unix)]
 mod linux {
+    use super::Shape;
     use std::{
         ffi::{c_char, c_int, c_void},
         ptr,
@@ -144,21 +179,36 @@ mod linux {
             Some(vips)
         }
 
-        fn square(&self, data: &[u8], side: c_int) -> Option<Vec<u8>> {
+        fn thumbnail_for(&self, data: &[u8], shape: Shape) -> Option<Vec<u8>> {
             let mut result = ptr::null_mut();
             // Variadic arguments are key/value pairs terminated by a null C string.
-            let status = unsafe {
-                (self.thumbnail)(
-                    data.as_ptr().cast(),
-                    data.len(),
-                    &mut result,
-                    side,
-                    c"height".as_ptr(),
-                    side,
-                    c"crop".as_ptr(),
-                    1 as c_int,
-                    ptr::null::<c_char>(),
-                )
+            let status = match shape {
+                Shape::Square(side) => unsafe {
+                    (self.thumbnail)(
+                        data.as_ptr().cast(),
+                        data.len(),
+                        &mut result,
+                        side,
+                        c"height".as_ptr(),
+                        side,
+                        c"crop".as_ptr(),
+                        1 as c_int,
+                        ptr::null::<c_char>(),
+                    )
+                },
+                Shape::FitDown { width, height } => unsafe {
+                    (self.thumbnail)(
+                        data.as_ptr().cast(),
+                        data.len(),
+                        &mut result,
+                        width,
+                        c"height".as_ptr(),
+                        height,
+                        c"size".as_ptr(),
+                        2 as c_int,
+                        ptr::null::<c_char>(),
+                    )
+                },
             };
             let image = Image::new(result, self)?;
             if status != 0 {
@@ -212,7 +262,7 @@ mod linux {
         VIPS.get_or_init(Vips::load).is_some()
     }
 
-    pub(super) fn render<const N: usize>(data: &[u8], sizes: [i32; N]) -> Option<[Vec<u8>; N]> {
+    pub(super) fn render<const N: usize>(data: &[u8], shapes: [Shape; N]) -> Option<[Vec<u8>; N]> {
         if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
             return None;
         }
@@ -239,20 +289,20 @@ mod linux {
         if width <= 0 || height <= 0 || pages != 1 || width as u64 * height as u64 > MAX_PIXELS {
             return None;
         }
-        let images = sizes
+        let images = shapes
             .into_iter()
-            .map(|side| vips.square(data, side))
+            .map(|shape| vips.thumbnail_for(data, shape))
             .collect::<Option<Vec<_>>>()?;
         images.try_into().ok()
     }
 }
 
-pub(super) fn render<const N: usize>(data: &[u8], sizes: [i32; N]) -> Option<[Vec<u8>; N]> {
+pub(super) fn render<const N: usize>(data: &[u8], shapes: [Shape; N]) -> Option<[Vec<u8>; N]> {
     #[cfg(unix)]
-    return linux::render(data, sizes);
+    return linux::render(data, shapes);
     #[cfg(not(unix))]
     {
-        let _ = (data, sizes);
+        let _ = (data, shapes);
         None
     }
 }

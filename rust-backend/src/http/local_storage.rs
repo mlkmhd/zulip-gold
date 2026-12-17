@@ -74,6 +74,41 @@ mod posix {
             Ok(())
         }
 
+        pub fn replace_file(&self, name: &str, data: &[u8]) -> io::Result<()> {
+            let (parent, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
+            let basename = component(basename)?;
+            let temporary = format!("{parent}/.image-upload-{:032x}", rand::random::<u128>());
+            self.create_file(&temporary, data)?;
+            let Deletion::Present {
+                directories,
+                basename: staged,
+                ..
+            } = self.plan_delete(&temporary)?
+            else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Temporary image disappeared",
+                ));
+            };
+            let directory = directories.last().expect("directory stack has a root");
+            // Both names are checked single path components anchored to the same open directory.
+            if unsafe {
+                libc::renameat(
+                    directory.as_raw_fd(),
+                    staged.as_ptr(),
+                    directory.as_raw_fd(),
+                    basename.as_ptr(),
+                )
+            } != 0
+            {
+                let error = io::Error::last_os_error();
+                // The temporary name belongs exclusively to this upload.
+                unsafe { libc::unlinkat(directory.as_raw_fd(), staged.as_ptr(), 0) };
+                return Err(error);
+            }
+            Ok(())
+        }
+
         pub fn plan_delete(&self, name: &str) -> io::Result<Deletion> {
             let (parent, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
             let basename = component(basename)?;
@@ -228,6 +263,13 @@ mod unsupported {
 
         pub fn create_file(&self, _name: &str, _data: &[u8]) -> io::Result<()> {
             Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        pub fn replace_file(&self, _name: &str, _data: &[u8]) -> io::Result<()> {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Local image storage requires Unix",
+            ))
         }
 
         pub fn plan_delete(&self, _name: &str) -> io::Result<Deletion> {

@@ -26,6 +26,7 @@ use super::bigbluebutton_link;
 use super::bot_settings_write::{self, Change as BotSettingsChange};
 use super::invite_resend;
 use super::local_images;
+use super::realm_asset_upload;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::realm_emoji_upload;
@@ -198,6 +199,7 @@ enum Endpoint {
     BotSettingsWrite,
     RealmSettingsWrite,
     RealmAssetWrite,
+    RealmAssetUpload,
     UserNameWrite,
     AvatarUpload,
     AvatarReset,
@@ -328,6 +330,9 @@ enum WriteOperation<'a> {
 
 impl WriteOperation<'_> {
     fn is_post(self) -> bool {
+        if let Self::WriteRealmAsset(change) = self {
+            return change.is_upload();
+        }
         if let Self::WriteOwnSubscription(change) = self {
             return change.is_join();
         }
@@ -466,6 +471,7 @@ impl Endpoint {
             Self::AvatarReset => "delete_avatar_backend",
             Self::BotSettingsWrite => "patch_bot_backend",
             Self::RealmSettingsWrite => "update_realm",
+            Self::RealmAssetUpload => unreachable!("realm asset uploads select the activity name"),
             Self::RealmAssetWrite => unreachable!("realm asset writes select the activity name"),
             Self::RealmLogo => "get_logo_backend",
             Self::SinglePresence => "get_presence_backend",
@@ -705,6 +711,7 @@ impl Endpoint {
             | Self::RealmExportDelete
             | Self::BotSettingsWrite
             | Self::RealmSettingsWrite
+            | Self::RealmAssetUpload
             | Self::RealmAssetWrite
             | Self::UserNameWrite
             | Self::RealmEmojiUpload
@@ -1124,6 +1131,7 @@ pub(super) struct UserReads {
     user_reactivation_cache: Option<Arc<api_key_write::CacheManifest>>,
     bot_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
     realm_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
+    realm_asset_upload: Option<Arc<realm_asset_upload::Config>>,
     realm_asset_cache: Option<Arc<api_key_write::CacheManifest>>,
     user_name_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_upload: Option<Arc<local_images::Config>>,
@@ -1579,6 +1587,7 @@ impl UserReads {
                 .map(api_key_write::CacheManifest::load)
                 .transpose()?
                 .map(Arc::new),
+            realm_asset_upload: settings.realm_asset_upload.map(Arc::new),
             realm_asset_cache: settings
                 .realm_asset_cache_manifest
                 .map(api_key_write::CacheManifest::load)
@@ -4147,10 +4156,8 @@ pub(super) async fn upload_realm_emoji(
         .realm_emoji_upload
         .as_ref()
         .expect("emoji uploads configured");
-    let (Some(data), Ok(form)) = (
-        local_images::read_png(request, config.max_file_bytes).await,
-        Form::from_query(uri.query()),
-    ) else {
+    let Some((data, form)) = local_images::read_png(request, config.max_file_bytes, &[]).await
+    else {
         return realm_emoji_upload::django_fallback(browser);
     };
     let Some(input) = realm_emoji_upload::Input::new(&name, data) else {
@@ -4179,10 +4186,9 @@ pub(super) async fn upload_channel_icon(
         .channel_icon_upload
         .as_ref()
         .expect("channel icon uploads configured");
-    let (Ok(id), Some(data), Ok(form)) = (
+    let (Ok(id), Some((data, form))) = (
         id.parse(),
-        local_images::read_png(request, config.max_file_bytes).await,
-        Form::from_query(uri.query()),
+        local_images::read_png(request, config.max_file_bytes, &[]).await,
     ) else {
         return channel_mutation_write::upload_fallback(browser);
     };
@@ -4209,10 +4215,9 @@ pub(super) async fn upload_avatar(
         .avatar_upload
         .as_ref()
         .expect("avatar uploads configured");
-    let (Some(input), Ok(form)) = (
-        avatar_upload::Input::from_multipart(request, config.max_file_bytes).await,
-        Form::from_query(uri.query()),
-    ) else {
+    let Some((input, form)) =
+        avatar_upload::Input::from_multipart(request, config.max_file_bytes).await
+    else {
         return avatar_upload::django_fallback(browser);
     };
     respond(
@@ -4300,6 +4305,37 @@ pub(super) async fn update_realm_settings(
         headers,
         Some((WriteOperation::WriteRealmSettings(&change), Ok(form))),
         Some(Endpoint::RealmSettingsWrite),
+    )
+    .await
+}
+
+pub(super) async fn upload_realm_asset(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let icon = uri.path().ends_with("/icon");
+    let config = state
+        .realm_asset_upload
+        .as_ref()
+        .expect("realm image uploads configured");
+    let Some((data, form)) =
+        local_images::read_png(request, config.max_bytes(icon), &["night"]).await
+    else {
+        return realm_asset_upload::django_fallback(browser);
+    };
+    let Some(change) = RealmAssetChange::upload(&form, icon, data) else {
+        return realm_asset_upload::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteRealmAsset(&change), Ok(form))),
+        Some(Endpoint::RealmAssetUpload),
     )
     .await
 }
@@ -7248,6 +7284,10 @@ async fn respond_with_target(
                 let queues = activity.notification_queues(realm_id, &prepared.recipients)
                     .await.ok_or(ApiError::NotificationUnavailable)?;
                 manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                if let Some(images) = prepared.images {
+                    let config = state.realm_asset_upload.as_ref().expect("realm asset upload storage configured");
+                    images.save(Arc::clone(&config.storage)).await.map_err(ApiError::database_unavailable)?;
+                }
                 prepared.transaction.commit().await?;
                 manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
                 activity.notify_queues(queues, prepared.event).await.map_err(|error| {
@@ -8497,6 +8537,7 @@ async fn respond_with_target(
             Endpoint::AttachmentUpload => attachment_upload::django_fallback(browser),
             Endpoint::BotSettingsWrite => bot_settings_write::django_fallback(browser),
             Endpoint::RealmSettingsWrite => realm_settings_write::django_fallback(browser),
+            Endpoint::RealmAssetUpload => realm_asset_upload::django_fallback(browser),
             Endpoint::RealmAssetWrite => realm_asset_write::django_fallback(browser),
             Endpoint::UserNameWrite => user_name_write::django_fallback(browser),
             Endpoint::AvatarUpload => avatar_upload::django_fallback(browser),
@@ -8901,6 +8942,7 @@ fn error_response(
             | Endpoint::RealmExportDelete
             | Endpoint::BotSettingsWrite
             | Endpoint::RealmSettingsWrite
+            | Endpoint::RealmAssetUpload
             | Endpoint::RealmAssetWrite
             | Endpoint::UserNameWrite
             | Endpoint::AvatarUpload

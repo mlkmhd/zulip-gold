@@ -108,6 +108,7 @@ pub mod public_settings;
 mod rate_limit;
 mod read_message;
 mod read_receipts;
+pub mod realm_asset_upload;
 mod realm_asset_write;
 #[doc(hidden)]
 pub mod realm_assets;
@@ -239,6 +240,7 @@ pub struct UserReadConfig<'a> {
     pub user_reactivation_cache_manifest: Option<&'a Path>,
     pub bot_settings_cache_manifest: Option<&'a Path>,
     pub realm_settings_cache_manifest: Option<&'a Path>,
+    pub realm_asset_upload: Option<realm_asset_upload::Config>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
     pub user_name_cache_manifest: Option<&'a Path>,
     pub avatar_upload: Option<local_images::Config>,
@@ -355,6 +357,19 @@ pub async fn router_with_user_reads(
     let invite_resends = config.invite_resend_policy.is_some();
     let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
+    let realm_asset_upload_limits = config
+        .realm_asset_upload
+        .as_ref()
+        .map(|asset| (asset.max_bytes(true), asset.max_bytes(false)));
+    if realm_asset_upload_limits.is_some()
+        && (!realm_asset_writes
+            || config
+                .realm_asset_policy
+                .as_ref()
+                .is_none_or(|policy| !policy.is_local()))
+    {
+        return Err("Realm image uploads require local realm asset and cache configuration".into());
+    }
     let user_name_writes = config.user_name_cache_manifest.is_some();
     let avatar_uploads = config
         .avatar_upload
@@ -626,6 +641,7 @@ pub async fn router_with_user_reads(
                 || user_reactivations
                 || invite_resends
                 || realm_settings_writes
+                || realm_asset_upload_limits.is_some()
                 || realm_asset_writes
                 || user_name_writes
                 || channel_icon_uploads.is_some()
@@ -1508,6 +1524,20 @@ pub async fn router_with_user_reads(
         routes = routes.route(realm_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(realm_settings_write::SESSION_PATH, write);
+        }
+    }
+    if let Some((icon_limit, logo_limit)) = realm_asset_upload_limits {
+        let icon = post(user_reads::upload_realm_asset)
+            .layer(DefaultBodyLimit::max(icon_limit + 64 * 1024));
+        let logo = post(user_reads::upload_realm_asset)
+            .layer(DefaultBodyLimit::max(logo_limit + 64 * 1024));
+        routes = routes
+            .route(realm_assets::ICON_PATH, icon.clone())
+            .route(realm_assets::LOGO_PATH, logo.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(realm_assets::ICON_SESSION_PATH, icon)
+                .route(realm_assets::LOGO_SESSION_PATH, logo);
         }
     }
     if realm_asset_writes {

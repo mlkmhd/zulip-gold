@@ -33,6 +33,14 @@ impl Policy {
         )
     }
 
+    pub(super) fn is_local(&self) -> bool {
+        self.public_upload_base == "/user_avatars/"
+    }
+
+    pub(super) fn uploaded(&self, realm: i32, asset: &str, version: i16) -> String {
+        uploaded_url(&self.public_upload_base, realm, asset, i32::from(version))
+    }
+
     pub(super) fn default_logo(&self) -> &str {
         &self.default_logo_url
     }

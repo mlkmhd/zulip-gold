@@ -244,9 +244,10 @@ impl Change {
                 let old: Option<&str> = row.try_get("icon_key")?;
                 let updated: Option<String> = if let Self::UploadIcon { data, .. } = self {
                     let raw = data.clone();
-                    let Ok(Some([png])) =
-                        tokio::task::spawn_blocking(move || local_images::render(&raw, [100]))
-                            .await
+                    let Ok(Some([png])) = tokio::task::spawn_blocking(move || {
+                        local_images::render(&raw, [local_images::Shape::Square(100)])
+                    })
+                    .await
                     else {
                         return Ok(None);
                     };
