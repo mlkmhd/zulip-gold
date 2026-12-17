@@ -43,7 +43,7 @@ use super::{
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
     scheduled_permissions::ChannelError,
-    scheduled_write::{Preparation, ScheduledWrite},
+    scheduled_write::{Preparation, Resolution, ScheduledWrite},
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
@@ -2188,13 +2188,17 @@ async fn respond_with_target(
                     Preparation::BadHeader(_) => None,
                     _ => input.timestamp.map(delivery_time).transpose()?,
                 };
-                let prepared = require_scheduled_write(prepared)?;
+                let prepared = match require_scheduled_write(prepared)?.resolve(input.id.is_none()).await? {
+                    Resolution::Ready(write) => write,
+                    Resolution::Denied(reason) => return Err(ApiError::ScheduledBadRequest(reason)),
+                    Resolution::MissingRecipient => return Err(ApiError::DatabaseUnavailable),
+                };
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
                 let queue = activity.notification_queue(realm_id, user_id).await
                     .ok_or(ApiError::NotificationUnavailable)?;
                 let (id, job) = prepared
                     .save(input, client_id.expect("scheduled write client"), delivery)
-                    .await?.ok_or(ApiError::DatabaseUnavailable)?;
+                    .await?;
                 drop(scheduled_writer);
                 let (event, fields) = if input.id.is_some() {
                     (serde_json::json!({

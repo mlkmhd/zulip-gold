@@ -13749,3 +13749,27 @@ for a POST with multiple invalid IDs were 12.46 ms for Django and
 11.12 ms and 6.44 ms respectively. The Rust suite passed 347 tests
 with 17 ignored. Both Clippy configurations, focused mypy and lint
 passed. The serial Django suite passed 311 tests.
+
+### New DM groups on rejected scheduled writes
+
+The listener resolves direct message groups after accounting and
+delivery time validation. A visibility failure still precedes group
+creation. Once the group exists, it uses the resolved recipient for
+the history check. A POST rejected by an organization DM policy retains
+the group, recipient and active subscriptions. A PATCH rolls back that
+work with the edit. Neither operation creates a job or sends an event.
+
+The private comparison passed 412 TLS requests and 120 owner events.
+It checked duplicate IDs, both aliases, disabled DMs, initiator
+restrictions and reuse of the group on retry. It verified the complete
+membership and unchanged scheduled jobs. With Redis enabled, the three
+phases including rollback recorded 45 charges and activity entries
+and 24 events for successful operations. A separate run recreated a
+fresh five-person group for every sample. With DMs disabled, median
+times for 24 warmed session POSTs were 18.28 ms in Django and 12.24 ms
+in Rust. For API PATCHes they were 18.75 ms and 10.36 ms respectively.
+The Rust suite passed 347 tests with 17 ignored. Both Clippy runs,
+focused mypy and lint passed. During a concurrent Rust build four
+Django reference assertions failed in the delete and draft HTTP tests.
+A removal event appeared after the initial empty RabbitMQ read.
+The unchanged 311-test suite passed on a serial rerun after the build.

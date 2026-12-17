@@ -9,7 +9,7 @@ use super::{
     scheduled_attachments,
     scheduled_body::Body,
     scheduled_messages,
-    scheduled_permissions::{self, ChannelError, Decision},
+    scheduled_permissions::{self, ChannelError, Decision, DirectPolicy},
     scheduled_recipients::invalid_user,
 };
 use crate::{
@@ -33,13 +33,9 @@ enum Target {
     Channel(i64),
 }
 
-enum Destination {
-    Direct(Vec<i32>),
-    Resolved {
-        recipient: i32,
-        stream: Option<i64>,
-        topic: String,
-    },
+pub(super) enum Destination {
+    Direct(Vec<i32>, DirectPolicy),
+    Resolved(Resolved),
 }
 
 pub(super) struct ScheduledWrite {
@@ -247,11 +243,12 @@ impl ScheduledWrite {
                     body: None,
                     sender,
                     realm,
-                    destination: Destination::Resolved {
+                    destination: Destination::Resolved(Resolved {
                         recipient,
                         stream,
                         topic,
-                    },
+                        self_dm: false,
+                    }),
                 }));
             }
             if self.content.is_none() {
@@ -354,7 +351,7 @@ impl ScheduledWrite {
                         return Ok(Preparation::Delegate);
                     }
                     Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
-                    Decision::Allowed(()) => Destination::Direct(members),
+                    Decision::Checked(policy) => Destination::Direct(members, policy),
                 }
             }
             Target::Channel(stream) => {
@@ -377,7 +374,7 @@ impl ScheduledWrite {
                 {
                     Decision::Delegate => return Ok(Preparation::Delegate),
                     Decision::Denied(error) => return Ok(Preparation::ChannelError(error)),
-                    Decision::Allowed(recipient) => recipient,
+                    Decision::Checked(recipient) => recipient,
                 };
                 // Without a recipient change, Django stores the edited topic
                 // verbatim after validation and truncation.
@@ -389,11 +386,12 @@ impl ScheduledWrite {
                     }
                     truncate(&raw, MAX_TOPIC_LENGTH, "...").into_owned()
                 };
-                Destination::Resolved {
+                Destination::Resolved(Resolved {
                     recipient,
                     stream: Some(stream),
                     topic,
-                }
+                    self_dm: false,
+                })
             }
         };
         Ok(Preparation::Ready(Prepared {
@@ -420,35 +418,81 @@ pub(super) enum Preparation<'a> {
     Ready(Prepared<'a>),
 }
 
-pub(super) struct Prepared<'a> {
+pub(super) struct Prepared<'a, D = Destination> {
     transaction: Transaction<'a>,
     body: Option<Body>,
-    destination: Destination,
+    destination: D,
     sender: i32,
     realm: i32,
 }
 
-impl Prepared<'_> {
+pub(super) struct Resolved {
+    recipient: i32,
+    stream: Option<i64>,
+    topic: String,
+    self_dm: bool,
+}
+
+pub(super) enum Resolution<'a> {
+    Ready(Prepared<'a, Resolved>),
+    Denied(&'static str),
+    MissingRecipient,
+}
+
+impl<'a> Prepared<'a> {
+    // Resolve only after authentication, quota, activity and delivery time
+    // checks. Creating a group is observable even on some rejected POSTs.
+    pub async fn resolve(self, create: bool) -> Result<Resolution<'a>, Error> {
+        let tx = self.transaction;
+        let destination = match self.destination {
+            Destination::Direct(members, policy) => {
+                let Some(recipient) = group_recipient(&tx, &members).await? else {
+                    return Ok(Resolution::MissingRecipient);
+                };
+                if let Some(reason) = policy.rejection(&tx, self.realm, recipient).await? {
+                    // check_schedule_message resolves the DM group before
+                    // do_schedule_messages. edit_scheduled_message wraps
+                    // the entire operation in a single transaction.
+                    if create {
+                        tx.commit().await?;
+                    } else {
+                        tx.rollback().await?;
+                    }
+                    return Ok(Resolution::Denied(reason));
+                }
+                Resolved {
+                    recipient,
+                    stream: None,
+                    topic: "\x07".to_owned(),
+                    self_dm: members.len() == 1,
+                }
+            }
+            Destination::Resolved(destination) => destination,
+        };
+        Ok(Resolution::Ready(Prepared {
+            transaction: tx,
+            destination,
+            sender: self.sender,
+            realm: self.realm,
+            body: self.body,
+        }))
+    }
+}
+
+impl Prepared<'_, Resolved> {
     pub async fn save(
         self,
         request: &ScheduledWrite,
         client: i32,
         delivery: Option<SystemTime>,
-    ) -> Result<Option<(i64, ScheduledJob)>, Error> {
+    ) -> Result<(i64, ScheduledJob), Error> {
         let tx = self.transaction;
-        let (recipient, stream, topic, self_dm) = match self.destination {
-            Destination::Direct(members) => {
-                let Some(recipient) = group_recipient(&tx, &members).await? else {
-                    return Ok(None);
-                };
-                (recipient, None, "\x07".to_owned(), members.len() == 1)
-            }
-            Destination::Resolved {
-                recipient,
-                stream,
-                topic,
-            } => (recipient, stream, topic, false),
-        };
+        let Resolved {
+            recipient,
+            stream,
+            topic,
+            self_dm,
+        } = self.destination;
         let id = if let Some(id) = request.id {
             let (content, rendered) = self
                 .body
@@ -499,7 +543,7 @@ impl Prepared<'_> {
         }
         let job = scheduled_messages::read_message(&tx, self.sender, id).await?;
         tx.commit().await?;
-        Ok(Some((id, job)))
+        Ok((id, job))
     }
 }
 

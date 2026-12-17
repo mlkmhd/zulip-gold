@@ -2,7 +2,6 @@ use tokio_postgres::{Error, Row, Transaction};
 
 use super::database::postgres_sql;
 use crate::{
-    direct_message_group::{FIND_GROUP_SQL, member_hash},
     role_permissions::has_system_group_permission,
     send_permissions::{
         CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL, CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL,
@@ -25,7 +24,7 @@ pub(super) enum ChannelError {
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Decision<T = (), E = &'static str> {
-    Allowed(T),
+    Checked(T),
     Denied(E),
     Delegate,
 }
@@ -57,13 +56,46 @@ async fn permitted(
     }
 }
 
+pub(super) enum DirectPolicy {
+    Allowed,
+    Denied(&'static str),
+    RequiresHistory,
+}
+
+impl DirectPolicy {
+    pub async fn rejection(
+        self,
+        tx: &Transaction<'_>,
+        realm: i32,
+        recipient: i32,
+    ) -> Result<Option<&'static str>, Error> {
+        match self {
+            Self::Allowed => Ok(None),
+            Self::Denied(reason) => Ok(Some(reason)),
+            Self::RequiresHistory => {
+                // A draft or schedule alone does not establish a conversation.
+                let exists: bool = tx
+                    .query_one(
+                        &postgres_sql(CONVERSATION_EXISTS_SQL),
+                        &[&realm, &recipient],
+                    )
+                    .await?
+                    .try_get(0)?;
+                Ok((!exists).then_some(
+                    "You do not have permission to initiate direct message conversations.",
+                ))
+            }
+        }
+    }
+}
+
 pub(super) async fn check(
     tx: &Transaction<'_>,
     sender: i32,
     realm: i32,
     members: &[i32],
     explicit_sender: bool,
-) -> Result<Decision, Error> {
+) -> Result<Decision<DirectPolicy>, Error> {
     let people = tx.query(
         "SELECT u.id, u.role, u.is_bot,
                 statement_timestamp() - u.date_joined < r.waiting_period_threshold * interval '24 hours' AS provisional,
@@ -90,7 +122,7 @@ pub(super) async fn check(
     // Callers supply sorted, unique IDs including the sender.
     let sender_row = &people[members.binary_search(&sender).expect("sender in DM")];
     if members.len() == 1 {
-        return Ok(Decision::Allowed(()));
+        return Ok(Decision::Checked(DirectPolicy::Allowed));
     }
     // Guest visibility is checked before looking up or creating a DM group.
     // Otherwise an attempted send could itself create shared subscriptions.
@@ -135,7 +167,7 @@ pub(super) async fn check(
         }
     }
     if sender_row.try_get::<_, bool>("is_bot")? || !other_human {
-        return Ok(Decision::Allowed(()));
+        return Ok(Decision::Checked(DirectPolicy::Allowed));
     }
     let permission = sender_row.try_get("permission")?;
     let authorized = permitted(
@@ -156,42 +188,16 @@ pub(super) async fn check(
         )
         .await?
     {
-        return Ok(Decision::Allowed(()));
+        return Ok(Decision::Checked(DirectPolicy::Allowed));
     }
 
-    // Django resolves the recipient before checking send permissions.
-    // Leave creation of a new group on a rejected request to Django.
-    let size = i32::try_from(members.len()).expect("form limits bound the member count");
-    let Some(group) = tx
-        .query_opt(
-            &postgres_sql(FIND_GROUP_SQL),
-            &[&member_hash(members), &size],
-        )
-        .await?
-    else {
-        return Ok(Decision::Delegate);
-    };
-    if !authorized {
-        return Ok(Decision::Denied(if permission == Some("role:nobody") {
-            "Direct messages are disabled in this organization."
-        } else {
-            "This conversation does not include any users who can authorize it."
-        }));
-    }
-    // A group can already exist for a draft or schedule with no sent message.
-    let recipient: i32 = group.try_get("recipient_id")?;
-    let exists: bool = tx
-        .query_one(
-            &postgres_sql(CONVERSATION_EXISTS_SQL),
-            &[&realm, &recipient],
-        )
-        .await?
-        .try_get(0)?;
-    Ok(if exists {
-        Decision::Allowed(())
+    Ok(Decision::Checked(if authorized {
+        DirectPolicy::RequiresHistory
+    } else if permission == Some("role:nobody") {
+        DirectPolicy::Denied("Direct messages are disabled in this organization.")
     } else {
-        Decision::Denied("You do not have permission to initiate direct message conversations.")
-    })
+        DirectPolicy::Denied("This conversation does not include any users who can authorize it.")
+    }))
 }
 
 async fn channel_groups(tx: &Transaction<'_>, user: i32) -> Result<Vec<i64>, Error> {
@@ -280,7 +286,7 @@ pub(super) async fn channel(
                 sender_language: row.try_get("default_language")?,
             }));
         }
-        Ok(Decision::Allowed(recipient))
+        Ok(Decision::Checked(recipient))
     };
     let everyone: i64 = row.try_get("everyone")?;
     let send: i64 = row.try_get("can_send_message_group_id")?;

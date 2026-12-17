@@ -9,7 +9,8 @@ import os
 import secrets
 import socket
 import tempfile
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from time import time
@@ -314,6 +315,30 @@ def bot_edits(
     return results
 
 
+@contextmanager
+def fresh_dm_group(owner: Actor, peer: Actor) -> Iterator[list[int]]:
+    from zerver.models import UserProfile
+    from zerver.models.recipients import get_direct_message_group
+
+    others = list(
+        UserProfile.objects.filter(realm=owner.user.realm, is_active=True, is_bot=False)
+        .exclude(id__in=[owner.id, peer.id])
+        .order_by("id")
+        .values_list("id", flat=True)[:3]
+    )
+    assert len(others) == 3
+    members = sorted([owner.id, peer.id, *others])
+    assert get_direct_message_group(members) is None
+    try:
+        yield members
+    finally:
+        group = get_direct_message_group(members)
+        if group is not None:
+            assert group.recipient is not None
+            group.recipient.delete()
+            group.delete()
+
+
 def check_dm_permissions(
     proxy: PrivateReadProxy,
     owner: Actor,
@@ -325,8 +350,9 @@ def check_dm_permissions(
 ) -> list[ReadResult]:
     from django.utils.timezone import now
 
-    from zerver.models import Message, NamedUserGroup, ScheduledMessage
+    from zerver.models import Message, NamedUserGroup, ScheduledMessage, Subscription
     from zerver.models.groups import SystemGroups
+    from zerver.models.recipients import get_direct_message_group
 
     row = ScheduledMessage.objects.get(id=id, sender=owner.user)
     realm = owner.user.realm
@@ -340,6 +366,55 @@ def check_dm_permissions(
         realm.save(
             update_fields=["direct_message_permission_group", "direct_message_initiator_group"]
         )
+
+    def denied_new_group(reason: str) -> None:
+        jobs = ScheduledMessage.objects.filter(sender=owner.user).order_by("id")
+        before = list(jobs.values())
+        with fresh_dm_group(owner, peer) as members:
+            fields = {"to": json.dumps([*members, peer.id]), "content": "Denied group"}
+            for path in (API, WEB):
+                reply = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{path}/{id}",
+                    upstream,
+                    body=urlencode(fields),
+                    status=400,
+                )
+                assert json.loads(reply[1])["msg"] == reason
+                results.append(reply)
+                assert get_direct_message_group(members) is None
+                assert list(jobs.values()) == before
+                events.assert_empty()
+            for path in (WEB, API):
+                reply = request(
+                    proxy,
+                    owner,
+                    "POST",
+                    path,
+                    upstream,
+                    body=urlencode(
+                        {**fields, "type": "direct", "scheduled_delivery_timestamp": when}
+                    ),
+                    status=400,
+                )
+                assert json.loads(reply[1])["msg"] == reason
+                results.append(reply)
+                group = get_direct_message_group(members)
+                assert group is not None and group.recipient is not None
+                assert (
+                    list(
+                        Subscription.objects.filter(
+                            recipient=group.recipient, active=True, is_user_active=True
+                        )
+                        .order_by("user_profile_id")
+                        .values_list("user_profile_id", flat=True)
+                    )
+                    == members
+                )
+                assert list(jobs.values()) == before
+                events.assert_empty()
 
     def attempt(content: str, error: str | None = None) -> None:
         before = row.to_dict()
@@ -364,6 +439,7 @@ def check_dm_permissions(
 
     try:
         policy(groups[SystemGroups.NOBODY], groups[SystemGroups.NOBODY])
+        denied_new_group("Direct messages are disabled in this organization.")
         results.extend(bot_edits(proxy, owner, peer, events, when, upstream))
         attempt("Disabled", "Direct messages are disabled in this organization.")
         policy(groups[SystemGroups.OWNERS], groups[SystemGroups.EVERYONE])
@@ -371,6 +447,7 @@ def check_dm_permissions(
         policy(groups["hamletcharacters"], groups["hamletcharacters"])
         attempt("Custom group")
         policy(groups[SystemGroups.MEMBERS], groups[SystemGroups.NOBODY])
+        denied_new_group("You do not have permission to initiate direct message conversations.")
         assert not Message.objects.filter(realm=realm, recipient=row.recipient).exists()
         attempt(
             "New conversation",
@@ -1101,7 +1178,17 @@ def check_accounting(
     counter: QuotaCounter,
     listener: dict[str, str],
 ) -> None:
-    from zerver.models import Attachment, Client, RealmFilter, ScheduledMessage, Stream, UserProfile
+    from zerver.models import (
+        Attachment,
+        Client,
+        NamedUserGroup,
+        RealmFilter,
+        ScheduledMessage,
+        Stream,
+        UserProfile,
+    )
+    from zerver.models.groups import SystemGroups
+    from zerver.models.recipients import get_direct_message_group
 
     check_channels = listener["ZULIP_RUST_SCHEDULED_CHANNEL_WRITES"] == "1"
     bot = UserProfile.objects.get(
@@ -1191,6 +1278,33 @@ def check_accounting(
             content="\x00",
         )
         events.assert_empty()
+        realm = owner.user.realm
+        original = realm.direct_message_permission_group_id
+        try:
+            realm.direct_message_permission_group_id = NamedUserGroup.objects.get(
+                realm_for_sharding=realm, name=SystemGroups.NOBODY
+            ).id
+            realm.save(update_fields=["direct_message_permission_group"])
+            with fresh_dm_group(owner, peer) as members:
+                write("PATCH", detail, upstream, update, status=400, to=json.dumps(members))
+                assert get_direct_message_group(members) is None
+                write(
+                    "POST",
+                    API,
+                    upstream,
+                    "create_scheduled_message_backend",
+                    status=400,
+                    to=json.dumps(members),
+                    type="direct",
+                    content=INITIAL,
+                    scheduled_delivery_timestamp=int(time()) + 86400,
+                )
+                assert get_direct_message_group(members) is not None
+                assert ScheduledMessage.objects.get(sender=owner.user).to_dict() == row.to_dict()
+                events.assert_empty()
+        finally:
+            realm.direct_message_permission_group_id = original
+            realm.save(update_fields=["direct_message_permission_group"])
         file = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -1267,7 +1381,7 @@ def check_accounting(
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
     successes = 24 if check_channels else 15
-    requests = successes + (15 if check_channels else 12)
+    requests = successes + (21 if check_channels else 18)
     counter.verify_total(requests)
     assert events.count == successes
     assert activity.count == requests

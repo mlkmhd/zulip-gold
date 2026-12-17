@@ -813,8 +813,11 @@ For guests, Rust checks visibility through group membership or shared
 subscriptions before creating a conversation. Realm-wide file visibility
 alone does not authorize guest access. Rust checks the participants'
 send permissions, then the sender's right to initiate the conversation
-or the presence of a sent message. A rejected request that would create
-a new recipient group goes to Django to preserve group creation semantics.
+or the presence of a sent message. If either DM policy rejects a new
+conversation, a POST retains the group, recipient and subscriptions.
+A PATCH rolls them back with the edit. Neither publishes a scheduled
+message event. A guest who cannot see the recipients is rejected before
+group creation.
 After visibility checks, bot senders and senders addressing only bots
 or themselves are exempt from the two DM policies. Adding another human
 recipient to a DM sent by a human restores the regular policy checks.
@@ -848,7 +851,10 @@ or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-
 with `--direct-writes` on an exclusive disposable database. It temporarily
 changes DM policies and adds a ticket linkifier in the synthetic realm,
 restoring both on exit. Use a realm with one active generic bot and no
-pending messages for the bot. The fixture and uWSGI share a temporary Django
+pending messages for the bot. The group rejection cases need an unused
+DM group consisting of Hamlet, Cordelia and the first three other active
+humans by ID. They delete only the synthetic group and its recipient
+after each case. The fixture and uWSGI share a temporary Django
 file cache so policy changes invalidate cached user profiles.
 For rollback, restore the original read map, test and reload nginx,
 then restart the listener with the write flags disabled.
