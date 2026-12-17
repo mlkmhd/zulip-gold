@@ -378,6 +378,9 @@ def main() -> None:
     additional.add_argument(
         "--topic-delete", action="store_true", help="replay topic deletion"
     )
+    additional.add_argument(
+        "--own-subscription-writes", action="store_true", help="replay joining and leaving channels"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -432,6 +435,7 @@ def main() -> None:
         or args.group_deactivate
         or args.group_subgroups
         or args.api_key_writes
+        or args.own_subscription_writes
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -657,6 +661,12 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
         email_gateway_pattern = EMAIL_PATTERN
+    elif args.own_subscription_writes:
+        from check_own_subscription_write import CONFIG
+        from check_own_subscription_write import MAP as OWN_SUBSCRIPTION_WRITE_MAP
+        from check_own_subscription_write import exercise as exercise_own_subscription_write
+
+        flag, routes_map, check = CONFIG, OWN_SUBSCRIPTION_WRITE_MAP, exercise_own_subscription_write
     elif args.topic_delete:
         from check_topic_delete_write import CONFIG
         from check_topic_delete_write import MAP as TOPIC_DELETE_MAP

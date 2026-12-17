@@ -364,7 +364,8 @@ const OWN_SUBSCRIPTIONS_SQL: &str = projection_query!(
         JOIN zulip.zerver_recipient AS recipient ON recipient.id = sub.recipient_id
             AND recipient.type = 2
         JOIN zulip.zerver_stream AS s ON s.id = recipient.type_id AND s.recipient_id = recipient.id
-            AND s.realm_id = actor.realm_id AND NOT s.deactivated",
+            AND s.realm_id = actor.realm_id AND NOT s.deactivated
+        WHERE $5::bigint IS NULL OR s.id = $5",
     ", jsonb_build_object(
         'color', own.color,
         'is_muted', own.is_muted,
@@ -416,31 +417,58 @@ pub async fn read_own_subscriptions(
     let rows = database
         .query(
             OWN_SUBSCRIPTIONS_SQL,
-            &[&viewer, &realm, &include, &minimum],
+            &[&viewer, &realm, &include, &minimum, &None::<i64>],
         )
         .await?;
     let mut subscriptions = rows
         .iter()
-        .map(|row| {
-            let mut subscription = project(row, None)?;
-            let own: Map<String, Value> = serde_json::from_str(row.try_get(5)?)?;
-            subscription.fields.extend(own);
-            if let Some(roster) = row.try_get::<_, Option<Vec<i32>>>(6)? {
-                let key = if row.try_get::<_, bool>(7)? {
-                    "partial_subscribers"
-                } else {
-                    "subscribers"
-                };
-                subscription
-                    .fields
-                    .insert(key.into(), serde_json::to_value(roster)?);
-            }
-            Ok(subscription)
-        })
+        .map(project_own_subscription)
         .collect::<Result<Vec<_>, Box<dyn Error + Send + Sync>>>()?;
     subscriptions.sort_by(|left, right| left.name().cmp(right.name()));
     Ok(format!(
         "{{\"subscriptions\":{}}}",
         serde_json::to_string(&subscriptions)?
     ))
+}
+
+fn project_own_subscription(row: &Row) -> Result<Projection, Box<dyn Error + Send + Sync>> {
+    let mut subscription = project(row, None)?;
+    let own: Map<String, Value> = serde_json::from_str(row.try_get(5)?)?;
+    subscription.fields.extend(own);
+    if let Some(roster) = row.try_get::<_, Option<Vec<i32>>>(6)? {
+        let key = if row.try_get::<_, bool>(7)? {
+            "partial_subscribers"
+        } else {
+            "subscribers"
+        };
+        subscription
+            .fields
+            .insert(key.into(), serde_json::to_value(roster)?);
+    }
+    Ok(subscription)
+}
+
+pub(super) async fn load_subscription_event(
+    db: &impl tokio_postgres::GenericClient,
+    user: i32,
+    realm: i32,
+    stream: i64,
+) -> Result<Option<Value>, Box<dyn Error + Send + Sync>> {
+    let Some(row) = db
+        .query_opt(
+            OWN_SUBSCRIPTIONS_SQL,
+            &[&user, &realm, &true, &None::<i64>, &Some(stream)],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let projected = project_own_subscription(&row)?;
+    if projected
+        .stream_weekly_traffic
+        .is_some_and(|count| u64::try_from(count).is_err())
+    {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_value(projected)?))
 }

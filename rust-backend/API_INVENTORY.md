@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۲۶ از ۱۷۱ عملیات OpenAPI (۷۳٫۷٪) و ۱۳۳ از ۱۹۰ عملیات صریح
-وب (۷۰٫۰٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۲۸ از ۱۷۱ عملیات OpenAPI (۷۴٫۹٪) و ۱۳۵ از ۱۹۰ عملیات صریح
+وب (۷۱٫۱٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -891,9 +891,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/users/me/profile_data`                         | `remove-profile-data`                  | `zerver.views.custom_profile_fields.remove_user_custom_profile_data`           | Rust آزمایشی با واگذاری به Django |
 | `PATCH`  | `/api/v1/users/me/profile_data`                         | `update-profile-data`                  | `zerver.views.custom_profile_fields.update_user_custom_profile_data`           | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/users/me/status`                               | `update-status`                        | `zerver.views.presence.update_user_status_backend`                             | Rust آزمایشی با واگذاری       |
-| `DELETE` | `/api/v1/users/me/subscriptions`                        | `unsubscribe`                          | `zerver.views.streams.remove_subscriptions_backend`                            | Django                         |
+| `DELETE` | `/api/v1/users/me/subscriptions`                        | `unsubscribe`                          | `zerver.views.streams.remove_subscriptions_backend`                            | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/users/me/subscriptions`                        | `get-subscriptions`                    | `zerver.views.streams.list_subscriptions_backend`                              | Rust اختیاری                   |
-| `POST`   | `/api/v1/users/me/subscriptions`                        | `subscribe`                            | `zerver.views.streams.add_subscriptions_backend`                               | Django                         |
+| `POST`   | `/api/v1/users/me/subscriptions`                        | `subscribe`                            | `zerver.views.streams.add_subscriptions_backend`                               | Rust آزمایشی با واگذاری       |
 | `PATCH`  | `/api/v1/users/me/subscriptions/muted_topics`           | `mute-topic`                           | `zerver.views.user_topics.update_muted_topic`                                  | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/me/subscriptions/properties`             | `update-subscription-settings`         | `zerver.views.streams.update_subscription_properties_backend`                  | Rust آزمایشی با واگذاری به Django |
 | `PATCH`  | `/api/v1/users/me/subscriptions/{stream_id}`            | `update-subscription-property`         | `zerver.views.streams.update_subscriptions_property`                           | Rust آزمایشی با واگذاری به Django |
@@ -1084,7 +1084,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/presence`                             | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/status`                               | `POST`                   | Rust آزمایشی با واگذاری                                        |
-| `/json/users/me/subscriptions`                        | `DELETE`, `GET`, `POST`  | GET: Rust اختیاری؛ POST/DELETE: Django                          |
+| `/json/users/me/subscriptions`                        | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `POST` و `DELETE` در Rust آزمایشی با واگذاری                          |
 | `/json/users/me/subscriptions/muted_topics`           | `PATCH`                  | Rust اختیاری                                                    |
 | `/json/users/me/subscriptions/properties`             | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Rust آزمایشی با واگذاری به Django |

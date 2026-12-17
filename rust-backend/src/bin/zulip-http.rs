@@ -273,6 +273,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_MUTED_USER_CACHE_MANIFEST").is_some() {
                 return Err("Muted user writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT").is_some() {
+                return Err("Own subscription writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS").is_some() {
                 return Err("Message deletion requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -684,6 +687,9 @@ async fn user_read_router(
             presence_rehearsal,
             realm_presence_rehearsal,
             own_subscription_threshold,
+            own_subscription_write_limit: optional_env("ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT")?
+                .map(|value| value.parse())
+                .transpose()?,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             user_status_writes: enabled("ZULIP_RUST_USER_STATUS_WRITES")?,
             user_status_emoji: env::var_os("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE")

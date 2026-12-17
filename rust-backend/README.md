@@ -2045,6 +2045,24 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Join and leave public channels through Rust
+
+Set `ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT` to Django's
+`MAX_BULK_SUBSCRIPTION_MESSAGES` value. The listener serves `POST` and
+`DELETE` on `/api/v1/users/me/subscriptions` and the signed-session web
+alias. It accepts a single existing public channel for the current user.
+It stores the subscription change, subscriber count and audit entry in one
+transaction and sends the owner and peer events after commit. Leaving a
+channel queues the existing mark-read job in `deferred_work`.
+
+Django handles multiple channels, private channels, creating a channel
+through the subscription endpoint, changes on behalf of other users, and
+cases that can alter user visibility. In staging, select
+`own-subscriptions-read-write-map.conf` with `own-subscriptions-routes.conf`
+and the existing own-subscriptions read setting. Run
+`check_realm_domain_writes.py --own-subscription-writes` to verify both
+aliases, quota charges, counts, events, mark-read jobs and rollback.
+
 ## Update channel subscription settings through Rust
 
 Set `ZULIP_RUST_SUBSCRIPTION_WRITES=1` for

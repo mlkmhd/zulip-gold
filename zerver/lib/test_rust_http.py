@@ -49,6 +49,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_MESSAGE_READ_ONE", None)
     env.pop("ZULIP_RUST_MESSAGE_CONTENT_WRITES", None)
     env.pop("ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS", None)
+    env.pop("ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT", None)
     env.pop("ZULIP_RUST_MESSAGE_NARROW_MATCHES", None)
     env.pop("ZULIP_RUST_MESSAGE_FETCH_READ", None)
     env.pop("ZULIP_RUST_MESSAGE_SEND_CACHE", None)

@@ -72,6 +72,7 @@ use super::{
     narrow_matches,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
+    own_subscription_write::{self, Change as OwnSubscriptionChange},
     peer_profile_card::{self, CardSelection},
     presence_write::{self, Update as PresenceUpdate},
     profile_data_write::{self, Change as ProfileDataChange},
@@ -170,6 +171,7 @@ enum Endpoint {
     PresencePing,
     Typing,
     OwnSubscriptions,
+    OwnSubscriptionWrite(bool),
     SubscriptionSettings,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
@@ -236,6 +238,7 @@ enum WriteOperation<'a> {
     WriteMessageContent(&'a MessageContentChange),
     WriteMessageDelete(i32),
     WriteTopicDelete(&'a TopicDelete),
+    WriteOwnSubscription(&'a OwnSubscriptionChange),
     WriteMessageFlags(&'a MessageFlagChange),
     WriteMessageNarrowFlags(&'a MessageFlagChange, &'a message_fetch_read::FlagSelection),
     MarkChannelRead(&'a ChannelReadSelection),
@@ -268,6 +271,9 @@ enum WriteOperation<'a> {
 
 impl WriteOperation<'_> {
     fn is_post(self) -> bool {
+        if let Self::WriteOwnSubscription(change) = self {
+            return change.is_join();
+        }
         if let Self::WritePushToken(change) = self {
             return change.add;
         }
@@ -362,6 +368,8 @@ impl Endpoint {
             Self::MessageContentWrite => "update_message_backend",
             Self::MessageDeleteWrite => "delete_message_backend",
             Self::TopicDeleteWrite => "delete_in_topic",
+            Self::OwnSubscriptionWrite(true) => "add_subscriptions_backend",
+            Self::OwnSubscriptionWrite(false) => "remove_subscriptions_backend",
             Self::MessageFlags => "update_message_flags",
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
@@ -608,6 +616,7 @@ impl Endpoint {
             | Self::MessageContentWrite
             | Self::MessageDeleteWrite
             | Self::TopicDeleteWrite
+            | Self::OwnSubscriptionWrite(_)
             | Self::MessageFlagsNarrow
             | Self::MessageFlags
             | Self::MarkChannelRead
@@ -1004,6 +1013,7 @@ pub(super) struct UserReads {
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
+    own_subscription_write_limit: Option<usize>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1139,6 +1149,7 @@ impl UserReads {
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
                         || settings.subscription_writes
+                        || settings.own_subscription_write_limit.is_some()
                         || settings.invitation_writes
                         || settings.multiuse_invite_default_minutes.is_some()
                         || settings.message_flag_writes
@@ -1247,6 +1258,9 @@ impl UserReads {
             None if settings.typing_channel_limit.is_some() => {
                 return Err("Typing writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.own_subscription_write_limit.is_some() => {
+                return Err("Own subscription writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.subscription_writes => {
                 return Err("Subscription setting writes require ZULIP_RUST_AMQP_URL".into());
             }
@@ -1336,6 +1350,7 @@ impl UserReads {
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
+            own_subscription_write_limit: settings.own_subscription_write_limit,
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -4211,6 +4226,47 @@ async fn mark_channel_read_from_request(
     .await
 }
 
+pub(super) async fn add_own_subscription(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    own_subscription(state, peer, request, true).await
+}
+
+pub(super) async fn remove_own_subscription(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    own_subscription(state, peer, request, false).await
+}
+
+async fn own_subscription(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    join: bool,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return own_subscription_write::django_fallback(browser);
+    };
+    let Some(change) = OwnSubscriptionChange::from_form(&form, join) else {
+        return own_subscription_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteOwnSubscription(&change), Ok(form))),
+        Some(Endpoint::OwnSubscriptionWrite(join)),
+    )
+    .await
+}
+
 pub(super) async fn write_subscriptions(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5039,7 +5095,8 @@ async fn respond_with_target(
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
-            Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_) | WriteOperation::WriteTopicDelete(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_) | WriteOperation::WriteTopicDelete(_)
+                | WriteOperation::WriteOwnSubscription(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
@@ -5138,6 +5195,7 @@ async fn respond_with_target(
         let mut group_writer = None;
         let mut prepared_group_metadata = None;
         let mut prepared_api_key = None;
+        let mut prepared_own_subscription = None;
         let mut prepared_group_subgroups = None;
         let mut prepared_group_deactivate = None;
         let mut prepared_group_create = None;
@@ -5196,7 +5254,16 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
-            if let Some(WriteOperation::WriteApiKey(target)) = write {
+            if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let limit = state.own_subscription_write_limit.expect("subscription writers configured");
+                prepared_own_subscription = change.prepare(writer.transaction().await?, user.realm_id, user.id, limit)
+                    .await.map_err(ApiError::database_unavailable)?;
+                if prepared_own_subscription.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteApiKey(target)) = write {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
@@ -5484,7 +5551,16 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
-            if let Some(WriteOperation::WriteApiKey(target)) = write {
+            if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let limit = state.own_subscription_write_limit.expect("subscription writers configured");
+                prepared_own_subscription = change.prepare(writer.transaction().await?, user.realm_id, user.id, limit)
+                    .await.map_err(ApiError::database_unavailable)?;
+                if prepared_own_subscription.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteApiKey(target)) = write {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
@@ -5910,6 +5986,25 @@ async fn respond_with_target(
                     ""
                 };
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{complete}{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_own_subscription {
+                let WriteOperation::WriteOwnSubscription(change) = write else { unreachable!() };
+                let activity = state.activity.as_ref().expect("own subscription writes require RabbitMQ");
+                prepared.transaction.commit().await?;
+                for action in prepared.actions {
+                    let published = match action {
+                        own_subscription_write::Action::Event { recipients, payload } => activity.notify_event(realm_id, &recipients, payload).await,
+                        own_subscription_write::Action::Deferred(job) => activity.publish("deferred_work", job).await,
+                    };
+                    published.map_err(|error| {
+                        eprintln!("Could not confirm subscription notification for realm {realm_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                let extra = ignored_parameters(&form, change.fields());
+                let payload = prepared.payload.to_string();
+                let fields = &payload[1..payload.len() - 1];
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
             }
             if let Some(prepared) = prepared_api_key {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
@@ -6764,6 +6859,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteMessageContent(_)
                 | WriteOperation::WriteMessageDelete(_)
                 | WriteOperation::WriteTopicDelete(_)
+                | WriteOperation::WriteOwnSubscription(_)
                 | WriteOperation::WritePushToken(_)
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
@@ -6902,6 +6998,7 @@ async fn respond_with_target(
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
             Endpoint::TopicDeleteWrite => topic_delete_write::django_fallback(browser),
+            Endpoint::OwnSubscriptionWrite(_) => own_subscription_write::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
@@ -7229,6 +7326,7 @@ fn error_response(
             | Endpoint::MessageContentWrite
             | Endpoint::MessageDeleteWrite
             | Endpoint::TopicDeleteWrite
+            | Endpoint::OwnSubscriptionWrite(_)
             | Endpoint::PushTokenWrite
             | Endpoint::PushRegistrationWrite
             | Endpoint::RealmPlaygrounds

@@ -83,6 +83,7 @@ mod navigation_views;
 pub mod own_profile;
 #[doc(hidden)]
 pub mod own_profile_presentation;
+mod own_subscription_write;
 pub mod peer_profile_card;
 mod persisted_send;
 mod presence_write;
@@ -168,6 +169,7 @@ pub struct UserReadConfig<'a> {
     pub presence_rehearsal: Option<single_presence::PresenceRehearsal>,
     pub realm_presence_rehearsal: Option<realm_presence::Rehearsal>,
     pub own_subscription_threshold: Option<i64>,
+    pub own_subscription_write_limit: Option<usize>,
     pub subscription_status_read_pilot: bool,
     pub subscription_writes: bool,
     pub subscribed_channels_read_pilot: bool,
@@ -306,6 +308,7 @@ pub async fn router_with_user_reads(
         return Err("Channel ID read pilot requires signed Django sessions".into());
     }
     let own_subscriptions = config.own_subscription_threshold.is_some();
+    let own_subscription_writes = config.own_subscription_write_limit.is_some();
     if own_subscriptions && !browser_enabled {
         return Err("Own-subscriptions rehearsal requires signed Django sessions".into());
     }
@@ -491,6 +494,7 @@ pub async fn router_with_user_reads(
                 || realm_emoji_writes
                 || user_settings_writes
                 || subscription_writes
+                || own_subscription_writes
                 || invitation_writes
                 || multiuse_invite_writes
                 || message_flag_writes
@@ -1043,6 +1047,15 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(channel_id::PATH, get(user_reads::get))
             .route(channel_id::SESSION_PATH, get(user_reads::get));
+    }
+    if own_subscription_writes {
+        let write = post(user_reads::add_own_subscription)
+            .delete(user_reads::remove_own_subscription)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(channel_details::OWN_PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(channel_details::OWN_SESSION_PATH, write);
+        }
     }
     if own_subscriptions {
         let read = get(user_reads::get);
