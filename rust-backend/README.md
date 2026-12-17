@@ -857,6 +857,11 @@ writer reads it from `zerver_realm` when the source includes a possible
 fence. The empty language, `text`, `txt` and `plain` are supported.
 Other languages, shebangs, highlighting headers and special fences
 such as spoilers still go to Django.
+Blockquotes accept up to 16 nested levels. A line without a quote
+marker can continue the previous quote. Blank lines between quotes
+start new blocks. Document links in a quote can claim attachments,
+while code in the quote preserves the link as text. Quoted mentions,
+ambiguous empty markers and deeper nesting still go to Django.
 For each custom linkifier, Rust checks for a mandatory `#` or `-`
 in the literal prefix of its pattern. Heading delimiters, horizontal
 rules and table separators are removed before this check. If a linkifier

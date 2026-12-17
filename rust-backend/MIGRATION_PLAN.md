@@ -29,7 +29,7 @@ The [scheduled-message rescheduling pilot](README.md#reschedule-scheduled-messag
 handles timestamp-only edits. The [scheduled DM pilot](README.md#schedule-direct-messages-through-rust-http)
 and [channel extension](README.md#schedule-channel-messages-through-rust-http)
 also create messages and change text, topics, document links and recipients.
-The pilots cover headings, horizontal rules, tables, indented and fenced plain code,
+The pilots cover headings, horizontal rules, tables, blockquotes, indented and fenced plain code,
 Unicode and custom emoji, the sender's emoticon preference, realm-local
 document URLs and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.

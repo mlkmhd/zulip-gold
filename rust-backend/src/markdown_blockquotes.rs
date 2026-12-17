@@ -46,11 +46,13 @@ pub(crate) fn strip_quote_marker(line: &str) -> &str {
     }
 }
 
+#[cfg(feature = "python")]
 pub(crate) fn format_fenced_quote(text: &str) -> Option<String> {
     let output = prefix_fenced_quote_lines(text.as_bytes(), 8 * 1024 * 1024)?;
     String::from_utf8(output).ok()
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn prefix_fenced_quote_lines(text: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
     let lines = text
         .iter()

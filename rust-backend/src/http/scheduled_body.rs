@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use super::scheduled_emoji::Emoji;
 use crate::{
     draft_text::MESSAGE_TRUNCATION_SUFFIX,
+    markdown_blockquotes::{split_quote, strip_quote_marker},
     markdown_code::escape_code,
     markdown_code_blocks::plan_code_block,
     markdown_emphasis::find_emphasis,
@@ -452,10 +453,6 @@ impl Body {
         emoji: &Emoji<'_>,
         language: &str,
     ) -> Option<(String, BTreeSet<String>, Markers)> {
-        let mut html = String::new();
-        let mut uploads = BTreeSet::new();
-        let mut paragraph = false;
-        let mut markers = Markers::default();
         // Match ZulipNormalizeWhitespace without changing the saved source.
         let content = separate_lists(content)?;
         let normalized;
@@ -467,11 +464,29 @@ impl Body {
         };
         let lines = normalized_lines(source)
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"));
-        let mut lines = omit_empty_fences(lines).peekable();
+        Self::render_lines(omit_empty_fences(lines), realm_url, emoji, language, 0)
+    }
+
+    fn render_lines<'a>(
+        lines: impl Iterator<Item = &'a str>,
+        realm_url: Option<&str>,
+        emoji: &Emoji<'_>,
+        language: &str,
+        depth: usize,
+    ) -> Option<(String, BTreeSet<String>, Markers)> {
+        let mut html = String::new();
+        let mut uploads = BTreeSet::new();
+        let mut paragraph = false;
+        let mut markers = Markers::default();
+        let mut lines = lines.peekable();
         while let Some(line) = lines.next() {
             if line.starts_with(['`', '~'])
                 && let Some(header) = parse_fence_line(line)
             {
+                // Fences run before quote markers are stripped.
+                if depth != 0 {
+                    return None;
+                }
                 fenced_code(&mut html, &mut lines, header, language, &mut paragraph)?;
                 continue;
             }
@@ -482,7 +497,7 @@ impl Body {
                     code.push(row);
                 }
                 indented_code(&mut html, &code)?;
-                if lines.peek().is_some() {
+                if depth != 0 || lines.peek().is_some() {
                     html.push('\n');
                 }
                 continue;
@@ -557,6 +572,43 @@ impl Body {
                 }
                 continue;
             }
+            if line.trim_start_matches(' ').starts_with('>') && split_quote(line).is_some() {
+                if depth >= 16 {
+                    return None;
+                }
+                // A quote absorbs unmarked continuations until the next
+                // block. Headings and rules split the outer block first.
+                let mut quoted = vec![strip_quote_marker(line)];
+                while let Some(row) = lines.next_if(|row| {
+                    !row.is_empty()
+                        && !row.starts_with('#')
+                        && parse_horizontal_rule(row).is_none()
+                        && parse_fence_line(row).is_none()
+                }) {
+                    quoted.push(strip_quote_marker(row));
+                }
+                // A final empty marker can leave a trailing hard break.
+                // Django silences mentions even inside indented code.
+                if quoted.last() == Some(&"") || quoted.iter().any(|row| row.contains("@*")) {
+                    return None;
+                }
+                let (inner, files, used) =
+                    Self::render_lines(quoted.into_iter(), realm_url, emoji, language, depth + 1)?;
+                if paragraph {
+                    html.push_str("</p>");
+                    paragraph = false;
+                }
+                if !html.is_empty() {
+                    html.push('\n');
+                }
+                html.push_str("<blockquote>\n");
+                html.push_str(&inner);
+                html.push_str("\n</blockquote>");
+                uploads.extend(files);
+                markers.hash |= used.hash;
+                markers.dash |= used.dash;
+                continue;
+            }
             if !paragraph && !html.is_empty() {
                 html.push('\n');
             }
@@ -575,6 +627,41 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quotes_include_continuations_and_preserve_block_boundaries() {
+        let body = Body::parse(
+            "a\n> # Quote\n> first\n>\n>> second\ncontinuation\n---\n > third\n\n> fourth",
+            10000,
+        )
+        .unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<p>a</p>\n<blockquote>\n<h1>Quote</h1>\n<p>first</p>\n",
+                "<blockquote>\n<p>second<br>\ncontinuation</p>\n</blockquote>\n",
+                "</blockquote>\n<hr>\n<blockquote>\n<p>third</p>\n</blockquote>\n",
+                "<blockquote>\n<p>fourth</p>\n</blockquote>"
+            )
+        );
+        assert!(body.unaffected_by("#(?P<id>[0-9]+)"));
+        assert!(render(">     @**all**").is_none());
+        assert!(render("> text\n>").is_none());
+        assert!(render(&format!("{} text", ">".repeat(16))).is_some());
+        assert!(render(&format!("{} text", ">".repeat(17))).is_none());
+    }
+
+    #[test]
+    fn quoted_documents_retain_linkifier_checks_and_ignore_code() {
+        let body = Body::parse(
+            ">> [file](/user_uploads/1/a-b.pdf)\n>\n>     [source](/user_uploads/1/b.csv)",
+            10000,
+        )
+        .unwrap();
+        assert!(!body.unaffected_by("A-(?P<id>[0-9]+)"));
+        assert_eq!(body.uploads, BTreeSet::from(["1/a-b.pdf".to_owned()]));
+        assert!(body.html.ends_with("</code></pre></div>\n\n</blockquote>"));
+    }
 
     #[test]
     fn consumes_literal_fences_and_respects_the_realm_language() {
@@ -872,7 +959,7 @@ mod tests {
             "a &amp; b",
             "۱. مثال",
             "1. example",
-            "> example",
+            "> ```\n> x\n> ```",
             "text ![image](/user_uploads/1/a.txt)",
             "[doc](/user_uploads/1/a.txt) <script>",
             "@**Me**",

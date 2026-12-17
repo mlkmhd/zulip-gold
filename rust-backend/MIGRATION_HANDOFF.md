@@ -14028,3 +14028,28 @@ tests (17 ignored) and 311 serial Django tests passed. Across 24
 warmed requests per implementation, a repeated missing-channel POST
 took a median 6.74 ms in Rust and 9.79 ms in Django. The benchmark
 checked the upstream, error code and absence of duplicate messages.
+
+### Blockquotes in scheduled messages
+
+Rust reuses the quote marker parser for nested quotes, paragraphs
+and unmarked continuation lines. It collects upload paths and
+linkifier markers inside the quote, including nested blocks. Inputs
+with quoted mentions, a final empty marker or nesting beyond 16 levels
+remain on Django. The isolated differential compared HTML and sets
+of potential upload paths for 3,049 accepted inputs out of 14,844
+generated cases. All accepted results matched Django.
+
+The TLS replay created a message with nested quotes and edited it
+through both aliases. A quoted link inside inline code removed the
+attachment relation. Restoring the visible link restored the relation.
+Response, owner event, persisted content and rollback checks passed
+with 457 requests and 146 private events in channel mode and 297
+requests and 86 events in direct-only mode. Redis and the activity
+queue each recorded 51 entries for 51 requests with 24 owner events.
+
+Both Clippy configurations, focused type and lint checks, 362 Rust
+tests (17 ignored) and 311 serial Django tests passed. A local
+benchmark checked the upstream, nested quotes, emoji, attachment and
+events over 24 warmed samples per route. The median for API creation
+was 16.15 ms in Rust and 30.18 ms in Django. Session edits took
+15.57 ms and 32.81 ms respectively.

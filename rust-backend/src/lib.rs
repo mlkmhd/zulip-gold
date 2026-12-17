@@ -50,7 +50,7 @@ mod markdown_alerts;
 #[cfg(feature = "python")]
 mod markdown_blocks;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod markdown_blockquotes;
 
 #[cfg(any(feature = "python", test))]

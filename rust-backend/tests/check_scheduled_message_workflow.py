@@ -1962,6 +1962,7 @@ def exercise(
             caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___\n🚀 :rocket: `:rocket:` <3 (:"
             caption += "\n\n\t<h1> & :rocket:\n    **literal**"
             caption += "\n```text\n:smile: & <x>  \n```"
+            caption += "\n> **سلام**\n>> :rocket:\ncontinued"
             created = request(
                 proxy,
                 owner,
@@ -1990,11 +1991,39 @@ def exercise(
                 '\n<div class="codehilite"><pre><span></span><code>&lt;h1&gt; &amp; :rocket:\n'
                 "**literal**\n</code></pre></div>"
                 '\n\n<div class="codehilite" data-code-language="Text only"><pre><span></span><code>:smile: &amp; &lt;x&gt;\n</code></pre></div>'
+                "\n<blockquote>\n<p><strong>سلام</strong></p>\n"
+                f"<blockquote>\n<p>{rocket}<br>\ncontinued</p>\n</blockquote>\n</blockquote>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits = []
-            # Only links in visible cells should survive the table parser.
             document = f"[فایل](/user_uploads/{attachment.path_id})"
+            for path, visible in ((WEB, False), (API, True)):
+                text = document if visible else f"`{document}`"
+                quote = f"Intro\n> ## فایل\n>\n>> {text}\n\n> End"
+                response = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{path}/{id}",
+                    upstream,
+                    body=urlencode({"content": quote}),
+                )
+                rendered_edits.append(response)
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+                assert row.content == quote and row.has_attachment == visible
+                assert list(row.attachment_set.all()) == ([attachment] if visible else [])
+                quoted = (
+                    f'<a href="/user_uploads/{attachment.path_id}">فایل</a>'
+                    if visible
+                    else f"<code>{document}</code>"
+                )
+                assert row.rendered_content == (
+                    "<p>Intro</p>\n<blockquote>\n<h2>فایل</h2>\n"
+                    f"<blockquote>\n<p>{quoted}</p>\n</blockquote>\n</blockquote>\n"
+                    "<blockquote>\n<p>End</p>\n</blockquote>"
+                )
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            # Only links in visible cells should survive the table parser.
             for path, visible in ((WEB, False), (API, True)):
                 last = document if visible else f"none | {document}"
                 table = f"| Item | File |\n| :-- | --: |\n| `a|b` | {last} |"
@@ -2212,7 +2241,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (142 if channel_writes else 82 if direct_writes else 16)
+    assert events.count == (146 if channel_writes else 86 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
