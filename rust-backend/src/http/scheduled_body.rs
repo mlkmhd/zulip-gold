@@ -87,7 +87,32 @@ pub(super) struct Body {
     pub uploads: BTreeSet<String>,
 }
 
+// Do not interpret realm RE2 patterns with a different regex engine.
+// For a mandatory literal prefix, a missing punctuation mark proves
+// there can be no match. Neither inline placeholders nor our escapes
+// introduce these marks. An alternation could bypass the whole prefix.
+fn excludes_linkifier(pattern: &str, content: &str) -> bool {
+    if pattern.contains('|') {
+        return false;
+    }
+    let mut prefix = pattern
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'#' | b'-' | b'_'))
+        .count();
+    // A quantifier may make the final literal optional.
+    if matches!(pattern.as_bytes().get(prefix), Some(b'?' | b'*' | b'{')) {
+        prefix = prefix.saturating_sub(1);
+    }
+    let required = &pattern[..prefix];
+    (required.contains('#') && !content.contains('#'))
+        || (required.contains('-') && !content.contains('-'))
+}
+
 impl Body {
+    pub fn unaffected_by(&self, pattern: &str) -> bool {
+        excludes_linkifier(pattern, &self.content)
+    }
+
     pub fn parse(raw: &str, max_length: usize) -> Option<Self> {
         let content = normalize_body(raw, max_length).ok()?.into_owned();
         let mut html = String::new();
@@ -126,6 +151,29 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_skips_linkifiers_when_a_required_marker_is_absent() {
+        for pattern in [
+            "#D(?P<id>[0-9]+)",
+            "zulip-(?P<repo>[a-zA-Z-_0-9]+)#(?P<id>[0-9]{2,8})",
+        ] {
+            assert!(excludes_linkifier(pattern, "hello"));
+            assert!(!excludes_linkifier(pattern, "zulip-chat#123"));
+        }
+        for pattern in [
+            "#?abc",
+            "#*abc",
+            "x-{0,1}abc",
+            "x-abc|abc",
+            "(?:#)?abc",
+            "[-#]abc",
+            "(?i)abc",
+            "abc",
+        ] {
+            assert!(!excludes_linkifier(pattern, "abc"), "{pattern}");
+        }
+    }
 
     #[test]
     fn only_embeds_safe_local_document_urls() {

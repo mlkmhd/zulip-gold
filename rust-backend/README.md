@@ -799,8 +799,8 @@ This also enables timestamp-only edits. Use
 Keep the named Django locations in `scheduled-messages-routes.conf`.
 
 The pilot accepts form POSTs and PATCHes on both aliases. It supports
-active human users in the same realm, a non-guest sender and no custom
-linkifiers. Use a JSON list of recipient IDs. Rust checks the participants'
+active human users in the same realm and a non-guest sender. Use a JSON
+list of recipient IDs. Rust checks the participants'
 send permissions, then the sender's right to initiate the conversation
 or the presence of a sent message. A rejected request that would create
 a new recipient group goes to Django to preserve group creation semantics.
@@ -808,6 +808,11 @@ The renderer accepts simple paragraphs separated by blank lines.
 Each line may contain one emphasis or inline code span, or consist of
 a local Markdown link to a PDF or text file. More than 16 distinct
 document paths go to Django to bound sequential lookups in the writer.
+For each custom linkifier, Rust checks for a mandatory `#` or `-`
+in the literal prefix of its pattern. If a linkifier cannot be ruled
+out by the absence of that character in the message, nginx passes the
+request to Django. This includes checks on the original message when
+editing only its recipients.
 For attachment changes, Rust checks access and updates the links in the
 scheduled message transaction. It publishes the owner's event after commit.
 An error confirming publication can occur after the message is saved.
@@ -816,7 +821,7 @@ nginx forwards unsupported shapes to Django. Checks that depend on the
 account or locked job run after authentication and before charging quota
 or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-writes-reads-and-rollback)
 with `--direct-writes` on an exclusive disposable database. It temporarily
-changes DM policies and removes linkifiers in the synthetic realm,
+changes DM policies and adds a ticket linkifier in the synthetic realm,
 restoring both on exit. The fixture and uWSGI share a temporary Django
 file cache so policy changes invalidate cached user profiles.
 For rollback, restore the original read map, test and reload nginx,

@@ -13557,3 +13557,14 @@ with one backend test worker and the HTTP binary. Run this combination
 with `--parallel 1` when sharing a RabbitMQ test vhost. The suites purge
 the same notification queue. A concurrent run lost a Django draft
 notification and failed two assertions.
+
+### Scheduled writes with custom linkifiers
+
+The isolated replay now leaves the three fixture linkifiers installed.
+Rust can rule out their required literal markers for simple messages.
+A temporary fourth rule matched a plain ticket reference. Both a text
+edit and a subsequent recipient edit reached Django and preserved the
+linked HTML. The full run passed 181 TLS requests and 66 owner events.
+The same 24-sample multi-paragraph PATCH benchmark measured 28.22 ms
+for Django and 13.83 ms for Rust with the three default rules present.
+Patterns without a provably absent marker still require Django.

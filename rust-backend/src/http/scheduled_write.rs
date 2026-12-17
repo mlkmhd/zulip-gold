@@ -145,6 +145,7 @@ impl ScheduledWrite {
         sender: i32,
         realm: i32,
     ) -> Result<Option<Prepared<'a>>, Error> {
+        let mut previous_body = None;
         let mut target = self.target.clone();
         let mut topic = self.topic.clone();
         if let Some(id) = self.id {
@@ -193,10 +194,9 @@ impl ScheduledWrite {
                     },
                 }));
             }
-            if self.body.is_none()
-                && Body::parse(job.try_get("content")?, self.config.max_message_length).is_none()
-            {
-                return Ok(None);
+            if self.body.is_none() {
+                previous_body =
+                    Body::parse(job.try_get("content")?, self.config.max_message_length);
             }
             if !self.explicit_type
                 && let Some(requested) = &target
@@ -222,6 +222,20 @@ impl ScheduledWrite {
                 });
             }
             topic.get_or_insert(previous_topic);
+        }
+        let Some(body) = self.body.as_ref().or(previous_body.as_ref()) else {
+            return Ok(None);
+        };
+        for rule in transaction
+            .query(
+                "SELECT pattern FROM zulip.zerver_realmfilter WHERE realm_id = $1",
+                &[&realm],
+            )
+            .await?
+        {
+            if !body.unaffected_by(rule.try_get(0)?) {
+                return Ok(None);
+            }
         }
         let (destination, decision) = match target.expect("creation or locked job supplies target")
         {

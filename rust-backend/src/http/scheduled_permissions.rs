@@ -63,7 +63,6 @@ pub(super) async fn check(
           AND initiator.is_system_group AND initiator.realm_id = r.id
          WHERE r.id = $1 AND NOT r.deactivated AND u.id = ANY($2)
            AND u.is_active AND NOT u.is_bot AND (u.id <> $3 OR u.role <> 600)
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_realmfilter WHERE realm_id = r.id)
          ORDER BY u.id",
         &[&realm, &members, &sender],
     ).await?;
@@ -162,8 +161,7 @@ pub(super) async fn channel(
          JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
          WHERE s.id = $1 AND r.id = $2 AND u.id = $3
            AND NOT s.deactivated AND NOT r.deactivated AND s.recipient_id IS NOT NULL
-           AND u.is_active AND NOT u.is_bot AND u.role <> 600
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_realmfilter WHERE realm_id = r.id)",
+           AND u.is_active AND NOT u.is_bot AND u.role <> 600",
         &[&stream, &realm, &sender],
     ).await? else {
         return Ok(None);

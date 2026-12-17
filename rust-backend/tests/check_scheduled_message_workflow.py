@@ -8,8 +8,7 @@ import json
 import os
 import socket
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from time import time
 from typing import TYPE_CHECKING
@@ -49,19 +48,6 @@ OK = {"result": "success", "msg": ""}
 INITIAL = "First synthetic scheduled message."
 EDITED = "Edited synthetic scheduled message."
 RETAINED = "Rescheduled after returning to Django."
-
-
-@contextmanager
-def without_linkifiers(owner: Actor) -> Iterator[None]:
-    from zerver.models import RealmFilter
-
-    filters = RealmFilter.objects.filter(realm=owner.user.realm)
-    original = list(filters)
-    filters.delete()
-    try:
-        yield
-    finally:
-        RealmFilter.objects.bulk_create(original)
 
 
 def announce(events: Events, event: dict[str, object]) -> None:
@@ -493,7 +479,7 @@ def exercise(
         wait_until(current)
 
     def direct_edits(upstream: str) -> list[ReadResult]:
-        from zerver.models import Attachment, ScheduledMessage
+        from zerver.models import Attachment, RealmFilter, ScheduledMessage
 
         fallback = (
             django_address if upstream == django_address else f"{upstream} : {django_address}"
@@ -611,17 +597,39 @@ def exercise(
                 row.content == link and not row.has_attachment and not row.attachment_set.exists()
             )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
-            unsupported = request(
-                proxy,
-                owner,
-                "PATCH",
-                detail,
-                fallback,
-                body=urlencode({"content": "first\n\nsecond & third"}),
+            # This rule can match the otherwise plain paragraph, so Rust
+            # must leave rendering and the update to Django.
+            rule = RealmFilter.objects.create(
+                realm=owner.user.realm,
+                pattern="Ticket (?P<id>[0-9]+)",
+                url_template="https://example.com/ticket/{id}",
             )
-            row.refresh_from_db()
-            assert row.rendered_content == "<p>first</p>\n<p>second &amp; third</p>"
-            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            try:
+                unsupported = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    detail,
+                    fallback,
+                    body=urlencode({"content": "Ticket 123"}),
+                )
+                row.refresh_from_db()
+                assert 'href="https://example.com/ticket/123"' in row.rendered_content
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+                # A recipient-only edit must check the previous text.
+                rerouted = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    detail,
+                    fallback,
+                    body=urlencode({"to": json.dumps([peer.id])}),
+                )
+                row.refresh_from_db()
+                assert 'href="https://example.com/ticket/123"' in row.rendered_content
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            finally:
+                rule.delete()
             cancel(proxy, owner, events, id)
             attachment.owner = owner.user
             attachment.save(update_fields=["owner"])
@@ -660,6 +668,7 @@ def exercise(
             cleared,
             private,
             unsupported,
+            rerouted,
         ]
 
     def compose(
@@ -760,7 +769,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (64 if channel_writes else 44 if direct_writes else 16)
+    assert events.count == (66 if channel_writes else 46 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -828,7 +837,6 @@ def main() -> None:
                 activity=broker,
                 shared_test_cache=args.direct_writes,
             ) as proxy,
-            without_linkifiers(owner) if args.direct_writes else nullcontext(),
         ):
             exercise(
                 proxy,
