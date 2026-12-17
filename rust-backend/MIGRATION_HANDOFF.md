@@ -14430,3 +14430,26 @@ with a group mention took 11.27 ms in Rust and 31.63 ms in Django.
 A session edit to a silent mention took 11.12 ms and 32.18 ms
 respectively. Each sample checked routing, saved text and HTML,
 ignored parameters and owner events.
+
+### System groups in scheduled messages
+
+Django renders Markdown in a separate timeout thread with the default
+English locale. Rust uses the same eight system group labels, keeping
+the raw group name for permission errors. A Persian session edit
+checked all eight labels. A denied API edit kept the previous content
+and produced no event.
+
+The Markdown comparison used a repeatable-read fixture after a
+concurrent activity test changed one reference user's status. Of
+5,040 examples, 3,360 matched on HTML and attachment paths and 1,680
+were delegated. The isolated run checked 609 HTTPS requests, 198
+private owner events and rollback. Accounting verified 57 charges
+and activities on 57 requests, with 24 successful owner events.
+Both Clippy configurations, focused type and lint checks, 399 Rust
+tests (17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with a silent system group mention took 16.15 ms in Rust and 31.08 ms
+in Django. Session edits took 17.37 ms and 35.72 ms respectively.
+The benchmark checked routing, saved text and HTML, ignored parameters
+and owner events.

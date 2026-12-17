@@ -26,8 +26,30 @@ static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| UserPolicy {
 struct Group {
     id: i32,
     name: String,
+    system: bool,
     deactivated: bool,
     allowed: bool,
+}
+
+impl Group {
+    fn display_name(&self) -> Option<&str> {
+        if !self.system {
+            return Some(&self.name);
+        }
+        // Django's unsafe_timeout runs Markdown in a separate thread
+        // using LANGUAGE_CODE (en-us), even on localized HTTP requests.
+        Some(match self.name.as_str() {
+            "role:nobody" => "Nobody",
+            "role:owners" => "Owners",
+            "role:administrators" => "Administrators",
+            "role:moderators" => "Moderators",
+            "role:fullmembers" => "Full members",
+            "role:members" => "Members",
+            "role:everyone" => "Everyone",
+            "role:internet" => "Everyone on the internet",
+            _ => return None,
+        })
+    }
 }
 
 struct User {
@@ -90,10 +112,6 @@ impl Mentions {
             )
             .await?;
         for row in rows {
-            // System groups use request-localized labels.
-            if row.try_get::<_, bool>("is_system_group")? {
-                return Ok(false);
-            }
             let name: String = row.try_get("name")?;
             let Some(id) = i32::try_from(row.try_get::<_, i64>("usergroup_ptr_id")?).ok() else {
                 return Ok(false);
@@ -125,6 +143,7 @@ impl Mentions {
                     Group {
                         id,
                         name,
+                        system: row.try_get("is_system_group")?,
                         deactivated,
                         allowed,
                     },
@@ -253,8 +272,12 @@ impl Mentions {
         let mut span = match kind {
             Kind::Group => {
                 let group = self.groups.get(&name.to_lowercase())?;
-                let span =
-                    group_mention_span(group.id, &group.name, candidate.silent, group.deactivated);
+                let span = group_mention_span(
+                    group.id,
+                    group.display_name()?,
+                    candidate.silent,
+                    group.deactivated,
+                );
                 if span.notification.is_some() && !group.allowed {
                     // The order of multiple group permission failures depends
                     // on database iteration order in the reference backend.
@@ -358,6 +381,7 @@ mod tests {
                 Group {
                     id,
                     name: name.to_owned(),
+                    system: false,
                     deactivated: id == 2,
                     allowed: false,
                 },
@@ -376,6 +400,37 @@ mod tests {
         let code = parse("`@*Team*`").unwrap();
         assert_eq!(code.html, "<p><code>@*Team*</code></p>");
         assert!(code.denied_group().is_none());
+    }
+
+    #[test]
+    fn system_labels_are_for_display_only() {
+        let mut mentions = Mentions::default();
+        for name in ["role:fullmembers", "role:unknown"] {
+            mentions.groups.insert(
+                name.to_owned(),
+                Group {
+                    id: 8,
+                    name: name.to_owned(),
+                    system: true,
+                    deactivated: false,
+                    allowed: false,
+                },
+            );
+        }
+        let body = Body::render_message(
+            "@*role:fullmembers*".into(),
+            None,
+            &Emoji::default(),
+            "",
+            &mentions,
+        )
+        .unwrap();
+        assert_eq!(body.denied_group(), Some("role:fullmembers"));
+        assert_eq!(
+            body.html,
+            r#"<p><span class="user-group-mention" data-user-group-id="8">@Full members</span></p>"#
+        );
+        assert!(render(&mentions, "@_*role:unknown*").is_none());
     }
 
     #[test]

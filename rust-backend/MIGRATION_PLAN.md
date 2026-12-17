@@ -38,7 +38,7 @@ multilingual text, combining marks, Unicode and custom emoji,
 automatic links for web addresses and email, explicit links with titles,
 inline timestamps with UTC conversion,
 user mentions with guest visibility checks and silent quoted mentions,
-custom group mentions with recursive permission checks,
+custom and system group mentions with recursive permission checks,
 the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.

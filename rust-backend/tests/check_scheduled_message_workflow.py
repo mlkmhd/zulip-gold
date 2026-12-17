@@ -1304,6 +1304,42 @@ def channel_edits(
             group.can_mention_group_id = original_permission
             group.save(update_fields=["deactivated", "can_mention_group"])
 
+        # Rendering happens in a worker thread with the default locale.
+        # API errors, on the other hand, refer to the raw group name.
+        localized = replace(owner, web={**owner.web, "Accept-Language": "fa"})
+        names = SystemGroups.GROUP_DISPLAY_NAME_MAP
+        content = " ".join(f"@_*{name}*" for name in names)
+        reply = request(
+            proxy, localized, "PATCH", f"{WEB}/{id}", upstream, body=urlencode({"content": content})
+        )
+        assert json.loads(reply[1]) == OK
+        responses.append(reply)
+        job.refresh_from_db()
+        spans = " ".join(
+            f'<span class="user-group-mention silent" data-user-group-id="{groups[name]}">{label}</span>'
+            for name, label in names.items()
+        )
+        assert job.rendered_content == f"<p>{spans}</p>", job.rendered_content
+        announce(events, {"op": "update", "scheduled_message": job.to_dict()})
+        before_job = job.to_dict()
+        reply = request(
+            proxy,
+            owner,
+            "PATCH",
+            f"{API}/{id}",
+            upstream,
+            body=urlencode({"content": "@*role:everyone*"}),
+            status=400,
+        )
+        assert (
+            json.loads(reply[1])["msg"]
+            == "You are not allowed to mention user group 'role:everyone'."
+        )
+        responses.append(reply)
+        job.refresh_from_db()
+        assert job.to_dict() == before_job
+        events.assert_empty()
+
     def wildcard_edits(groups: dict[str, int]) -> None:
         # The threshold includes the sender for topic mentions, and
         # counts distinct participants including people who only reacted.
@@ -2916,7 +2952,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (196 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (198 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
