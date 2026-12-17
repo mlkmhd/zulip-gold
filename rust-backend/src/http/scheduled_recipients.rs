@@ -4,25 +4,23 @@ use tokio_postgres::{Error, Transaction};
 
 use super::scheduled_write::Preparation;
 
-// Bound time spent probing colliding user-supplied integers.
-const MAX_SET_ORDER_IDS: usize = 1024;
-
 // extract_direct_message_recipient_ids returns list(set(ids)). The first
 // missing ID in that order is observable in the API error. Reproduce
-// CPython's integer slots only for this bounded, insert-only case.
-fn insert(table: &mut [Option<i32>], id: i32) -> bool {
+// CPython's integer slots for this insert-only case.
+fn insert(table: &mut [Option<i32>], id: i32, budget: &mut usize) -> Option<bool> {
     let mask = table.len() - 1;
     let mut hash = if id == -1 { -2 } else { id } as i64 as u64;
     let mut index = hash as usize & mask;
     loop {
         let probes = if index + 9 <= mask { 10 } else { 1 };
         for slot in &mut table[index..index + probes] {
+            *budget = budget.checked_sub(1)?;
             match *slot {
                 None => {
                     *slot = Some(id);
-                    return true;
+                    return Some(true);
                 }
-                Some(existing) if existing == id => return false,
+                Some(existing) if existing == id => return Some(false),
                 _ => {}
             }
         }
@@ -32,21 +30,32 @@ fn insert(table: &mut [Option<i32>], id: i32) -> bool {
 }
 
 pub(super) fn set_order(ids: &[i32]) -> impl Iterator<Item = i32> {
+    ordered_ids(ids, usize::MAX).expect("trusted IDs fit the probe budget")
+}
+
+// Bound the work on crafted integer collisions. Count probes during
+// growth as well as insertion.
+fn requested_order(ids: &[i32]) -> Option<impl Iterator<Item = i32>> {
+    ordered_ids(ids, ids.len().saturating_mul(64).max(1 << 20))
+}
+
+fn ordered_ids(ids: &[i32], mut budget: usize) -> Option<impl Iterator<Item = i32>> {
     let mut table = vec![None; 8];
     let mut used = 0usize;
     for &id in ids {
-        if insert(&mut table, id) {
+        if insert(&mut table, id, &mut budget)? {
             used += 1;
             if used * 5 >= (table.len() - 1) * 3 {
-                let mut larger = vec![None; (used * 4 + 1).next_power_of_two()];
+                let growth = if used > 50_000 { 2 } else { 4 };
+                let mut larger = vec![None; (used * growth + 1).next_power_of_two()];
                 for entry in table.into_iter().flatten() {
-                    insert(&mut larger, entry);
+                    insert(&mut larger, entry, &mut budget)?;
                 }
                 table = larger;
             }
         }
     }
-    table.into_iter().flatten()
+    Some(table.into_iter().flatten())
 }
 
 // An edit retaining the conversation uses display-recipient order
@@ -57,10 +66,7 @@ pub(super) fn first_inactive(
 ) -> Option<String> {
     match requested {
         Some(ids) if inactive.len() > 1 => {
-            if ids.len() > MAX_SET_ORDER_IDS {
-                return None;
-            }
-            set_order(ids).find_map(|id| inactive.remove(&id))
+            requested_order(ids)?.find_map(|id| inactive.remove(&id))
         }
         _ => inactive.pop_first().map(|(_, email)| email),
     }
@@ -100,10 +106,12 @@ pub(super) async fn invalid_user<'a>(
         0 => None,
         _ if !explicit => missing.into_iter().min().map(Preparation::InvalidUser),
         1 => missing.into_iter().next().map(Preparation::InvalidUser),
-        _ if ids.len() > MAX_SET_ORDER_IDS => Some(Preparation::Delegate),
-        _ => set_order(ids)
-            .find(|id| missing.contains(id))
-            .map(Preparation::InvalidUser),
+        _ => match requested_order(ids) {
+            Some(mut order) => order
+                .find(|id| missing.contains(id))
+                .map(Preparation::InvalidUser),
+            None => Some(Preparation::Delegate),
+        },
     })
 }
 
@@ -119,7 +127,17 @@ mod tests {
             first_inactive(Some(&[6, 8, 6]), users.clone()).as_deref(),
             Some("eight")
         );
-        assert_eq!(first_inactive(Some(&[6; 1025]), users), None);
+        let mut ids = vec![6; 1025];
+        ids.push(8);
+        assert_eq!(first_inactive(Some(&ids), users).as_deref(), Some("eight"));
+    }
+
+    #[test]
+    fn charges_probes_for_collisions_duplicates_and_table_growth() {
+        assert!(ordered_ids(&[1, 9], 2).is_none());
+        assert!(ordered_ids(&[1, 1], 1).is_none());
+        assert!(ordered_ids(&[0, 1, 2, 3, 4], 5).is_none());
+        assert_eq!(ordered_ids(&[0, 1, 2, 3, 4], 10).unwrap().count(), 5);
     }
 
     #[test]

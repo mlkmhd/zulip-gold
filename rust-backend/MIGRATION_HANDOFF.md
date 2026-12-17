@@ -14823,3 +14823,22 @@ Rust and 22.99 ms in Django. The session-authenticated PATCH took
 12.32 ms and 24.83 ms. Each iteration checked the markup, authorized
 file and event recipients. Both Clippy runs, focused type and lint
 checks, 418 Rust tests (17 ignored) and 333 Django tests passed.
+
+### Large scheduled recipient lists
+
+The scheduled writer now counts hash table probes while reproducing
+the recipient order of CPython. It allows ordinary lists longer than
+1,024 entries and bounds work on colliding input. Growth follows the
+smaller CPython multiplier above 50,000 members. Across 1,575 lists
+with 2,006,868 input IDs, the full integer order matched CPython.
+The fixture used 1,587 entries including repeats and a valid recipient.
+It verified the first missing ID and precedence over an empty body
+on both HTTP aliases, with unchanged jobs and no owner event.
+
+The DM run passed 411 TLS requests and 130 events. The channel run
+passed 689 requests, 270 events and rollback. Accounting passed 57
+requests with one Redis charge and activity each and 24 success events.
+Both Clippy runs, focused type and lint checks, 419 Rust tests
+(17 ignored) and 333 Django tests passed. Over 24 warmed samples per
+listener, a rejected POST took a median 13.28 ms in Rust and 15.02 ms
+in Django. The rejected session PATCH took 11.59 ms and 18.62 ms.

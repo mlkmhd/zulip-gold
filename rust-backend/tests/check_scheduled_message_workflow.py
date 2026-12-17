@@ -886,9 +886,16 @@ def invalid_inputs(
         missing = [999999999, 999999998, peer.id, 999999999]
         reason = f"Invalid user ID {next(uid for uid in set(missing) if uid != peer.id)}"
         invalid = urlencode({"to": json.dumps(missing)})
+        # Include repeated IDs and enough collisions to exercise several
+        # table resizes before Django selects the first missing user.
+        many = [1_000_000_000 + 32 * i for i in reversed(range(1536))]
+        many += [peer.id, *many[:50]]
+        first = next(uid for uid in set(many) if uid != peer.id)
+        many_invalid = urlencode({"to": json.dumps(many)})
         cases = [
             ("", "Nothing to change"),
             (f"{invalid}&content=", reason),
+            (f"{many_invalid}&content=", f"Invalid user ID {first}"),
             ("to=[-1,-2]&content=Test", f"Invalid user ID {next(iter({-1, -2}))}"),
             ("type=private", "Recipient required when updating type of scheduled message."),
             ("to=[]", "Message must have recipients"),
@@ -901,6 +908,7 @@ def invalid_inputs(
             ("type=private&to=10", "Invalid data type for recipients"),
             ("type=direct&to=[]", "Message must have recipients"),
             (f"type=direct&{invalid}", reason),
+            (f"type=direct&{many_invalid}", f"Invalid user ID {first}"),
         ]
         destination = f"type=direct&to=[{peer.id}]"
     bad_content = [

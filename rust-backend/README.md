@@ -822,9 +822,10 @@ Rust reports invalid user IDs and invalid topic characters before empty
 messages or null bytes. It checks channel existence after validating the
 body. If several requested IDs are missing or several accounts are
 inactive, the first error within that group follows CPython's integer
-set order. Such requests with more than 1024 explicit IDs go to Django.
-Edits retaining the conversation use
-ascending recipient IDs.
+set order. The writer limits the number of hash table slots inspected
+during insertions and resizes. Exhausting that budget sends the
+request to Django. Edits retaining the conversation use ascending
+recipient IDs.
 The writer checks missing fields, malformed JSON, incorrect JSON types,
 unknown recipient types and conflicting `topic` and `subject` values
 in the order of the Django view's parameters. On creation,

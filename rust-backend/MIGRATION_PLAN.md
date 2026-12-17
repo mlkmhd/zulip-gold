@@ -47,6 +47,8 @@ ordinary emphasis for missing or inaccessible channel references,
 the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.
+Large explicit recipient lists use CPython's integer set order to select
+the first missing or inactive user, with a bound on collision handling.
 It can also resolve cross-realm recipients using Django's configured bot list.
 The channel pilot suppresses repeat bot alerts for one minute. With
 the [bot alert configuration](README.md#schedule-channel-messages-through-rust-http),
