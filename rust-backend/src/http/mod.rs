@@ -23,6 +23,7 @@ mod attachment_delete;
 pub mod attachment_upload;
 mod attachment_url;
 mod attachments;
+pub mod bot_create;
 mod bot_reads;
 mod bot_storage;
 mod channel_create_write;
@@ -242,6 +243,7 @@ pub struct UserReadConfig<'a> {
     pub api_jwt_policy: Option<api_jwt::Policy>,
     pub password_api_key_policy: Option<password_api_key::Policy>,
     pub dev_api_key_policy: Option<dev_api_key::Policy>,
+    pub bot_create_policy: Option<bot_create::Policy>,
     pub user_create_policy: Option<user_create::Policy>,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
@@ -674,6 +676,7 @@ pub async fn router_with_user_reads(
     let message_narrow_matches = config.message_narrow_matches;
     let message_fetch_read = config.message_fetch_read;
     let bot_read_pilot = config.bot_read_pilot;
+    let bot_creates = config.bot_create_policy.is_some();
     let reminder_writes = config
         .scheduled_writes
         .as_ref()
@@ -754,6 +757,7 @@ pub async fn router_with_user_reads(
                 || message_render_pilot
                 || message_sends
                 || user_creates
+                || bot_creates
                 || video_call_writes
                 || oauth_video_call_writes
                 || event_register
@@ -1312,6 +1316,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(presence_write::PATH, ping.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(presence_write::SESSION_PATH, ping);
+        }
+    }
+    if bot_creates {
+        let create =
+            post(user_reads::create_bot).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(bot_reads::PATH, create.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(bot_reads::SESSION_PATH, create);
         }
     }
     if bot_read_pilot {

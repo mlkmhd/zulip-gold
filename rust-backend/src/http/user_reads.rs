@@ -45,7 +45,7 @@ use super::{
     api_key_write::{self, Target as ApiKeyTarget},
     attachment_delete,
     attachment_upload::{self, Input as AttachmentUpload},
-    attachment_url, attachments, bot_reads, bot_storage,
+    attachment_url, attachments, bot_create, bot_reads, bot_storage,
     channel_create_write::{self, Change as ChannelCreateChange},
     channel_details,
     channel_email::{self, ChannelEmailConfig},
@@ -191,6 +191,7 @@ enum Endpoint {
     WelcomeMessage,
     MessageReport,
     UserCreate,
+    BotCreate,
     MessageContentWrite,
     MessageDeleteWrite,
     TopicDeleteWrite,
@@ -320,6 +321,7 @@ enum WriteOperation<'a> {
     SendWelcomeMessage(&'a str),
     MessageReport(&'a message_report::Input),
     UserCreate(&'a NewAccount),
+    BotCreate(&'a bot_create::Input),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
     OAuthVideoCall(&'a oauth_video_call::Input),
     RegisterEvents(&'a event_register::Input),
@@ -399,6 +401,7 @@ impl WriteOperation<'_> {
                 | Self::SendWelcomeMessage(_)
                 | Self::MessageReport(_)
                 | Self::UserCreate(_)
+                | Self::BotCreate(_)
                 | Self::CreateVideoCall(..)
                 | Self::OAuthVideoCall(_)
                 | Self::RegisterEvents(_)
@@ -492,6 +495,7 @@ impl Endpoint {
             Self::WelcomeMessage => "send_test_welcome_bot_custom_message",
             Self::MessageReport => "report_message_backend",
             Self::UserCreate => "create_user_backend",
+            Self::BotCreate => "add_bot_backend",
             Self::MessageContentWrite => "update_message_backend",
             Self::MessageDeleteWrite => "delete_message_backend",
             Self::TopicDeleteWrite => "delete_in_topic",
@@ -795,6 +799,7 @@ impl Endpoint {
             | Self::WelcomeMessage
             | Self::MessageReport
             | Self::UserCreate
+            | Self::BotCreate
             | Self::MessageContentWrite
             | Self::MessageDeleteWrite
             | Self::TopicDeleteWrite
@@ -1223,6 +1228,7 @@ pub(super) struct UserReads {
     password_api_key_policy: Option<Arc<password_api_key::Policy>>,
     dev_api_key_policy: Option<Arc<dev_api_key::Policy>>,
     user_create_policy: Option<Arc<user_create::Policy>>,
+    bot_create_policy: Option<Arc<bot_create::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1723,6 +1729,7 @@ impl UserReads {
             password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
             dev_api_key_policy: settings.dev_api_key_policy.map(Arc::new),
             user_create_policy: settings.user_create_policy.map(Arc::new),
+            bot_create_policy: settings.bot_create_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -6287,6 +6294,34 @@ pub(super) async fn send_message(
     .await
 }
 
+pub(super) async fn create_bot(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse_without_uploads(request).await else {
+        return bot_reads::django_fallback(browser);
+    };
+    let policy = state
+        .bot_create_policy
+        .as_ref()
+        .expect("bot creation configured");
+    let Some(bot) = policy.input(&form) else {
+        return bot_reads::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::BotCreate(&bot), Ok(form))),
+        Some(Endpoint::BotCreate),
+    )
+    .await
+}
+
 pub(super) async fn create_user(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -6824,7 +6859,7 @@ async fn respond_with_target(
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
-            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_) | WriteOperation::UserCreate(_)) => endpoint.activity_name(),
+            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_) | WriteOperation::UserCreate(_) | WriteOperation::BotCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_) | WriteOperation::WriteMessageNarrowFlags(..)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
@@ -6877,6 +6912,8 @@ async fn respond_with_target(
         let mut prepared_report = None;
         let mut create_user_writer = None;
         let mut prepared_user_create = None;
+        let mut create_bot_writer = None;
+        let mut prepared_bot_create = None;
         let mut prepared_oauth = None;
         let mut typing_notice = None;
         let mut history = None;
@@ -7278,6 +7315,15 @@ async fn respond_with_target(
                 let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
                 if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::BotCreate(input)) = write {
+                let policy = state.bot_create_policy.as_ref().expect("bot creation configured");
+                let writer = create_bot_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_bot_create = bot_create::prepare(writer.transaction().await?, (user.id, user.realm_id), input, policy).await?;
+                if prepared_bot_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7841,6 +7887,15 @@ async fn respond_with_target(
                 let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
                 if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::BotCreate(input)) = write {
+                let policy = state.bot_create_policy.as_ref().expect("bot creation configured");
+                let writer = create_bot_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_bot_create = bot_create::prepare(writer.transaction().await?, (user.id, user.realm_id), input, policy).await?;
+                if prepared_bot_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -8728,6 +8783,17 @@ async fn respond_with_target(
                 })?;
                 let extra = ignored_parameters(&form, message_content_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"detached_uploads\":[]{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_bot_create {
+                let policy = state.bot_create_policy.as_ref().expect("bot creation configured");
+                let activity = state.activity.as_ref().expect("bot creation requires RabbitMQ");
+                let bot = prepared.create(policy, activity).await.map_err(|error| {
+                    eprintln!("Bot creation failed for actor {user_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let bot = serde_json::to_string(&bot).expect("bot response serializes");
+                let extra = ignored_parameters(&form, bot_create::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{}{extra}}}\n", &bot[1..bot.len() - 1]));
             }
             if let Some(prepared) = prepared_user_create {
                 let config = state.scheduled_writes.as_ref().expect("account creation configured");
@@ -9688,6 +9754,7 @@ async fn respond_with_target(
                 | WriteOperation::SendWelcomeMessage(_)
                 | WriteOperation::MessageReport(_)
                 | WriteOperation::UserCreate(_)
+                | WriteOperation::BotCreate(_)
                 | WriteOperation::CreateVideoCall(..)
                 | WriteOperation::OAuthVideoCall(_)
                 | WriteOperation::RegisterEvents(_)
@@ -9852,7 +9919,9 @@ async fn respond_with_target(
                 message_fetch_read::django_fallback(browser)
             }
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
-            Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
+            Endpoint::Bots | Endpoint::BotKey(_) | Endpoint::BotCreate => {
+                bot_reads::django_fallback(browser)
+            }
             Endpoint::TopicDeleteWrite => topic_delete_write::django_fallback(browser),
             Endpoint::OwnSubscriptionWrite(_) => own_subscription_write::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
@@ -10251,6 +10320,7 @@ fn error_response(
             | Endpoint::WelcomeMessage
             | Endpoint::MessageReport
             | Endpoint::UserCreate
+            | Endpoint::BotCreate
             | Endpoint::MessageFlags
             | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead

@@ -2783,6 +2783,25 @@ route include and reload nginx to roll back. Run
 `check_realm_domain_writes.py --user-create` in the private TLS fixture to
 compare both aliases and observe membership and email delivery envelopes.
 
+## Create generic bots through Rust
+
+`POST /api/v1/bots` and `POST /json/bots` can create an ordinary generic
+bot with a default avatar and no service or default channel configuration.
+The writer checks the actor's bot creation group, sets the bot owner
+and unusable password, and records membership and audit entries. It
+invalidates the realm's bot and profile caches and sends the user,
+group and bot-owner events in order. File uploads and custom bot or realm
+policies use Django.
+
+Set `ZULIP_RUST_BOT_CREATE_CONFIG` to a private policy file. The private
+test's `bot_creation_environment` function shows the keys, including
+the effective bot domain and Django's bot model defaults. Use
+`bot-reads-routes.conf` with `bot-create-map.conf` to stage creation, or
+`bot-reads-create-map.conf` to stage reads and creation. Replacing the
+map with `bot-reads-map.conf` and reloading nginx restores Django for
+creation. `check_realm_domain_writes.py --bot-create` checks both aliases,
+including the browser's multipart form without an avatar upload.
+
 ## Send test notifications through the remote push bouncer
 
 Set `ZULIP_RUST_PUSH_TEST_CONFIG` on installations using the remote push

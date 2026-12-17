@@ -282,6 +282,7 @@ def main() -> None:
         "--read-message", action="store_true", help="replay single message reads"
     )
     additional.add_argument("--bots", action="store_true", help="replay bot reads")
+    additional.add_argument("--bot-create", action="store_true", help="replay generic bot creation")
     additional.add_argument(
         "--profile-fields", action="store_true", help="replay profile field writes"
     )
@@ -527,6 +528,7 @@ def main() -> None:
         or args.realm_asset_writes
         or args.user_name_writes
         or args.user_create
+        or args.bot_create
         or args.bigbluebutton_link
         or args.video_call_create
         or args.oauth_video_call
@@ -611,6 +613,13 @@ def main() -> None:
         from check_bot_reads import exercise as exercise_bots
 
         flag, routes_map, check = "ZULIP_RUST_BOT_READS", BOTS_MAP, exercise_bots
+    elif args.bot_create:
+        from check_bot_create import CONFIG
+        from check_bot_create import MAP as BOT_CREATE_MAP
+        from check_bot_create import bot_creation_environment as cache_environment
+        from check_bot_create import exercise as exercise_bot_create
+
+        flag, routes_map, check = CONFIG, BOT_CREATE_MAP, exercise_bot_create
     elif args.profile_fields:
         from check_profile_field_writes import MAP as PROFILE_FIELDS_MAP
         from check_profile_field_writes import exercise as exercise_profile_fields
@@ -1191,7 +1200,10 @@ def main() -> None:
                 activity=broker,
                 shared_test_cache=True,
                 closed_realm_creation=args.invite_resend or args.invite_create,
-                disable_billing=args.invite_create or args.realm_deactivate or args.user_create,
+                disable_billing=args.invite_create
+                or args.realm_deactivate
+                or args.user_create
+                or args.bot_create,
                 enqueue_email=args.realm_deactivate or args.user_create,
                 loopback_service_settings=loopback_settings,
                 jwt_keys=jwt_keys,

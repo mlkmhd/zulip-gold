@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۱ از ۱۹۰ عملیات صریح
-وب (۹۵٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۲ از ۱۹۰ عملیات صریح
+وب (۹۵٫۸٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -121,6 +121,7 @@
 | `GET /api/v1/streams/{stream_id}/members` و alias وب با `HEAD` متناظر                                                 | اعضای فعال کانال پس از مجوز metadata و بررسی مجزای دسترسی اعضا، Basic/نشست، سهمیه و فعالیت            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/streams/{stream_id}` و alias وب با `HEAD` متناظر                                                         | metadata مجاز کانال، گروه‌ها، نشانی تصویر و ترافیک هفتگی؛ Basic/نشست، سهمیه و فعالیت                  | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/bots` و `GET /api/v1/bots/{id}/api_key` و aliasهای وب با `HEAD` متناظر                                      | فهرست ربات‌های فعال مالک و کلید ربات با مجوز مدیریت، محدودیت سازمان و no-store                     | Rust و nginx آزمایشی با واگذاری فهرست بدون سیاست آواتار به Django                     | Django               |
+| `POST /api/v1/bots` و alias وب | ایجاد ربات از نوع Generic با کنترل مجوز گروه، تعیین مالک و ثبت ممیزی و رویداد | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `PATCH /api/v1/bots/{id}` و alias وب | تنظیم کانال‌های ارسال و رویداد پیش‌فرض و اشتراک عمومی ربات، ممیزی و رویداد با رعایت دسترسی کانال خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/api_key/regenerate` و `POST /api/v1/bots/{id}/api_key/regenerate` با alias وب ربات               | تولید کلید، ثبت ممیزی، پاک‌سازی نشست دستگاه و کش اعتبارسنجی، پیام حذف توکن‌های push                  | Rust و nginx آزمایشی با واگذاری به Django                                           | Django               |
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
@@ -997,7 +998,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/attachments`                                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/attachments/{attachment_id}`                   | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/bot_storage`                                   | `DELETE`, `GET`, `PUT`   | هر سه روش در Rust اختیاری                                       |
-| `/json/bots`                                          | `GET`, `POST`            | `GET` در Rust اختیاری، ایجاد در Django                                                          |
+| `/json/bots`                                          | `GET`, `POST`            | خواندن در Rust اختیاری. ساخت ربات از نوع Generic در Rust آزمایشی با واگذاری به Django |
 | `/json/bots/{bot_id}`                                 | `DELETE`, `PATCH`        | PATCH: Rust آزمایشی با واگذاری؛ DELETE: Rust آزمایشی با واگذاری                                                          |
 | `/json/bots/{bot_id}/api_key`                         | `GET`                    | Rust اختیاری                                                          |
 | `/json/bots/{bot_id}/api_key/regenerate`              | `POST`                   | Rust آزمایشی با واگذاری       |

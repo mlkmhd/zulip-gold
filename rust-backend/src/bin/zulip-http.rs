@@ -801,6 +801,9 @@ async fn user_read_router(
             realm_user_default_writes: enabled("ZULIP_RUST_REALM_USER_DEFAULT_WRITES")?,
             device_writes: enabled("ZULIP_RUST_DEVICE_WRITES")?,
             local_push_token_writes: enabled("ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES")?,
+            bot_create_policy: env::var_os("ZULIP_RUST_BOT_CREATE_CONFIG")
+                .map(|path| _zulip_backend::http::bot_create::Policy::from_file(Path::new(&path)))
+                .transpose()?,
             user_create_policy: env::var_os("ZULIP_RUST_USER_CREATE_CONFIG")
                 .map(|path| _zulip_backend::http::user_create::Policy::from_file(Path::new(&path)))
                 .transpose()?,

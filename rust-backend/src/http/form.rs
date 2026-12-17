@@ -49,6 +49,17 @@ impl Form {
     }
 
     pub async fn parse(request: Request) -> Result<Self, FormError> {
+        Self::parse_with_upload_policy(request, false).await
+    }
+
+    pub(super) async fn parse_without_uploads(request: Request) -> Result<Self, FormError> {
+        Self::parse_with_upload_policy(request, true).await
+    }
+
+    async fn parse_with_upload_policy(
+        request: Request,
+        reject_uploads: bool,
+    ) -> Result<Self, FormError> {
         let query = parse_urlencoded(request.uri().query().unwrap_or("").as_bytes())?;
         let content_type = request
             .headers()
@@ -70,7 +81,7 @@ impl Form {
             let mut count = 0;
             while let Some(field) = form.next_field().await.map_err(|_| FormError::Malformed)? {
                 count += 1;
-                if count > 1000 {
+                if count > 1000 || (reject_uploads && field.file_name().is_some()) {
                     return Err(FormError::Malformed);
                 }
                 if let Some(name) = field.name().filter(|_| field.file_name().is_none()) {

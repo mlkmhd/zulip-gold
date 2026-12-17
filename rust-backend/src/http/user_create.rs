@@ -23,7 +23,7 @@ use super::{
     realm_write::RealmWrite,
     scheduled_body::{self, Body},
     scheduled_previews,
-    user_create_profile::{self, Identity},
+    user_create_profile::{self, Identity, NewProfile},
     user_reactivate,
     user_settings_write::UserCache,
 };
@@ -284,37 +284,29 @@ impl Prepared<'_> {
         let actor = self.write.actor;
         let profile = user_create_profile::insert(
             tx,
-            realm,
-            &self.identity.email,
-            &self.identity.full_name,
-            &password_hash,
-            &api_key,
+            NewProfile {
+                realm,
+                email: &self.identity.email,
+                full_name: &self.identity.full_name,
+                password_hash: &password_hash,
+                api_key: &api_key,
+                bot: None,
+            },
         )
         .await?;
         let target: i32 = profile.try_get("id")?;
         let date_joined: std::time::SystemTime = profile.try_get("date_joined")?;
         let formatted_joined: &str = profile.try_get("date_joined_api")?;
-        tx.execute(
-            "INSERT INTO zulip.zerver_usergroupmembership (user_profile_id,user_group_id)
-             SELECT $1,group_id FROM unnest($2::bigint[]) AS group_id",
-            &[&target, &&self.group_ids[..]],
+        user_create_profile::insert_memberships(tx, target, &self.group_ids).await?;
+        let counts = self.audit_count().await?;
+        user_create_profile::insert_audit(
+            tx,
+            (realm, actor, target),
+            date_joined,
+            &counts,
+            &self.group_ids,
         )
         .await?;
-        let counts = json!({"10":self.audit_count().await?});
-        tx.execute(
-            "INSERT INTO zulip.zerver_realmauditlog
-             (realm_id,acting_user_id,modified_user_id,event_type,event_time,extra_data,backfilled)
-             VALUES ($1,$2,$3,101,$4,CAST($5 AS text)::jsonb,false)",
-            &[&realm, &actor, &target, &date_joined, &counts.to_string()],
-        )
-        .await?;
-        tx.execute(
-            "INSERT INTO zulip.zerver_realmauditlog
-             (realm_id,acting_user_id,modified_user_id,modified_user_group_id,event_type,event_time,extra_data,backfilled)
-             SELECT $1,$2,$3,group_id,703,$4,'{}'::jsonb,false
-             FROM unnest($5::bigint[]) AS group_id",
-            &[&realm, &actor, &target, &date_joined, &&self.group_ids[..]],
-        ).await?;
         tx.execute(
             "INSERT INTO zulip.zerver_onboardingstep (user_id,onboarding_step,timestamp)
              VALUES ($1,'visibility_policy_banner',$2)",
@@ -329,44 +321,20 @@ impl Prepared<'_> {
         }
         .resolve(realm, 1, &self.identity.email, str::to_lowercase, |_| None)
         .ok_or("invalid default avatar URL")?;
-        let data = json!({
-            "person":{
-                "user_id":target,
-                "email":self.identity.email,
-                "avatar_url":avatar,
-                "avatar_source":"G",
-                "avatar_version":1,
-                "full_name":self.identity.full_name,
-                "is_admin":false,
-                "is_owner":false,
-                "is_guest":false,
-                "role":400,
-                "is_active":true,
-                "is_imported_stub":false,
-                "timezone":"",
-                "date_joined":formatted_joined,
-                "delivery_email":self.identity.email,
-                "is_bot":false,
-                "profile_data":{},
-            },
-            "inaccessible_user":false,
-            "type":"realm_user",
-            "op":"add",
-        });
+        let data = user_create_profile::person_add_event(
+            target,
+            &self.identity.email,
+            &self.identity.full_name,
+            &avatar,
+            formatted_joined,
+            None,
+        );
         let [members, full_members] = self.group_ids.map(|group_id| {
             json!({
                 "group_id":group_id, "user_ids":[target], "type":"user_group", "op":"add_members",
             })
         });
-        let recipients = tx
-            .query(
-                "SELECT id FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active",
-                &[&realm],
-            )
-            .await?
-            .iter()
-            .map(|row| row.try_get(0))
-            .collect::<Result<Vec<_>, Error>>()?;
+        let recipients = self.write.recipients().await?;
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,
