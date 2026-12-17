@@ -14156,3 +14156,26 @@ samples per implementation, median API creation was 19.21 ms in Rust
 and 28.51 ms in Django. Session edits putting the link inside code
 took 17.18 ms and 54.61 ms respectively. The benchmark checked the
 actual upstream, persisted image, thumbnail queue and owner events.
+
+### Existing thumbnails and explicit images in scheduled messages
+
+Rust can embed a standalone root-relative upload as an explicit image
+even when automatic previews are disabled. Ready static and animated
+images select the same thumbnail as Django without queueing another
+job. Keep the WebP sizes and inline MIME types in sync with Django.
+Other layouts and unsupported metadata still use Django.
+
+All 1,224 direct comparisons matched Django's HTML and attachment
+paths. The isolated channel replay checked creation, edits, stored
+attachments, rejection, thumbnail jobs and rollback over 477 TLS
+requests and 162 private events. The disabled realm and missing site
+setting runs each recorded 318 requests and 102 events. The latter
+verified Django fallback. The accounting run checked 51 requests,
+51 quota charges, 51 activities and 24 owner events.
+
+Both Clippy configurations, focused type and lint checks, 373 Rust
+tests (17 ignored) and 311 serial Django tests passed. Over 24 warmed
+samples per implementation, median API creation took 14.58 ms in Rust
+and 30.31 ms in Django. Session edits took 13.92 ms and 31.24 ms
+respectively. The benchmark checked upstream selection, stored HTML,
+the attachment, owner events and the absence of new thumbnail jobs.

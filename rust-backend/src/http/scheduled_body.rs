@@ -508,7 +508,14 @@ impl Body {
         emoji: &Emoji<'_>,
         language: &str,
     ) -> Option<Self> {
-        let (html, uploads, markers) = Self::render_blocks(&content, realm_url, emoji, language)?;
+        // Validate an explicit image with the same link parser. The preview
+        // pass requires its metadata and replaces the provisional anchor.
+        let source = if content.starts_with("![") {
+            &content[1..]
+        } else {
+            &content
+        };
+        let (html, uploads, markers) = Self::render_blocks(source, realm_url, emoji, language)?;
         Some(Self {
             content,
             html,

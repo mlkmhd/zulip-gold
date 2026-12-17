@@ -1529,7 +1529,78 @@ def pending_thumbnail_edits(
             wait_until(thumbnail)
             assert not thumbnail()
             announce(events, {"op": "update", "scheduled_message": job.to_dict()})
-            return [rejected, edited]
+            replies = [rejected, edited]
+
+            def preview(route: str, content: str, html: str, *, pending: bool = False) -> None:
+                replies.append(
+                    request(
+                        proxy,
+                        owner,
+                        "PATCH",
+                        f"{route}/{job_id}",
+                        upstream,
+                        body=urlencode({"content": content}),
+                    )
+                )
+                saved = ScheduledMessage.objects.get(id=job_id, sender=owner.user)
+                assert saved.has_attachment and saved.attachment_set.get() == file
+                assert saved.content == content and saved.rendered_content == html, (
+                    saved.rendered_content
+                )
+                if pending:
+                    wait_until(thumbnail)
+                announce(events, {"op": "update", "scheduled_message": saved.to_dict()})
+                assert not thumbnail()
+
+            preview(
+                API,
+                f"!{link}",
+                '<p><img alt="عکس" class="inline-image image-loading-placeholder" '
+                'data-original-content-type="image/png" data-original-dimensions="240x120" '
+                f'data-original-src="{url}" src="/static/images/loading/loader-black.svg"></p>',
+                pending=True,
+            )
+            image.frames = 2
+            image.content_type = "image/gif"
+            image.thumbnail_metadata = [
+                {
+                    "extension": "webp",
+                    "max_width": width,
+                    "max_height": height,
+                    "animated": animated,
+                    "content_type": "image/webp",
+                    "width": width,
+                    "height": height,
+                    "byte_size": 80,
+                }
+                for width, height, animated in [
+                    (840, 560, True),
+                    (1024, 768, False),
+                    (840, 560, False),
+                ]
+            ]
+            image.save(update_fields=["frames", "content_type", "thumbnail_metadata"])
+            animated = f'<p><a href="{url}">عکس</a></p>'
+            if settings.INLINE_IMAGE_PREVIEW and realm.inline_image_preview:
+                animated += (
+                    f'\n<div class="message_inline_image"><a href="{url}" title="عکس">'
+                    '<img data-animated="true" data-original-content-type="image/gif" '
+                    'data-original-dimensions="240x120" '
+                    f'src="/user_uploads/thumbnail/{path}/840x560-anim.webp"></a></div>'
+                )
+            preview(WEB, link, animated)
+            image.frames = 1
+            image.content_type = "image/tiff"
+            image.save(update_fields=["frames", "content_type"])
+            preview(
+                API,
+                f"!{link}",
+                '<p><img alt="عکس" class="inline-image" data-original-content-type="image/tiff" '
+                f'data-original-dimensions="240x120" data-original-src="{url}" '
+                'data-transcoded-image="1024x768.webp" '
+                f'src="/user_uploads/thumbnail/{path}/840x560.webp"></p>',
+            )
+            return replies
         finally:
             cancel(proxy, owner, events, job_id)
     finally:
@@ -2421,7 +2492,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (156 if channel_writes else 96 if direct_writes else 16)
+    assert events.count == (162 if channel_writes else 102 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
