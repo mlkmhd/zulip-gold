@@ -143,10 +143,7 @@ impl Registration {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
                     && input.token.len().is_multiple_of(2)
-                    && input.token.bytes().all(|b| b.is_ascii_hexdigit()) =>
-            {
-                ()
-            }
+                    && input.token.bytes().all(|b| b.is_ascii_hexdigit()) => {}
             _ => return None,
         }
         let hash = Sha256::digest(input.token.as_bytes());
