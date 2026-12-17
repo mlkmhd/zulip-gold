@@ -20,6 +20,7 @@ mod api_key_write;
 mod attachments;
 mod bot_reads;
 mod bot_storage;
+mod channel_create_write;
 pub mod channel_details;
 mod channel_email;
 mod device_write;
@@ -197,6 +198,7 @@ pub struct UserReadConfig<'a> {
     pub group_subgroups_writes: bool,
     pub group_deactivate_writes: bool,
     pub group_create_writes: bool,
+    pub channel_create_writes: bool,
     pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
@@ -404,6 +406,7 @@ pub async fn router_with_user_reads(
     let group_subgroups_writes = config.group_subgroups_writes;
     let group_deactivate_writes = config.group_deactivate_writes;
     let group_create_writes = config.group_create_writes;
+    let channel_create_writes = config.channel_create_writes;
     let group_membership_writes = config.group_membership_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
@@ -488,6 +491,7 @@ pub async fn router_with_user_reads(
                 || group_subgroups_writes
                 || group_deactivate_writes
                 || group_create_writes
+                || channel_create_writes
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -801,6 +805,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(group_membership_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(group_membership_write::SESSION_PATH, write);
+        }
+    }
+    if channel_create_writes {
+        let write = post(user_reads::write_channel_create)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(channel_create_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(channel_create_write::SESSION_PATH, write);
         }
     }
     if group_create_writes {

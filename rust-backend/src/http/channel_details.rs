@@ -93,6 +93,23 @@ macro_rules! projection_query {
     };
 }
 
+const CREATED_CHANNEL_SQL: &str = projection_query!(
+    "WITH visible AS (SELECT id FROM zulip.zerver_stream WHERE realm_id=$1 AND id=$2",
+    "",
+    ""
+);
+
+pub(super) async fn load_created_channel(
+    db: &impl tokio_postgres::GenericClient,
+    realm: i32,
+    id: i64,
+) -> Result<Value, Box<dyn Error + Send + Sync>> {
+    let row = db.query_one(CREATED_CHANNEL_SQL, &[&realm, &id]).await?;
+    let mut channel = project(&row, None)?;
+    channel.stream_weekly_traffic = None;
+    Ok(serde_json::to_value(channel)?)
+}
+
 const DETAILS_SQL: &str = projection_query!(
     concat!(
         "WITH RECURSIVE actor AS (

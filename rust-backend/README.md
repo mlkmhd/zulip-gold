@@ -2045,6 +2045,23 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Create channels through Rust
+
+Enable `ZULIP_RUST_CHANNEL_CREATE_WRITES=1` to handle
+`POST /api/v1/channels/create` and `POST /json/channels/create`. The listener
+supports public and private channels with no initial subscribers and default
+permission groups. It validates creation permissions, the topic and push
+settings and the folder within the authenticated realm. It creates the channel,
+recipient, administering group and audit record in one PostgreSQL transaction.
+It then publishes the full creation event to users with channel metadata access.
+
+Django handles requests with subscribers, custom permission groups, web-public
+visibility, custom retention or descriptions that require realm linkifiers.
+Use `channel-create-write-map.conf` and `channel-create-write-routes.conf` for the
+private staging realm. The `--channel-create` replay compares the two aliases,
+PostgreSQL rows, permission rejection, quota, activity, events and rollback
+against Django.
+
 ## Join and leave public channels through Rust
 
 Set `ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT` to Django's

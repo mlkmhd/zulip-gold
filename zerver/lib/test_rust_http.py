@@ -98,6 +98,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_GROUP_SUBGROUPS_WRITES", None)
     env.pop("ZULIP_RUST_GROUP_DEACTIVATE_WRITES", None)
     env.pop("ZULIP_RUST_GROUP_CREATE_WRITES", None)
+    env.pop("ZULIP_RUST_CHANNEL_CREATE_WRITES", None)
     env.pop("ZULIP_RUST_GROUP_MEMBERSHIP_WRITES", None)
     env.pop("ZULIP_RUST_REALM_PLAYGROUND_WRITES", None)
     env.pop("ZULIP_RUST_USER_GROUP_READ_PILOT", None)

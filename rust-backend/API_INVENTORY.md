@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۲۸ از ۱۷۱ عملیات OpenAPI (۷۴٫۹٪) و ۱۳۵ از ۱۹۰ عملیات صریح
-وب (۷۱٫۱٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۲۹ از ۱۷۱ عملیات OpenAPI (۷۵٫۴٪) و ۱۳۶ از ۱۹۰ عملیات صریح
+وب (۷۱٫۶٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -123,7 +123,8 @@
 | `GET /api/v1/bot_storage` و alias وب با `HEAD` متناظر                                                                 | خواندن همهٔ کلیدها یا کلیدهای درخواست‌شده برای ربات احرازشده                                          | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `DELETE /api/v1/bot_storage` و alias وب                                                                               | حذف اتمیک کلیدهای ربات احرازشده با `ZULIP_RUST_BOT_STORAGE_DELETES`                                   | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `PUT /api/v1/bot_storage` و alias وب                                                                                  | درج یا به‌روزرسانی گروهی با سهمیهٔ اتمیک و پرچم `ZULIP_RUST_BOT_STORAGE_UPDATES`                      | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
-| `POST /api/v1/users/me/subscriptions` و `POST /api/v1/channels/create` و aliasهای وب                                  | انتخاب رنگ هنگام ایجاد اشتراک با `ZULIP_RUST_STREAM_COLOR`                                            | Django                                                                            | Django               |
+| `POST /api/v1/channels/create` و alias وب | کانال عمومی یا خصوصی بدون مشترک اولیه، گروه‌های پیش‌فرض، پوشه، ممیزی و اعلان ایجاد | Rust آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/users/me/subscriptions` و aliasهای وب                                  | انتخاب رنگ هنگام ایجاد اشتراک با `ZULIP_RUST_STREAM_COLOR`                                            | Django                                                                            | Django               |
 | `GET /compatibility` و `HEAD /compatibility`                                                                          | handler مستقل HTTP                                                                                    | Rust مستقیم یا از پروکسی با `--rust-http-port` برای میزبان اصلی                   | Django               |
 
 پرچم‌ها با مقدار `1` فعال‌اند. این جدول مسیرهای مرتبط با HTTP را ثبت می‌کند.
@@ -755,7 +756,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/channel_folders`                               | `patch-channel-folders`                | `zerver.views.channel_folders.reorder_realm_channel_folders`                   | Rust اختیاری با واگذاری به Django                         |
 | `POST`   | `/api/v1/channel_folders/create`                        | `create-channel-folder`                | `zerver.views.channel_folders.create_channel_folder`                           | Rust اختیاری با واگذاری به Django                         |
 | `PATCH`  | `/api/v1/channel_folders/{channel_folder_id}`           | `update-channel-folder`                | `zerver.views.channel_folders.update_channel_folder`                           | Rust اختیاری با واگذاری به Django                         |
-| `POST`   | `/api/v1/channels/create`                               | `create-channel`                       | `zerver.views.streams.create_channel`                                          | Django                         |
+| `POST`   | `/api/v1/channels/create`                               | `create-channel`                       | `zerver.views.streams.create_channel`                                          | Rust آزمایشی با واگذاری به Django                         |
 | `DELETE` | `/api/v1/default_streams`                               | `remove-default-stream`                | `zerver.views.streams.remove_default_stream`                                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/default_streams`                               | `add-default-stream`                   | `zerver.views.streams.add_default_stream`                                      | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/dev_fetch_api_key`                             | `dev-fetch-api-key`                    | `zerver.views.development.dev_login.api_dev_fetch_api_key`                     | Django (توسعه)                 |
@@ -980,7 +981,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/channel_folders`                               | `GET`, `PATCH`           | `GET` در Rust اختیاری، نوشتن اختیاری با واگذاری به Django                          |
 | `/json/channel_folders/create`                        | `POST`                   | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/channel_folders/{channel_folder_id}`           | `PATCH`                  | Rust اختیاری با واگذاری به Django                                                          |
-| `/json/channels/create`                               | `POST`                   | Django                                                          |
+| `/json/channels/create`                               | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/default_stream_groups/create`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/default_stream_groups/{group_id}`              | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری به Django |
 | `/json/default_stream_groups/{group_id}/streams`      | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
