@@ -2431,6 +2431,22 @@ includes together. Run `tests/check_realm_domain_writes.py --multiuse-invites`
 in the isolated staging fixture to check assignment permissions, expiry,
 confirmation rows, accounting, recipients and rollback.
 
+## Deactivate user groups through Rust
+
+Set `ZULIP_RUST_GROUP_DEACTIVATE_WRITES=1` for `POST` requests on
+`/api/v1/user_groups/{id}/deactivate` and its `/json/` alias. PostgreSQL and
+RabbitMQ are required. Browser requests use signed sessions and CSRF.
+Rust checks group management rights, active supergroups, and group, channel and
+organization settings that reference the group directly or through an
+anonymous group. It saves the deactivation and audit entry together and sends
+the update and remove events in order. Django returns the existing errors for
+in-use groups and unsupported requests.
+
+Use the private nginx `group-deactivate-write-map.conf` and
+`group-deactivate-write-routes.conf` includes together. Run
+`tests/check_realm_domain_writes.py --group-deactivate` to compare authorization,
+state, references, audit entries, events and rollback.
+
 ## Create user groups with default permissions through Rust
 
 Set `ZULIP_RUST_GROUP_CREATE_WRITES=1` for `POST /api/v1/user_groups/create`

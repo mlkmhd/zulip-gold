@@ -46,6 +46,7 @@ mod emoji_request;
 mod export_consents;
 mod form;
 mod group_create_write;
+mod group_deactivate_write;
 #[doc(hidden)]
 pub mod group_detail_request;
 #[doc(hidden)]
@@ -185,6 +186,7 @@ pub struct UserReadConfig<'a> {
     pub local_push_token_writes: bool,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
+    pub group_deactivate_writes: bool,
     pub group_create_writes: bool,
     pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
@@ -388,6 +390,7 @@ pub async fn router_with_user_reads(
     let local_push_token_writes = config.local_push_token_writes;
     let push_registration_writes = config.push_registration_mobile_shards.is_some();
     let group_metadata_writes = config.group_metadata_writes;
+    let group_deactivate_writes = config.group_deactivate_writes;
     let group_create_writes = config.group_create_writes;
     let group_membership_writes = config.group_membership_writes;
     let realm_playground_writes = config.realm_playground_writes;
@@ -467,6 +470,7 @@ pub async fn router_with_user_reads(
                 || local_push_token_writes
                 || push_registration_writes
                 || group_metadata_writes
+                || group_deactivate_writes
                 || group_create_writes
                 || group_membership_writes
                 || realm_playground_writes
@@ -787,6 +791,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(group_create_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(group_create_write::SESSION_PATH, write);
+        }
+    }
+    if group_deactivate_writes {
+        let write = post(user_reads::write_group_deactivate)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(group_deactivate_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(group_deactivate_write::SESSION_PATH, write);
         }
     }
     if group_metadata_writes {
