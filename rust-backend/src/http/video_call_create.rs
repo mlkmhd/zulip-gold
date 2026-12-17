@@ -174,7 +174,7 @@ impl Policy {
     }
 }
 
-fn origin(value: &str) -> Option<String> {
+pub(super) fn origin(value: &str) -> Option<String> {
     if value.contains(['#', '\\', '?']) || value.chars().any(char::is_control) {
         return None;
     }
@@ -270,45 +270,60 @@ impl Request {
     }
 
     fn post(&self) -> Result<(u32, Vec<u8>), curl::Error> {
-        let mut client = Easy::new();
-        client.url(&self.url)?;
-        client.proxy(self.proxy.as_deref().unwrap_or(""))?;
-        if self.proxy.is_some() {
-            client.noproxy("")?;
-            let mut headers = List::new();
-            headers.append("X-Smokescreen-Role: video_calls")?;
-            client.proxy_headers(headers)?;
-        }
-        client.timeout(Duration::from_secs(if self.nextcloud_origin.is_some() {
-            10
-        } else {
-            5
-        }))?;
-        client.follow_location(false)?;
-        client.max_filesize(MAX_RESPONSE_BYTES as u64)?;
-        let mut headers = List::new();
-        headers.append("Content-Type: application/json")?;
-        headers.append(&format!("Authorization: {}", self.authorization))?;
-        if self.nextcloud_origin.is_some() {
-            headers.append("OCS-APIRequest: true")?;
-            headers.append("Accept: application/json")?;
-        }
-        client.http_headers(headers)?;
-        client.post_fields_copy(self.payload.to_string().as_bytes())?;
-        let mut body = Vec::new();
-        {
-            let mut transfer = client.transfer();
-            transfer.write_function(|bytes| {
-                if body.len() + bytes.len() > MAX_RESPONSE_BYTES {
-                    return Ok(0);
-                }
-                body.extend_from_slice(bytes);
-                Ok(bytes.len())
-            })?;
-            transfer.perform()?;
-        }
-        Ok((client.response_code()?, body))
+        let nextcloud = self.nextcloud_origin.is_some();
+        post_json(
+            &self.url,
+            &self.payload,
+            &self.authorization,
+            self.proxy.as_deref(),
+            nextcloud,
+            if nextcloud { 10 } else { 5 },
+        )
     }
+}
+
+pub(super) fn post_json(
+    url: &str,
+    payload: &Value,
+    authorization: &str,
+    proxy: Option<&str>,
+    nextcloud: bool,
+    timeout_secs: u64,
+) -> Result<(u32, Vec<u8>), curl::Error> {
+    let mut client = Easy::new();
+    client.url(url)?;
+    client.proxy(proxy.unwrap_or(""))?;
+    if proxy.is_some() {
+        client.noproxy("")?;
+        let mut headers = List::new();
+        headers.append("X-Smokescreen-Role: video_calls")?;
+        client.proxy_headers(headers)?;
+    }
+    client.timeout(Duration::from_secs(timeout_secs))?;
+    client.follow_location(false)?;
+    client.max_filesize(MAX_RESPONSE_BYTES as u64)?;
+    let mut headers = List::new();
+    headers.append("Content-Type: application/json")?;
+    headers.append(&format!("Authorization: {authorization}"))?;
+    if nextcloud {
+        headers.append("OCS-APIRequest: true")?;
+        headers.append("Accept: application/json")?;
+    }
+    client.http_headers(headers)?;
+    client.post_fields_copy(payload.to_string().as_bytes())?;
+    let mut body = Vec::new();
+    {
+        let mut transfer = client.transfer();
+        transfer.write_function(|bytes| {
+            if body.len() + bytes.len() > MAX_RESPONSE_BYTES {
+                return Ok(0);
+            }
+            body.extend_from_slice(bytes);
+            Ok(bytes.len())
+        })?;
+        transfer.perform()?;
+    }
+    Ok((client.response_code()?, body))
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

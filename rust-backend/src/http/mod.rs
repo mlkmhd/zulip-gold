@@ -105,6 +105,7 @@ mod invite_create;
 pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
+pub mod oauth_video_call;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
@@ -241,6 +242,7 @@ pub struct UserReadConfig<'a> {
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub bigbluebutton_links: bool,
     pub video_call_policy: Option<video_call_create::Policy>,
+    pub oauth_video_call_policy: Option<oauth_video_call::Policy>,
     pub event_register_policy: Option<event_register::Policy>,
     pub realm_deactivate_policy: Option<realm_deactivate::Policy>,
     pub user_deactivation_cache_manifest: Option<&'a Path>,
@@ -343,6 +345,7 @@ pub async fn router_with_user_reads(
     let browser_enabled = config.session.is_some();
     let bigbluebutton_links = config.bigbluebutton_links;
     let video_call_writes = config.video_call_policy.is_some();
+    let oauth_video_call_writes = config.oauth_video_call_policy.is_some();
     let event_register = config.event_register_policy.is_some();
     let realm_deactivates = config.realm_deactivate_policy.is_some();
     if realm_deactivates
@@ -707,6 +710,7 @@ pub async fn router_with_user_reads(
                 || message_render_pilot
                 || message_sends
                 || video_call_writes
+                || oauth_video_call_writes
                 || event_register
                 || realm_deactivates
                 || bot_storage_deletes
@@ -1541,6 +1545,26 @@ pub async fn router_with_user_reads(
         routes = routes.route(event_register::PATH, register.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(event_register::SESSION_PATH, register);
+        }
+    }
+    if oauth_video_call_writes {
+        let create = post(user_reads::create_oauth_video_call)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        for path in [
+            "/api/v1/calls/google_meet/create",
+            "/api/v1/calls/webex/create",
+            "/api/v1/calls/zoom/create",
+        ] {
+            routes = routes.route(path, create.clone());
+        }
+        if browser_enabled && web_writes_enabled {
+            for path in [
+                "/json/calls/google_meet/create",
+                "/json/calls/webex/create",
+                "/json/calls/zoom/create",
+            ] {
+                routes = routes.route(path, create.clone());
+            }
         }
     }
     if video_call_writes {

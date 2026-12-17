@@ -132,7 +132,10 @@ use super::{
     user_status_write::{self, StatusWrite, Target as StatusTarget},
     visible_target::event_viewers,
 };
-use super::{event_register, invite_create, realm_deactivate, video_call_create, welcome_message};
+use super::{
+    event_register, invite_create, oauth_video_call, realm_deactivate, video_call_create,
+    welcome_message,
+};
 
 use crate::draft_input::{self, ParseError};
 
@@ -191,6 +194,7 @@ enum Endpoint {
     ChannelEmail(channel_email::Request),
     BigBlueButtonLink,
     VideoCallCreate(video_call_create::Provider),
+    OAuthVideoCall(oauth_video_call::Provider),
     EventRegister,
     RealmDeactivate,
     ChannelTopics(Option<i64>),
@@ -303,6 +307,7 @@ enum WriteOperation<'a> {
     SendMessage(&'a message_send::Input),
     SendWelcomeMessage(&'a str),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
+    OAuthVideoCall(&'a oauth_video_call::Input),
     RegisterEvents(&'a event_register::Input),
     DeactivateRealm(&'a realm_deactivate::Change),
     WriteMessageContent(&'a MessageContentChange),
@@ -377,6 +382,7 @@ impl WriteOperation<'_> {
                 | Self::SendMessage(_)
                 | Self::SendWelcomeMessage(_)
                 | Self::CreateVideoCall(..)
+                | Self::OAuthVideoCall(_)
                 | Self::RegisterEvents(_)
                 | Self::DeactivateRealm(_)
                 | Self::WriteMessageFlags(_)
@@ -475,6 +481,7 @@ impl Endpoint {
             Self::ChannelId => "json_get_stream_id",
             Self::BigBlueButtonLink => "get_bigbluebutton_url",
             Self::VideoCallCreate(provider) => provider.activity_name(),
+            Self::OAuthVideoCall(provider) => provider.activity_name(),
             Self::EventRegister => "events_register_backend",
             Self::RealmDeactivate => "deactivate_realm",
             Self::ChannelEmail(_) => "get_stream_email_address",
@@ -748,6 +755,7 @@ impl Endpoint {
             | Self::SubscriptionSettings
             | Self::BigBlueButtonLink
             | Self::VideoCallCreate(_)
+            | Self::OAuthVideoCall(_)
             | Self::EventRegister
             | Self::RealmDeactivate
             | Self::ChannelEmail(_)
@@ -1171,6 +1179,7 @@ pub(super) struct UserReads {
     own_subscription_write_limit: Option<usize>,
     invite_resend_policy: Option<Arc<invite_resend::Policy>>,
     video_call_policy: Option<Arc<video_call_create::Policy>>,
+    oauth_video_call_policy: Option<Arc<oauth_video_call::Policy>>,
     event_register_policy: Option<Arc<event_register::Policy>>,
     realm_deactivate_policy: Option<Arc<realm_deactivate::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
@@ -1430,7 +1439,9 @@ impl UserReads {
             None if settings.event_register_policy.is_some() => {
                 return Err("Event registration requires ZULIP_RUST_AMQP_URL".into());
             }
-            None if settings.video_call_policy.is_some() => {
+            None if settings.video_call_policy.is_some()
+                || settings.oauth_video_call_policy.is_some() =>
+            {
                 return Err("Video call creation requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.invite_resend_policy.is_some() => {
@@ -1634,6 +1645,7 @@ impl UserReads {
             own_subscription_write_limit: settings.own_subscription_write_limit,
             invite_resend_policy: settings.invite_resend_policy.map(Arc::new),
             video_call_policy: settings.video_call_policy.map(Arc::new),
+            oauth_video_call_policy: settings.oauth_video_call_policy.map(Arc::new),
             event_register_policy: settings.event_register_policy.map(Arc::new),
             realm_deactivate_policy: settings.realm_deactivate_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
@@ -2676,6 +2688,7 @@ fn credentials(headers: &HeaderMap) -> Result<Credentials, ApiError> {
 
 enum ApiError {
     VideoCall(video_call_create::Provider, video_call_create::Failure),
+    OAuthVideoCall(oauth_video_call::Provider, oauth_video_call::Failure),
     MissingAuthentication,
     Csrf(String),
     Unauthorized(&'static str),
@@ -3084,6 +3097,36 @@ pub(super) async fn register_events(
         headers,
         Some((WriteOperation::RegisterEvents(&input), Ok(form))),
         Some(Endpoint::EventRegister),
+    )
+    .await
+}
+
+pub(super) async fn create_oauth_video_call(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let provider = match uri.path().rsplit('/').nth(1) {
+        Some("google_meet") => oauth_video_call::Provider::GoogleMeet,
+        Some("webex") => oauth_video_call::Provider::Webex,
+        Some("zoom") => oauth_video_call::Provider::Zoom,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let Ok(form) = Form::parse(request).await else {
+        return oauth_video_call::django_fallback(browser);
+    };
+    let Some(input) = oauth_video_call::Input::from_form(provider, &form) else {
+        return oauth_video_call::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::OAuthVideoCall(&input), Ok(form))),
+        Some(Endpoint::OAuthVideoCall(provider)),
     )
     .await
 }
@@ -6157,7 +6200,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
-            Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_) | WriteOperation::DeactivateRealm(_)) => endpoint.activity_name(),
+            Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_) | WriteOperation::DeactivateRealm(_) | WriteOperation::OAuthVideoCall(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
@@ -6270,6 +6313,7 @@ async fn respond_with_target(
         let mut prepared_send = None;
         let mut welcome_writer = None;
         let mut prepared_welcome = None;
+        let mut prepared_oauth = None;
         let mut typing_notice = None;
         let mut history = None;
         let mut message = None;
@@ -6799,6 +6843,15 @@ async fn respond_with_target(
                 }
                 prepared_attachment = Some(tx);
             }
+            if let Some(WriteOperation::OAuthVideoCall(input)) = write {
+                let policy = state.oauth_video_call_policy.as_deref().expect("OAuth video calls configured");
+                prepared_oauth = policy.prepare(&database, user.id, user.realm_id, input.provider)
+                    .await.map_err(ApiError::database_unavailable)?;
+                if prepared_oauth.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(WriteOperation::RegisterEvents(input)) = write
                 && !input.supported(&database, user.id, user.realm_id).await?
             {
@@ -7283,6 +7336,15 @@ async fn respond_with_target(
                 }
                 prepared_attachment = Some(tx);
             }
+            if let Some(WriteOperation::OAuthVideoCall(input)) = write {
+                let policy = state.oauth_video_call_policy.as_deref().expect("OAuth video calls configured");
+                prepared_oauth = policy.prepare(&database, user.id, user.realm_id, input.provider)
+                    .await.map_err(ApiError::database_unavailable)?;
+                if prepared_oauth.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(WriteOperation::RegisterEvents(input)) = write
                 && !input.supported(&database, user.id, user.realm_id).await?
             {
@@ -7420,6 +7482,35 @@ async fn respond_with_target(
                 let fields = &data[1..data.len() - 1];
                 let extra = ignored_parameters(&form, event_register::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
+            }
+            if let (WriteOperation::OAuthVideoCall(input), Some(prepared)) = (write, prepared_oauth) {
+                let provider = input.provider;
+                let auth = match prepared {
+                    oauth_video_call::Preparation::Error(error) => return Err(ApiError::OAuthVideoCall(provider, error)),
+                    oauth_video_call::Preparation::Call(auth) => auth,
+                };
+                let url = match auth.call(input, &database).await {
+                    Ok(url) => url,
+                    Err(oauth_video_call::Failure::InvalidToken) => {
+                        let policy = state.oauth_video_call_policy.as_ref().expect("OAuth video calls configured");
+                        let activity = state.activity.as_ref().expect("OAuth video calls require RabbitMQ");
+                        let mut writer = state.database.writer().await.map_err(ApiError::database_unavailable)?;
+                        let tx = writer.transaction().await?;
+                        if let Some((cache, event)) = auth.invalidate(&tx, (user_id, realm_id), provider).await? {
+                            let queues = activity.notification_queues(realm_id, &[user_id]).await.ok_or(ApiError::NotificationUnavailable)?;
+                            policy.manifest.invalidate(&cache).await.map_err(ApiError::database_unavailable)?;
+                            tx.commit().await?;
+                            let cache_result = policy.manifest.invalidate(&cache).await;
+                            activity.notify_queues(queues, event).await.map_err(|_| ApiError::NotificationUnavailable)?;
+                            cache_result.map_err(ApiError::database_unavailable)?;
+                        }
+                        return Err(ApiError::OAuthVideoCall(provider, oauth_video_call::Failure::InvalidToken));
+                    }
+                    Err(error) => return Err(ApiError::OAuthVideoCall(provider, error)),
+                };
+                let url = serde_json::to_string(&url).expect("video call URL serializes");
+                let extra = ignored_parameters(&form, input.fields());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"url\":{url}{extra}}}\n"));
             }
             if let WriteOperation::CreateVideoCall(provider, input) = write {
                 let policy = state.video_call_policy.as_deref().expect("video call creation configured");
@@ -8785,6 +8876,7 @@ async fn respond_with_target(
                 | WriteOperation::SendMessage(_)
                 | WriteOperation::SendWelcomeMessage(_)
                 | WriteOperation::CreateVideoCall(..)
+                | WriteOperation::OAuthVideoCall(_)
                 | WriteOperation::RegisterEvents(_)
                 | WriteOperation::DeactivateRealm(_)
                 | WriteOperation::WriteMessageFlags(_)
@@ -8892,6 +8984,7 @@ async fn respond_with_target(
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::BigBlueButtonLink => bigbluebutton_link::django_fallback(browser),
             Endpoint::VideoCallCreate(_) => video_call_create::django_fallback(browser),
+            Endpoint::OAuthVideoCall(_) => oauth_video_call::django_fallback(browser),
             Endpoint::EventRegister => event_register::django_fallback(browser),
             Endpoint::RealmDeactivate => realm_deactivate::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
@@ -9339,6 +9432,7 @@ fn error_response(
             | Endpoint::ChannelId
             | Endpoint::BigBlueButtonLink
             | Endpoint::VideoCallCreate(_)
+            | Endpoint::OAuthVideoCall(_)
             | Endpoint::EventRegister
             | Endpoint::RealmDeactivate
             | Endpoint::ChannelEmail(_)
@@ -9416,6 +9510,9 @@ fn error_response(
     }
     let (status, code, message) = match error {
         ApiError::VideoCall(_, ref why) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", why.message()),
+        ApiError::OAuthVideoCall(_, ref why) => {
+            (StatusCode::BAD_REQUEST, why.code(), why.message())
+        }
         ApiError::Csrf(_) => (StatusCode::FORBIDDEN, "CSRF_FAILED", "CSRF error: {reason}"),
         ApiError::MissingAuthentication => (
             StatusCode::UNAUTHORIZED,
@@ -9801,6 +9898,9 @@ fn error_response(
     let translated = locales.gettext(language, message);
     let message = match &error {
         ApiError::VideoCall(provider, why) => why.render(translated, *provider),
+        ApiError::OAuthVideoCall(provider, _) => {
+            translated.replace("{provider_name}", provider.name())
+        }
         ApiError::MissingProfileField(id) => translated.replace("{id}", &id.to_string()),
         ApiError::SubscriptionRequired(id) => translated.replace("{channel_id}", &id.to_string()),
         ApiError::MissingReadTopic(topic) => translated.replace("{topic}", topic),
@@ -9920,10 +10020,15 @@ fn error_response(
         ApiError::RateLimited(seconds) => {
             (format!(",\"retry-after\":{seconds:?}"), "Accept-Language")
         }
-        ApiError::ChannelListMissingBotOwner | ApiError::VideoCall(..) if browser => {
+        ApiError::ChannelListMissingBotOwner
+        | ApiError::VideoCall(..)
+        | ApiError::OAuthVideoCall(..)
+            if browser =>
+        {
             (String::new(), "Accept-Language, Cookie")
         }
         ApiError::VideoCall(..)
+        | ApiError::OAuthVideoCall(..)
         | ApiError::Form(_)
         | ApiError::InvalidStatusEmoji(_)
         | ApiError::SnippetNotFound

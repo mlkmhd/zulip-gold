@@ -337,6 +337,7 @@ def main() -> None:
     additional.add_argument("--welcome-message", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
     additional.add_argument("--video-call-create", action="store_true")
+    additional.add_argument("--oauth-video-call", action="store_true")
     additional.add_argument("--event-register", action="store_true")
     additional.add_argument("--realm-deactivate", action="store_true")
     additional.add_argument(
@@ -514,6 +515,7 @@ def main() -> None:
         or args.user_name_writes
         or args.bigbluebutton_link
         or args.video_call_create
+        or args.oauth_video_call
         or args.event_register
         or args.user_deactivate
         or args.user_reactivate
@@ -845,6 +847,12 @@ def main() -> None:
         from check_event_register import exercise as exercise_event_register
 
         flag, routes_map, check = REGISTER_CONFIG, REGISTER_MAP, exercise_event_register
+    elif args.oauth_video_call:
+        from check_oauth_video_call import CONFIG as OAUTH_VIDEO_CONFIG
+        from check_oauth_video_call import MAP as OAUTH_VIDEO_MAP
+        from check_oauth_video_call import exercise as exercise_oauth_video
+
+        flag, routes_map, check = OAUTH_VIDEO_CONFIG, OAUTH_VIDEO_MAP, exercise_oauth_video
     elif args.video_call_create:
         from check_video_call_create import MAP as VIDEO_MAP
         from check_video_call_create import exercise as exercise_video_call
@@ -1045,12 +1053,18 @@ def main() -> None:
 
             cache_environment = register_environment
             check = partial(check, tornado)
-        if args.video_call_create:
+        if args.video_call_create or args.oauth_video_call:
             from check_video_call_create import mock_provider
 
             provider = stack.enter_context(mock_provider())
-            video_settings = provider.settings()
-            cache_environment = provider.environment
+            if args.oauth_video_call:
+                from check_oauth_video_call import oauth_environment, settings_for
+
+                video_settings = settings_for(provider)
+                cache_environment = partial(oauth_environment, provider)
+            else:
+                video_settings = provider.settings()
+                cache_environment = provider.environment
             check = partial(check, provider)
         with (
             shared_cache(stage, args.memcached),

@@ -3024,6 +3024,26 @@ response, quota and activity for both API and web aliases.
 Enable `video-call-create-map.conf` and `video-call-create-routes.conf` together
 and run `check_realm_domain_writes.py --video-call-create` in the private fixture.
 
+## Create Google Meet, Webex and Zoom calls through Rust
+
+Set `ZULIP_RUST_OAUTH_VIDEO_CALL_CONFIG` to a private JSON file with
+`google_meet_endpoint`, `webex_room_endpoint`, `webex_meeting_endpoint`
+and `zoom_meeting_endpoint` from the effective OAuth provider settings.
+Omit the endpoints for unconfigured providers. Webex uses both endpoint URLs
+on the same origin. Set `zoom_server_account_configured` according to Django's
+Zoom configuration, and set `profile_cache_manifest` to the file used by
+the user profile cache invalidator.
+
+Rust uses the authenticated user's current bearer token and handles Webex
+public rooms and personal-room meetings. A provider `401` clears the same
+token from the profile and emits the private notification. A token that
+needs a refresh, and Zoom server-account authorization, use Django.
+
+Enable `oauth-video-call-map.conf` with `oauth-video-call-routes.conf`.
+Run `check_realm_domain_writes.py --oauth-video-call` in the private fixture
+with a loopback provider to compare request payloads, response headers and
+private token events.
+
 ## Create BigBlueButton join links through Rust
 
 Set `ZULIP_RUST_BIGBLUEBUTTON_LINKS=1` and configure the Django signing key.

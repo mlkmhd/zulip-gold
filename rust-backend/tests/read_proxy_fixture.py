@@ -328,7 +328,7 @@ def private_read_proxy(
     closed_realm_creation: bool = False,
     disable_billing: bool = False,
     enqueue_email: bool = False,
-    video_call_settings: dict[str, str] | None = None,
+    video_call_settings: dict[str, str | None] | None = None,
     event_register_worker: tuple[int, str] | None = None,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
@@ -469,13 +469,17 @@ http {{
     if video_call_settings is not None:
         assert settings.TEST_SUITE and not settings.PRODUCTION
         origins = [
-            video_call_settings[key] for key in ("NEXTCLOUD_SERVER", "CONSTRUCTOR_GROUPS_URL")
+            value
+            for key, value in video_call_settings.items()
+            if value is not None and key.endswith(("_URL", "_SERVER"))
         ]
-        assert all(urlsplit(origin).hostname == "127.0.0.1" for origin in origins)
+        assert origins and all(urlsplit(origin).hostname == "127.0.0.1" for origin in origins)
         call_settings = (
             "from django.conf import settings\n"
             "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
             "settings.DEVELOPMENT = True\n"
+            "import os\n"
+            "os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'\n"
             + "".join(
                 f"setattr(settings, {key!r}, {value!r})\n"
                 for key, value in video_call_settings.items()

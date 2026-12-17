@@ -245,6 +245,7 @@ async fn verify_tcp(root: &Path) {
         realm_asset_policy: None,
         bigbluebutton_links: false,
         video_call_policy: None,
+        oauth_video_call_policy: None,
         event_register_policy: None,
         realm_deactivate_policy: None,
         user_deactivation_cache_manifest: None,
