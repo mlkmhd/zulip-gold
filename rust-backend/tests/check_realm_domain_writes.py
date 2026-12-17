@@ -336,6 +336,7 @@ def main() -> None:
     )
     additional.add_argument("--welcome-message", action="store_true")
     additional.add_argument("--onboarding-write", action="store_true")
+    additional.add_argument("--zcommand", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
     additional.add_argument("--video-call-create", action="store_true")
     additional.add_argument("--oauth-video-call", action="store_true")
@@ -487,6 +488,7 @@ def main() -> None:
         or args.message_read
         or args.message_read_all
         or args.user_settings
+        or args.zcommand
         or args.muted_users
         or args.default_channels
         or args.message_interactions
@@ -1064,6 +1066,12 @@ def main() -> None:
         from check_muted_user_writes import exercise as exercise_muted_users
 
         flag, routes_map, check = CACHE_FLAG, MUTED_USER_MAP, exercise_muted_users
+    elif args.zcommand:
+        from check_user_settings_writes import CACHE_FLAG, cache_environment
+        from check_zcommand import MAP as ZCOMMAND_MAP
+        from check_zcommand import exercise as exercise_zcommand
+
+        flag, routes_map, check = CACHE_FLAG, ZCOMMAND_MAP, exercise_zcommand
     elif args.user_settings:
         from check_user_settings_writes import CACHE_FLAG, cache_environment
         from check_user_settings_writes import MAP as USER_SETTINGS_MAP

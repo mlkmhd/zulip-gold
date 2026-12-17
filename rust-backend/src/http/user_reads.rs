@@ -194,6 +194,7 @@ enum Endpoint {
     MessageFlagsNarrow,
     MarkChannelRead,
     UserSettings,
+    ZCommand,
     ChannelId,
     ChannelEmail(channel_email::Request),
     BigBlueButtonLink,
@@ -327,6 +328,7 @@ enum WriteOperation<'a> {
     MarkChannelRead(&'a ChannelReadSelection),
     MarkAllRead,
     UserSettings(&'a UserSettingsChange),
+    ZCommand(&'a user_settings_write::Command),
     UpdatePresence(PresenceUpdate),
     WriteTyping(&'a Typing),
     CreateNavigationView,
@@ -394,6 +396,7 @@ impl WriteOperation<'_> {
                 | Self::RegisterEvents(_)
                 | Self::DeactivateRealm(_)
                 | Self::OnboardingWrite(_)
+                | Self::ZCommand(_)
                 | Self::TestPush(_)
                 | Self::E2eeTestPush(_)
                 | Self::WriteMessageFlags(_)
@@ -488,6 +491,7 @@ impl Endpoint {
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
             Self::UserSettings => unreachable!("setting writes select the activity name"),
+            Self::ZCommand => "zcommand_backend",
             Self::PushRegistrationWrite => "register_push_device",
             Self::ChannelId => "json_get_stream_id",
             Self::BigBlueButtonLink => "get_bigbluebutton_url",
@@ -787,6 +791,7 @@ impl Endpoint {
             | Self::MessageFlags
             | Self::MarkChannelRead
             | Self::UserSettings
+            | Self::ZCommand
             | Self::PresencePing
             | Self::Typing
             | Self::MessageInteraction
@@ -2525,26 +2530,28 @@ impl UserReads {
         change: &UserSettingsChange,
         user: i32,
         realm: i32,
-    ) -> Result<(), ApiError> {
+    ) -> Result<bool, ApiError> {
         let fields: Vec<_> = change.setting_names().collect();
         if fields.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let mut writer = self
             .database
             .writer()
             .await
             .map_err(ApiError::database_unavailable)?;
+        let mut changed = false;
         if change.is_general() {
             for field in fields {
-                self.save_user_settings_in_transaction(
-                    change,
-                    writer.transaction().await?,
-                    user,
-                    realm,
-                    &[field],
-                )
-                .await?;
+                changed |= self
+                    .save_user_settings_in_transaction(
+                        change,
+                        writer.transaction().await?,
+                        user,
+                        realm,
+                        &[field],
+                    )
+                    .await?;
             }
         } else {
             self.save_user_settings_in_transaction(
@@ -2556,7 +2563,7 @@ impl UserReads {
             )
             .await?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     async fn save_user_settings_in_transaction(
@@ -2566,7 +2573,7 @@ impl UserReads {
         user: i32,
         realm: i32,
         fields: &[&'static str],
-    ) -> Result<(), ApiError> {
+    ) -> Result<bool, ApiError> {
         let cache = UserCache::prepare(&transaction, user, realm, change.is_general())
             .await?
             .ok_or(ApiError::MissingAuthentication)?;
@@ -2574,9 +2581,10 @@ impl UserReads {
         for field in fields {
             events.extend(change.update(&transaction, user, realm, field).await?);
         }
-        if change.is_general() && events.is_empty() {
+        let changed = !events.is_empty();
+        if change.is_general() && !changed {
             transaction.commit().await?;
-            return Ok(());
+            return Ok(false);
         }
         let path = self
             .user_settings_cache_manifest
@@ -2607,7 +2615,7 @@ impl UserReads {
                     })?;
             }
         }
-        invalidation
+        invalidation.map(|()| changed)
     }
 
     async fn invalidate_realm_emoji_cache(&self, realm: i32) -> Result<(), ApiError> {
@@ -5120,6 +5128,36 @@ pub(super) async fn write_realm_user_defaults(
     .await
 }
 
+pub(super) async fn zcommand(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return user_settings_write::command_fallback(browser);
+    };
+    if form
+        .post_value("method")
+        .is_some_and(|method| method != "POST")
+    {
+        return user_settings_write::command_fallback(browser);
+    }
+    let Some(command) = user_settings_write::Command::from_form(&form) else {
+        return user_settings_write::command_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::ZCommand(&command), Ok(form))),
+        Some(Endpoint::ZCommand),
+    )
+    .await
+}
+
 pub(super) async fn write_user_settings(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -6434,6 +6472,7 @@ async fn respond_with_target(
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
             Some(WriteOperation::UserSettings(change)) => change.activity_name(),
+            Some(WriteOperation::ZCommand(_)) => endpoint.activity_name(),
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
@@ -6783,7 +6822,7 @@ async fn respond_with_target(
                 delegate = true;
                 return Ok(String::new());
             }
-            if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_))) {
+            if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_) | WriteOperation::ZCommand(_))) {
                 delegate = true;
                 return Ok(String::new());
             }
@@ -7314,7 +7353,7 @@ async fn respond_with_target(
                 delegate = true;
                 return Ok(String::new());
             }
-            if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_))) {
+            if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_) | WriteOperation::ZCommand(_))) {
                 delegate = true;
                 return Ok(String::new());
             }
@@ -8358,6 +8397,17 @@ async fn respond_with_target(
                 state.update_muted_user(change, user_id, realm_id).await?;
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
+            if let WriteOperation::ZCommand(command) = write {
+                let changed = if let Some(change) = command.change() {
+                    state.save_user_settings(change, user_id, realm_id).await?
+                } else {
+                    false
+                };
+                let msg = serde_json::to_string(command.message(changed)).expect("command response serializes");
+                let fields = if form.has_query_client() { &["command", "client"][..] } else { &["command"][..] };
+                let extra = ignored_parameters(&form, fields);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":{msg}{extra}}}\n"));
+            }
             if let WriteOperation::UserSettings(change) = write {
                 state.save_user_settings(change, user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, &change.processed(&form));
@@ -9201,6 +9251,7 @@ async fn respond_with_target(
                 | WriteOperation::MarkChannelRead(_)
                 | WriteOperation::MarkAllRead
                 | WriteOperation::UserSettings(_)
+                | WriteOperation::ZCommand(_)
                 | WriteOperation::UpdatePresence(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
@@ -9337,6 +9388,7 @@ async fn respond_with_target(
             Endpoint::InviteCreate => invite_create::django_fallback(browser),
             Endpoint::MultiuseInviteWrite => multiuse_invite_write::django_fallback(browser),
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
+            Endpoint::ZCommand => user_settings_write::command_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::ReadMessage(_)
@@ -9749,6 +9801,7 @@ fn error_response(
             | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead
             | Endpoint::UserSettings
+            | Endpoint::ZCommand
             | Endpoint::ChannelId
             | Endpoint::BigBlueButtonLink
             | Endpoint::VideoCallCreate(_)

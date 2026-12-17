@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۱ از ۱۷۱ عملیات OpenAPI (۹۴٫۲٪) و ۱۷۷ از ۱۹۰ عملیات صریح
-وب (۹۳٫۲٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۱ از ۱۷۱ عملیات OpenAPI (۹۴٫۲٪) و ۱۷۸ از ۱۹۰ عملیات صریح
+وب (۹۳٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -128,6 +128,7 @@
 | `POST /api/v1/mobile_push/test_notification` و alias وب | اعلان آزمایشی APNs و FCM برای دستگاه‌های کاربر و تطبیق پاسخ پراکسی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/mobile_push/e2ee/test_notification` و alias وب | رمزنگاری اعلان آزمایشی، پردازش تأیید پراکسی و ثبت وضعیت push | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/jwt/fetch_api_key` | اعتبارسنجی JWT سازمان، بازگرداندن کلید حساب انسانی فعال و ثبت فعالیت | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/zcommand` و alias وب | فرمان `ping` و تغییر پوسته و عرض صفحه با ثبت ممیزی و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/dev_list_users` با `HEAD` متناظر | فهرست حساب‌های فعال مخصوص توسعه بر اساس نقش، نشانی سازمان و سقف حساب‌های اضافی | Rust در استقرار توسعه با واگذاری به Django | Django |
 | ثبت و حذف دستگاه مشتری در API و وب | احراز هویت Basic یا نشست، CSRF، بررسی مالکیت دستگاه و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/deactivate` و alias وب | غیرفعال‌سازی سازمان عادی به درخواست مالک، ممیزی، پاک‌سازی نشست و کار ایمیل مالک | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -978,7 +979,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Rust آزمایشی با واگذاری به Django | —                            |
 | `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
-| `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Django                     | —                            |
+| `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Rust آزمایشی با واگذاری به Django | —                            |
 | `POST`   | `/api/v1/zulip-services/verify/{access_token}/`    | `zerver.views.push_notifications.self_hosting_registration_transfer_challenge_verify` | Django                     | —                            |
 
 ## مسیرهای وب زیر `/json/`
@@ -1120,7 +1121,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/{user_id}/reactivate`                    | `POST`                   | Rust آزمایشی با واگذاری                                                          |
 | `/json/users/{user_id}/status`                        | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |
 | `/json/users/{user_id}/subscriptions/{stream_id}`     | `GET`                    | Rust اختیاری                                                    |
-| `/json/zcommand`                                      | `POST`                   | Django                                                          |
+| `/json/zcommand`                                      | `POST`                   | Rust آزمایشی با واگذاری به Django |
 
 ## مسیرهای داخلی و مسیرهای ویژهٔ بدون پیشوند API
 

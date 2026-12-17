@@ -2790,6 +2790,18 @@ from the effective Django settings. Use `api-jwt-map.conf` and
 `check_realm_domain_writes.py --api-jwt` with synthetic keys to compare
 authentication, selective routing, activity, headers, and rollback.
 
+## Run slash commands through Rust
+
+The settings writer also serves `POST /api/v1/zcommand` and its web alias.
+`/ping`, `/dark`, `/light`, `/fluid-width`, and `/fixed-width` reuse the
+existing settings policy, audit log, cache invalidation, and private event
+delivery. A repeated setting command returns the existing mode without
+adding an audit row or event. Invalid inputs use Django's response.
+
+Use the same `ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST` as the settings
+writer, with `zcommand-map.conf` and `zcommand-routes.conf` in the staged
+proxy. Run `check_realm_domain_writes.py --zcommand` to replay both aliases.
+
 ## List development login users through Rust
 
 Set `ZULIP_RUST_DEV_USER_LIST_CONFIG` only in development. The policy uses

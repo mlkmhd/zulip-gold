@@ -97,7 +97,86 @@ pub(super) enum Target {
 
 enum Setting {
     Boolean(bool),
+    SmallInteger(i16),
     Text(String),
+}
+
+pub(super) struct Command {
+    change: Option<Change>,
+    changed: &'static str,
+    unchanged: &'static str,
+}
+
+impl Command {
+    pub fn from_form(form: &Form) -> Option<Self> {
+        let (field, value, changed, unchanged) = match form.value("command")? {
+            "/ping" => {
+                return Some(Self {
+                    change: None,
+                    changed: "",
+                    unchanged: "",
+                });
+            }
+            "/dark" => (
+                "color_scheme",
+                Setting::SmallInteger(2),
+                "Changed to dark theme! To revert dark theme, type `/light`.",
+                "You are still in dark theme.",
+            ),
+            "/light" => (
+                "color_scheme",
+                Setting::SmallInteger(3),
+                "Changed to light theme! To revert light theme, type `/dark`.",
+                "You are still in light theme.",
+            ),
+            "/fluid-width" => (
+                "fluid_layout_width",
+                Setting::Boolean(true),
+                "Changed to fluid-width mode! To revert fluid-width mode, type `/fixed-width`.",
+                "You are still in fluid width mode.",
+            ),
+            "/fixed-width" => (
+                "fluid_layout_width",
+                Setting::Boolean(false),
+                "Changed to fixed-width mode! To revert fixed-width mode, type `/fluid-width`.",
+                "You are still in fixed width mode.",
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            change: Some(Change {
+                target: Target::General,
+                values: vec![(field, value)],
+            }),
+            changed,
+            unchanged,
+        })
+    }
+
+    pub fn change(&self) -> Option<&Change> {
+        self.change.as_ref()
+    }
+
+    pub fn message(&self, changed: bool) -> &'static str {
+        if changed {
+            self.changed
+        } else {
+            self.unchanged
+        }
+    }
+}
+
+pub(super) fn command_fallback(browser: bool) -> Response {
+    let location = if browser {
+        "@zulip_django_zcommand_web"
+    } else {
+        "@zulip_django_zcommand_api"
+    };
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", location)],
+    )
+        .into_response()
 }
 
 pub(super) struct Change {
@@ -229,6 +308,7 @@ impl Change {
             serde_json::from_str(previous.try_get(0)?).expect("database formatted JSON value");
         let result = match value {
             Setting::Boolean(value) => json!(value),
+            Setting::SmallInteger(value) => json!(value),
             Setting::Text(value) => json!(value),
         };
         if self.is_general() && result == previous {
@@ -237,6 +317,7 @@ impl Change {
         let query = format!("UPDATE zulip.zerver_userprofile SET {field} = $1 WHERE id = $2");
         match value {
             Setting::Boolean(value) => transaction.execute(&query, &[value, &user]).await?,
+            Setting::SmallInteger(value) => transaction.execute(&query, &[value, &user]).await?,
             Setting::Text(value) => transaction.execute(&query, &[value, &user]).await?,
         };
         if !self.is_general() {

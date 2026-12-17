@@ -1144,6 +1144,12 @@ pub async fn router_with_user_reads(
         }
     }
     if user_settings_writes {
+        let command =
+            post(user_reads::zcommand).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route("/api/v1/zcommand", command.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route("/json/zcommand", command);
+        }
         let general = patch(user_reads::write_user_settings)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         let display = patch(user_reads::write_web_display_preferences)
