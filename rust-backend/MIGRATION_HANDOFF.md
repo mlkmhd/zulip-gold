@@ -14104,3 +14104,28 @@ events over 24 warmed samples per route. Median API creation took
 13.45 ms in Rust and 37.13 ms in Django. Session edits took 14.31 ms
 and 36.41 ms respectively. The Rust suite overlapped the start of
 the benchmark, so the timings are indicative.
+
+### Download URLs in scheduled messages
+
+Rust preserves query strings and fragments in document anchors, escapes
+ampersands and uses the path alone for attachment access. Encoded
+spaces and non-ASCII bytes remain encoded in the lookup. The file
+types now include source code and configuration files. Django's
+video check sees the entire URL, so ambiguous extensions in a query
+still go to Django. The 16-path limit now spans separate quotes too.
+
+The differential compared HTML and potential upload paths for 5,184
+accepted inputs among 13,464 generated cases. All matched Django.
+The TLS replay used download URLs across private history and receipt
+checks, membership changes and public access. It verified a literal
+`%20` path in a Rust source file link and the escaped query in HTML.
+Composition and rollback covered 461 requests and 150 private events.
+The accounting run saw 51 activity records and 51 Redis charges for
+51 requests, with 24 owner events for successful writes.
+
+Both Clippy configurations, focused type and lint checks, 369 Rust
+tests (17 ignored) and 311 serial Django tests passed. A benchmark
+using absolute download URLs in lists checked the upstream, attachment,
+HTML and owner events. Over 24 warmed samples per route, API creation
+took a median 15.45 ms in Rust and 28.36 ms in Django. Session edits
+took 14.39 ms and 31.62 ms respectively.

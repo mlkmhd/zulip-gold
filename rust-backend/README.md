@@ -846,10 +846,16 @@ six leading hashes, horizontal rules and Markdown tables. It normalizes
 CRLF and CR for rendering and preserves internal line endings in storage.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
+The writer also accepts source and configuration files such as `.rs`,
+`.py`, `.yaml` and `.toml`. Simple download queries and fragments
+stay in the rendered URL. The attachment lookup uses only the path,
+preserving encoded spaces and non-ASCII bytes. A suffix that could
+trigger a video preview, such as `?name=video.mp4`, still goes to Django.
 Rust normalizes and truncates the text before
 collecting links. It ignores document syntax inside code spans. Nested
 inline markup and unsupported block syntax go to Django. More than 16 distinct
-document paths go to Django to bound sequential lookups in the writer.
+document paths across all blocks, including quotes, go to Django to
+bound sequential lookups in the writer.
 Tables can have outer pipes and per-column alignment. The renderer pads
 short rows, drops cells past the header width and ignores pipes inside
 inline code. Only visible cells contribute attachment links. To bound

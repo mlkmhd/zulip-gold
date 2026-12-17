@@ -33,7 +33,7 @@ Successful writes report ignored query and form parameters on both aliases.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code,
 Unicode and custom emoji, the sender's emoticon preference, realm-local
-document URLs and DM group creation or rollback on policy rejection.
+document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.
 It can also resolve cross-realm recipients using Django's configured bot list.
 The channel pilot handles repeated bot requests during the owner alert

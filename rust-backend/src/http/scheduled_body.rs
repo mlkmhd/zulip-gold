@@ -20,6 +20,7 @@ use crate::{
 mod list;
 
 const MAX_NESTING: usize = 16;
+const MAX_UPLOADS: usize = 16;
 
 fn word_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric()
@@ -119,7 +120,7 @@ fn inline(
                 html.push_str(&anchor);
                 uploads.insert(path.to_owned());
                 // Bound sequential attachment lookups on the shared writer.
-                if uploads.len() > 16 {
+                if uploads.len() > MAX_UPLOADS {
                     return None;
                 }
                 line = after;
@@ -129,6 +130,45 @@ fn inline(
         }
     }
     emoji.text(html, line, at_start, true)
+}
+
+// Preserve encoded spaces and UTF-8 bytes literally. Django uses the
+// URL path, without percent-decoding, as the attachment identifier.
+fn valid_escapes(value: &str) -> bool {
+    value.split('%').skip(1).all(|part| {
+        part.get(..2).is_some_and(|pair| {
+            pair == "20" || u8::from_str_radix(pair, 16).is_ok_and(|byte| byte >= 0x80)
+        })
+    })
+}
+
+fn document_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "txt"
+            | "pdf"
+            | "md"
+            | "csv"
+            | "tsv"
+            | "json"
+            | "zip"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "log"
+            | "rs"
+            | "py"
+            | "js"
+            | "ts"
+            | "css"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "xml"
+            | "sql"
+    )
 }
 
 fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, String)> {
@@ -144,26 +184,11 @@ fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, S
     let host = realm_url.and_then(|origin| origin.split_once("://").map(|(_, host)| host));
     let path = local_upload_path(url, host)?;
     // URL syntax and previews outside this set need the full renderer.
-    if url.contains(['?', '#', '%'])
+    if !valid_escapes(url)
         || !path
             .chars()
-            .all(|c| word_char(c) || matches!(c, '/' | '_' | '.' | '-' | '~'))
-        || !matches!(
-            path.rsplit_once('.')?.1.to_ascii_lowercase().as_str(),
-            "txt"
-                | "pdf"
-                | "md"
-                | "csv"
-                | "tsv"
-                | "json"
-                | "zip"
-                | "docx"
-                | "xlsx"
-                | "pptx"
-                | "odt"
-                | "ods"
-                | "log"
-        )
+            .all(|c| word_char(c) || matches!(c, '/' | '_' | '.' | '-' | '~' | '%'))
+        || !document_extension(path.rsplit_once('.')?.1)
         || label.trim().is_empty()
         || label.trim() != label
         || !label
@@ -172,12 +197,34 @@ fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, S
     {
         return None;
     }
+    // Keep the query and fragment in the anchor, but never in the
+    // database lookup. Empty delimiters are normalized by sanitize_url.
+    if let Some(start) = url.find(['?', '#']) {
+        let suffix = &url[start..];
+        // The video preview check guesses the MIME type from the full
+        // URL, so even a query ending in .mp4 can trigger a preview.
+        if let Some((_, extension)) = suffix.rsplit_once('.')
+            && !document_extension(extension)
+        {
+            return None;
+        }
+        if suffix.ends_with(['?', '#'])
+            || suffix.contains("?#")
+            || !suffix.chars().all(|c| {
+                word_char(c)
+                    || matches!(c, '?' | '#' | '=' | '&' | '_' | '.' | '-' | '~' | '%' | '+')
+            })
+        {
+            return None;
+        }
+    }
     // Matching the host is enough to claim a file. Only a matching
     // scheme *and* host result in a relative href.
     let href = realm_url
         .and_then(|origin| url.strip_prefix(origin))
         .and_then(|rest| rest.strip_prefix('/'))
         .unwrap_or(url);
+    let href = href.replace('&', "&amp;");
     Some((path, format!("<a href=\"{href}\">{label}</a>")))
 }
 
@@ -629,6 +676,9 @@ impl Body {
                 html.push_str(&inner);
                 html.push_str("\n</blockquote>");
                 uploads.extend(files);
+                if uploads.len() > MAX_UPLOADS {
+                    return None;
+                }
                 markers.hash |= used.hash;
                 markers.dash |= used.dash;
                 continue;
@@ -886,11 +936,53 @@ mod tests {
     }
 
     #[test]
+    fn document_queries_do_not_change_attachment_identity() {
+        let body = Body::parse(
+            "[code](/user_uploads/1/a%20b.rs?download=1&raw=true) [page](/user_uploads/1/a%20b.rs#page=2)",
+            500,
+        ).unwrap();
+        assert_eq!(body.uploads, BTreeSet::from(["1/a%20b.rs".to_owned()]));
+        assert_eq!(
+            body.html,
+            r#"<p><a href="/user_uploads/1/a%20b.rs?download=1&amp;raw=true">code</a> <a href="/user_uploads/1/a%20b.rs#page=2">page</a></p>"#
+        );
+        for suffix in [
+            "?video=a.mp4",
+            "?name=x.webm.gz",
+            "?x=%",
+            "#",
+            "?#page=1",
+            "?x=%2F",
+        ] {
+            assert!(Body::parse(&format!("[f](/user_uploads/1/a.txt{suffix})"), 500).is_none());
+        }
+    }
+
+    #[test]
+    fn quoted_blocks_share_the_document_limit() {
+        let links = (0..MAX_UPLOADS)
+            .map(|n| format!("> [f](/user_uploads/1/{n}.txt)"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assert_eq!(
+            Body::parse(&links, 10000).unwrap().uploads.len(),
+            MAX_UPLOADS
+        );
+        assert!(
+            Body::parse(
+                &format!("{links}\n\n> [f](/user_uploads/1/last.txt)"),
+                10000
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
     fn only_embeds_safe_local_document_urls() {
         let valid = Body::parse("[report](/user_uploads/1/a/report.pdf)", 500).unwrap();
         assert!(valid.uploads.contains("1/a/report.pdf"));
         for content in [
-            "[doc](/user_uploads/a.txt?download=a.txt)",
+            "[doc](/user_uploads/a.txt?download=\"x\")",
             "[doc](/user_uploads/a.txt#\"onclick=\"a.txt)",
             "[doc](/user_uploads/../a.txt)",
             "[doc](/user_uploads/a%22.txt)",

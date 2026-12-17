@@ -1323,7 +1323,7 @@ def attachment_access(
         is_realm_public=None,
         is_web_public=False,
     )
-    path = f"user_uploads/{file.path_id}"
+    path = f"user_uploads/{file.path_id}?download=1&version=2"
     link = f"[گزارش]({realm.url}/{path})"
     other_scheme = "https" if realm.url.startswith("http:") else "http"
     other_url = f"{other_scheme}://{realm.host}/{path}"
@@ -1356,6 +1356,7 @@ def attachment_access(
         assert row.content == content and row.has_attachment == claimed
         assert list(row.attachment_set.all()) == ([file] if claimed else [])
         if href:
+            href = href.replace("&", "&amp;")
             assert row.rendered_content == f'<p><a href="{href}">گزارش</a></p>', (
                 row.rendered_content
             )
@@ -1873,13 +1874,13 @@ def exercise(
             extra = Attachment.objects.create(
                 realm=owner.user.realm,
                 owner=owner.user,
-                path_id=f"{owner.user.realm_id}/synthetic/{id}/second.pdf",
+                path_id=f"{owner.user.realm_id}/synthetic/{id}/second%20file.rs",
                 is_realm_public=False,
-                file_name="second.pdf",
+                file_name="second file.rs",
                 size=9,
             )
             try:
-                second = f"[second](/user_uploads/{extra.path_id})"
+                second = f"[second](/user_uploads/{extra.path_id}?download=1)"
                 content = f"سلام **دنیا**.\n\nCheck `x < y && y > 0`.\n{link}\n{second}\n{link}"
                 multiple = request(
                     proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": content})
@@ -1887,7 +1888,7 @@ def exercise(
                 row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert set(row.attachment_set.all()) == {attachment, extra}
                 anchor = f'<a href="/user_uploads/{attachment.path_id}">doc.txt</a>'
-                other = f'<a href="/user_uploads/{extra.path_id}">second</a>'
+                other = f'<a href="/user_uploads/{extra.path_id}?download=1">second</a>'
                 assert row.rendered_content == (
                     "<p>سلام <strong>دنیا</strong>.</p>\n"
                     "<p>Check <code>x &lt; y &amp;&amp; y &gt; 0</code>.<br>\n"
