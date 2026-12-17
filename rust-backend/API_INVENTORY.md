@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۰۲ از ۱۷۱ عملیات OpenAPI (۵۹٫۶٪)
-و ۱۱۲ از ۱۹۰ عملیات صریح وب (۵۸٫۹٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۰۳ از ۱۷۱ عملیات OpenAPI (۶۰٫۲٪)
+و ۱۱۳ از ۱۹۰ عملیات صریح وب (۵۹٫۵٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -107,6 +107,7 @@
 | `GET /api/v1/streams/{stream_id}/members` و alias وب با `HEAD` متناظر                                                 | اعضای فعال کانال پس از مجوز metadata و بررسی مجزای دسترسی اعضا، Basic/نشست، سهمیه و فعالیت            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/streams/{stream_id}` و alias وب با `HEAD` متناظر                                                         | metadata مجاز کانال، گروه‌ها، نشانی تصویر و ترافیک هفتگی؛ Basic/نشست، سهمیه و فعالیت                  | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/bots` و `GET /api/v1/bots/{id}/api_key` و aliasهای وب با `HEAD` متناظر                                      | فهرست ربات‌های فعال مالک و کلید ربات با مجوز مدیریت، محدودیت سازمان و no-store                     | Rust و nginx آزمایشی با واگذاری فهرست بدون سیاست آواتار به Django                     | Django               |
+| `POST /api/v1/messages` و alias وب                                                                                   | ارسال فوری یادداشت به خود، ثبت پیام و رسید، کش و رویداد خصوصی                                       | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
 | `GET /api/v1/messages` و alias وب با `HEAD` متناظر                                                                 | صفحهٔ تاریخچه از روی رسید، شناسهٔ صریح، لنگر عددی و سقف دیدپذیری سازمان                              | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `GET /api/v1/messages/matches_narrow` و alias وب با `HEAD` متناظر                                                   | تطبیق فیلترهای پیام بر اساس رسید و دسترسی کنونی، HTML ذخیره‌شده و عنوان موضوع                       | Rust و nginx آزمایشی با واگذاری جست‌وجو و فیلتر پشتیبانی‌نشده به Django              | Django               |
 | `GET /api/v1/messages/{message_id}` و alias وب با `HEAD` متناظر                                                        | دریافت پیام مجاز، متن خام یا HTML، رسید، واکنش، زیرپیام و پیوند خام عنوان موضوع                     | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
@@ -781,9 +782,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/mark_stream_as_read`                           | `mark-stream-as-read`                  | `zerver.views.message_flags.mark_stream_as_read`                               | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/mark_topic_as_read`                            | `mark-topic-as-read`                   | `zerver.views.message_flags.mark_topic_as_read`                                | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/messages`                                      | `get-messages`                         | `zerver.views.message_fetch.get_messages_backend`                              | Rust آزمایشی با واگذاری به Django |
-| `POST`   | `/api/v1/messages`                                      | `send-message`                         | `zerver.views.message_send.send_message_backend`                               | Django                         |
+| `POST`   | `/api/v1/messages`                                      | `send-message`                         | `zerver.views.message_send.send_message_backend`                               | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/messages/flags`                                | `update-message-flags`                 | `zerver.views.message_flags.update_message_flags`                              | Rust آزمایشی با واگذاری به Django |
-| `POST`   | `/api/v1/messages/flags/narrow`                         | `update-message-flags-for-narrow`      | `zerver.views.message_flags.update_message_flags_for_narrow`                   | Django                         |
+| `POST`   | `/api/v1/messages/flags/narrow`                         | `update-message-flags-for-narrow`      | `zerver.views.message_flags.update_message_flags_for_narrow`                   | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/messages/matches_narrow`                       | `check-messages-match-narrow`          | `zerver.views.message_fetch.messages_in_narrow_backend`                        | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/messages/render`                               | `render-message`                       | `zerver.views.message_send.render_message_backend`                             | Rust اختیاری با واگذاری به Django                         |
 | `DELETE` | `/api/v1/messages/{message_id}`                         | `delete-message`                       | `zerver.views.message_edit.delete_message_backend`                             | Django                         |
@@ -999,9 +1000,9 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/mark_all_as_read`                              | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mark_stream_as_read`                           | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mark_topic_as_read`                            | `POST`                   | Rust آزمایشی با واگذاری به Django |
-| `/json/messages`                                      | `GET`, `POST`            | GET در Rust آزمایشی با واگذاری به Django، ارسال در Django |
+| `/json/messages`                                      | `GET`, `POST`            | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/flags`                                | `POST`                   | Rust آزمایشی با واگذاری به Django |
-| `/json/messages/flags/narrow`                         | `POST`                   | Django                                                          |
+| `/json/messages/flags/narrow`                         | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/matches_narrow`                       | `GET`                    | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/render`                               | `POST`                   | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/messages/summary`                              | `GET`                    | Django                                                          |

@@ -2211,6 +2211,28 @@ for the verified staging host. Run
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Send notes to self through Rust
+
+Configure `ZULIP_RUST_MESSAGE_SEND_CACHE` with a JSON object containing
+the loopback Memcached `address` and the active Django cache `prefix`.
+Set `ZULIP_RUST_MAX_MESSAGE_LENGTH` and `ZULIP_RUST_SCHEDULED_REALM_URLS`
+from Django, along with PostgreSQL, Redis and RabbitMQ. Configure signed
+sessions and `ZULIP_RUST_WEB_POST_SCHEME` for the web alias.
+
+The listener serves `POST /api/v1/messages` and `POST /json/messages`
+for numeric recipient lists containing only the sender, with supported
+Markdown. The message and the sender's receipt commit together. The
+Tornado event carries the sender's read flag and the optional client
+message and queue IDs. Requests from senders with alert words, other
+recipients, unsupported Markdown and special sending options go to Django.
+
+Include `message-send-map.conf` and `message-fetch-read-routes.conf`.
+To stage both reading and sending, use one map for `GET`, `HEAD` and
+`POST` on these routes and enable both features on the listener. Run
+`check_realm_domain_writes.py --send-self` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Match messages against a narrow through Rust
 
 Set `ZULIP_RUST_MESSAGE_NARROW_MATCHES=1` for `GET` and `HEAD` on

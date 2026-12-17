@@ -56,7 +56,7 @@ use super::{
     message_read_write::{
         self, ChannelSelection as ChannelReadSelection, Outcome as MarkReadOutcome,
     },
-    message_render,
+    message_render, message_send,
     muted_user_write::{self, Change as MutedUserChange},
     narrow_matches,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
@@ -121,6 +121,7 @@ enum Endpoint {
     NavigationViews,
     ChannelFolders,
     MessageRender,
+    SendMessage,
     MessageFlags,
     MessageFlagsNarrow,
     MarkChannelRead,
@@ -190,6 +191,7 @@ enum WriteOperation<'a> {
     },
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
+    SendMessage(&'a message_send::Input),
     WriteMessageFlags(&'a MessageFlagChange),
     WriteMessageNarrowFlags(&'a MessageFlagChange, &'a message_fetch_read::FlagSelection),
     MarkChannelRead(&'a ChannelReadSelection),
@@ -246,6 +248,7 @@ impl WriteOperation<'_> {
                 | Self::ProfileField(ProfileFieldChange::Add(..))
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
+                | Self::SendMessage(_)
                 | Self::WriteMessageFlags(_)
                 | Self::WriteMessageNarrowFlags(..)
                 | Self::MarkChannelRead(_)
@@ -289,6 +292,7 @@ impl Endpoint {
             Self::NavigationViews => "get_navigation_views",
             Self::ChannelFolders => "get_channel_folders",
             Self::MessageRender => "render_message_backend",
+            Self::SendMessage => "send_message_backend",
             Self::MessageFlags => "update_message_flags",
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
@@ -516,6 +520,7 @@ impl Endpoint {
             | Self::ProfileData
             | Self::SubscriptionSettings
             | Self::MessageRender
+            | Self::SendMessage
             | Self::MessageFlagsNarrow
             | Self::MessageFlags
             | Self::MarkChannelRead
@@ -940,6 +945,12 @@ impl UserReads {
             return Err("Realm emoji writes require ZULIP_RUST_EMOJI_URL_BASE".into());
         }
         if let Some(config) = &settings.scheduled_writes {
+            if let Some(cache) = &config.send_cache {
+                cache.validate()?;
+                if config.realm_urls.is_empty() {
+                    return Err("Sending messages requires ZULIP_RUST_SCHEDULED_REALM_URLS".into());
+                }
+            }
             if let Some(alerts) = &config.bot_alerts {
                 alerts.validate()?;
             }
@@ -1015,7 +1026,7 @@ impl UserReads {
                         || settings
                             .scheduled_writes
                             .as_ref()
-                            .is_some_and(|s| s.message_writes)
+                            .is_some_and(|s| s.message_writes || s.send_cache.is_some())
                         || settings.navigation_view_posts
                         || settings.navigation_view_details
                         || alert_word_lowercase.is_some(),
@@ -1096,6 +1107,13 @@ impl UserReads {
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings
+                .scheduled_writes
+                .as_ref()
+                .is_some_and(|s| s.send_cache.is_some()) =>
+            {
+                return Err("Sending messages requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings
                 .scheduled_writes
@@ -4022,6 +4040,35 @@ async fn typing_from_request(
     .await
 }
 
+pub(super) async fn send_self_message(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Some(form) = scheduled_messages::write_form(request).await else {
+        return message_fetch_read::django_fallback(browser);
+    };
+    let limit = state
+        .scheduled_writes
+        .as_ref()
+        .expect("message sends configured")
+        .max_message_length;
+    let Some(input) = message_send::Input::from_form(&form, limit) else {
+        return message_fetch_read::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::SendMessage(&input), Ok(form))),
+        Some(Endpoint::SendMessage),
+    )
+    .await
+}
+
 pub(super) async fn render_message_preview(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4424,7 +4471,7 @@ async fn respond_with_target(
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
-            Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
+            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_) | WriteOperation::WriteMessageNarrowFlags(..)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
@@ -4457,6 +4504,8 @@ async fn respond_with_target(
         let mut prepared_interaction = None;
         let mut exports = None;
         let mut message_preview = None;
+        let mut send_writer = None;
+        let mut prepared_send = None;
         let mut typing_notice = None;
         let mut history = None;
         let mut message = None;
@@ -4593,6 +4642,15 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
                 history = Some(result);
+            }
+            if let Some(WriteOperation::SendMessage(input)) = write {
+                let config = state.scheduled_writes.as_ref().expect("message sends configured");
+                let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if let Some(WriteOperation::RenderMessage(content)) = write {
                 message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
@@ -4767,6 +4825,15 @@ async fn respond_with_target(
                 }
                 history = Some(result);
             }
+            if let Some(WriteOperation::SendMessage(input)) = write {
+                let config = state.scheduled_writes.as_ref().expect("message sends configured");
+                let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(WriteOperation::RenderMessage(content)) = write {
                 message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
                 if message_preview.is_none() {
@@ -4914,6 +4981,20 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let (WriteOperation::SendMessage(input), Some(prepared)) = (write, prepared_send) {
+                let cache = state.scheduled_writes.as_ref().and_then(|config| config.send_cache.as_ref())
+                    .expect("message send cache configured");
+                let activity = state.activity.as_ref().expect("message sends require RabbitMQ");
+                let client = if browser && !request_client.starts_with("Zulip") { "website" } else { &request_client };
+                let (id, url) = prepared.send(input, (client_id.expect("message send client"), client), cache, activity)
+                    .await.map_err(|error| {
+                        eprintln!("Message send failed for {user_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                let url = serde_json::to_string(&url).expect("message URL serializes");
+                let extra = ignored_parameters(&form, message_send::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"id\":{id},\"message_url\":{url},\"message_link\":{url}{extra}}}\n"));
+            }
             if let (WriteOperation::WriteMessageInteraction(change), Some(prepared)) = (write, prepared_interaction) {
                 let effects = prepared.apply().await?;
                 let publisher = state.activity.as_ref().expect("message interaction activity configured");
@@ -5615,6 +5696,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteSubscriptions { .. }
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
+                | WriteOperation::SendMessage(_)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
@@ -5714,7 +5796,9 @@ async fn respond_with_target(
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::ReadMessage(_) => read_message::django_fallback(browser),
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
-            Endpoint::FetchMessages => message_fetch_read::django_fallback(browser),
+            Endpoint::FetchMessages | Endpoint::SendMessage => {
+                message_fetch_read::django_fallback(browser)
+            }
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
@@ -6038,6 +6122,7 @@ fn error_response(
             | Endpoint::ProfileData
             | Endpoint::ChannelFolders
             | Endpoint::MessageRender
+            | Endpoint::SendMessage
             | Endpoint::MessageFlags
             | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead

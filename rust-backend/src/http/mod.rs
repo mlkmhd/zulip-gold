@@ -32,6 +32,7 @@ mod csrf;
 mod custom_profile_fields;
 mod database;
 mod default_channels_write;
+mod direct_send;
 mod dm_pin;
 mod dm_recipient;
 mod draft_writes;
@@ -56,6 +57,8 @@ mod message_interaction_write;
 mod message_read_all;
 mod message_read_write;
 mod message_render;
+mod message_send;
+pub use message_send::MessageSendCache;
 mod message_unread_details;
 mod muted_user_write;
 mod narrow_matches;
@@ -203,6 +206,7 @@ pub struct UserReadConfig<'a> {
 pub struct ScheduledWriteConfig {
     pub message_writes: bool,
     pub render_preview: bool,
+    pub send_cache: Option<MessageSendCache>,
     pub bot_alerts: Option<Arc<BotAlertConfig>>,
     pub max_message_length: usize,
     pub reminder_note_limit: Option<usize>,
@@ -393,6 +397,10 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.render_preview);
+    let message_send_self = config
+        .scheduled_writes
+        .as_ref()
+        .is_some_and(|writes| writes.send_cache.is_some());
     let message_history_read_pilot = config.message_history_read_pilot;
     let message_read_one = config.message_read_one;
     let message_narrow_matches = config.message_narrow_matches;
@@ -443,6 +451,7 @@ pub async fn router_with_user_reads(
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
                 || message_render_pilot
+                || message_send_self
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -759,6 +768,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_history::PATH, history.clone());
         if browser_enabled {
             routes = routes.route(message_history::SESSION_PATH, history);
+        }
+    }
+    if message_send_self {
+        let send =
+            post(user_reads::send_self_message).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(message_fetch_read::PATH, send.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(message_fetch_read::SESSION_PATH, send);
         }
     }
     if message_fetch_read {

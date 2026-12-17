@@ -2,7 +2,7 @@
 //! Keep preparation read-only until quota and delivery time checks succeed.
 use std::{net::SocketAddr, sync::Arc};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha1_smol::Sha1;
 use tokio_postgres::{Error, Row, Transaction};
@@ -10,6 +10,7 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
+    direct_send::{CachedMessage, DirectSend, write_receipts},
     dm_recipient::group_recipient,
     locale::Locales,
     scheduled_body::{Body, Linkifiers},
@@ -229,21 +230,7 @@ impl BotAlert {
 
     fn event(&self, cached: &CachedMessage<'_>) -> Result<Value, SendError> {
         let [sender, owner] = self.members;
-        let bot = self.profile(sender);
-        let mut message = serde_json::to_value(cached)?;
-        for column in ["full_name", "email", "delivery_email", "avatar_source"] {
-            message[format!("sender_{column}")] = json!(bot.try_get::<_, &str>(column)?);
-        }
-        message["sender_realm_str"] = json!(bot.try_get::<_, &str>("string_id")?);
-        message["sender_avatar_version"] = json!(bot.try_get::<_, i16>("avatar_version")?);
-        message["sender_email_address_visibility"] =
-            json!(bot.try_get::<_, i16>("email_address_visibility")?);
-        message["sender_is_mirror_dummy"] = json!(bot.try_get::<_, bool>("is_mirror_dummy")?);
-        message["type"] = json!("private");
-        message["display_recipient"] = Value::Array(self.profiles.iter().map(|u| json!({
-            "id":u.get::<_,i32>("id"), "email":u.get::<_, &str>("email"),
-            "full_name":u.get::<_, &str>("full_name"), "is_mirror_dummy":u.get::<_,bool>("is_mirror_dummy"),
-        })).collect());
+        let message = cached.wide(self.profile(sender), &self.profiles)?;
         let selected = |field: &str, enabled: bool| {
             set_order(&self.members)
                 .filter(|&id| self.profile(id).get::<_, bool>(field) == enabled)
@@ -290,54 +277,21 @@ impl BotAlert {
         let recipient = group_recipient(tx, &ids)
             .await?
             .ok_or("missing DM recipient")?;
-        let message = tx
-            .query_one(
-                "INSERT INTO zulip.zerver_message
-             (sender_id, recipient_id, realm_id, type, subject, content, rendered_content,
-              rendered_content_version, date_sent, sending_client_id,
-              has_attachment, has_image, has_link, is_channel_message)
-             VALUES ($1,$2,$3,1,chr(7),$4,$5,1,clock_timestamp(),$6,false,false,$7,false)
-             RETURNING id, floor(extract(epoch from date_sent))::bigint,
-                       (SELECT type_id FROM zulip.zerver_recipient WHERE id = $2)",
-                &[
-                    &sender,
-                    &recipient,
-                    &self.realm,
-                    &self.body.content,
-                    &self.body.html,
-                    &self.client,
-                    &self.body.html.contains("<a "),
-                ],
-            )
-            .await?;
-        let id: i32 = message.try_get(0)?;
-        let cached = CachedMessage {
-            id,
-            sender_id: sender,
-            content: &self.body.content,
-            recipient_type_id: message.try_get(2)?,
-            recipient_type: 3,
-            recipient_id: recipient,
-            timestamp: message.try_get(1)?,
-            client: "Internal",
-            subject: "",
-            sender_realm_id: self.profile(sender).try_get("realm_id")?,
-            topic_links: [],
-            rendered_content: &self.body.html,
-            is_me_message: false,
-            reactions: [],
-            submessages: [],
-        };
+        let cached = DirectSend {
+            sender,
+            sender_realm: self.profile(sender).try_get("realm_id")?,
+            realm: self.realm,
+            recipient,
+            body: &self.body,
+            client: self.client,
+            client_name: "Internal",
+        }
+        .insert(tx)
+        .await?;
+        let id = cached.id;
         let event = self.event(&cached)?;
         let bytes = serde_json::to_vec(&cached)?;
-        let order: Vec<_> = set_order(&self.members).collect();
-        tx.execute(
-            "INSERT INTO zulip.zerver_usermessage(user_profile_id,message_id,flags)
-             SELECT uid, $2, 2048 + (uid = ANY($3::integer[]))::integer
-             FROM unnest($1::integer[]) uid",
-            &[&order, &id, &self.muted],
-        )
-        .await?;
+        write_receipts(tx, id, &self.members, &self.muted).await?;
         tx.execute(
             "UPDATE zulip.zerver_userprofile SET last_reminder=clock_timestamp() WHERE id=$1",
             &[&self.bot],
@@ -410,27 +364,6 @@ impl Notification<'_> {
         }
         Ok(())
     }
-}
-
-// MessageDict's encoded cache uses insertion order. Hydrate only the event
-// with current profile information, never the shared cached bytes.
-#[derive(Serialize)]
-struct CachedMessage<'a> {
-    id: i32,
-    sender_id: i32,
-    content: &'a str,
-    recipient_type_id: i32,
-    recipient_type: i16,
-    recipient_id: i32,
-    timestamp: i64,
-    client: &'a str,
-    subject: &'a str,
-    sender_realm_id: i32,
-    topic_links: [(); 0],
-    rendered_content: &'a str,
-    is_me_message: bool,
-    reactions: [(); 0],
-    submessages: [(); 0],
 }
 
 #[cfg(test)]

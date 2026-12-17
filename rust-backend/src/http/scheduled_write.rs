@@ -726,6 +726,7 @@ mod tests {
         ScheduledWriteConfig {
             message_writes: true,
             render_preview: false,
+            send_cache: None,
             bot_alerts: None,
             inline_image_preview: None,
             max_message_length: 10000,

@@ -38,6 +38,9 @@ reuses the scheduled writer for supported channel and direct messages.
 The [presence update pilot](README.md#update-and-poll-presence-through-rust)
 commits the user's presence and realm cursor together and serves legacy
 and incremental polling on both aliases.
+The [immediate notes-to-self pilot](README.md#send-notes-to-self-through-rust)
+uses the regular send endpoint and commits the direct message and its
+receipt together before publishing to the sender's Tornado queue.
 Successful writes report ignored query and form parameters on both aliases.
 The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.

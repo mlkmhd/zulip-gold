@@ -332,6 +332,7 @@ def main() -> None:
     additional.add_argument(
         "--flag-narrow", action="store_true", help="replay flag updates in a message narrow"
     )
+    additional.add_argument("--send-self", action="store_true", help="replay immediate self-DMs")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -370,6 +371,7 @@ def main() -> None:
         or args.narrow_matches
         or args.message_fetch
         or args.flag_narrow
+        or args.send_self
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -517,6 +519,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.send_self:
+        from check_message_send import CACHE_FLAG, cache_environment
+        from check_message_send import MAP as MESSAGE_SEND_MAP
+        from check_message_send import exercise as exercise_send_self
+
+        flag, routes_map, check = CACHE_FLAG, MESSAGE_SEND_MAP, exercise_send_self
     elif args.flag_narrow:
         from check_narrow_flag_writes import MAP as NARROW_FLAG_MAP
         from check_narrow_flag_writes import exercise as exercise_narrow_flags
