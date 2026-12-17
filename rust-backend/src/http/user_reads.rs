@@ -7,7 +7,7 @@ use std::{
     num::NonZeroU32,
     path::Path as FsPath,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use axum::{
@@ -46,7 +46,7 @@ use super::{
     linkifiers,
     locale::Locales,
     message_flag_write::{self, Change as MessageFlagChange},
-    message_history,
+    message_history, message_read_all,
     message_read_write::{
         self, ChannelSelection as ChannelReadSelection, Outcome as MarkReadOutcome,
     },
@@ -169,6 +169,7 @@ enum WriteOperation<'a> {
     RenderMessage(&'a str),
     WriteMessageFlags(&'a MessageFlagChange),
     MarkChannelRead(&'a ChannelReadSelection),
+    MarkAllRead,
     UpdatePresence(PresenceUpdate),
     WriteTyping(&'a Typing),
     CreateNavigationView,
@@ -214,6 +215,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::WriteMessageFlags(_)
                 | Self::MarkChannelRead(_)
+                | Self::MarkAllRead
                 | Self::UpdatePresence(_)
                 | Self::WriteTyping(_)
                 | Self::WriteSubscriptions { bulk: true, .. }
@@ -1601,6 +1603,48 @@ impl UserReads {
         self.notify_read(publisher, queue, user, updates).await
     }
 
+    async fn mark_all_read(&self, user: i32, realm: i32) -> Result<bool, ApiError> {
+        let start = Instant::now();
+        let publisher = self
+            .activity
+            .as_ref()
+            .expect("message read activity configured");
+        let queue = publisher
+            .notification_queue(realm, user)
+            .await
+            .ok_or(ApiError::NotificationUnavailable)?;
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        let push_updates = message_read_all::clear_existing_pushes(&transaction, user).await?;
+        transaction.commit().await?;
+        self.notify_push_removal(publisher, user, push_updates)
+            .await?;
+
+        loop {
+            if start.elapsed() >= Duration::from_secs(50) {
+                return Ok(false);
+            }
+            let transaction = writer.transaction().await?;
+            let more = message_read_all::update_batch(&transaction, user, realm).await?;
+            transaction.commit().await?;
+            if !more {
+                break;
+            }
+        }
+        publisher
+            .notify_user(queue, user, message_read_all::completed_event())
+            .await
+            .map_err(|error| {
+                eprintln!("Could not confirm mark-all-read notification for user {user}: {error}");
+                ApiError::NotificationUnavailable
+            })?;
+        Ok(true)
+    }
+
     async fn notify_read(
         &self,
         publisher: &ActivityPublisher,
@@ -1615,15 +1659,25 @@ impl UserReads {
                 eprintln!("Could not confirm message read notification for user {user}: {error}");
                 ApiError::NotificationUnavailable
             })?;
-        if !updates.push_message_ids.is_empty() {
+        self.notify_push_removal(publisher, user, updates.push_message_ids)
+            .await
+    }
+
+    async fn notify_push_removal(
+        &self,
+        publisher: &ActivityPublisher,
+        user: i32,
+        message_ids: Vec<i32>,
+    ) -> Result<(), ApiError> {
+        if !message_ids.is_empty() {
             let shards = self
                 .message_read_mobile_shards
                 .expect("mobile notifications configured");
-            let queue = message_read_write::mobile_queue_name(user as u32 % shards.get(), shards);
+            let queue = message_read_write::mobile_queue_name(user as u32 % shards, shards);
             let notice = serde_json::json!({
                 "type": "remove",
                 "user_profile_id": user,
-                "message_ids": updates.push_message_ids,
+                "message_ids": message_ids,
             });
             publisher.publish(&queue, notice).await.map_err(|error| {
                 eprintln!("Could not confirm mobile notification removal for user {user}: {error}");
@@ -3150,6 +3204,30 @@ pub(super) async fn mark_channel_read(
     mark_channel_read_from_request(state, peer, request, false).await
 }
 
+pub(super) async fn mark_all_read(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return message_read_write::django_fallback(browser);
+    };
+    if form.post_value("method").is_some() {
+        return message_read_write::django_fallback(browser);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::MarkAllRead, Ok(form))),
+        Some(Endpoint::MarkChannelRead),
+    )
+    .await
+}
+
 pub(super) async fn mark_topic_read(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3751,6 +3829,7 @@ async fn respond_with_target(
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
+            Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
@@ -4077,6 +4156,11 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if matches!(write, WriteOperation::MarkAllRead) {
+                let complete = state.mark_all_read(user_id, realm_id).await?;
+                let extra = ignored_parameters(&form, &["client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"complete\":{complete}{extra}}}\n"));
+            }
             if let WriteOperation::MarkChannelRead(selection) = write {
                 state.mark_channel_read(selection, user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, selection.fields());
@@ -4679,6 +4763,7 @@ async fn respond_with_target(
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::MarkChannelRead(_)
+                | WriteOperation::MarkAllRead
                 | WriteOperation::UpdatePresence(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)

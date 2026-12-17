@@ -1886,20 +1886,27 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
-## Mark channels and topics as read through Rust
+## Mark messages as read through Rust
 
 Set `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` to Django's
-`MOBILE_NOTIFICATIONS_SHARDS` to enable `POST /api/v1/mark_stream_as_read`
-and `POST /api/v1/mark_topic_as_read` and their web aliases.
+`MOBILE_NOTIFICATIONS_SHARDS` to enable `POST /api/v1/mark_stream_as_read`,
+`POST /api/v1/mark_topic_as_read` and `POST /api/v1/mark_all_as_read`,
+along with their web aliases.
 The listener verifies channel access, marks matching messages read,
 updates the hourly read counters, and sends the owner the same event
 after commit. It clears stale push flags for users without a device and
 queues notification removal for registered devices.
 
+The mark-all route clears outstanding push notifications first, writes
+batches of up to 2,000 messages, and checks its 50-second deadline
+between batches. It publishes the mark-all event once every batch has
+committed.
+
 Use the staging `message-read-write-map.conf` and
 `message-read-write-routes.conf` for the verified host with PostgreSQL,
 Redis, RabbitMQ and signed sessions. Run `check_realm_domain_writes.py
---message-read` with the [private replay arguments](#update-topic-visibility-through-rust).
+--message-read` and `check_realm_domain_writes.py --message-read-all` with
+the [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
 ## Update message display flags through Rust

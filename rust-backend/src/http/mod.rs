@@ -50,6 +50,7 @@ mod locale;
 mod message_access;
 mod message_flag_write;
 mod message_history;
+mod message_read_all;
 mod message_read_write;
 mod message_render;
 mod navigation_views;
@@ -609,15 +610,19 @@ pub async fn router_with_user_reads(
         }
     }
     if message_read_writes {
+        let all =
+            post(user_reads::mark_all_read).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         let channel =
             post(user_reads::mark_channel_read).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         let topic =
             post(user_reads::mark_topic_read).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         routes = routes
+            .route(message_read_all::PATH, all.clone())
             .route(message_read_write::CHANNEL_PATH, channel.clone())
             .route(message_read_write::TOPIC_PATH, topic.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes
+                .route(message_read_all::SESSION_PATH, all)
                 .route(message_read_write::CHANNEL_SESSION_PATH, channel)
                 .route(message_read_write::TOPIC_SESSION_PATH, topic);
         }
