@@ -1886,6 +1886,21 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Read message edit history through Rust
+
+Set `ZULIP_RUST_MESSAGE_HISTORY=1` for `GET` and `HEAD` on
+`/api/v1/messages/{id}/history` and the signed-session web alias. The
+listener checks current access to the message and the organization's
+history policy. It supports the original message, topic and channel
+moves, and the moves-only view of messages whose content was edited.
+History that needs an HTML diff goes to Django before accounting.
+
+Use the staging `message-history-map.conf` and
+`message-history-routes.conf` for the verified host. Run
+`check_realm_domain_writes.py --history` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Render message previews through Rust
 
 Set `ZULIP_RUST_MESSAGE_RENDER=1` for `POST /api/v1/messages/render` and

@@ -42,7 +42,7 @@ use super::{
     invitation_reads::{self, InvitationRead},
     linkifiers,
     locale::Locales,
-    message_render,
+    message_history, message_render,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
@@ -111,6 +111,7 @@ enum Endpoint {
     ChannelDetails(Option<i64>),
     ChannelList,
     ReadReceipts(Option<i64>),
+    MessageHistory(Option<i64>, bool),
     ExportConsents,
     RealmExports,
     InvitationList,
@@ -221,6 +222,7 @@ impl Endpoint {
             Self::ChannelDetails(_) => "get_stream_backend",
             Self::ChannelList => "get_streams_backend",
             Self::ReadReceipts(_) => "read_receipts",
+            Self::MessageHistory(..) => "get_message_edit_history",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
             Self::InvitationList => "get_user_invites",
@@ -405,7 +407,9 @@ impl Endpoint {
                 unreachable!("asset reads return a separate response")
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
-            Self::RealmPlaygrounds | Self::MessageRender => unreachable!("POST-only endpoint"),
+            Self::RealmPlaygrounds | Self::MessageRender | Self::MessageHistory(..) => {
+                unreachable!("endpoint prepares its response before accounting")
+            }
             Self::UserDirectory => {
                 return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
@@ -1410,6 +1414,7 @@ enum ApiError {
     InvalidTopicVisibilityPolicy,
     ChannelListMissingBotOwner,
     InvalidMessage,
+    MessageHistoryDisabled,
     ReadReceiptsDisabled,
     PublicSubscribersUnavailable,
     PrivateSubscribersUnavailable,
@@ -1791,6 +1796,27 @@ pub(super) async fn get_invitations(
         Some(Endpoint::InvitationList),
     )
     .await
+}
+
+pub(super) async fn get_message_history(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let allow_empty = Form::from_query(uri.query())
+        .ok()
+        .and_then(|form| message_history::allow_empty_topic(&form));
+    let Some(allow_empty) = allow_empty else {
+        return message_history::django_fallback(browser);
+    };
+    let endpoint = Endpoint::MessageHistory(id.parse().ok(), allow_empty);
+    respond(state, peer, uri, headers, None, Some(endpoint)).await
 }
 
 pub(super) async fn get_read_receipts(
@@ -2859,6 +2885,7 @@ async fn respond_with_target(
         let mut prepared_realm = None;
         let mut exports = None;
         let mut message_preview = None;
+        let mut history = None;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
                 subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
@@ -2910,6 +2937,14 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
                 exports = Some(outcome);
+            }
+            if let Endpoint::MessageHistory(id, allow_empty) = endpoint {
+                let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client).await?;
+                if matches!(result, message_history::Outcome::Delegate) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                history = Some(result);
             }
             if let Some(WriteOperation::RenderMessage(content)) = write {
                 message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
@@ -2973,6 +3008,14 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
+            if let Endpoint::MessageHistory(id, allow_empty) = endpoint {
+                let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client).await?;
+                if matches!(result, message_history::Outcome::Delegate) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                history = Some(result);
+            }
             if let Some(WriteOperation::RenderMessage(content)) = write {
                 message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
                 if message_preview.is_none() {
@@ -3014,6 +3057,18 @@ async fn respond_with_target(
             }
             (database, user.id, user.realm_id, user.is_bot, client_id)
         };
+        if let Some(history) = history {
+            let entries = match history {
+                message_history::Outcome::History(entries) => entries,
+                message_history::Outcome::Disabled => return Err(ApiError::MessageHistoryDisabled),
+                message_history::Outcome::Missing => return Err(ApiError::InvalidMessage),
+                message_history::Outcome::Delegate => unreachable!("delegated before accounting"),
+            };
+            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+            let entries = serde_json::to_string(&entries).expect("history serializes");
+            let extra = ignored_parameters(&form, &[message_history::EMPTY_TOPIC, "client"]);
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"message_history\":{entries}{extra}}}\n"));
+        }
         if let Some(exports) = exports {
             return match exports {
                 realm_exports::Outcome::Exports(exports) => Ok(format!(
@@ -3612,6 +3667,7 @@ async fn respond_with_target(
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
+            Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
@@ -3949,6 +4005,7 @@ fn error_response(
             | Endpoint::ChannelDetails(_)
             | Endpoint::ChannelList
             | Endpoint::ReadReceipts(_)
+            | Endpoint::MessageHistory(..)
             | Endpoint::ExportConsents
             | Endpoint::RealmExports
             | Endpoint::InvitationList
@@ -4010,6 +4067,11 @@ fn error_response(
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", error.message())
         }
         ApiError::InvalidMessage => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid message(s)"),
+        ApiError::MessageHistoryDisabled => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Message edit history is disabled in this organization",
+        ),
         ApiError::ReadReceiptsDisabled => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -4461,6 +4523,7 @@ fn error_response(
         | ApiError::InvalidChannelId
         | ApiError::ChannelListMissingBotOwner
         | ApiError::InvalidMessage
+        | ApiError::MessageHistoryDisabled
         | ApiError::ReadReceiptsDisabled
         | ApiError::AdministratorRequired
         | ApiError::RealmOwnerRequired

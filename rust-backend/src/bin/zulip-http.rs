@@ -184,6 +184,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_RENDER")? {
                 return Err("Message rendering requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_MESSAGE_HISTORY")? {
+                return Err("Message history requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")? {
                 return Err("Channel folder writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -571,6 +574,7 @@ async fn user_read_router(
             channel_details_read_pilot: enabled("ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT")?,
             channel_list_read_pilot: enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?,
             read_receipts_read_pilot: enabled("ZULIP_RUST_READ_RECEIPTS_READ_PILOT")?,
+            message_history_read_pilot: enabled("ZULIP_RUST_MESSAGE_HISTORY")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
             local_export_origins: optional_env("ZULIP_RUST_LOCAL_EXPORT_ORIGINS")?
                 .map(|config| serde_json::from_str(&config))

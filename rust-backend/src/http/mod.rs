@@ -45,6 +45,7 @@ pub mod invitation_reads;
 mod linkifiers;
 mod locale;
 mod message_access;
+mod message_history;
 mod message_render;
 mod navigation_views;
 #[doc(hidden)]
@@ -128,6 +129,7 @@ pub struct UserReadConfig<'a> {
     pub channel_details_read_pilot: bool,
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
+    pub message_history_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
     pub realm_domain_writes: bool,
@@ -337,6 +339,7 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.render_preview);
+    let message_history_read_pilot = config.message_history_read_pilot;
     let reminder_writes = config
         .scheduled_writes
         .as_ref()
@@ -482,6 +485,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_render::PATH, render.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_render::SESSION_PATH, render);
+        }
+    }
+    if message_history_read_pilot {
+        let history = get(user_reads::get_message_history);
+        routes = routes.route(message_history::PATH, history.clone());
+        if browser_enabled {
+            routes = routes.route(message_history::SESSION_PATH, history);
         }
     }
     if channel_folder_writes {

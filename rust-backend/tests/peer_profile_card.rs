@@ -325,6 +325,7 @@ async fn verify_tcp(root: &Path) {
         channel_details_read_pilot: false,
         channel_list_read_pilot: false,
         read_receipts_read_pilot: false,
+        message_history_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),
         realm_domain_writes: false,
