@@ -211,6 +211,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")? {
                 return Err("Realm playground writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_LINKIFIER_CACHE_MANIFEST").is_some() {
+                return Err("Realm linkifier writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE").is_some() {
                 return Err("Channel topic reads require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -350,6 +353,8 @@ async fn user_read_router(
     } else {
         String::new()
     };
+    let linkifier_cache_manifest =
+        env::var_os("ZULIP_RUST_LINKIFIER_CACHE_MANIFEST").map(PathBuf::from);
     let cookie_name = optional_env("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = optional_env("ZULIP_RUST_CSRF_COOKIE_NAME")?;
     let own_profile_rehearsal = env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR")
@@ -471,6 +476,7 @@ async fn user_read_router(
         UserReadConfig {
             database,
             alert_word_cache_manifest,
+            linkifier_cache_manifest: linkifier_cache_manifest.as_deref(),
             alert_word_lowercase_file,
             alert_word_posts,
             draft_deletes,

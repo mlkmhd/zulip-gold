@@ -1884,6 +1884,34 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update organization linkifiers through Rust
+
+Set `ZULIP_RUST_LINKIFIER_CACHE_MANIFEST` to a JSON file with a Memcached
+`address` and the Django wire `key_prefixes` preceding
+`all_linkifiers_for_realm:<realm_id>`. For the current deployment, derive
+the prefix with Django's cache key function.
+
+```python
+cache.make_key(KEY_PREFIX + get_linkifiers_cache_key(0)).removesuffix("all_linkifiers_for_realm:0")
+```
+
+Use the prefix for each active deployment that can have cached linkifiers.
+Configure RabbitMQ and Redis, and signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the web aliases.
+
+The pilot supports POST on `/api/v1/realm/filters`, PATCH and DELETE on
+`/api/v1/realm/filters/{filter_id}`, and PATCH on `/api/v1/realm/linkifiers`.
+Creation and edits use the simple numeric-ID patterns already supported by
+the Rust Markdown renderer. Forms with other patterns or editor metadata
+go to Django before accounting. The audit and mutation commit together.
+A failed cache invalidation rolls back the transaction.
+
+Use `linkifiers-write-map.conf` in place of the read map at staging and
+include `linkifiers-routes.conf` in `app.d/`. Run
+`check_realm_domain_writes.py --linkifiers` with the same private fixture
+arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
+Restore the read map, validate nginx and reload to roll back.
+
 ## Manage realm code playgrounds through Rust
 
 Set `ZULIP_RUST_REALM_PLAYGROUND_WRITES=1` for POST on

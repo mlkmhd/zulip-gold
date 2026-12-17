@@ -50,12 +50,22 @@ impl<'a> RealmWrite<'a> {
         event_type: i16,
         audit: Value,
     ) -> Result<Vec<i32>, Error> {
+        self.audit_and_recipients_as(event_type, audit, Some(self.actor))
+            .await
+    }
+
+    pub async fn audit_and_recipients_as(
+        &self,
+        event_type: i16,
+        audit: Value,
+        acting_user: Option<i32>,
+    ) -> Result<Vec<i32>, Error> {
         self.transaction
             .execute(
                 "INSERT INTO zulip.zerver_realmauditlog
                 (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled)
              VALUES ($1, $2, $3, clock_timestamp(), CAST($4 AS text)::jsonb, false)",
-                &[&self.realm, &self.actor, &event_type, &audit.to_string()],
+                &[&self.realm, &acting_user, &event_type, &audit.to_string()],
             )
             .await?;
         self.transaction.query(

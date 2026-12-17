@@ -18,6 +18,10 @@ struct Rule<'a> {
     template: &'a str,
 }
 
+pub(in super::super) fn supports_linkifier(pattern: &str, template: &str) -> bool {
+    Rule::parse(pattern, template).is_some()
+}
+
 impl<'a> Rule<'a> {
     fn parse(pattern: &'a str, template: &'a str) -> Option<Self> {
         let (prefix, rest) = pattern.split_once("(?P<")?;

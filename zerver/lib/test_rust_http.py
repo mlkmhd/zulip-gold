@@ -33,6 +33,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_AMQP_URL", None)
     env.pop("ZULIP_RUST_TORNADO_ROUTING_FILE", None)
     env.pop("ZULIP_RUST_ALERT_WORD_CACHE_MANIFEST", None)
+    env.pop("ZULIP_RUST_LINKIFIER_CACHE_MANIFEST", None)
     env.pop("ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE", None)
     env.pop("ZULIP_RUST_ALERT_WORD_POSTS", None)
     env.pop("ZULIP_RUST_DRAFT_DELETES", None)

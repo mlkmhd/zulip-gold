@@ -6,8 +6,8 @@ use tokio_postgres::{Client, GenericClient, Transaction};
 use crate::alert_words::{clean_alert_words, select_new_alert_words};
 
 use super::{
-    alert_word_cache,
     form::{Form, FormError},
+    realm_cache::{self, Entries},
     unicode_lowercase::UnicodeLowercase,
 };
 
@@ -113,7 +113,7 @@ async fn flush_and_commit(
     realm_id: i32,
 ) -> Result<Vec<String>, Box<dyn Error + Send + Sync>> {
     // Django flushes even for a no-op and aborts a write on a cache error.
-    alert_word_cache::invalidate(cache_manifest, realm_id).await?;
+    realm_cache::invalidate(cache_manifest, Entries::AlertWords, realm_id).await?;
     let remaining = list(&transaction, user_id).await?;
     transaction.commit().await?;
     Ok(remaining)

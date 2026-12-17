@@ -268,7 +268,9 @@ def exercise(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-root", type=Path, required=True)
-    parser.add_argument("--playgrounds", action="store_true", help="replay playground writes")
+    additional = parser.add_mutually_exclusive_group()
+    additional.add_argument("--playgrounds", action="store_true", help="replay playground writes")
+    additional.add_argument("--linkifiers", action="store_true", help="replay linkifier writes")
     for tool in (
         "nginx",
         "uwsgi",
@@ -292,24 +294,33 @@ def main() -> None:
     verify_private_database()
     from zerver.models import UserProfile
 
-    if args.playgrounds:
-        from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
-        from check_realm_playground_writes import exercise as exercise_playgrounds
-
+    if args.playgrounds or args.linkifiers:
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
         assert primary.is_realm_admin and not secondary.is_realm_admin
-        flag, routes_map, check = (
-            "ZULIP_RUST_REALM_PLAYGROUND_WRITES",
-            PLAYGROUNDS_MAP,
-            exercise_playgrounds,
-        )
     else:
         primary = UserProfile.objects.get(
             realm__string_id="zulip", delivery_email="desdemona@zulip.com"
         )
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="iago@zulip.com")
         assert primary.is_realm_owner and secondary.is_realm_admin and not secondary.is_realm_owner
+
+    if args.playgrounds:
+        from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
+        from check_realm_playground_writes import exercise as exercise_playgrounds
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_REALM_PLAYGROUND_WRITES",
+            PLAYGROUNDS_MAP,
+            exercise_playgrounds,
+        )
+    elif args.linkifiers:
+        from check_realm_linkifier_writes import CACHE_FLAG, cache_environment
+        from check_realm_linkifier_writes import MAP as LINKIFIERS_MAP
+        from check_realm_linkifier_writes import exercise as exercise_linkifiers
+
+        flag, routes_map, check = CACHE_FLAG, LINKIFIERS_MAP, exercise_linkifiers
+    else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (
         tempfile.TemporaryDirectory(prefix="settings-", dir=root) as temporary,
@@ -348,7 +359,7 @@ def main() -> None:
                 ActivityObserver(channel, broker.shards),
                 {user.id: QuotaCounter(redis, quota, user.id) for user in (primary, secondary)},
                 {
-                    flag: "1",
+                    **(cache_environment(stage) if args.linkifiers else {flag: "1"}),
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
                     "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
                     "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,

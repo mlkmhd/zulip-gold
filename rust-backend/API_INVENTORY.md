@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۶۱ از ۱۷۱ عملیات OpenAPI (۳۵٫۷٪)
-و ۶۱ از ۱۹۰ عملیات صریح وب (۳۲٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۶۵ از ۱۷۱ عملیات OpenAPI (۳۸٫۰٪)
+و ۶۵ از ۱۹۰ عملیات صریح وب (۳۴٫۲٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -58,6 +58,7 @@
 | `POST /api/v1/drafts` و alias وب                                                                                      | اعتبارسنجی شکل بسته، دسترسی گیرنده، ثبت گروه و پیش‌نویس، رویداد مالک                                  | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `PATCH /api/v1/drafts/{draft_id}` و alias وب                                                                          | بررسی مالکیت و گیرنده، ویرایش اتمیک و رویداد مالک                                                     | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/realm/linkifiers` و alias وب با `HEAD` متناظر                                                            | خواندن لینک‌سازهای سازمان با ترتیب اولویت از PostgreSQL                                               | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
+| نوشتن و ترتیب‌دهی `/api/v1/realm/filters` و `/api/v1/realm/linkifiers` و aliasهای وب                                    | ایجاد و ویرایش الگوهای ساده، حذف، ترتیب‌دهی، ممیزی و پاک‌سازی کش                                     | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `GET /api/v1/realm/domains` و alias وب با `HEAD` متناظر                                                               | خواندن دامنه‌های مجاز ایمیل سازمان از PostgreSQL                                                      | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `POST /api/v1/realm/domains` و `PATCH` و `DELETE` روی `/api/v1/realm/domains/{domain}` و aliasهای وب                     | تغییر دامنه با مجوز مالک، ممیزی تراکنشی و رویداد اعضای فعال                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `POST /api/v1/realm/playgrounds` و `DELETE /api/v1/realm/playgrounds/{id}` و aliasهای وب                               | تغییر محیط اجرای کد با مجوز مدیر، ممیزی و اعلان اعضای فعال                                           | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
@@ -788,11 +789,11 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/realm/emoji`                                   | `get-custom-emoji`                     | `zerver.views.realm_emoji.list_emoji`                                          | Rust اختیاری                   |
 | `DELETE` | `/api/v1/realm/emoji/{emoji_name}`                      | `deactivate-custom-emoji`              | `zerver.views.realm_emoji.delete_emoji`                                        | Django                         |
 | `POST`   | `/api/v1/realm/emoji/{emoji_name}`                      | `upload-custom-emoji`                  | `zerver.views.realm_emoji.upload_emoji`                                        | Django                         |
-| `POST`   | `/api/v1/realm/filters`                                 | `add-linkifier`                        | `zerver.views.realm_linkifiers.create_linkifier`                               | Django                         |
-| `DELETE` | `/api/v1/realm/filters/{filter_id}`                     | `remove-linkifier`                     | `zerver.views.realm_linkifiers.delete_linkifier`                               | Django                         |
-| `PATCH`  | `/api/v1/realm/filters/{filter_id}`                     | `update-linkifier`                     | `zerver.views.realm_linkifiers.update_linkifier`                               | Django                         |
+| `POST`   | `/api/v1/realm/filters`                                 | `add-linkifier`                        | `zerver.views.realm_linkifiers.create_linkifier`                               | Rust آزمایشی با واگذاری       |
+| `DELETE` | `/api/v1/realm/filters/{filter_id}`                     | `remove-linkifier`                     | `zerver.views.realm_linkifiers.delete_linkifier`                               | Rust اختیاری                   |
+| `PATCH`  | `/api/v1/realm/filters/{filter_id}`                     | `update-linkifier`                     | `zerver.views.realm_linkifiers.update_linkifier`                               | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/realm/linkifiers`                              | `get-linkifiers`                       | `zerver.views.realm_linkifiers.list_linkifiers`                                | Rust اختیاری                   |
-| `PATCH`  | `/api/v1/realm/linkifiers`                              | `reorder-linkifiers`                   | `zerver.views.realm_linkifiers.reorder_linkifiers`                             | Django                         |
+| `PATCH`  | `/api/v1/realm/linkifiers`                              | `reorder-linkifiers`                   | `zerver.views.realm_linkifiers.reorder_linkifiers`                             | Rust اختیاری                   |
 | `POST`   | `/api/v1/realm/playgrounds`                             | `add-code-playground`                  | `zerver.views.realm_playgrounds.add_realm_playground`                          | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/realm/playgrounds/{playground_id}`             | `remove-code-playground`               | `zerver.views.realm_playgrounds.delete_realm_playground`                       | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/realm/presence`                                | `get-presence`                         | `zerver.views.presence.get_statuses_for_realm`                                 | Rust اختیاری                   |
@@ -999,11 +1000,11 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/domains/{domain}`                        | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/emoji`                                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/realm/emoji/{emoji_name}`                      | `DELETE`, `POST`         | Django                                                          |
-| `/json/realm/filters`                                 | `POST`                   | Django                                                          |
-| `/json/realm/filters/{filter_id}`                     | `DELETE`, `PATCH`        | Django                                                          |
+| `/json/realm/filters`                                 | `POST`                   | Rust آزمایشی با واگذاری                                        |
+| `/json/realm/filters/{filter_id}`                     | `DELETE`, `PATCH`        | Rust اختیاری، ویرایش با واگذاری                                 |
 | `/json/realm/icon`                                    | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `DELETE` و `POST` در Django              |
 | `/json/realm/import/status/{confirmation_key}`        | `GET`                    | Django (مخصوص وب)                                               |
-| `/json/realm/linkifiers`                              | `GET`, `PATCH`           | `GET` در Rust اختیاری، `PATCH` در Django                        |
+| `/json/realm/linkifiers`                              | `GET`, `PATCH`           | Rust اختیاری                                                   |
 | `/json/realm/logo`                                    | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `DELETE` و `POST` در Django              |
 | `/json/realm/playgrounds`                             | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/playgrounds/{playground_id}`             | `DELETE`                 | Rust آزمایشی با واگذاری                                        |

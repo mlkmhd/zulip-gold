@@ -22,7 +22,7 @@ use crate::{
 mod autolinks;
 mod linkifiers;
 mod list;
-pub(super) use linkifiers::Linkifiers;
+pub(super) use linkifiers::{Linkifiers, supports_linkifier};
 
 const MAX_NESTING: usize = 16;
 

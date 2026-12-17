@@ -24,7 +24,7 @@ use super::user_topics::{self, TopicUpdate};
 use super::{
     DraftWriteConfig, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
-    alert_word_cache, alert_words, attachments, bot_storage, channel_details, channel_folders,
+    alert_words, attachments, bot_storage, channel_details, channel_folders,
     channel_icon::{self, Selection as IconSelection},
     channel_id,
     channel_members::{self, Outcome as ChannelMembers},
@@ -43,8 +43,10 @@ use super::{
     peer_profile_card::{self, CardSelection},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
+    realm_cache::{self, Entries},
     realm_domain_write::{self, Change as RealmDomainChange},
     realm_domains, realm_emoji, realm_exports,
+    realm_linkifier_write::{self, Change as RealmLinkifierChange},
     realm_playgrounds::{self, Change as RealmPlaygroundChange},
     realm_write::RealmWrite,
     reminder_write::{self, ReminderWrite},
@@ -123,6 +125,7 @@ enum WriteOperation<'a> {
     UpdateMutedTopic,
     RealmDomain(&'a RealmDomainChange),
     RealmPlayground(&'a RealmPlaygroundChange),
+    RealmLinkifier(&'a RealmLinkifierChange),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -153,6 +156,7 @@ impl WriteOperation<'_> {
                 | Self::UpdateUserTopic
                 | Self::RealmDomain(RealmDomainChange::Add(..))
                 | Self::RealmPlayground(RealmPlaygroundChange::Add { .. })
+                | Self::RealmLinkifier(RealmLinkifierChange::Add(_))
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -696,7 +700,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
                 return false;
             }
             if let Some(path) = state.alert_word_cache_manifest
-                && !alert_word_cache::ready(path).await
+                && !realm_cache::ready(path, Entries::AlertWords).await
             {
                 return false;
             }
@@ -732,6 +736,7 @@ pub(super) struct UserReads {
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
     alert_word_cache_manifest: Option<Arc<FsPath>>,
+    linkifier_cache_manifest: Option<Arc<FsPath>>,
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
@@ -824,6 +829,7 @@ impl UserReads {
                         || settings.user_topic_writes
                         || settings.realm_domain_writes
                         || settings.realm_playground_writes
+                        || settings.linkifier_cache_manifest.is_some()
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -859,6 +865,9 @@ impl UserReads {
             None if settings.realm_playground_writes => {
                 return Err("Realm playground writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.linkifier_cache_manifest.is_some() => {
+                return Err("Realm linkifier writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -886,6 +895,7 @@ impl UserReads {
             rate_limiter,
             activity,
             alert_word_cache_manifest: settings.alert_word_cache_manifest.map(Arc::from),
+            linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
             alert_word_lowercase,
             channel_topics_lowercase,
             sessions,
@@ -1260,6 +1270,8 @@ enum ApiError {
     RealmDomainDuplicate(String),
     RealmDomainMissing(String),
     RealmPlaygroundDuplicate,
+    LinkifierDuplicatePattern,
+    LinkifierCacheUnavailable,
     RealmOwnerRequired,
     InvalidChannelId,
     InvalidTopicVisibilityPolicy,
@@ -1866,6 +1878,85 @@ async fn write_realm_playground(
     .await
 }
 
+enum LinkifierTarget {
+    Create,
+    Reorder,
+    Detail(i64),
+}
+
+pub(super) async fn create_realm_linkifier(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_realm_linkifier(state, peer, LinkifierTarget::Create, request).await
+}
+
+pub(super) async fn reorder_realm_linkifiers(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_realm_linkifier(state, peer, LinkifierTarget::Reorder, request).await
+}
+
+pub(super) async fn write_realm_linkifier_detail(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return realm_linkifier_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_realm_linkifier(state, peer, LinkifierTarget::Detail(id), request).await
+}
+
+async fn write_realm_linkifier(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    target: LinkifierTarget,
+    request: Request,
+) -> Response {
+    let (method, uri, headers) = (
+        request.method().clone(),
+        request.uri().clone(),
+        request.headers().clone(),
+    );
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_linkifier_write::django_fallback(browser);
+    };
+    let input = match target {
+        LinkifierTarget::Create if form.post_value("method").is_some() => None,
+        LinkifierTarget::Create => {
+            realm_linkifier_write::Fields::from_form(&form).map(RealmLinkifierChange::Add)
+        }
+        LinkifierTarget::Reorder => RealmLinkifierChange::reorder(&form),
+        LinkifierTarget::Detail(id) if method == Method::DELETE => {
+            Some(RealmLinkifierChange::Remove(id))
+        }
+        LinkifierTarget::Detail(id) => realm_linkifier_write::Fields::from_form(&form)
+            .map(|fields| RealmLinkifierChange::Update(id, fields)),
+    };
+    let Some(input) = input else {
+        return realm_linkifier_write::django_fallback(browser);
+    };
+    let write = WriteOperation::RealmLinkifier(&input);
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((write, Ok(form))),
+        Some(Endpoint::Linkifiers),
+    )
+    .await
+}
+
 async fn prepare_realm_setting<'a>(
     write: WriteOperation<'_>,
     transaction: tokio_postgres::Transaction<'a>,
@@ -1875,14 +1966,15 @@ async fn prepare_realm_setting<'a>(
     Ok(match write {
         WriteOperation::RealmDomain(input) => input.prepare(transaction, actor, realm).await?,
         WriteOperation::RealmPlayground(input) => input.prepare(transaction, actor, realm).await?,
+        WriteOperation::RealmLinkifier(input) => input.prepare(transaction, actor, realm).await?,
         _ => unreachable!("only realm settings use a realm write transaction"),
     })
 }
 
 struct RealmWriteReply {
     data: String,
-    processed: Vec<&'static str>,
-    event: serde_json::Value,
+    processed: Option<Vec<&'static str>>,
+    event: Option<serde_json::Value>,
     recipients: Vec<i32>,
 }
 
@@ -1927,8 +2019,8 @@ async fn apply_realm_setting(
             });
             Ok(RealmWriteReply {
                 data,
-                processed,
-                event,
+                processed: Some(processed),
+                event: Some(event),
                 recipients,
             })
         }
@@ -1955,6 +2047,56 @@ async fn apply_realm_setting(
                 vec!["client"]
             } else {
                 Vec::new()
+            };
+            let data = id.map_or_else(String::new, |id| format!(",\"id\":{id}"));
+            Ok(RealmWriteReply {
+                data,
+                processed: Some(processed),
+                event: Some(event),
+                recipients,
+            })
+        }
+        WriteOperation::RealmLinkifier(input) => {
+            let processed = match input {
+                RealmLinkifierChange::Add(_) => Some(vec!["pattern", "url_template", "client"]),
+                RealmLinkifierChange::Update(..) => Some(if form.has_query_client() {
+                    vec!["pattern", "url_template", "client"]
+                } else {
+                    vec!["pattern", "url_template"]
+                }),
+                RealmLinkifierChange::Remove(_) => None,
+                RealmLinkifierChange::Reorder(_) => Some(if form.has_query_client() {
+                    vec![realm_linkifier_write::ORDER, "client"]
+                } else {
+                    vec![realm_linkifier_write::ORDER]
+                }),
+            };
+            let (id, event, recipients) = match input.apply(prepared).await? {
+                realm_linkifier_write::Outcome::AdministratorRequired => {
+                    return Err(ApiError::AdministratorRequired);
+                }
+                realm_linkifier_write::Outcome::DuplicatePattern => {
+                    return Err(ApiError::LinkifierDuplicatePattern);
+                }
+                realm_linkifier_write::Outcome::Missing => {
+                    return Err(ApiError::BadRequest("Linkifier not found."));
+                }
+                realm_linkifier_write::Outcome::DuplicateOrderIds => {
+                    return Err(ApiError::BadRequest(
+                        "The ordered list must not contain duplicated linkifiers",
+                    ));
+                }
+                realm_linkifier_write::Outcome::InvalidOrderIds => {
+                    return Err(ApiError::BadRequest(
+                        "The ordered list must enumerate all existing linkifiers exactly once",
+                    ));
+                }
+                realm_linkifier_write::Outcome::Unchanged => (None, None, Vec::new()),
+                realm_linkifier_write::Outcome::Changed {
+                    id,
+                    event,
+                    recipients,
+                } => (id, Some(event), recipients),
             };
             let data = id.map_or_else(String::new, |id| format!(",\"id\":{id}"));
             Ok(RealmWriteReply {
@@ -2350,6 +2492,12 @@ async fn respond_with_target(
                 RealmPlaygroundChange::Add { .. } => "add_realm_playground",
                 RealmPlaygroundChange::Remove(_) => "delete_realm_playground",
             },
+            Some(WriteOperation::RealmLinkifier(change)) => match change {
+                RealmLinkifierChange::Add(_) => "create_linkifier",
+                RealmLinkifierChange::Update(..) => "update_linkifier",
+                RealmLinkifierChange::Remove(_) => "delete_linkifier",
+                RealmLinkifierChange::Reorder(_) => "reorder_linkifiers",
+            },
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -2431,7 +2579,7 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
-            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_))) = write {
+            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_))) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_realm.is_none() {
@@ -2487,7 +2635,7 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
-            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_))) = write {
+            if let Some(write @ (WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_))) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_realm.is_none() {
@@ -2535,18 +2683,29 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
-            if matches!(write, WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_)) {
+            if matches!(write, WriteOperation::RealmDomain(_) | WriteOperation::RealmPlayground(_) | WriteOperation::RealmLinkifier(_)) {
                 let prepared = prepared_realm.expect("realm change prepared before accounting");
                 let RealmWriteReply { data, processed, event, recipients } = apply_realm_setting(write, &prepared, &form).await?;
-                let publisher = state.activity.as_ref().expect("realm settings writes require notifications");
-                let queues = publisher.notification_queues(realm_id, &recipients).await
-                    .ok_or(ApiError::NotificationUnavailable)?;
-                prepared.transaction.commit().await?;
-                publisher.notify_queues(queues, event).await.map_err(|error| {
-                    eprintln!("Could not confirm settings notification for realm {realm_id}: {error}");
-                    ApiError::NotificationUnavailable
-                })?;
-                let extra = ignored_parameters(&form, &processed);
+                if let Some(event) = event {
+                    let publisher = state.activity.as_ref().expect("realm settings writes require notifications");
+                    let queues = publisher.notification_queues(realm_id, &recipients).await
+                        .ok_or(ApiError::NotificationUnavailable)?;
+                    if matches!(write, WriteOperation::RealmLinkifier(_)) {
+                        let manifest = state.linkifier_cache_manifest.as_ref().expect("linkifier cache manifest configured");
+                        realm_cache::invalidate(manifest, Entries::Linkifiers, realm_id).await.map_err(|error| {
+                            eprintln!("Could not invalidate linkifier cache for realm {realm_id}: {error}");
+                            ApiError::LinkifierCacheUnavailable
+                        })?;
+                    }
+                    prepared.transaction.commit().await?;
+                    publisher.notify_queues(queues, event).await.map_err(|error| {
+                        eprintln!("Could not confirm settings notification for realm {realm_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                } else {
+                    prepared.transaction.commit().await?;
+                }
+                let extra = processed.map_or_else(String::new, |processed| ignored_parameters(&form, &processed));
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{data}{extra}}}\n"));
             }
             if let WriteOperation::InvalidSchedule { error, .. } = write {
@@ -3004,6 +3163,7 @@ async fn respond_with_target(
                 | WriteOperation::UpdateMutedTopic
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
+                | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
@@ -3083,6 +3243,7 @@ async fn respond_with_target(
             Endpoint::RealmExports => realm_exports::django_fallback(browser),
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
+            Endpoint::Linkifiers => realm_linkifier_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
     }
@@ -3527,6 +3688,16 @@ fn error_response(
             "BAD_REQUEST",
             "Realm playground with this Realm, Pygments language and Name already exists.",
         ),
+        ApiError::LinkifierDuplicatePattern => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Realm filter with this Realm and Pattern already exists.",
+        ),
+        ApiError::LinkifierCacheUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Linkifier cache unavailable",
+        ),
         ApiError::InvitationBot => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3873,7 +4044,9 @@ fn error_response(
     };
     let message = serde_json::to_string(&message).expect("strings can serialize to JSON");
     let details = match &error {
-        ApiError::RealmPlaygroundDuplicate => format!(",\"errors\":{{\"__all__\":[{message}]}}"),
+        ApiError::RealmPlaygroundDuplicate | ApiError::LinkifierDuplicatePattern => {
+            format!(",\"errors\":{{\"__all__\":[{message}]}}")
+        }
         ApiError::ScheduledChannel(ChannelError::Missing(id)) => format!(",\"stream_id\":{id}"),
         ApiError::ScheduledChannel(ChannelError::TopicPolicy {
             sender_language, ..
@@ -3915,6 +4088,7 @@ fn error_response(
         | ApiError::RealmDomainDuplicate(_)
         | ApiError::RealmDomainMissing(_)
         | ApiError::RealmPlaygroundDuplicate
+        | ApiError::LinkifierDuplicatePattern
         | ApiError::PublicSubscribersUnavailable
         | ApiError::PrivateSubscribersUnavailable
         | ApiError::NavigationViewNotFound

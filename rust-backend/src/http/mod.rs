@@ -14,7 +14,6 @@ pub use csrf::WebPostScheme;
 pub use rate_limit::ClientIpSource;
 
 mod activity;
-mod alert_word_cache;
 pub mod alert_words;
 mod attachments;
 mod bot_storage;
@@ -56,10 +55,12 @@ mod rate_limit;
 mod read_receipts;
 #[doc(hidden)]
 pub mod realm_assets;
+mod realm_cache;
 mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
 mod realm_exports;
+mod realm_linkifier_write;
 mod realm_playgrounds;
 pub mod realm_presence;
 #[doc(hidden)]
@@ -131,6 +132,7 @@ pub struct UserReadConfig<'a> {
     pub rate_limit: Option<RateLimitConfig<'a>>,
     pub activity: Option<ActivityConfig<'a>>,
     pub alert_word_cache_manifest: Option<&'a Path>,
+    pub linkifier_cache_manifest: Option<&'a Path>,
     pub alert_word_lowercase_file: Option<&'a Path>,
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
@@ -288,6 +290,7 @@ pub async fn router_with_user_reads(
     let realm_exports = !config.local_export_origins.is_empty();
     let realm_domain_writes = config.realm_domain_writes;
     let realm_playground_writes = config.realm_playground_writes;
+    let linkifier_writes = config.linkifier_cache_manifest.is_some();
     if realm_exports
         && (!browser_enabled
             || !config
@@ -341,6 +344,7 @@ pub async fn router_with_user_reads(
                 || user_topic_writes
                 || realm_domain_writes
                 || realm_playground_writes
+                || linkifier_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -399,6 +403,12 @@ pub async fn router_with_user_reads(
             .post(user_reads::create_realm_domain)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     }
+    let mut linkifiers_route = get(user_reads::get);
+    if linkifier_writes {
+        linkifiers_route = linkifiers_route
+            .patch(user_reads::reorder_realm_linkifiers)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    }
     let mut routes = Router::new()
         .route(
             user_reads::ALERT_WORDS_PATH,
@@ -418,7 +428,7 @@ pub async fn router_with_user_reads(
             },
         )
         .route(attachments::PATH, get(user_reads::get))
-        .route(linkifiers::PATH, get(user_reads::get))
+        .route(linkifiers::PATH, linkifiers_route.clone())
         .route(realm_domains::PATH, realm_domains_route.clone())
         .route(custom_profile_fields::PATH, get(user_reads::get))
         .route(
@@ -570,6 +580,16 @@ pub async fn router_with_user_reads(
     let realm_domain_detail = patch(user_reads::write_realm_domain_detail)
         .delete(user_reads::write_realm_domain_detail)
         .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    let linkifier_create = post(user_reads::create_realm_linkifier)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    let linkifier_detail = patch(user_reads::write_realm_linkifier_detail)
+        .delete(user_reads::write_realm_linkifier_detail)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    if linkifier_writes {
+        routes = routes
+            .route(realm_linkifier_write::PATH, linkifier_create.clone())
+            .route(realm_linkifier_write::DETAIL_PATH, linkifier_detail.clone());
+    }
     if realm_domain_writes {
         routes = routes.route(realm_domain_write::DETAIL_PATH, realm_domain_detail.clone());
     }
@@ -672,6 +692,11 @@ pub async fn router_with_user_reads(
         }
     }
     if browser_enabled {
+        if web_writes_enabled && linkifier_writes {
+            routes = routes
+                .route(realm_linkifier_write::SESSION_PATH, linkifier_create)
+                .route(realm_linkifier_write::SESSION_DETAIL_PATH, linkifier_detail);
+        }
         if web_writes_enabled && realm_playground_writes {
             routes = routes
                 .route(realm_playgrounds::SESSION_PATH, playgrounds_create)
@@ -740,7 +765,14 @@ pub async fn router_with_user_reads(
                 },
             )
             .route(attachments::SESSION_PATH, get(user_reads::get))
-            .route(linkifiers::SESSION_PATH, get(user_reads::get))
+            .route(
+                linkifiers::SESSION_PATH,
+                if web_writes_enabled {
+                    linkifiers_route
+                } else {
+                    get(user_reads::get)
+                },
+            )
             .route(
                 realm_domains::SESSION_PATH,
                 if web_writes_enabled {
