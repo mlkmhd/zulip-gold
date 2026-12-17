@@ -397,6 +397,9 @@ def main() -> None:
     additional.add_argument(
         "--realm-export-delete", action="store_true", help="replay local realm export deletion"
     )
+    additional.add_argument(
+        "--attachment-delete", action="store_true", help="replay local attachment deletion"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -455,6 +458,7 @@ def main() -> None:
         or args.channel_create
         or args.channel_mutations
         or args.attachment_urls
+        or args.attachment_delete
         or args.thumbnail_status
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
@@ -702,6 +706,13 @@ def main() -> None:
         from check_thumbnail_status_http import thumbnail_environment as cache_environment
 
         flag, routes_map, check = CONFIG, THUMBNAIL_STATUS_MAP, exercise_thumbnail_status
+    elif args.attachment_delete:
+        from check_attachment_delete import CONFIG
+        from check_attachment_delete import MAP as ATTACHMENT_DELETE_MAP
+        from check_attachment_delete import attachment_delete_environment as cache_environment
+        from check_attachment_delete import exercise as exercise_attachment_delete
+
+        flag, routes_map, check = CONFIG, ATTACHMENT_DELETE_MAP, exercise_attachment_delete
     elif args.attachment_urls:
         from check_attachment_url import CONFIG
         from check_attachment_url import MAP as ATTACHMENT_URL_MAP
@@ -841,7 +852,9 @@ def main() -> None:
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,
                 push_registration_shards=push_registration_shards,
-                local_uploads=stage / "uploads" if args.realm_export_delete else None,
+                local_uploads=stage / "uploads"
+                if args.realm_export_delete or args.attachment_delete
+                else None,
             ) as proxy,
         ):
             check(

@@ -96,6 +96,10 @@ mod posix {
     }
 
     impl Deletion {
+        pub fn is_missing(&self) -> bool {
+            matches!(self, Self::Missing)
+        }
+
         pub fn remove(self) -> io::Result<()> {
             let Self::Present {
                 directories,
@@ -174,6 +178,10 @@ mod unsupported {
     }
 
     impl Deletion {
+        pub fn is_missing(&self) -> bool {
+            true
+        }
+
         pub fn remove(self) -> io::Result<()> {
             Err(io::Error::from(io::ErrorKind::Unsupported))
         }

@@ -28,7 +28,7 @@ use super::{
     activity::{ActivityPublisher, client_name},
     alert_words,
     api_key_write::{self, Target as ApiKeyTarget},
-    attachment_url, attachments, bot_reads, bot_storage,
+    attachment_delete, attachment_url, attachments, bot_reads, bot_storage,
     channel_create_write::{self, Change as ChannelCreateChange},
     channel_details,
     channel_email::{self, ChannelEmailConfig},
@@ -133,6 +133,7 @@ enum Endpoint {
     Drafts,
     Attachments,
     AttachmentUrl,
+    AttachmentDelete,
     ThumbnailStatus,
     BotStorage,
     Bots,
@@ -236,6 +237,7 @@ enum WriteOperation<'a> {
     WriteChannelMutation(&'a ChannelMutationChange),
     WriteRealmExport(&'a RealmExportChange),
     DeleteRealmExport(i64),
+    DeleteAttachment(i64),
     WriteGroupMembership(&'a GroupMembershipChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -362,6 +364,7 @@ impl Endpoint {
             Self::Drafts => "fetch_drafts",
             Self::Attachments => "list_by_user",
             Self::AttachmentUrl => "serve_file_url_backend",
+            Self::AttachmentDelete => "remove",
             Self::ThumbnailStatus => "check_thumbnail_status",
             Self::BotStorage => "get_storage",
             Self::Bots => "get_bots_backend",
@@ -639,6 +642,7 @@ impl Endpoint {
             | Self::ChannelMutationWrite(_)
             | Self::RealmExportWrite
             | Self::RealmExportDelete
+            | Self::AttachmentDelete
             | Self::GroupMembershipWrite
             | Self::DeviceWrite
             | Self::PushTokenWrite
@@ -1053,6 +1057,7 @@ pub(super) struct UserReads {
     local_export_origins: Arc<HashMap<i32, String>>,
     realm_export_queue: Option<&'static str>,
     local_export_storage: Option<Arc<LocalStorage>>,
+    attachment_storage: Option<Arc<attachment_delete::Storage>>,
     thumbnail_readiness: Option<Arc<crate::thumbnail_status::ThumbnailReadinessConfig>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
@@ -1184,6 +1189,7 @@ impl UserReads {
                         || settings.channel_mutation_writes
                         || settings.realm_export_queue.is_some()
                         || settings.local_export_delete_root.is_some()
+                        || settings.attachment_delete_config.is_some()
                         || settings.group_membership_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
@@ -1262,6 +1268,9 @@ impl UserReads {
                 || settings.local_export_delete_root.is_some() =>
             {
                 return Err("Realm export writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.attachment_delete_config.is_some() => {
+                return Err("Attachment deletion requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.channel_create_writes || settings.channel_mutation_writes => {
                 return Err("Channel writes require ZULIP_RUST_AMQP_URL".into());
@@ -1405,6 +1414,11 @@ impl UserReads {
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
             realm_export_queue: settings.realm_export_queue,
+            attachment_storage: settings
+                .attachment_delete_config
+                .map(attachment_delete::Storage::from_file)
+                .transpose()?
+                .map(Arc::new),
             local_export_storage: settings
                 .local_export_delete_root
                 .map(LocalStorage::open)
@@ -3889,6 +3903,31 @@ pub(super) async fn write_channel_mutation(
     .await
 }
 
+pub(super) async fn delete_attachment(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let (Ok(id), Ok(form)) = (id.parse(), Form::parse(request).await) else {
+        return attachment_delete::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::DeleteAttachment(id), Ok(form))),
+        Some(Endpoint::AttachmentDelete),
+    )
+    .await
+}
+
 pub(super) async fn delete_realm_export(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5326,7 +5365,7 @@ async fn respond_with_target(
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
-            Some(WriteOperation::WriteChannelCreate(_) | WriteOperation::WriteRealmExport(_) | WriteOperation::DeleteRealmExport(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteChannelCreate(_) | WriteOperation::WriteRealmExport(_) | WriteOperation::DeleteRealmExport(_) | WriteOperation::DeleteAttachment(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteChannelMutation(change)) => change.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
@@ -5441,6 +5480,7 @@ async fn respond_with_target(
         let mut prepared_channel_mutation = None;
         let mut prepared_realm_export = None;
         let mut prepared_export_delete = None;
+        let mut prepared_attachment_delete = None;
         let mut message_content_writer = None;
         let mut prepared_message_delete = None;
         let mut prepared_message_content = None;
@@ -5524,6 +5564,14 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::DeleteAttachment(id)) = write {
+                let root = state.attachment_storage.as_ref().expect("local attachment storage is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_attachment_delete = attachment_delete::prepare(writer.transaction().await?, user.id, user.realm_id, id, Arc::clone(root)).await?;
+                if prepared_attachment_delete.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5874,6 +5922,14 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::DeleteAttachment(id)) = write {
+                let root = state.attachment_storage.as_ref().expect("local attachment storage is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_attachment_delete = attachment_delete::prepare(writer.transaction().await?, user.id, user.realm_id, id, Arc::clone(root)).await?;
+                if prepared_attachment_delete.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6272,6 +6328,28 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_attachment_delete {
+                let activity = state.activity.as_ref().expect("attachment deletion requires RabbitMQ");
+                let root = state.attachment_storage.as_ref().expect("local attachment storage is configured");
+                let queue = activity.notification_queue(realm_id, user_id)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                root.invalidate(realm_id).await.map_err(ApiError::database_unavailable)?;
+                tokio::task::spawn_blocking(move || {
+                    prepared.file.remove()?;
+                    prepared.metadata.remove()
+                }).await.map_err(ApiError::database_unavailable)?
+                    .map_err(|error| {
+                        eprintln!("Could not delete the local attachment: {error}");
+                        ApiError::BadRequest("An error occurred while deleting the attachment. Please try again later.")
+                    })?;
+                prepared.transaction.commit().await?;
+                root.invalidate(realm_id).await.map_err(ApiError::database_unavailable)?;
+                activity.notify_user(queue, user_id, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm attachment deletion for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
+            }
             if let Some(prepared) = prepared_export_delete {
                 let activity = state.activity.as_ref().expect("realm export writes require RabbitMQ");
                 let queues = activity.notification_queues(realm_id, &prepared.recipients)
@@ -7294,6 +7372,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteChannelMutation(_)
                 | WriteOperation::WriteRealmExport(_)
                 | WriteOperation::DeleteRealmExport(_)
+                | WriteOperation::DeleteAttachment(_)
                 | WriteOperation::WriteGroupMembership(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
@@ -7409,6 +7488,7 @@ async fn respond_with_target(
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
+            Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
             Endpoint::ThumbnailStatus => thumbnail_read::django_fallback(browser),
             Endpoint::AttachmentUrl => {
                 attachment_url::django_fallback(uri.path().starts_with("/json/"))
@@ -7764,6 +7844,7 @@ fn error_response(
             | Endpoint::ChannelMutationWrite(_)
             | Endpoint::RealmExportWrite
             | Endpoint::RealmExportDelete
+            | Endpoint::AttachmentDelete
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
             | Endpoint::MessageContentWrite

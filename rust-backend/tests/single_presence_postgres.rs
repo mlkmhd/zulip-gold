@@ -211,6 +211,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         local_export_origins: Default::default(),
         realm_export_queue: None,
         local_export_delete_root: None,
+        attachment_delete_config: None,
         realm_domain_writes: false,
         realm_user_default_writes: false,
         device_writes: false,

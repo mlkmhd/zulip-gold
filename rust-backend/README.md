@@ -2045,6 +2045,19 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Delete local attachments through Rust
+
+Set `ZULIP_RUST_ATTACHMENT_DELETE_CONFIG` to the JSON configuration for the
+local upload root and Memcached connection. DELETE `/api/v1/attachments/{id}`
+and the `/json/` alias accept ordinary unclaimed files owned by the account.
+The listener deletes the local file and its companion metadata, updates
+storage usage, invalidates the usage cache and publishes an owner event.
+Django handles images, claimed files, remote storage and unsupported paths.
+
+Use `attachment-delete-map.conf` and `attachment-delete-routes.conf` in
+staging. `check_realm_domain_writes.py --attachment-delete` verifies ownership,
+file removal, quota, cache, notification and rollback against Django.
+
 ## Check thumbnail readiness through Rust
 
 Export the deployment policy with `manage.py export_rust_thumbnail_readiness`

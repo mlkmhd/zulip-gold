@@ -17,6 +17,7 @@ pub use rate_limit::ClientIpSource;
 mod activity;
 pub mod alert_words;
 mod api_key_write;
+mod attachment_delete;
 mod attachment_url;
 mod attachments;
 mod bot_reads;
@@ -197,6 +198,7 @@ pub struct UserReadConfig<'a> {
     pub local_export_origins: HashMap<i32, String>,
     pub realm_export_queue: Option<&'static str>,
     pub local_export_delete_root: Option<&'a Path>,
+    pub attachment_delete_config: Option<&'a Path>,
     pub realm_domain_writes: bool,
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
@@ -410,6 +412,7 @@ pub async fn router_with_user_reads(
     let realm_exports = !config.local_export_origins.is_empty();
     let realm_export_writes = config.realm_export_queue.is_some();
     let realm_export_deletes = config.local_export_delete_root.is_some();
+    let attachment_deletes = config.attachment_delete_config.is_some();
     if (realm_export_writes || realm_export_deletes) && !realm_exports {
         return Err("Realm export writes require configured local export origins".into());
     }
@@ -518,6 +521,7 @@ pub async fn router_with_user_reads(
                 || attachment_urls
                 || realm_export_writes
                 || realm_export_deletes
+                || attachment_deletes
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -1243,6 +1247,14 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(realm_exports::PATH, get(user_reads::get))
             .route(realm_exports::SESSION_PATH, get(user_reads::get));
+    }
+    if attachment_deletes {
+        let write = axum::routing::delete(user_reads::delete_attachment)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(attachment_delete::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(attachment_delete::SESSION_PATH, write);
+        }
     }
     if realm_export_deletes {
         let write = axum::routing::delete(user_reads::delete_realm_export)

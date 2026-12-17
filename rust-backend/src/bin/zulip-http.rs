@@ -723,6 +723,9 @@ async fn user_read_router(
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
+            attachment_delete_config: env::var_os("ZULIP_RUST_ATTACHMENT_DELETE_CONFIG")
+                .as_deref()
+                .map(Path::new),
             local_export_delete_root: env::var_os("ZULIP_RUST_LOCAL_EXPORT_DELETE_ROOT")
                 .as_deref()
                 .map(Path::new),

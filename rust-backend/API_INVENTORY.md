@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۳۶ از ۱۷۱ عملیات OpenAPI (۷۹٫۵٪) و ۱۴۳ از ۱۹۰ عملیات صریح
-وب (۷۵٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۳۷ از ۱۷۱ عملیات OpenAPI (۸۰٫۱٪) و ۱۴۴ از ۱۹۰ عملیات صریح
+وب (۷۵٫۸٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -741,7 +741,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | روش      | مسیر                                                    | operationId                            | handler                                                                        | مسیریابی                       |
 | -------- | ------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------ |
 | `GET`    | `/api/v1/attachments`                                   | `get-attachments`                      | `zerver.views.attachments.list_by_user`                                        | Rust اختیاری                   |
-| `DELETE` | `/api/v1/attachments/{attachment_id}`                   | `remove-attachment`                    | `zerver.views.attachments.remove`                                              | Django                         |
+| `DELETE` | `/api/v1/attachments/{attachment_id}`                   | `remove-attachment`                    | `zerver.views.attachments.remove`                                              | Rust آزمایشی با واگذاری به Django                         |
 | `DELETE` | `/api/v1/bot_storage`                                   | `remove-bot-storage`                   | `zerver.views.storage.remove_storage`                                          | Rust اختیاری                   |
 | `GET`    | `/api/v1/bot_storage`                                   | `get-bot-storage`                      | `zerver.views.storage.get_storage`                                             | Rust اختیاری                   |
 | `PUT`    | `/api/v1/bot_storage`                                   | `update-bot-storage`                   | `zerver.views.storage.update_storage`                                          | Rust اختیاری                   |
@@ -966,7 +966,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | ----------------------------------------------------- | ------------------------ | --------------------------------------------------------------- |
 | `/json/antispam_challenge`                            | `GET`                    | Django (مخصوص وب)                                               |
 | `/json/attachments`                                   | `GET`                    | Rust اختیاری                                                    |
-| `/json/attachments/{attachment_id}`                   | `DELETE`                 | Django                                                          |
+| `/json/attachments/{attachment_id}`                   | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/bot_storage`                                   | `DELETE`, `GET`, `PUT`   | هر سه روش در Rust اختیاری                                       |
 | `/json/bots`                                          | `GET`, `POST`            | `GET` در Rust اختیاری، ایجاد در Django                                                          |
 | `/json/bots/{bot_id}`                                 | `DELETE`, `PATCH`        | Django                                                          |
