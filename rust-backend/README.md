@@ -2925,6 +2925,34 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Resend email invitations through Rust
+
+For a deployment with closed realm creation and development email
+logging disabled, set `ZULIP_RUST_INVITE_RESEND_POLICY` and
+`ZULIP_RUST_INVITATION_READ_POLICY`. The resend policy uses the following
+fields from the effective Django settings and parsed sender addresses.
+
+```json
+{
+  "open_realm_creation": false,
+  "development_log_emails": false,
+  "corporate_enabled": false,
+  "from_address": "noreply@example.com",
+  "tokenized_from_address": "noreply+{token}@example.com"
+}
+```
+
+Use a null tokenized sender if Django disables tokens. Rust checks
+access to the original invitation, preserves its confirmation URL,
+increments the daily count, and replaces or clears any reminder according
+to its remaining lifetime. It publishes the email job to the existing
+`email_senders` queue. Keep Django routing for open realm creation.
+
+Enable `invite-resend-map.conf` and `invite-resend-routes.conf` together.
+Run `check_realm_domain_writes.py --invite-resend` with a private broker
+and no email consumer to verify both aliases, scheduled reminder state,
+the RabbitMQ job and routing rollback.
+
 ## Update bot default channels through Rust
 
 Set `ZULIP_RUST_BOT_SETTINGS_CACHE_MANIFEST` and

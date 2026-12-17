@@ -789,6 +789,7 @@ async fn verify_private_http(
         user_name_cache_manifest: None,
         avatar_reset_cache_manifest: None,
         avatar_changes_disabled: false,
+        invite_resend_policy: None,
         invitation_policy: None,
         invitation_writes: false,
         multiuse_invite_default_minutes: None,

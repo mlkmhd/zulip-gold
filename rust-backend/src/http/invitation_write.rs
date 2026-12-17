@@ -12,6 +12,48 @@ pub(super) const EMAIL_SESSION_PATH: &str = "/json/invites/{id}";
 pub(super) const LINK_PATH: &str = "/api/v1/invites/multiuse/{id}";
 pub(super) const LINK_SESSION_PATH: &str = "/json/invites/multiuse/{id}";
 
+pub(super) fn confirmation_key() -> String {
+    // Twenty-four independent base32 characters match Django's key format.
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+    rand::random::<[u8; 24]>()
+        .into_iter()
+        .map(|byte| alphabet[usize::from(byte & 31)] as char)
+        .collect()
+}
+
+pub(super) async fn clear_reminders(
+    transaction: &Transaction<'_>,
+    email: &str,
+) -> Result<(), Error> {
+    // Django clears invitation reminders by address, across organizations.
+    let ids = transaction
+        .query(
+            "SELECT id::bigint FROM zulip.zerver_scheduledemail
+         WHERE type = 3 AND upper(address::text) = upper($1::text)
+         ORDER BY id FOR UPDATE",
+            &[&email],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<Vec<i64>, _>>()?;
+    if !ids.is_empty() {
+        transaction
+            .execute(
+                "DELETE FROM zulip.zerver_scheduledemail_users WHERE scheduledemail_id = ANY($1)",
+                &[&ids],
+            )
+            .await?;
+        transaction
+            .execute(
+                "DELETE FROM zulip.zerver_scheduledemail WHERE id = ANY($1)",
+                &[&ids],
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Email,
@@ -133,30 +175,7 @@ impl<'a> Removal<'a> {
         let statement = format!("UPDATE zulip.zerver_{model} SET status = 2 WHERE id = $1");
         transaction.execute(&statement, &[&self.id]).await?;
         if let Some(email) = &self.email {
-            // Django clears invitation reminders by address, across organizations.
-            let ids = transaction
-                .query(
-                    "SELECT id::bigint FROM zulip.zerver_scheduledemail
-                 WHERE type = 3 AND upper(address::text) = upper($1::text)
-                 ORDER BY id FOR UPDATE",
-                    &[email],
-                )
-                .await?
-                .iter()
-                .map(|row| row.try_get(0))
-                .collect::<Result<Vec<i64>, _>>()?;
-            if !ids.is_empty() {
-                transaction.execute(
-                    "DELETE FROM zulip.zerver_scheduledemail_users WHERE scheduledemail_id = ANY($1)",
-                    &[&ids],
-                ).await?;
-                transaction
-                    .execute(
-                        "DELETE FROM zulip.zerver_scheduledemail WHERE id = ANY($1)",
-                        &[&ids],
-                    )
-                    .await?;
-            }
+            clear_reminders(transaction, email).await?;
         }
         self.write
             .audit_as(

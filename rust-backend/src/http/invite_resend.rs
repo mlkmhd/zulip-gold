@@ -1,0 +1,214 @@
+use std::{io, path::Path};
+
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio_postgres::{Error, Transaction};
+
+use super::{invitation_write, public_settings::BrandingPolicy, realm_write::RealmWrite};
+
+pub(super) const PATH: &str = "/api/v1/invites/{id}/resend";
+pub(super) const SESSION_PATH: &str = "/json/invites/{id}/resend";
+pub(super) const QUEUE: &str = "email_senders";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    open_realm_creation: bool,
+    development_log_emails: bool,
+    corporate_enabled: bool,
+    from_address: String,
+    tokenized_from_address: Option<String>,
+}
+
+impl Policy {
+    pub fn from_file(path: &Path) -> io::Result<Self> {
+        let policy: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        if policy.open_realm_creation
+            || policy.development_log_emails
+            || !simple_address(&policy.from_address)
+            || policy.tokenized_from_address.as_ref().is_some_and(|value| {
+                value.matches("{token}").count() != 1
+                    || !simple_address(&value.replace("{token}", "token"))
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invitation resend requires closed realm creation, email logging disabled and valid sender addresses",
+            ));
+        }
+        Ok(policy)
+    }
+
+    fn sender(&self) -> String {
+        self.tokenized_from_address.as_ref().map_or_else(
+            || self.from_address.clone(),
+            |template| template.replace("{token}", &invitation_write::confirmation_key()),
+        )
+    }
+}
+
+fn simple_address(address: &str) -> bool {
+    address.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty()
+            && !domain.is_empty()
+            && local
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".+_-".contains(&byte))
+            && domain
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte))
+    })
+}
+
+pub(super) struct Prepared<'a> {
+    pub transaction: Transaction<'a>,
+    pub email: Value,
+}
+
+pub(super) async fn prepare<'tx>(
+    transaction: Transaction<'tx>,
+    actor: i32,
+    realm: i32,
+    id: i64,
+    policy: &Policy,
+    branding: &BrandingPolicy,
+) -> Result<Option<Prepared<'tx>>, Error> {
+    let write = RealmWrite::lock(transaction, actor, realm).await?;
+    if !write.has_actor() {
+        return Ok(None);
+    }
+    let tx = &write.transaction;
+    let rows = tx.query(
+        "SELECT p.email,p.referred_by_id,p.invited_as,referrer.full_name,referrer.delivery_email,
+                r.string_id,r.name AS realm_name,r.default_language,confirmation.confirmation_key,
+                CASE WHEN confirmation.realm_id IS NULL THEN NULL ELSE confirmed.string_id END AS confirmation_realm,
+                confirmation.realm_id IS NULL OR confirmation.realm_id=r.id AS confirmation_realm_ok,
+                confirmation.expiry_date
+         FROM zulip.zerver_preregistrationuser p
+         JOIN zulip.zerver_realm r ON r.id=p.realm_id AND r.id=$2
+         JOIN zulip.zerver_userprofile referrer ON referrer.id=p.referred_by_id AND referrer.realm_id=r.id
+         JOIN zulip.zerver_userprofile actor ON actor.id=$1 AND actor.role<>600 AND NOT actor.is_bot
+         JOIN zulip.django_content_type kind ON kind.app_label='zerver' AND kind.model='preregistrationuser'
+         JOIN zulip.confirmation_confirmation confirmation ON confirmation.content_type_id=kind.id
+               AND confirmation.object_id=p.id AND confirmation.type=2
+         LEFT JOIN zulip.zerver_realm confirmed ON confirmed.id=confirmation.realm_id
+         WHERE p.id=$3 AND p.status=0
+         FOR NO KEY UPDATE OF p",
+        &[&actor, &realm, &id],
+    ).await?;
+    let [row] = rows.as_slice() else {
+        return Ok(None);
+    };
+    let owner: i32 = row.try_get("referred_by_id")?;
+    if owner != actor
+        && (!write.is_administrator()
+            || row.try_get::<_, i16>("invited_as")? == 100 && !write.is_owner())
+    {
+        return Ok(None);
+    }
+    let email: &str = row.try_get("email")?;
+    let key: &str = row.try_get("confirmation_key")?;
+    if !row.try_get::<_, bool>("confirmation_realm_ok")?
+        || !simple_address(email)
+        || key.is_empty()
+        || !key.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Ok(None);
+    }
+    let expiry: Option<std::time::SystemTime> = row.try_get("expiry_date")?;
+    let timestamp = tx
+        .query_one(
+            "WITH sent AS (SELECT clock_timestamp() AS at)
+         SELECT at,to_char(at AT TIME ZONE 'UTC','Dy, DD Mon YYYY HH24:MI:SS \"+0000\"') FROM sent",
+            &[],
+        )
+        .await?;
+    let now: std::time::SystemTime = timestamp.try_get(0)?;
+    let rfc2822_date: String = timestamp.try_get(1)?;
+    tx.execute(
+        "WITH event AS (SELECT $2::timestamptz AT TIME ZONE 'UTC' AS sent),
+              bucket AS (
+                  SELECT CASE WHEN sent = date_trunc('day', sent) THEN sent
+                         ELSE date_trunc('day', sent) + interval '1 day' END AS boundary FROM event
+              )
+         INSERT INTO zulip.analytics_realmcount (realm_id,property,subgroup,end_time,value)
+         SELECT $1,'invites_sent::day',NULL,boundary AT TIME ZONE 'UTC',1 FROM bucket
+         ON CONFLICT (realm_id,property,end_time) WHERE subgroup IS NULL
+         DO UPDATE SET value=analytics_realmcount.value+EXCLUDED.value",
+        &[&realm, &now],
+    )
+    .await?;
+    invitation_write::clear_reminders(tx, email).await?;
+    let origin = match row.try_get::<_, Option<&str>>("confirmation_realm")? {
+        Some(subdomain) => branding.realm_url(subdomain),
+        None => branding.root_domain_uri.clone(),
+    };
+    let activate_url = format!("{}/accounts/do_confirm/{key}", origin.trim_end_matches('/'));
+    let name: &str = row.try_get("full_name")?;
+    let referrer: &str = row.try_get("delivery_email")?;
+    let realm_name: &str = row.try_get("realm_name")?;
+    let language: &str = row.try_get("default_language")?;
+    if let Some(expiry) = expiry.filter(|date| {
+        date.duration_since(now)
+            .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400)
+    }) {
+        let reminder = expiry - std::time::Duration::from_secs(2 * 86_400);
+        let data = json!({
+            "template_prefix":"zerver/emails/invitation_reminder",
+            "from_name":null,
+            "from_address":"TOKENIZED_NO_REPLY",
+            "language":language,
+            "context":{
+                "realm_url":branding.realm_url(row.try_get("string_id")?),
+                "realm_name":realm_name,
+                "root_domain_url":branding.root_domain_uri,
+                "external_url_scheme":branding.external_uri_scheme,
+                "external_host":branding.external_host,
+                "user_name":name,
+                "corporate_enabled":policy.corporate_enabled,
+                "activate_url":activate_url,
+                "referrer_name":name,
+                "referrer_email":referrer,
+                "referrer_realm_name":realm_name,
+            },
+        });
+        tx.execute(
+            "INSERT INTO zulip.zerver_scheduledemail (scheduled_timestamp,data,realm_id,address,type)
+             VALUES ($1,$2,$3,$4,3)",
+            &[&reminder, &data.to_string(), &realm, &email],
+        ).await?;
+    }
+    let event = json!({
+        "template_prefix":"zerver/emails/invitation",
+        "to_emails":[email],
+        "from_address":policy.sender(),
+        "language":language,
+        "context":{
+            "referrer_full_name":name,
+            "referrer_email":referrer,
+            "activate_url":activate_url,
+            "referrer_realm_name":realm_name,
+            "corporate_enabled":policy.corporate_enabled,
+        },
+        "remove_suppressed_destination":true,
+        "realm_id":realm,
+        "date":rfc2822_date,
+    });
+    Ok(Some(Prepared {
+        transaction: write.transaction,
+        email: event,
+    }))
+}
+
+pub(super) fn django_fallback(browser: bool) -> Response {
+    let target = if browser {
+        "@zulip_django_invite_resend_web"
+    } else {
+        "@zulip_django_invite_resend_api"
+    };
+    (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
+}

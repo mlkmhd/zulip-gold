@@ -324,6 +324,7 @@ def private_read_proxy(
     email_gateway_pattern: str | None = None,
     push_registration_shards: int | None = None,
     local_uploads: Path | None = None,
+    closed_realm_creation: bool = False,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -491,6 +492,13 @@ http {{
             "settings.ZULIP_SERVICE_PUSH_NOTIFICATIONS = True\n"
             f"settings.MOBILE_NOTIFICATIONS_SHARDS = {push_registration_shards}\n"
             if push_registration_shards is not None
+            else ""
+        )
+        + (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.OPEN_REALM_CREATION = False\n"
+            if closed_realm_creation
             else ""
         )
         + (

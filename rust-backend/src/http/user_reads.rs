@@ -22,6 +22,7 @@ use tokio_postgres::Client;
 
 use super::avatar_reset;
 use super::bot_settings_write::{self, Change as BotSettingsChange};
+use super::invite_resend;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::realm_settings_write::{self, Change as RealmSettingsChange};
@@ -213,6 +214,7 @@ enum Endpoint {
     RealmExportWrite,
     RealmExportDelete,
     InvitationList,
+    InviteResend,
     MultiuseInviteWrite,
     UserGroups,
     UserTopics,
@@ -265,6 +267,7 @@ enum WriteOperation<'a> {
     ProfileData(&'a ProfileDataChange),
     DeactivateEmoji(&'a str),
     RevokeInvitation(InviteKind, i64),
+    ResendInvite(i64),
     CreateMultiuseInvite(&'a MultiuseInviteChange),
     WriteSubscriptions {
         bulk: bool,
@@ -351,6 +354,7 @@ impl WriteOperation<'_> {
                 | Self::WritePushRegistration(_)
                 | Self::WriteApiKey(_)
                 | Self::WriteGroupMembership(_)
+                | Self::ResendInvite(_)
                 | Self::CreateMultiuseInvite(_)
                 | Self::WriteDevice(_)
                 | Self::WriteMessageNarrowFlags(..)
@@ -463,6 +467,7 @@ impl Endpoint {
             Self::RealmExportWrite => "export_realm",
             Self::RealmExportDelete => "delete_realm_export",
             Self::InvitationList => "get_user_invites",
+            Self::InviteResend => "resend_user_invite_email",
             Self::MultiuseInviteWrite => "generate_multiuse_invite_backend",
             Self::UserGroups => "get_user_groups",
             Self::UserTopics => "update_user_topic",
@@ -658,6 +663,7 @@ impl Endpoint {
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::RealmUserDefaults
+            | Self::InviteResend
             | Self::MultiuseInviteWrite
             | Self::GroupMetadataWrite
             | Self::ApiKeyWrite(_)
@@ -1090,6 +1096,7 @@ pub(super) struct UserReads {
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
     own_subscription_write_limit: Option<usize>,
+    invite_resend_policy: Option<Arc<invite_resend::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1151,6 +1158,9 @@ impl UserReads {
                     return Err("Invalid scheduled message realm host".into());
                 }
             }
+        }
+        if settings.invite_resend_policy.is_some() && settings.invitation_policy.is_none() {
+            return Err("Invitation resends require ZULIP_RUST_INVITATION_READ_POLICY".into());
         }
         if settings.multiuse_invite_default_minutes.is_some()
             && settings.invitation_policy.is_none()
@@ -1264,6 +1274,7 @@ impl UserReads {
                     settings.presence_writes.is_some(),
                     settings.message_read_mobile_shards,
                     settings.realm_export_queue,
+                    settings.invite_resend_policy.is_some(),
                 )
                 .await?,
             ),
@@ -1326,6 +1337,9 @@ impl UserReads {
             }
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.invite_resend_policy.is_some() => {
+                return Err("Invitation resends require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.realm_settings_cache_manifest.is_some() => {
                 return Err("Realm settings writes require ZULIP_RUST_AMQP_URL".into());
@@ -1497,6 +1511,7 @@ impl UserReads {
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
             own_subscription_write_limit: settings.own_subscription_write_limit,
+            invite_resend_policy: settings.invite_resend_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -4997,6 +5012,31 @@ pub(super) async fn revoke_email_invitation(
     revoke_invitation(state, peer, &id, InviteKind::Email, request).await
 }
 
+pub(super) async fn resend_invitation(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let (Ok(id), Ok(form)) = (id.parse(), Form::parse(request).await) else {
+        return invite_resend::django_fallback(browser);
+    };
+    if form.value("method").is_some() {
+        return invite_resend::django_fallback(browser);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::ResendInvite(id), Ok(form))),
+        Some(Endpoint::InviteResend),
+    )
+    .await
+}
+
 pub(super) async fn create_multiuse_invite(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5623,6 +5663,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteGroupMembership(_) | WriteOperation::WriteGroupCreate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
+            Some(WriteOperation::ResendInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::CreateMultiuseInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
@@ -5698,6 +5739,7 @@ async fn respond_with_target(
         let mut prepared_profile = None;
         let mut prepared_emoji = None;
         let mut prepared_invitation = None;
+        let mut prepared_invite_resend = None;
         let mut prepared_multiuse_invite = None;
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
@@ -6115,6 +6157,15 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            } else if let Some(WriteOperation::ResendInvite(id)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let policy = state.invite_resend_policy.as_deref().expect("invitation resend policy is configured");
+                let branding = state.invitation_policy.as_deref().expect("invitation resends require branding");
+                prepared_invite_resend = invite_resend::prepare(writer.transaction().await?, user.id, user.realm_id, id, policy, branding).await?;
+                if prepared_invite_resend.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             } else if let Some(WriteOperation::CreateMultiuseInvite(change)) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invitation_policy.as_deref().expect("multiuse invite writes require branding policy");
@@ -6519,6 +6570,15 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
                 if prepared_emoji.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::ResendInvite(id)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let policy = state.invite_resend_policy.as_deref().expect("invitation resend policy is configured");
+                let branding = state.invitation_policy.as_deref().expect("invitation resends require branding");
+                prepared_invite_resend = invite_resend::prepare(writer.transaction().await?, user.id, user.realm_id, id, policy, branding).await?;
+                if prepared_invite_resend.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7218,6 +7278,19 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":{ignored}{extra}}}\n"));
             }
+            if let Some(prepared) = prepared_invite_resend {
+                let activity = state.activity.as_ref().expect("invitation resends require RabbitMQ");
+                if !activity.ready().await {
+                    return Err(ApiError::NotificationUnavailable);
+                }
+                prepared.transaction.commit().await?;
+                activity.publish(invite_resend::QUEUE, prepared.email).await.map_err(|error| {
+                    eprintln!("Could not confirm invitation email for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, &["client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let (WriteOperation::CreateMultiuseInvite(change), Some(invite)) = (write, prepared_multiuse_invite) {
                 let (link, recipients) = invite.apply(change).await?.ok_or(ApiError::DatabaseUnavailable)?;
                 let publisher = state.activity.as_ref().expect("multiuse invite activity configured");
@@ -7823,6 +7896,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteOwnSubscription(_)
                 | WriteOperation::WritePushToken(_)
                 | WriteOperation::WritePushRegistration(_)
+                | WriteOperation::ResendInvite(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
                 | WriteOperation::WriteApiKey(_)
@@ -7974,6 +8048,7 @@ async fn respond_with_target(
             Endpoint::DefaultChannels => default_channels_write::django_fallback(browser),
             Endpoint::MessageInteraction => message_interaction_write::django_fallback(browser),
             Endpoint::InvitationList => invitation_write::django_fallback(browser),
+            Endpoint::InviteResend => invite_resend::django_fallback(browser),
             Endpoint::MultiuseInviteWrite => multiuse_invite_write::django_fallback(browser),
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
@@ -8342,6 +8417,7 @@ fn error_response(
             | Endpoint::Linkifiers
             | Endpoint::RealmDomains
             | Endpoint::RealmUserDefaults
+            | Endpoint::InviteResend
             | Endpoint::MultiuseInviteWrite
             | Endpoint::GroupMetadataWrite
             | Endpoint::ApiKeyWrite(_)

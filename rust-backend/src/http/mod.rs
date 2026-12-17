@@ -97,6 +97,7 @@ mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
 mod avatar_reset;
 mod bot_settings_write;
+pub mod invite_resend;
 mod local_storage;
 mod profile_field_write;
 #[doc(hidden)]
@@ -232,6 +233,7 @@ pub struct UserReadConfig<'a> {
     pub user_name_cache_manifest: Option<&'a Path>,
     pub avatar_reset_cache_manifest: Option<&'a Path>,
     pub avatar_changes_disabled: bool,
+    pub invite_resend_policy: Option<invite_resend::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub invitation_writes: bool,
     pub multiuse_invite_default_minutes: Option<i32>,
@@ -319,6 +321,7 @@ pub async fn router_with_user_reads(
     if bot_settings_writes && config.own_profile_rehearsal.is_none() {
         return Err("Bot settings writes require ZULIP_RUST_OWN_PROFILE_PILOT_DIR".into());
     }
+    let invite_resends = config.invite_resend_policy.is_some();
     let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
     let user_name_writes = config.user_name_cache_manifest.is_some();
@@ -553,6 +556,7 @@ pub async fn router_with_user_reads(
                 || realm_export_writes
                 || realm_export_deletes
                 || bot_settings_writes
+                || invite_resends
                 || realm_settings_writes
                 || realm_asset_writes
                 || user_name_writes
@@ -1363,6 +1367,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if invite_resends {
+        let write = axum::routing::post(user_reads::resend_invitation)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(invite_resend::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(invite_resend::SESSION_PATH, write);
         }
     }
     if realm_settings_writes {

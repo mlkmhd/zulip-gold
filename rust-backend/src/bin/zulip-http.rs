@@ -795,6 +795,11 @@ async fn user_read_router(
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,
+            invite_resend_policy: env::var_os("ZULIP_RUST_INVITE_RESEND_POLICY")
+                .map(|path| {
+                    _zulip_backend::http::invite_resend::Policy::from_file(Path::new(&path))
+                })
+                .transpose()?,
             invitation_policy,
             invitation_writes: enabled("ZULIP_RUST_INVITATION_WRITES")?,
             multiuse_invite_default_minutes: optional_env(

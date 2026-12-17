@@ -410,6 +410,9 @@ def main() -> None:
         "--user-name-writes", action="store_true", help="replay user name updates"
     )
     additional.add_argument(
+        "--invite-resend", action="store_true", help="replay email invitation resends"
+    )
+    additional.add_argument(
         "--bot-settings-write", action="store_true", help="replay bot settings writes"
     )
     additional.add_argument(
@@ -478,6 +481,7 @@ def main() -> None:
         or args.attachment_upload
         or args.realm_asset_writes
         or args.user_name_writes
+        or args.invite_resend
         or args.bot_settings_write
         or args.realm_settings_write
         or args.avatar_reset
@@ -742,6 +746,13 @@ def main() -> None:
         from check_avatar_reset import exercise as exercise_avatar_reset
 
         flag, routes_map, check = CONFIG, AVATAR_RESET_MAP, exercise_avatar_reset
+    elif args.invite_resend:
+        from check_invite_resend import CONFIG
+        from check_invite_resend import MAP as INVITE_RESEND_MAP
+        from check_invite_resend import exercise as exercise_invite_resend
+        from check_invite_resend import policy_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, INVITE_RESEND_MAP, exercise_invite_resend
     elif args.bot_settings_write:
         from check_bot_settings_write import CONFIG
         from check_bot_settings_write import MAP as BOT_SETTINGS_WRITE_MAP
@@ -912,6 +923,7 @@ def main() -> None:
                 quota=quota,
                 activity=broker,
                 shared_test_cache=True,
+                closed_realm_creation=args.invite_resend,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,

@@ -232,12 +232,7 @@ impl Prepared<'_> {
             ).await?;
         }
         for _ in 0..3 {
-            // Every character contributes five independent random bits, as in Django.
-            let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
-            let key: String = rand::random::<[u8; 24]>()
-                .into_iter()
-                .map(|byte| alphabet[usize::from(byte & 31)] as char)
-                .collect();
+            let key = invitation_write::confirmation_key();
             let inserted = tx.execute(
                 "WITH sent AS (SELECT clock_timestamp() AS sent_at)
                  INSERT INTO zulip.confirmation_confirmation
