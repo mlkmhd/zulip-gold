@@ -13534,3 +13534,26 @@ of 26.75 ms for Django and 11.20 ms for Rust on channel creation and
 33.30 ms and 11.64 ms on a browser content and topic edit. These are
 local sequential measurements with Redis rate limiting disabled.
 The two write operations remain partial pilots.
+
+### Multi-paragraph text and document links in scheduled writes
+
+The HTTP renderer matched Django's HTML for 1,367 accepted inputs in
+a local 2,329-case comparison of line breaks, paragraphs, Persian text,
+emphasis, inline code and document links. Unsupported input remained on
+the Django path. The full proxy rehearsal passed 178 TLS requests and
+64 owner events. It verified that two different files produced two
+links in PostgreSQL even with a repeated URL in the text, and that
+removing one file retained the other. The HTML retained all three links
+and escaped angle brackets and ampersands in inline code.
+
+For a session edit containing Persian emphasis, inline code and two
+local document paths without matching uploads, 24 warmed sequential
+requests took a median of 28.76 ms for Django and 12.91 ms for Rust.
+This measures lookups through the private proxy without Redis rate
+limiting. It excludes the cost of linking existing uploads.
+
+All 311 scheduled-message, reminder, Markdown and draft tests passed
+with one backend test worker and the HTTP binary. Run this combination
+with `--parallel 1` when sharing a RabbitMQ test vhost. The suites purge
+the same notification queue. A concurrent run lost a Django draft
+notification and failed two assertions.

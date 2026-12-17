@@ -562,6 +562,38 @@ def exercise(
             row.refresh_from_db()
             assert row.has_attachment and row.attachment_set.get() == attachment
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            extra = Attachment.objects.create(
+                realm=owner.user.realm,
+                owner=owner.user,
+                path_id=f"{owner.user.realm_id}/synthetic/{id}/second.pdf",
+                is_realm_public=False,
+                file_name="second.pdf",
+                size=9,
+            )
+            try:
+                second = f"[second](/user_uploads/{extra.path_id})"
+                content = f"سلام **دنیا**.\n\nCheck `x < y && y > 0`.\n{link}\n{second}\n{link}"
+                multiple = request(
+                    proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": content})
+                )
+                row.refresh_from_db()
+                assert set(row.attachment_set.all()) == {attachment, extra}
+                anchor = f'<a href="/user_uploads/{attachment.path_id}">doc.txt</a>'
+                other = f'<a href="/user_uploads/{extra.path_id}">second</a>'
+                assert row.rendered_content == (
+                    "<p>سلام <strong>دنیا</strong>.</p>\n"
+                    "<p>Check <code>x &lt; y &amp;&amp; y &gt; 0</code>.<br>\n"
+                    f"{anchor}<br>\n{other}<br>\n{anchor}</p>"
+                )
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+                reduced = request(
+                    proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
+                )
+                row.refresh_from_db()
+                assert row.has_attachment and row.attachment_set.get() == attachment
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            finally:
+                extra.delete()
             cleared = request(
                 proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": "An *edit*"})
             )
@@ -585,10 +617,10 @@ def exercise(
                 "PATCH",
                 detail,
                 fallback,
-                body=urlencode({"content": "first\n\nsecond"}),
+                body=urlencode({"content": "first\n\nsecond & third"}),
             )
             row.refresh_from_db()
-            assert row.rendered_content == "<p>first</p>\n<p>second</p>"
+            assert row.rendered_content == "<p>first</p>\n<p>second &amp; third</p>"
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             cancel(proxy, owner, events, id)
             attachment.owner = owner.user
@@ -617,7 +649,18 @@ def exercise(
             cancel(proxy, owner, events, id)
         finally:
             attachment.delete()
-        return [denied, move, *policies, linked, retained, cleared, private, unsupported]
+        return [
+            denied,
+            move,
+            *policies,
+            linked,
+            retained,
+            multiple,
+            reduced,
+            cleared,
+            private,
+            unsupported,
+        ]
 
     def compose(
         upstream: str,
@@ -717,7 +760,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (60 if channel_writes else 40 if direct_writes else 16)
+    assert events.count == (64 if channel_writes else 44 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

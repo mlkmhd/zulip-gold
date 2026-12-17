@@ -351,10 +351,9 @@ impl Prepared<'_> {
             ).await?.try_get(0)?
         };
         if let Some(body) = &request.body
-            && (request.id.is_some() || body.upload.is_some())
+            && (request.id.is_some() || !body.uploads.is_empty())
         {
-            scheduled_attachments::sync(&tx, id, self.sender, self.realm, body.upload.as_deref())
-                .await?;
+            scheduled_attachments::sync(&tx, id, self.sender, self.realm, &body.uploads).await?;
         }
         let job = scheduled_messages::read_message(&tx, self.sender, id).await?;
         tx.commit().await?;

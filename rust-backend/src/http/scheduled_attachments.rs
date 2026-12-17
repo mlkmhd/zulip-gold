@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use tokio_postgres::{Error, Transaction};
 
 use super::database::postgres_sql;
@@ -60,7 +62,7 @@ pub(super) async fn sync(
     job_id: i64,
     sender: i32,
     realm: i32,
-    upload: Option<&str>,
+    uploads: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let previous = tx
         .query(
@@ -71,12 +73,10 @@ pub(super) async fn sync(
         )
         .await?;
     let mut removed = Vec::new();
-    let mut added = upload;
+    let mut added: BTreeSet<_> = uploads.iter().map(String::as_str).collect();
     for row in &previous {
         let path: &str = row.try_get(0)?;
-        if Some(path) == upload {
-            added = None;
-        } else {
+        if !added.remove(path) {
             removed.push(path);
         }
     }
@@ -84,7 +84,7 @@ pub(super) async fn sync(
         tx.execute(&postgres_sql(sql::UNLINK_SQL), &[&removed, &job_id])
             .await?;
     }
-    if let Some(path) = added {
+    for path in added {
         claim(tx, job_id, sender, realm, path).await?;
     }
     tx.execute(

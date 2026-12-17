@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
+
 use crate::{
-    draft_text::normalize_body, markdown_emphasis::find_emphasis,
+    draft_text::normalize_body, markdown_code::escape_code, markdown_emphasis::find_emphasis,
     markdown_upload::local_upload_path,
 };
 
-// A paragraph with no links, HTML, emoji, mentions, attachments or block syntax.
+// Inline text with no links, HTML, emoji, mentions, attachments or block syntax.
 // Only interpolate text that cannot introduce HTML or additional inline syntax.
 fn plain(text: &str) -> bool {
     text.chars().all(|ch| {
@@ -13,7 +15,7 @@ fn plain(text: &str) -> bool {
     })
 }
 
-fn render(content: &str) -> Option<String> {
+fn inline(content: &str) -> Option<String> {
     let (body, punctuation) = content
         .strip_suffix('.')
         .map_or((content, ""), |s| (s, "."));
@@ -21,7 +23,20 @@ fn render(content: &str) -> Option<String> {
         return None;
     }
     if plain(body) {
-        return Some(format!("<p>{content}</p>"));
+        return Some(content.to_owned());
+    }
+    // A single code span outside any other markup. Only the code may
+    // contain HTML metacharacters, which must be escaped as literal text.
+    if let Some((before, rest)) = body.split_once('`') {
+        let (code, after) = rest.split_once('`')?;
+        if code.is_empty() || code.chars().any(char::is_control) || !plain(before) || !plain(after)
+        {
+            return None;
+        }
+        return Some(format!(
+            "{before}<code>{}</code>{after}{punctuation}",
+            escape_code(code)
+        ));
     }
     for tag in ["strong", "em", "del"] {
         let Some(span) = find_emphasis(body, tag) else {
@@ -36,7 +51,7 @@ fn render(content: &str) -> Option<String> {
             && (span.after.is_empty() || span.after.starts_with(' '))
         {
             return Some(format!(
-                "<p>{}<{tag}>{}</{tag}>{}{punctuation}</p>",
+                "{}<{tag}>{}</{tag}>{}{punctuation}",
                 span.before, span.text, span.after
             ));
         }
@@ -44,46 +59,66 @@ fn render(content: &str) -> Option<String> {
     None
 }
 
+fn document(content: &str) -> Option<(&str, String)> {
+    let (label, url) = content
+        .strip_prefix('[')?
+        .strip_suffix(')')?
+        .split_once("](")?;
+    // Restrict uploads to simple, local document links without previews.
+    let path = local_upload_path(url, None)?;
+    if url.strip_prefix("/user_uploads/") != Some(path)
+        || !path.is_ascii()
+        || path.contains('%')
+        || !(path.ends_with(".txt") || path.ends_with(".pdf"))
+        || label.trim().is_empty()
+        || label.trim() != label
+        || !label
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'.' | b'-'))
+    {
+        return None;
+    }
+    Some((path, format!("<a href=\"{url}\">{label}</a>")))
+}
+
 pub(super) struct Body {
     pub content: String,
     pub html: String,
-    pub upload: Option<String>,
+    pub uploads: BTreeSet<String>,
 }
 
 impl Body {
     pub fn parse(raw: &str, max_length: usize) -> Option<Self> {
         let content = normalize_body(raw, max_length).ok()?.into_owned();
-        if let Some(html) = render(&content) {
-            return Some(Self {
-                content,
-                html,
-                upload: None,
-            });
+        let mut html = String::new();
+        let mut uploads = BTreeSet::new();
+        let mut paragraph = false;
+        for line in content.split('\n') {
+            if line.is_empty() {
+                if paragraph {
+                    html.push_str("</p>\n");
+                    paragraph = false;
+                }
+                continue;
+            }
+            html.push_str(if paragraph { "<br>\n" } else { "<p>" });
+            paragraph = true;
+            if let Some((path, link)) = document(line) {
+                html.push_str(&link);
+                uploads.insert(path.to_owned());
+                // Bound sequential attachment lookups on the shared writer.
+                if uploads.len() > 16 {
+                    return None;
+                }
+            } else {
+                html.push_str(&inline(line)?);
+            }
         }
-        let (label, url) = content
-            .strip_prefix('[')?
-            .strip_suffix(')')?
-            .split_once("](")?;
-        // Restrict uploads to simple, local document links without previews.
-        let path = local_upload_path(url, None)?;
-        if url.strip_prefix("/user_uploads/") != Some(path)
-            || !path.is_ascii()
-            || path.contains('%')
-            || !(path.ends_with(".txt") || path.ends_with(".pdf"))
-            || label.trim().is_empty()
-            || label.trim() != label
-            || !label
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'.' | b'-'))
-        {
-            return None;
-        }
-        let html = format!("<p><a href=\"{url}\">{label}</a></p>");
-        let upload = Some(path.to_owned());
+        html.push_str("</p>");
         Some(Self {
             content,
             html,
-            upload,
+            uploads,
         })
     }
 }
@@ -95,7 +130,7 @@ mod tests {
     #[test]
     fn only_embeds_safe_local_document_urls() {
         let valid = Body::parse("[report](/user_uploads/1/a/report.pdf)", 500).unwrap();
-        assert_eq!(valid.upload.as_deref(), Some("1/a/report.pdf"));
+        assert!(valid.uploads.contains("1/a/report.pdf"));
         for content in [
             "[doc](/user_uploads/a.txt?download=a.txt)",
             "[doc](/user_uploads/a.txt#\"onclick=\"a.txt)",
@@ -107,6 +142,30 @@ mod tests {
         ] {
             assert!(Body::parse(content, 500).is_none(), "{content}");
         }
+    }
+
+    fn render(raw: &str) -> Option<String> {
+        Some(Body::parse(raw, 10000)?.html)
+    }
+
+    #[test]
+    fn separates_blocks_and_escapes_inline_code() {
+        assert_eq!(
+            render("one\ntwo\n\n\n**next**\n`a < b && b > 0`"),
+            Some("<p>one<br>\ntwo</p>\n<p><strong>next</strong><br>\n<code>a &lt; b &amp;&amp; b &gt; 0</code></p>".into())
+        );
+        assert_eq!(
+            render("see `<script>`."),
+            Some("<p>see <code>&lt;script&gt;</code>.</p>".into())
+        );
+        let link = "[report](/user_uploads/1/a/report.pdf)";
+        let body = Body::parse(
+            &format!("{link}\n{link}\n\n[file](/user_uploads/1/b.txt)"),
+            500,
+        )
+        .unwrap();
+        assert_eq!(body.uploads.len(), 2);
+        assert_eq!(body.html.matches("<a href=").count(), 3);
     }
 
     #[test]
@@ -123,7 +182,10 @@ mod tests {
             "# heading",
             "* item",
             "[file](/user_uploads/x)",
-            "a\nb",
+            "a\n# b",
+            "`hello` <b>",
+            "```code",
+            "`a` `b`",
             "a & b",
             "@**Me**",
             "**a *b***",
