@@ -17,6 +17,7 @@ use crate::{
     markdown_whitespace::{normalize_joined_whitespace, normalized_lines},
 };
 
+mod autolinks;
 mod list;
 
 const MAX_NESTING: usize = 16;
@@ -113,7 +114,7 @@ fn inline(
         } else {
             before
         };
-        emoji.text(html, before, at_start, false)?;
+        autolinks::text(emoji, html, uploads, before, realm_url, at_start, false)?;
         at_start = false;
         if let Some(rest) = token.strip_prefix('`') {
             let (code, after) = rest.split_once('`')?;
@@ -143,7 +144,7 @@ fn inline(
             }
         }
     }
-    emoji.text(html, line, at_start, true)
+    autolinks::text(emoji, html, uploads, line, realm_url, at_start, true)
 }
 
 // Preserve encoded spaces and UTF-8 bytes literally. Django uses the
@@ -1089,6 +1090,62 @@ mod tests {
         assert_eq!(body.content, "سلام\n[message truncated]");
         assert_eq!(body.html, "<p>سلام<br>\n[message truncated]</p>");
         assert!(body.uploads.is_empty());
+    }
+
+    #[test]
+    fn autolinks_respect_link_boundaries_and_code() {
+        let body = Body::parse(
+            "See (example.com/a), https://docs.example.org/?a=1&b=2.\nContact a.b@example.com or `b@example.com`",
+            500,
+        ).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                r#"<p>See (<a href="http://example.com/a">example.com/a</a>), "#,
+                r#"<a href="https://docs.example.org/?a=1&amp;b=2">https://docs.example.org/?a=1&amp;b=2</a>.<br>"#,
+                "\n",
+                r#"Contact <a href="mailto:a.b@example.com">a.b@example.com</a> or <code>b@example.com</code></p>"#
+            )
+        );
+        assert!(body.uploads.is_empty());
+    }
+
+    #[test]
+    fn matches_autolinks_before_emoji_shortcodes() {
+        let link = "bitcoin:1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+        assert_eq!(
+            render(&format!("{link}: next")).unwrap(),
+            format!(r#"<p><a href="{link}">{link}</a>: next</p>"#)
+        );
+    }
+
+    #[test]
+    fn automatic_upload_links_keep_the_absolute_label() {
+        let raw = "https://chat.example/user_uploads/1/a.txt?download=1";
+        let body = Body::parse_for_realm(raw, 500, Some("https://chat.example")).unwrap();
+        assert_eq!(
+            body.html,
+            format!(r#"<p><a href="user_uploads/1/a.txt?download=1">{raw}</a></p>"#)
+        );
+        assert_eq!(body.uploads, BTreeSet::from(["1/a.txt".to_owned()]));
+        assert!(Body::parse(raw, 500).is_none());
+        assert!(Body::parse_for_realm(raw, 500, Some("https://elsewhere.example")).is_none());
+    }
+
+    #[test]
+    fn delegates_ambiguous_links_and_special_previews() {
+        for raw in [
+            "https://example.com/a.webp?x=3",
+            "https://example.com/film.mp4",
+            "https://example.com/download?name=film.mov",
+            "https://youtu.be/abcd",
+            "https://www.dropbox.com/scl/fi/a",
+            "file:///example.com",
+            "https://example.com/a&amp;b",
+            "javascript:alert(1)",
+        ] {
+            assert!(Body::parse(raw, 500).is_none(), "{raw}");
+        }
     }
 
     #[test]

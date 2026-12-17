@@ -8,6 +8,7 @@ import platform
 import random
 import re
 import subprocess
+import textwrap
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
@@ -136,6 +137,7 @@ def main() -> None:
     parser.add_argument("--cases", type=int, default=100000)
     parser.add_argument("--seed", type=int, default=962840)
     parser.add_argument("--unicode-scalars", action="store_true")
+    parser.add_argument("--update-scheduled-tlds", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 0:
@@ -143,6 +145,16 @@ def main() -> None:
     root = Path(__file__).resolve().parents[2]
     source = root / "zerver/lib/markdown/__init__.py"
     tlds, schemes, regexes = patterns(source)
+    snapshot = root / "rust-backend/src/http/scheduled_body/tlds.txt"
+    ordered = sorted(tlds, key=lambda value: (-len(value), value))
+    if args.update_scheduled_tlds:
+        snapshot.write_text(
+            textwrap.fill(" ".join(ordered), width=92, break_on_hyphens=False) + "\n"
+        )
+    if snapshot.read_text().split() != ordered:
+        parser.error(
+            "scheduled message TLDs differ from list_of_tlds(). Use --update-scheduled-tlds"
+        )
     header = ",".join(tlds) + "\n" + ",".join(schemes) + "\n"
     corpus = iter(cases(args.seed, args.cases, args.unicode_scalars))
     checked = matches = misses = 0

@@ -35,6 +35,7 @@ names and conflicting topic aliases before validating delivery time.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code,
 multilingual text, combining marks, Unicode and custom emoji,
+automatic links for web addresses and email,
 the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.

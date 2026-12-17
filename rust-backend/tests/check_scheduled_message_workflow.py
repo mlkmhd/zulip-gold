@@ -2297,6 +2297,11 @@ def exercise(
             caption += "\n\n۲. **اول**\n۳. دوم\n- Top\n  + :rocket:\n- End"
             greeting = "دُرود؛ Καλημέρα！你好。नमस्ते cafe\u0301"
             caption += f"\n\n{greeting}"
+            caption += "\nSee example.com/help or email help@example.org."
+            # URL embeds are queued at delivery, not when scheduling.
+            assert (
+                events.channel.queue_declare("embed_links", durable=True).method.message_count == 0
+            )
             created = request(
                 proxy,
                 owner,
@@ -2329,7 +2334,9 @@ def exercise(
                 f"<blockquote>\n<p>{rocket}<br>\ncontinued</p>\n</blockquote>\n</blockquote>"
                 '\n<ol start="۲">\n<li><strong>اول</strong></li>\n<li>دوم</li>\n</ol>'
                 f"\n<ul>\n<li>Top<ul>\n<li>{rocket}</li>\n</ul>\n</li>\n<li>End</li>\n</ul>"
-                f"\n<p>{greeting}</p>"
+                f"\n<p>{greeting}<br>\n"
+                'See <a href="http://example.com/help">example.com/help</a> or email '
+                '<a href="mailto:help@example.org">help@example.org</a>.</p>'
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits: list[ReadResult] = []
@@ -2351,6 +2358,20 @@ def exercise(
                 assert row.rendered_content == html
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
 
+            href = f"user_uploads/{attachment.path_id}?download=1&version=2"
+            absolute = f"{owner.user.realm.url}/{href}"
+            escaped_url = absolute.replace("&", "&amp;")
+            escaped_href = href.replace("&", "&amp;")
+            check_document(WEB, False, f"`{absolute}`", f"<p><code>{escaped_url}</code></p>")
+            check_document(
+                API,
+                True,
+                f"File {absolute}.",
+                f'<p>File <a href="{escaped_href}">{escaped_url}</a>.</p>',
+            )
+            assert (
+                events.channel.queue_declare("embed_links", passive=True).method.message_count == 0
+            )
             for path, visible in ((WEB, False), (API, True)):
                 text = document if visible else f"`{document}`"
                 quote = f"{greeting}\n> ## فایل\n>\n>> {text}\n\n> End"
@@ -2597,7 +2618,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (164 if channel_writes else 104 if direct_writes else 16)
+    assert events.count == (168 if channel_writes else 108 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -856,6 +856,15 @@ Paragraphs can mix scripts and retain combining marks, including Arabic
 vowel marks and decomposed accents. Upload labels and paths accept Unicode
 letters and numbers. Emoji sequences such as keycaps still require the
 emoji catalog.
+The writer also recognizes bare web addresses, email and application
+links using the native autolinker. It escapes queries and keeps the full
+display text when rewriting same-realm upload links. These links use the
+same attachment permission checks as explicit Markdown links. Code spans
+remain literal. URL embeds are deferred until delivery. Links requiring
+external media previews, unsupported suffixes, ambiguous boundaries and
+file URLs still use Django. When upgrading the pinned `tlds` package, run
+`tests/check_autolink_parity.py` as described below with the additional
+`--update-scheduled-tlds` option and rebuild the listener.
 Each line can mix emphasis, strikethrough, inline code and local Markdown
 links to PDF, plain text, CSV, JSON, ZIP and common office documents.
 The writer also accepts source and configuration files such as `.rs`,
