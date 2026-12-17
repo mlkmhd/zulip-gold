@@ -56,6 +56,7 @@ mod rate_limit;
 mod read_receipts;
 #[doc(hidden)]
 pub mod realm_assets;
+mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
 mod realm_exports;
@@ -120,6 +121,7 @@ pub struct UserReadConfig<'a> {
     pub read_receipts_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
+    pub realm_domain_writes: bool,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -281,6 +283,7 @@ pub async fn router_with_user_reads(
         return Err("Export consents read pilot requires signed Django sessions".into());
     }
     let realm_exports = !config.local_export_origins.is_empty();
+    let realm_domain_writes = config.realm_domain_writes;
     if realm_exports
         && (!browser_enabled
             || !config
@@ -332,6 +335,7 @@ pub async fn router_with_user_reads(
                 || draft_patches
                 || dm_pin_writes
                 || user_topic_writes
+                || realm_domain_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -384,6 +388,12 @@ pub async fn router_with_user_reads(
             .post(user_reads::create_reminder)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     }
+    let mut realm_domains_route = get(user_reads::get);
+    if realm_domain_writes {
+        realm_domains_route = realm_domains_route
+            .post(user_reads::create_realm_domain)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    }
     let mut routes = Router::new()
         .route(
             user_reads::ALERT_WORDS_PATH,
@@ -404,7 +414,7 @@ pub async fn router_with_user_reads(
         )
         .route(attachments::PATH, get(user_reads::get))
         .route(linkifiers::PATH, get(user_reads::get))
-        .route(realm_domains::PATH, get(user_reads::get))
+        .route(realm_domains::PATH, realm_domains_route.clone())
         .route(custom_profile_fields::PATH, get(user_reads::get))
         .route(
             navigation_views::PATH,
@@ -552,6 +562,12 @@ pub async fn router_with_user_reads(
             .route(realm_exports::PATH, get(user_reads::get))
             .route(realm_exports::SESSION_PATH, get(user_reads::get));
     }
+    let realm_domain_detail = patch(user_reads::write_realm_domain_detail)
+        .delete(user_reads::write_realm_domain_detail)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    if realm_domain_writes {
+        routes = routes.route(realm_domain_write::DETAIL_PATH, realm_domain_detail.clone());
+    }
     if realm_asset_reads {
         let read = get(user_reads::get_realm_asset);
         routes = routes
@@ -642,6 +658,9 @@ pub async fn router_with_user_reads(
         }
     }
     if browser_enabled {
+        if web_writes_enabled && realm_domain_writes {
+            routes = routes.route(realm_domain_write::SESSION_DETAIL_PATH, realm_domain_detail);
+        }
         if web_writes_enabled && dm_pin_writes {
             routes = routes.route(dm_pin::SESSION_PATH, dm_pin_route);
         }
@@ -703,7 +722,14 @@ pub async fn router_with_user_reads(
             )
             .route(attachments::SESSION_PATH, get(user_reads::get))
             .route(linkifiers::SESSION_PATH, get(user_reads::get))
-            .route(realm_domains::SESSION_PATH, get(user_reads::get))
+            .route(
+                realm_domains::SESSION_PATH,
+                if web_writes_enabled {
+                    realm_domains_route
+                } else {
+                    get(user_reads::get)
+                },
+            )
             .route(custom_profile_fields::SESSION_PATH, get(user_reads::get))
             .route(
                 navigation_views::SESSION_PATH,

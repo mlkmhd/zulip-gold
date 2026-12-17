@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -11,6 +11,7 @@ use lapin::{
     options::{BasicPublishOptions, ConfirmSelectOptions, QueueDeclareOptions},
     types::FieldTable,
 };
+use serde_json::Value;
 use tokio::{
     sync::Mutex,
     time::{Instant, timeout},
@@ -158,13 +159,45 @@ impl ActivityPublisher {
         Ok(client_id)
     }
 
-    pub(super) async fn notification_queue(&self, realm_id: i32, user_id: i32) -> Option<&str> {
-        let queue = match &self.0.tornado_routing {
+    fn user_queue(&self, realm_id: i32, user_id: i32) -> Option<&str> {
+        match &self.0.tornado_routing {
             Some(routing) => routing.queue_for_user(realm_id, user_id),
             None => Some(DEFAULT_QUEUE),
-        }?;
+        }
+    }
+
+    pub(super) async fn notification_queue(&self, realm_id: i32, user_id: i32) -> Option<&str> {
+        let queue = self.user_queue(realm_id, user_id)?;
         self.connection().await.ok()?;
         Some(queue)
+    }
+
+    pub(super) async fn notification_queues(
+        &self,
+        realm_id: i32,
+        recipients: &[i32],
+    ) -> Option<BTreeMap<&str, Vec<i32>>> {
+        let mut queues: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for &user in recipients {
+            queues
+                .entry(self.user_queue(realm_id, user)?)
+                .or_default()
+                .push(user);
+        }
+        self.connection().await.ok()?;
+        Some(queues)
+    }
+
+    pub(super) async fn notify_queues(
+        &self,
+        queues: BTreeMap<&str, Vec<i32>>,
+        event: Value,
+    ) -> Result<(), ActivityError> {
+        for (queue, users) in queues {
+            self.publish(queue, serde_json::json!({"event": event, "users": users}))
+                .await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn notify_user(

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use tokio_postgres::{Client, Error};
+use tokio_postgres::{Error, GenericClient};
 
 pub(super) const PATH: &str = "/api/v1/realm/domains";
 pub(super) const SESSION_PATH: &str = "/json/realm/domains";
@@ -10,7 +10,10 @@ pub(super) struct RealmDomain {
     allow_subdomains: bool,
 }
 
-pub(super) async fn list(database: &Client, realm_id: i32) -> Result<Vec<RealmDomain>, Error> {
+pub(super) async fn list(
+    database: &impl GenericClient,
+    realm_id: i32,
+) -> Result<Vec<RealmDomain>, Error> {
     database
         .query(
             "SELECT domain, allow_subdomains FROM zulip.zerver_realmdomain WHERE realm_id = $1",

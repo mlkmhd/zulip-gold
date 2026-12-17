@@ -1884,6 +1884,27 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update allowed organization email domains through Rust
+
+Set `ZULIP_RUST_REALM_DOMAIN_WRITES=1` for POST on
+`/api/v1/realm/domains` and PATCH or DELETE on
+`/api/v1/realm/domains/{domain}`. Configure signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the `/json/` paths. Configure the
+same RabbitMQ and Redis services as the other writes.
+
+The listener verifies the organization's owner role against the writer
+database, records the mutation and audit entry in one transaction, and
+sends the realm event to active users after commit. Unsupported forms and
+deletions for organizations currently restricting email domains go to
+Django before accounting. Django handles the realm setting and its
+notification when the last restricted domain is removed.
+
+Use `realm-domains-write-map.conf` in place of the read map at staging and
+include `realm-domains-routes.conf` in `app.d/`. Run
+`rust-backend/tests/check_realm_domain_writes.py` with the same private
+fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
+Restore the read map, validate nginx and reload to roll back.
+
 ## Read local realm exports through Rust
 
 For deployments with local upload storage, set `ZULIP_RUST_LOCAL_EXPORT_ORIGINS`

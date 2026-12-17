@@ -1,0 +1,348 @@
+# ruff: noqa: INP001
+"""Rehearse domain mutation, realm-wide events and rollback over private TLS."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import tempfile
+from pathlib import Path
+from statistics import median
+from time import perf_counter, time
+from urllib.parse import urlencode
+
+import django
+from check_draft_workflow import Actor, Events, actor
+from check_scheduled_message_workflow import shared_cache
+from django.conf import settings
+from read_activity_fixture import (
+    ActivityObserver,
+    private_activity_broker,
+    rust_activity_environment,
+)
+from read_proxy_fixture import (
+    PrivateReadProxy,
+    private_read_proxy,
+    validate_fixture,
+    validate_local_root,
+    verify_private_database,
+    wait_until,
+)
+from read_quota_fixture import QuotaCounter, private_redis, rust_quota_environment
+
+from zerver.lib.test_rust_http import rust_http_service
+
+ROOT = Path(__file__).resolve().parents[2]
+API = "/api/v1/realm/domains"
+WEB = "/json/realm/domains"
+MAP = "realm-domains-write-map.conf"
+ROUTES = "realm-domains-routes.conf"
+QUERY = "?client=website&extra=1"
+DOMAIN = "stage3-fixture.example"
+
+
+def exercise(
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    admin: Actor,
+    events: Events,
+    activity: ActivityObserver,
+    counters: dict[int, QuotaCounter],
+    environment: dict[str, str],
+) -> None:
+    from zerver.models import RealmAuditLog, RealmDomain, UserProfile
+    from zerver.models.clients import get_client
+    from zerver.models.realm_audit_logs import AuditLogEventType
+    from zerver.models.realms import get_realm_domains
+
+    client = get_client("website")
+    realm = owner.user.realm
+    recipients = set(
+        UserProfile.objects.filter(realm=realm, is_active=True).values_list("id", flat=True)
+    )
+    saved = RealmDomain.objects.filter(realm=realm)
+    audit_types = {
+        "POST": AuditLogEventType.REALM_DOMAIN_ADDED,
+        "PATCH": AuditLogEventType.REALM_DOMAIN_CHANGED,
+        "DELETE": AuditLogEventType.REALM_DOMAIN_REMOVED,
+    }
+    audit = RealmAuditLog.objects.filter(
+        realm=realm, acting_user=owner.user, event_type__in=audit_types.values()
+    )
+    original_restriction = realm.emails_restricted_to_domains
+    first_audit_id = audit.order_by("-id").values_list("id", flat=True).first() or 0
+    written = audit.filter(id__gt=first_audit_id)
+    audit_ids: list[int] = []
+
+    def request(
+        method: str,
+        path: str,
+        upstream: str,
+        *,
+        fields: dict[str, str] | None = None,
+        status: int = 200,
+        person: Actor = owner,
+    ) -> tuple[dict[str, object], float]:
+        headers = person.basic if path.startswith("/api/") else person.web
+        counter = counters[person.id]
+        before = counter.sample()
+        since = int(time())
+        start = perf_counter()
+        response, peer = proxy.observe(
+            method,
+            person.host,
+            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+            path + QUERY,
+            body=urlencode(fields or {}),
+        )
+        elapsed = (perf_counter() - start) * 1000
+        assert (response[0], peer) == (status, upstream), (response[0], peer, response[1])
+        counter.record_allowed(before, response, path, status=status)
+        activity.expect(
+            user_id=person.id,
+            client_id=client.id,
+            query={
+                "POST": "create_realm_domain",
+                "PATCH": "patch_realm_domain",
+                "DELETE": "delete_realm_domain",
+            }[method],
+            since=since,
+            label=path,
+        )
+        return json.loads(response[1]), elapsed
+
+    def update(method: str, alias: str, domain: str, allow: bool, upstream: str) -> float:
+        path = alias if method == "POST" else f"{alias}/{domain}"
+        fields = {"allow_subdomains": json.dumps(allow)} if method != "DELETE" else {}
+        if method == "POST":
+            fields["domain"] = f" {domain.upper()} "
+        reply, elapsed = request(method, path, upstream, fields=fields)
+        result: dict[str, object] = {
+            "result": "success",
+            "msg": "",
+            "ignored_parameters_unsupported": ["extra"],
+        }
+        if method == "DELETE":
+            assert not saved.filter(domain=domain).exists()
+        else:
+            entry = saved.get(domain=domain)
+            assert entry.allow_subdomains is allow
+            if method == "POST":
+                result["new_domain"] = [entry.id, domain]
+        assert reply == result
+        op, audit_key = {
+            "POST": ("add", "added_domain"),
+            "PATCH": ("change", "changed_domain"),
+            "DELETE": ("remove", "removed_domain"),
+        }[method]
+        changed = {"domain": domain, "allow_subdomains": allow}
+        row = written.latest("id")
+        audit_ids.append(row.id)
+        assert row.event_type == audit_types[method] and not row.backfilled
+        assert row.extra_data == {
+            "realm_domains": get_realm_domains(realm),
+            audit_key: changed,
+        }
+        notice = events.next()
+        users = notice["users"]
+        assert isinstance(users, list) and set(users) == recipients
+        expected = {"domain": domain} if method == "DELETE" else {"realm_domain": changed}
+        assert notice["event"] == {"type": "realm_domains", "op": op, **expected}
+        events.count += 1
+        events.assert_empty()
+        return elapsed
+
+    def replay(upstream: str, fallback: str) -> tuple[list[dict[str, object]], float]:
+        update("POST", API, DOMAIN, True, upstream)
+        duplicate, _ = request(
+            "POST",
+            WEB,
+            upstream,
+            fields={"domain": DOMAIN, "allow_subdomains": "false"},
+            status=400,
+        )
+        update("PATCH", WEB, DOMAIN, False, upstream)
+        missing_patch, _ = request(
+            "PATCH",
+            f"{API}/missing-{DOMAIN}",
+            upstream,
+            fields={"allow_subdomains": "true"},
+            status=400,
+        )
+        update("DELETE", API, DOMAIN, False, upstream)
+        missing_delete, _ = request("DELETE", f"{WEB}/{DOMAIN}", upstream, status=400)
+        invalid, _ = request(
+            "POST",
+            API,
+            fallback,
+            fields={"domain": "..invalid", "allow_subdomains": "false"},
+            status=400,
+        )
+        denied, _ = request(
+            "POST",
+            WEB,
+            upstream,
+            fields={"domain": DOMAIN, "allow_subdomains": "true"},
+            status=400,
+            person=admin,
+        )
+        events.assert_empty()
+        durations = []
+        for index in range(6):
+            domain = f"bench-{index}.{DOMAIN}"
+            durations.append(update("POST", API, domain, False, upstream))
+            update("DELETE", WEB, domain, False, upstream)
+        return [duplicate, missing_patch, missing_delete, invalid, denied], median(durations[2:])
+
+    def set_restriction(value: bool) -> None:
+        realm.emails_restricted_to_domains = value
+        realm.save(update_fields=["emails_restricted_to_domains"])
+
+    def ready(upstream: str) -> None:
+        def unauthenticated() -> bool:
+            response, peer = proxy.observe(
+                "POST",
+                owner.host,
+                {"Content-Type": "application/x-www-form-urlencoded"},
+                API,
+                body=urlencode({"domain": DOMAIN, "allow_subdomains": "false"}),
+            )
+            return (response[0], peer) == (401, upstream)
+
+        wait_until(unauthenticated, timeout=30)
+
+    assert not saved.filter(domain__endswith=DOMAIN).exists()
+    try:
+        set_restriction(False)
+        ready(proxy.django_address)
+        expected, django_ms = replay(proxy.django_address, proxy.django_address)
+        with rust_http_service(environment) as port:
+            upstream = f"127.0.0.1:{port}"
+            fallback = f"{upstream} : {proxy.django_address}"
+            proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
+            ready(upstream)
+            actual, rust_ms = replay(upstream, fallback)
+            assert actual == expected
+
+            update("POST", WEB, DOMAIN, False, upstream)
+            assert saved.exclude(domain=DOMAIN).exists()
+            set_restriction(True)
+            update("DELETE", WEB, DOMAIN, False, fallback)
+            set_restriction(False)
+
+        before = counters[owner.id].sample()
+        assert proxy.request("POST", owner.host, owner.basic, API)[0] == 502
+        assert counters[owner.id].sample().arrival == before.arrival
+        proxy.disable_route(ROUTES)
+        stable = 0
+
+        def restored() -> bool:
+            nonlocal stable
+            if all(proxy.request("POST", owner.host, {}, path)[0] == 401 for path in (API, WEB)):
+                stable += 1
+            else:
+                stable = 0
+            return stable >= 3
+
+        wait_until(restored, timeout=30)
+        update("POST", API, DOMAIN, False, proxy.django_address)
+        update("DELETE", WEB, DOMAIN, False, proxy.django_address)
+        activity.assert_empty()
+        counters[owner.id].verify_total(42)
+        counters[admin.id].verify_total(2)
+        assert len(audit_ids) == len(set(audit_ids)) == events.count == 34
+        print(
+            f"{proxy.requests} realm domain TLS requests, {activity.count} quota charges and activities, {events.count} realm events"
+        )
+        print(
+            f"Median domain POST over four warmed samples: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms"
+        )
+    finally:
+        saved.filter(domain__endswith=DOMAIN).delete()
+        written.filter(id__in=audit_ids).delete()
+        set_restriction(original_restriction)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture-root", type=Path, required=True)
+    for tool in (
+        "nginx",
+        "uwsgi",
+        "venv",
+        "openssl",
+        "rabbitmq-server",
+        "epmd",
+        "redis-server",
+        "memcached",
+    ):
+        parser.add_argument(f"--{tool}", type=Path, required=True)
+    args = parser.parse_args()
+    root = args.fixture_root.resolve(strict=True)
+    validate_local_root(root)
+    if socket.if_nameindex() != [(1, "lo")]:
+        raise RuntimeError("the fixture requires private loopback networking")
+    if any(name.startswith("ZULIP_RUST_") and name != "ZULIP_RUST_HTTP_BIN" for name in os.environ):
+        raise RuntimeError("use a scrubbed environment with only ZULIP_RUST_HTTP_BIN configured")
+    validate_fixture(root)
+    django.setup()
+    verify_private_database()
+    from zerver.models import UserProfile
+
+    owner = UserProfile.objects.get(realm__string_id="zulip", delivery_email="desdemona@zulip.com")
+    admin = UserProfile.objects.get(realm=owner.realm, delivery_email="iago@zulip.com")
+    assert owner.is_realm_owner and admin.is_realm_admin and not admin.is_realm_owner
+    with (
+        tempfile.TemporaryDirectory(prefix="domain-", dir=root) as temporary,
+        actor(owner) as owner_actor,
+        actor(admin) as admin_actor,
+    ):
+        stage = Path(temporary)
+        secret = stage / "signing-key"
+        secret.touch(mode=0o600)
+        secret.write_text(settings.SECRET_KEY)
+        with (
+            shared_cache(stage, args.memcached),
+            private_redis(stage, args.redis_server) as (redis, quota),
+            private_activity_broker(stage / "broker", args.rabbitmq_server, args.epmd) as (
+                broker,
+                channel,
+            ),
+            private_read_proxy(
+                ROOT,
+                stage,
+                args.nginx,
+                args.uwsgi,
+                args.venv,
+                (MAP,),
+                openssl_bin=args.openssl,
+                quota=quota,
+                activity=broker,
+                shared_test_cache=True,
+            ) as proxy,
+        ):
+            exercise(
+                proxy,
+                owner_actor,
+                admin_actor,
+                Events(channel, owner_actor),
+                ActivityObserver(channel, broker.shards),
+                {user.id: QuotaCounter(redis, quota, user.id) for user in (owner, admin)},
+                {
+                    "ZULIP_RUST_REALM_DOMAIN_WRITES": "1",
+                    "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
+                    "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
+                    "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
+                    "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
+                    "ZULIP_RUST_WEB_POST_SCHEME": "https",
+                    "ZULIP_RUST_CLIENT_IP_SOURCE": "proxy",
+                    **rust_activity_environment(broker),
+                    **rust_quota_environment(quota),
+                },
+            )
+
+
+if __name__ == "__main__":
+    main()

@@ -43,6 +43,7 @@ use super::{
     peer_profile_card::{self, CardSelection},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
+    realm_domain_write::{self, Change as RealmDomainChange},
     realm_domains, realm_emoji, realm_exports,
     reminder_write::{self, ReminderWrite},
     saved_snippets::{self, SnippetEvent},
@@ -117,6 +118,7 @@ enum WriteOperation<'a> {
     SetDmPin,
     UpdateUserTopic,
     UpdateMutedTopic,
+    RealmDomain(&'a RealmDomainChange),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -145,6 +147,7 @@ impl WriteOperation<'_> {
                 | Self::CreateDrafts
                 | Self::SetDmPin
                 | Self::UpdateUserTopic
+                | Self::RealmDomain(RealmDomainChange::Add(..))
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -812,6 +815,7 @@ impl UserReads {
                         || settings.draft_writes.is_some()
                         || settings.dm_pin_writes
                         || settings.user_topic_writes
+                        || settings.realm_domain_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -840,6 +844,9 @@ impl UserReads {
             }
             None if settings.user_topic_writes => {
                 return Err("User-topic writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.realm_domain_writes => {
+                return Err("Realm domain writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -1239,6 +1246,9 @@ enum ApiError {
     BotStorageLimitExceeded { excess: i128, limit: u64 },
     InvalidNavigationView(&'static str),
     InvalidChannelName(String),
+    RealmDomainDuplicate(String),
+    RealmDomainMissing(String),
+    RealmOwnerRequired,
     InvalidChannelId,
     InvalidTopicVisibilityPolicy,
     ChannelListMissingBotOwner,
@@ -1734,6 +1744,63 @@ pub(super) async fn update_muted_topic(
     respond_write(state, peer, request, WriteOperation::UpdateMutedTopic).await
 }
 
+pub(super) async fn create_realm_domain(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_realm_domain(state, peer, None, request).await
+}
+
+pub(super) async fn write_realm_domain_detail(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(domain): Path<String>,
+    request: Request,
+) -> Response {
+    write_realm_domain(state, peer, Some(domain), request).await
+}
+
+async fn write_realm_domain(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    domain: Option<String>,
+    request: Request,
+) -> Response {
+    let (method, uri, headers) = (
+        request.method().clone(),
+        request.uri().clone(),
+        request.headers().clone(),
+    );
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_domain_write::django_fallback(browser);
+    };
+    let change = match domain {
+        None => RealmDomainChange::from_post(&form),
+        Some(domain) if domain.contains(['\0', '/']) => None,
+        Some(domain) if method == Method::DELETE => Some(RealmDomainChange::Remove(domain)),
+        Some(domain) => form
+            .json_bool(realm_domain_write::ALLOW_SUBDOMAINS)
+            .ok()
+            .flatten()
+            .map(|allowed| RealmDomainChange::Update(domain, allowed)),
+    };
+    let Some(change) = change else {
+        return realm_domain_write::django_fallback(browser);
+    };
+    let write = WriteOperation::RealmDomain(&change);
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((write, Ok(form))),
+        Some(Endpoint::RealmDomains),
+    )
+    .await
+}
+
 pub(super) async fn edit_draft(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -2107,6 +2174,11 @@ async fn respond_with_target(
             Some(WriteOperation::SetDmPin) => "update_dm_conversation_pin",
             Some(WriteOperation::UpdateUserTopic) => endpoint.activity_name(),
             Some(WriteOperation::UpdateMutedTopic) => "update_muted_topic",
+            Some(WriteOperation::RealmDomain(change)) => match change {
+                RealmDomainChange::Add(..) => "create_realm_domain",
+                RealmDomainChange::Update(..) => "patch_realm_domain",
+                RealmDomainChange::Remove(_) => "delete_realm_domain",
+            },
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -2133,6 +2205,8 @@ async fn respond_with_target(
         };
         let mut scheduled_writer = None;
         let mut prepared = Preparation::Delegate;
+        let mut realm_domain_writer = None;
+        let mut prepared_domain = None;
         let mut exports = None;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
             let subdomain =
@@ -2186,6 +2260,14 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
+            if let Some(WriteOperation::RealmDomain(input)) = write {
+                let writer = realm_domain_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_domain = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_domain.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(write @ (WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_))) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = prepare_scheduled_operation(write, writer.transaction().await?, user.id, user.realm_id, &state).await?;
@@ -2234,6 +2316,14 @@ async fn respond_with_target(
                 }
                 exports = Some(outcome);
             }
+            if let Some(WriteOperation::RealmDomain(input)) = write {
+                let writer = realm_domain_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_domain = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_domain.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(write @ (WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_))) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared = prepare_scheduled_operation(write, writer.transaction().await?, user.id, user.realm_id, &state).await?;
@@ -2274,6 +2364,38 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::RealmDomain(input) = write {
+                let prepared = prepared_domain.expect("realm domain change prepared before accounting");
+                let (id, event, recipients) = match prepared.apply(input).await? {
+                    realm_domain_write::Outcome::OwnerRequired => return Err(ApiError::RealmOwnerRequired),
+                    realm_domain_write::Outcome::Duplicate => return Err(ApiError::RealmDomainDuplicate(input.domain().to_owned())),
+                    realm_domain_write::Outcome::Missing => return Err(ApiError::RealmDomainMissing(input.domain().to_owned())),
+                    realm_domain_write::Outcome::Changed { id, event, recipients } => (id, event, recipients),
+                };
+                let publisher = state.activity.as_ref().expect("realm domain writes require notifications");
+                let queues = publisher.notification_queues(realm_id, &recipients).await
+                    .ok_or(ApiError::NotificationUnavailable)?;
+                prepared.transaction.commit().await?;
+                publisher.notify_queues(queues, event).await.map_err(|error| {
+                    eprintln!("Could not confirm domain notification for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let mut processed = Vec::new();
+                if matches!(input, RealmDomainChange::Add(..)) {
+                    processed.push("domain");
+                }
+                if !matches!(input, RealmDomainChange::Remove(_)) {
+                    processed.push(realm_domain_write::ALLOW_SUBDOMAINS);
+                }
+                if write.is_post() || form.has_query_client() {
+                    processed.push("client");
+                }
+                let extra = ignored_parameters(&form, &processed);
+                let data = id.map_or_else(String::new, |id| {
+                    format!(",\"new_domain\":{}", serde_json::json!([id, input.domain()]))
+                });
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{data}{extra}}}\n"));
+            }
             if let WriteOperation::InvalidSchedule { error, .. } = write {
                 return Err(ApiError::ScheduledParameter(error));
             }
@@ -2727,6 +2849,7 @@ async fn respond_with_target(
                 | WriteOperation::SetDmPin
                 | WriteOperation::UpdateUserTopic
                 | WriteOperation::UpdateMutedTopic
+                | WriteOperation::RealmDomain(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
@@ -2804,6 +2927,7 @@ async fn respond_with_target(
         return match endpoint {
             Endpoint::Reminders => reminder_write::django_fallback(browser),
             Endpoint::RealmExports => realm_exports::django_fallback(browser),
+            Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             _ => scheduled_messages::django_fallback(browser),
         };
     }
@@ -3227,6 +3351,21 @@ fn error_response(
             "UNAUTHORIZED_PRINCIPAL",
             "Must be an organization administrator",
         ),
+        ApiError::RealmOwnerRequired => (
+            StatusCode::BAD_REQUEST,
+            "UNAUTHORIZED_PRINCIPAL",
+            "Must be an organization owner",
+        ),
+        ApiError::RealmDomainDuplicate(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "The domain {domain} is already a part of your organization.",
+        ),
+        ApiError::RealmDomainMissing(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "No entry found for domain {domain}.",
+        ),
         ApiError::InvitationBot => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3495,6 +3634,9 @@ fn error_response(
         ApiError::ScheduledGroupMentionDenied(name) => {
             translated.replace("{user_group_name}", name)
         }
+        ApiError::RealmDomainDuplicate(domain) | ApiError::RealmDomainMissing(domain) => {
+            translated.replace("{domain}", domain)
+        }
         ApiError::InvalidChannelName(name)
         | ApiError::ScheduledChannel(ChannelError::Inaccessible(name)) => {
             translated.replace("{channel_name}", name)
@@ -3607,6 +3749,9 @@ fn error_response(
         | ApiError::InvalidMessage
         | ApiError::ReadReceiptsDisabled
         | ApiError::AdministratorRequired
+        | ApiError::RealmOwnerRequired
+        | ApiError::RealmDomainDuplicate(_)
+        | ApiError::RealmDomainMissing(_)
         | ApiError::PublicSubscribersUnavailable
         | ApiError::PrivateSubscribersUnavailable
         | ApiError::NavigationViewNotFound

@@ -737,6 +737,7 @@ async fn verify_private_http(
         read_receipts_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),
+        realm_domain_writes: false,
         realm_asset_policy: None,
         invitation_policy: None,
         channel_topics_lowercase_file: None,
