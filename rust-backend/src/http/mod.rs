@@ -80,6 +80,7 @@ mod message_read_write;
 mod message_render;
 mod message_send;
 mod multiuse_invite_write;
+mod welcome_message;
 pub use message_send::MessageSendCache;
 mod message_unread_details;
 mod muted_user_write;
@@ -288,6 +289,7 @@ pub struct ScheduledWriteConfig {
     pub message_writes: bool,
     pub render_preview: bool,
     pub send_cache: Option<MessageSendCache>,
+    pub welcome_bot: Option<String>,
     pub bot_alerts: Option<Arc<BotAlertConfig>>,
     pub max_message_length: usize,
     pub reminder_note_limit: Option<usize>,
@@ -592,6 +594,13 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.send_cache.is_some());
+    let welcome_messages = config
+        .scheduled_writes
+        .as_ref()
+        .is_some_and(|writes| writes.welcome_bot.is_some());
+    if welcome_messages && !message_sends {
+        return Err("Welcome message testing requires the message send cache".into());
+    }
     let message_history_read_pilot = config.message_history_read_pilot;
     let message_read_one = config.message_read_one;
     let message_content_writes = config.message_content_writes;
@@ -1100,6 +1109,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_fetch_read::PATH, send.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, send);
+        }
+    }
+    if welcome_messages {
+        let welcome = post(user_reads::send_welcome_message)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(welcome_message::PATH, welcome.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(welcome_message::SESSION_PATH, welcome);
         }
     }
     if message_fetch_read {

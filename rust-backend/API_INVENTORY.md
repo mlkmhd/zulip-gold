@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۴۹ از ۱۷۱ عملیات OpenAPI (۸۷٫۱٪) و ۱۶۳ از ۱۹۰ عملیات صریح
-وب (۸۵٫۸٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۵۰ از ۱۷۱ عملیات OpenAPI (۸۷٫۷٪) و ۱۶۴ از ۱۹۰ عملیات صریح
+وب (۸۶٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -120,6 +120,7 @@
 | `PATCH /api/v1/bots/{id}` و alias وب | تنظیم کانال‌های ارسال و رویداد پیش‌فرض و اشتراک عمومی ربات، ممیزی و رویداد با رعایت دسترسی کانال خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/api_key/regenerate` و `POST /api/v1/bots/{id}/api_key/regenerate` با alias وب ربات               | تولید کلید، ثبت ممیزی، پاک‌سازی نشست دستگاه و کش اعتبارسنجی، پیام حذف توکن‌های push                  | Rust و nginx آزمایشی با واگذاری به Django                                           | Django               |
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
+| `POST /api/v1/realm/test_welcome_bot_custom_message` و alias وب | پیام خصوصی آزمایشی مدیر با ربات خوش‌آمدگویی، ثبت رسید و رویداد بدون اعلان بیرونی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `GET /api/v1/messages` و alias وب با `HEAD` متناظر                                                                 | صفحهٔ تاریخچه از روی رسید، شناسهٔ صریح، لنگر عددی و سقف دیدپذیری سازمان                              | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `GET /api/v1/messages/matches_narrow` و alias وب با `HEAD` متناظر                                                   | تطبیق فیلترهای پیام بر اساس رسید و دسترسی کنونی، HTML ذخیره‌شده و عنوان موضوع                       | Rust و nginx آزمایشی با واگذاری جست‌وجو و فیلتر پشتیبانی‌نشده به Django              | Django               |
 | `GET /api/v1/messages/{message_id}` و alias وب با `HEAD` متناظر                                                        | دریافت پیام مجاز، متن خام یا HTML، رسید، واکنش، زیرپیام و پیوند خام عنوان موضوع                     | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
@@ -838,7 +839,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/realm/profile_fields`                          | `create-custom-profile-field`          | `zerver.views.custom_profile_fields.create_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
 | `DELETE` | `/api/v1/realm/profile_fields/{field_id}`               | `delete-custom-profile-field`          | `zerver.views.custom_profile_fields.delete_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
 | `PATCH`  | `/api/v1/realm/profile_fields/{field_id}`               | `update-custom-profile-field`          | `zerver.views.custom_profile_fields.update_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
-| `POST`   | `/api/v1/realm/test_welcome_bot_custom_message`         | `test-welcome-bot-custom-message`      | `zerver.views.welcome_bot_custom_message.send_test_welcome_bot_custom_message` | Django                         |
+| `POST`   | `/api/v1/realm/test_welcome_bot_custom_message`         | `test-welcome-bot-custom-message`      | `zerver.views.welcome_bot_custom_message.send_test_welcome_bot_custom_message` | Rust آزمایشی با واگذاری به Django                         |
 | `PATCH`  | `/api/v1/realm/user_settings_defaults`                  | `update-realm-user-settings-defaults`  | `zerver.views.realm.update_realm_user_settings_defaults`                       | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/register`                                      | `register-queue`                       | `zerver.views.events_register.events_register_backend`                         | Django                         |
 | `POST`   | `/api/v1/register_client_device`                        | `register-client-device`               | `zerver.views.devices.register_device`                                         | Rust آزمایشی با واگذاری       |
@@ -1048,7 +1049,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن اختیاری با واگذاری به Django                          |
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                      |
-| `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Django                                                          |
+| `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Rust آزمایشی با واگذاری                                        |
 | `/json/register`                                      | `POST`                   | Django                                                          |
 | `/json/register_client_device`                        | `POST`                   | Django                                                          |

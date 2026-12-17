@@ -93,8 +93,8 @@ impl ScheduledEmoji {
             emoji.translate = tx
                 .query_one(
                     "SELECT translate_emoticons FROM zulip.zerver_userprofile
-                 WHERE id = $1 AND realm_id = $2",
-                    &[&sender, &realm],
+                 WHERE id = $1",
+                    &[&sender],
                 )
                 .await?
                 .try_get(0)?;

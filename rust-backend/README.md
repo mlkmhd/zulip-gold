@@ -2471,6 +2471,21 @@ Use the staging `message-history-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Send welcome bot test messages through Rust
+
+Set `ZULIP_RUST_WELCOME_BOT_EMAIL` to Django's `WELCOME_BOT` and include
+that address in `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`. Configure the message
+send cache, realm URLs, message length limit, emoji catalog, and RabbitMQ
+routing used by the existing message send pilot. The administrator receives
+a private message from the welcome bot with the organization administrators'
+silent mention and the configured text quoted in Markdown. Rust stores the
+message and receipts and publishes a Tornado event with external notifications
+disabled. Unsupported Markdown and unresolved alert word matches go to Django.
+
+Enable `welcome-message-map.conf` and `welcome-message-routes.conf` together.
+Run `check_realm_domain_writes.py --welcome-message` in the private fixture
+for both aliases, localization, permissions, cache, event fields and rollback.
+
 ## Render message previews through Rust
 
 Set `ZULIP_RUST_MESSAGE_RENDER=1` for `POST /api/v1/messages/render` and

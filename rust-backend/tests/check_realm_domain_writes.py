@@ -332,6 +332,7 @@ def main() -> None:
     additional.add_argument(
         "--flag-narrow", action="store_true", help="replay flag updates in a message narrow"
     )
+    additional.add_argument("--welcome-message", action="store_true")
     additional.add_argument(
         "--message-sends", "--send-self", action="store_true", help="replay immediate message sends"
     )
@@ -481,6 +482,7 @@ def main() -> None:
         or args.message_fetch
         or args.flag_narrow
         or args.message_sends
+        or args.welcome_message
         or args.channel_email
         or args.realm_user_defaults
         or args.devices
@@ -912,6 +914,13 @@ def main() -> None:
         from check_message_content_write import exercise as exercise_message_edits
 
         flag, routes_map, check = CONFIG, MESSAGE_CONTENT_MAP, exercise_message_edits
+    elif args.welcome_message:
+        from check_welcome_message import CONFIG as WELCOME_CONFIG
+        from check_welcome_message import MAP as WELCOME_MAP
+        from check_welcome_message import cache_environment
+        from check_welcome_message import exercise as exercise_welcome_message
+
+        flag, routes_map, check = WELCOME_CONFIG, WELCOME_MAP, exercise_welcome_message
     elif args.message_sends:
         from check_message_send import CACHE_FLAG, cache_environment
         from check_message_send import MAP as MESSAGE_SEND_MAP

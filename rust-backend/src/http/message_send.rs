@@ -123,6 +123,16 @@ impl Input {
         })
     }
 
+    pub(super) fn internal_direct(content: String, recipient: i32) -> Self {
+        Self {
+            content,
+            target: Target::Direct(vec![recipient]),
+            read: Some(false),
+            local_id: None,
+            queue_id: None,
+        }
+    }
+
     pub async fn prepare<'tx>(
         &self,
         transaction: Transaction<'tx>,
@@ -132,14 +142,14 @@ impl Input {
     ) -> Result<Option<Prepared<'tx>>, Error> {
         let outcome = match &self.target {
             Target::Direct(recipients) => self
-                .prepare_direct(transaction, config, sender, realm, recipients)
+                .prepare_direct(transaction, config, sender, realm, recipients, false)
                 .await?
                 .map(Prepared::Direct),
             Target::DirectEmails(emails) => {
                 let Some(ids) = direct_email_ids(&transaction, config, realm, emails).await? else {
                     return Ok(None);
                 };
-                self.prepare_direct(transaction, config, sender, realm, &ids)
+                self.prepare_direct(transaction, config, sender, realm, &ids, false)
                     .await?
                     .map(Prepared::Direct)
             }
@@ -174,13 +184,14 @@ impl Input {
         }
     }
 
-    async fn prepare_direct<'tx>(
+    pub(super) async fn prepare_direct<'tx>(
         &self,
         transaction: Transaction<'tx>,
         config: &ScheduledWriteConfig,
         sender: i32,
         realm: i32,
         recipients: &[i32],
+        internal: bool,
     ) -> Result<Option<PreparedDirect<'tx>>, Error> {
         if recipients.is_empty() {
             return Ok(None);
@@ -193,7 +204,7 @@ impl Input {
             .send_cache
             .as_ref()
             .expect("message sends configured");
-        if members.len() > 1 && cache.offline_threshold_secs.is_none() {
+        if !internal && members.len() > 1 && cache.offline_threshold_secs.is_none() {
             return Ok(None);
         }
         let Some(origin) = config.realm_urls.get(&realm) else {
@@ -213,16 +224,17 @@ impl Input {
                             ARRAY(SELECT user_profile_id FROM zulip.zerver_muteduser WHERE muted_user_id = u.id)
                         END AS muted
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
-                 WHERE u.id = ANY($1::integer[]) AND r.id = $2 AND u.is_active AND NOT r.deactivated
-                   AND NOT u.is_bot AND NOT u.is_mirror_dummy AND u.role <> 600
+                 WHERE u.id = ANY($1::integer[]) AND u.is_active AND NOT r.deactivated
+                   AND NOT u.is_mirror_dummy AND u.role <> 600
+                   AND ((r.id = $2 AND NOT u.is_bot) OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
-                &[&members, &realm, &sender],
+                &[&members, &realm, &sender, &internal],
             )
             .await?;
         if profiles.len() != members.len() {
             return Ok(None);
         }
-        if members.len() > 1 {
+        if !internal && members.len() > 1 {
             let result = scheduled_permissions::check(
                 &transaction,
                 sender,
@@ -262,6 +274,8 @@ impl Input {
         };
         Ok(Some(PreparedDirect {
             alerts,
+            realm,
+            internal,
             transaction,
             origin: origin.clone(),
             body,
@@ -385,6 +399,8 @@ impl Prepared<'_> {
 }
 
 pub(super) struct PreparedDirect<'a> {
+    realm: i32,
+    internal: bool,
     alerts: Vec<i32>,
     transaction: Transaction<'a>,
     origin: String,
@@ -395,7 +411,7 @@ pub(super) struct PreparedDirect<'a> {
 }
 
 impl PreparedDirect<'_> {
-    async fn send(
+    pub(super) async fn send(
         self,
         input: &Input,
         client: (i32, &str),
@@ -404,7 +420,7 @@ impl PreparedDirect<'_> {
     ) -> Result<(i32, String), Box<dyn std::error::Error + Send + Sync>> {
         let profile = &self.profiles[self.sender_index];
         let user = self.members[self.sender_index];
-        let realm: i32 = profile.try_get("realm_id")?;
+        let realm = self.realm;
         // Django sends to the sender first to reduce the latency of the local echo.
         let others: Vec<_> = self
             .members
@@ -422,7 +438,7 @@ impl PreparedDirect<'_> {
             .ok_or("missing DM recipient")?;
         let cached = MessageWrite {
             sender: user,
-            sender_realm: realm,
+            sender_realm: profile.try_get("realm_id")?,
             realm,
             recipient,
             body: &self.body,
@@ -455,9 +471,12 @@ impl PreparedDirect<'_> {
             }
             Ok(set_order(&selected).collect())
         };
-        let idle = self
-            .idle_recipients(user, &muted, cache.offline_threshold_secs)
-            .await?;
+        let idle = if self.internal {
+            Vec::new()
+        } else {
+            self.idle_recipients(user, &muted, cache.offline_threshold_secs)
+                .await?
+        };
         let host = self.origin.split_once("://").expect("validated origin").1;
         let mut event = json!({
             "message": id, "message_dict": cached.wide_direct(profile, &self.profiles)?,
@@ -471,8 +490,9 @@ impl PreparedDirect<'_> {
             "topic_wildcard_mention_in_followed_topic_user_ids": [],
             "stream_wildcard_mention_in_followed_topic_user_ids": [],
             "muted_sender_user_ids": set_order(&muted).collect::<Vec<_>>(),
-            "all_bot_user_ids": [], "push_device_registered_user_ids": selected("device", true)?,
-            "disable_external_notifications": false,
+            "all_bot_user_ids": if self.internal {vec![user]} else {vec![]},
+            "push_device_registered_user_ids": selected("device", true)?,
+            "disable_external_notifications": self.internal,
         });
         input.add_local_fields(&mut event);
         cache.warm(id, bytes).await;

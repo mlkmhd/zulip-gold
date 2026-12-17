@@ -126,13 +126,17 @@ impl Mentions {
                     policy.name AS policy, sender.delivery_email,
                     (sender.is_active AND g.can_mention_group_id IN ({})) AS member
              FROM zulip.zerver_namedusergroup g
-             JOIN zulip.zerver_userprofile sender ON sender.id = $1 AND sender.realm_id = g.realm_id
+             JOIN zulip.zerver_userprofile sender ON sender.id = $1
+               AND (sender.realm_id = g.realm_id OR (sender.is_bot AND sender.delivery_email = ANY($4::text[])))
              LEFT JOIN zulip.zerver_namedusergroup policy
                ON policy.usergroup_ptr_id = g.can_mention_group_id
              WHERE g.realm_id = $2 AND g.name = ANY($3::text[])",
             postgres_sql(RECURSIVE_GROUP_IDS_SQL)
         );
-        let rows = tx.query(&query, &[&sender, &realm, &names]).await?;
+        let emails: Vec<_> = bots.into_iter().flatten().map(String::as_str).collect();
+        let rows = tx
+            .query(&query, &[&sender, &realm, &names, &emails])
+            .await?;
         self.checked_groups = candidates.into_keys().collect();
         for row in rows {
             let name: String = row.try_get("name")?;

@@ -20,7 +20,23 @@ pub(super) async fn matching_recipients(
         return Ok(Some(Vec::new()));
     }
     let Some(text) = preprocess(content) else {
-        return Ok(None);
+        // Fenced block expansion inserts boundaries and replaces code with
+        // placeholders. An absent plain word cannot start matching after
+        // those changes. Control markers can join words when stripped.
+        if content.contains(['\0', '\x02', '\x03']) {
+            return Ok(None);
+        }
+        let lower = content.to_lowercase();
+        for row in &rows {
+            let word: &str = row.try_get("word")?;
+            if word.is_empty()
+                || !word.bytes().all(|byte| byte.is_ascii_alphabetic())
+                || lower.contains(&word.to_ascii_lowercase())
+            {
+                return Ok(None);
+            }
+        }
+        return Ok(Some(Vec::new()));
     };
     let mut recipients: BTreeMap<i32, Vec<Vec<u8>>> = BTreeMap::new();
     for row in rows {
