@@ -269,6 +269,15 @@ fn document_extension(extension: &str) -> bool {
     )
 }
 
+pub(super) fn video_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "m4v" | "mov" | "mp4" | "qt" | "webm"
+        )
+    })
+}
+
 fn document<'a>(
     content: &'a str,
     realm_url: Option<&str>,
@@ -295,13 +304,27 @@ fn document<'a>(
             extension.to_ascii_lowercase().as_str(),
             "bmp" | "gif" | "jpe" | "jpeg" | "jpg" | "png" | "webp"
         );
+    // For uploaded media, only accept paths covered by the raw
+    // attachment scanner. MIME metadata decides explicit audio embeds.
+    let media = url.strip_prefix("/user_uploads/") == Some(path)
+        && path
+            .split_once('/')
+            .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+        && path
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
+        && (video_path(path)
+            || matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "aac" | "flac" | "m4a" | "mp3" | "wav" | "weba"
+            ));
     // URL syntax and previews outside this set need the full renderer.
     if !valid_escapes(url)
         || !path
             .chars()
             .all(|c| word_char(c) || matches!(c, '/' | '_' | '.' | '-' | '~' | '%'))
-        || !(image || document_extension(extension))
-        || label.trim().is_empty()
+        || !(image || media || document_extension(extension))
+        || (!explicit && label.is_empty())
         || label.trim() != label
         || !label
             .chars()
@@ -338,7 +361,7 @@ fn document<'a>(
         }
         return Some((
             path,
-            format!(r#"<zulip-image href="{url}">{label}</zulip-image>"#),
+            format!(r#"<zulip-media href="{url}">{label}</zulip-media>"#),
         ));
     }
     // Matching the host is enough to claim a file. Only a matching

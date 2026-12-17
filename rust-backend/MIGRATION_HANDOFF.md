@@ -14453,3 +14453,27 @@ with a silent system group mention took 16.15 ms in Rust and 31.08 ms
 in Django. Session edits took 17.37 ms and 35.72 ms respectively.
 The benchmark checked routing, saved text and HTML, ignored parameters
 and owner events.
+
+### Local audio embeds and video previews
+
+For explicit uploads Rust checks the realm's non-image attachment
+metadata with the native Content-Type parser. An empty label omits
+the audio title. Empty image alt text becomes a minimized attribute
+when a ready thumbnail causes Django to reserialize the document.
+Video links use the URL extension before image lookup and share the
+image preview settings, placement, quote and deduplication rules.
+
+Of 5,040 Markdown cases, 3,199 matched Django on HTML and attachment
+paths and 1,841 were delegated. The isolated workflow tested a
+parameterized audio MIME type on a PDF path, a video replacing that
+file, duplicate links, quotes, unlinking and rollback. It counted
+616 HTTPS requests and 204 private owner events. Accounting counted
+57 charges and activities on 57 requests, with 24 successful owner
+events. Both Clippy configurations, focused type and lint checks,
+402 Rust tests (17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with an audio upload took 13.12 ms in Rust and 31.32 ms in Django.
+A session edit replacing it with a WebM link took 13.38 ms and
+60.91 ms respectively. The benchmark checked routing, saved text,
+HTML, attachment relations, ignored parameters and owner events.

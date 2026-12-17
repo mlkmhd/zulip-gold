@@ -978,6 +978,15 @@ publishes before saving the scheduled message. Edits publish after
 commit, before the owner event. More than 16 matching image rows
 require Django.
 
+For root-relative uploads, explicit Markdown embeds can also render
+audio. The writer checks the attachment's stored Content-Type in the
+authenticated realm, excluding files with image metadata. The title
+is optional. Unrecognized or complex types go to Django. Ordinary
+links to MP4, M4V, MOV, QT and WebM files can generate a video preview
+even without an image row. The site and realm image preview settings,
+quote rules and 24-URL limit also apply to these previews. External
+media links and video URLs with queries still require Django.
+
 For Unicode emoji and shortcodes, set
 `ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE` to the deployment's
 `static/generated/emoji/emoji_codes.json` and grant the writer

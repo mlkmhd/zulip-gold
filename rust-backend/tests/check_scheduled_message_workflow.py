@@ -1567,6 +1567,40 @@ def channel_edits(
             attachment.refresh_from_db()
             assert row.has_attachment and row.attachment_set.get() == attachment
             assert attachment.is_realm_public is False
+            # Use a misleading extension. Only the stored MIME type
+            # determines whether an explicit upload can play audio.
+            attachment.content_type = "Audio/MPEG; charset=UTF-8"
+            attachment.save(update_fields=["content_type"])
+            src = f"/user_uploads/{attachment.path_id}"
+            row = update(WEB, content=f"![صدا]({src}) ![]({src})")
+            assert row.rendered_content == (
+                f'<p><audio controls preload="metadata" src="{src}" title="صدا"></audio> '
+                f'<audio controls preload="metadata" src="{src}"></audio></p>'
+            )
+            assert row.has_attachment and row.attachment_set.get() == attachment
+            video = Attachment.objects.create(
+                realm=owner.user.realm,
+                owner=owner.user,
+                file_name="clip.mp4",
+                path_id=f"{owner.user.realm_id}/synthetic/{id}/clip.mp4",
+                size=13,
+                content_type="video/mp4",
+                is_realm_public=False,
+            )
+            try:
+                src = f"/user_uploads/{video.path_id}"
+                row = update(API, content=f"[Video]({src}) [Again]({src})")
+                assert row.rendered_content == (
+                    f'<p><a href="{src}">Video</a> <a href="{src}">Again</a></p>\n'
+                    '<div class="message_inline_image message_inline_video">'
+                    f'<a href="{src}" title="Video"><video preload="metadata" src="{src}"></video></a></div>'
+                )
+                assert row.has_attachment and row.attachment_set.get() == video
+                row = update(WEB, content=f"> [Video]({src})")
+                assert "<video " not in row.rendered_content
+                assert row.attachment_set.get() == video
+            finally:
+                video.delete()
             row = update(WEB, content="No document")
             assert not row.has_attachment and not row.attachment_set.exists()
         finally:
@@ -2952,7 +2986,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (198 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (204 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

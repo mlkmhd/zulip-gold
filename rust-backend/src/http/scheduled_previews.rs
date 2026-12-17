@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use tokio_postgres::{Error, Transaction};
 
-use super::scheduled_body::{Body, attribute};
+use super::scheduled_body::{Body, attribute, video_path};
+use crate::mime_types::bare_content_type;
 
 // manifest_and_get_user_upload_previews scans the Markdown source before
 // parsing blocks. Even an upload inside a code span can queue a thumbnail.
@@ -25,7 +26,7 @@ pub(super) async fn prepare(
     inline_images: Option<bool>,
 ) -> Result<Option<Vec<Thumbnail>>, Error> {
     let mut jobs = Vec::new();
-    let explicit = body.html.contains("<zulip-image ");
+    let explicit = body.html.contains("<zulip-media ");
     if !body.content.contains("/user_uploads/") {
         return Ok((!explicit).then_some(jobs));
     }
@@ -78,7 +79,46 @@ pub(super) async fn prepare(
             });
         }
     }
-    Ok(render_images(body, &images, automatic).map(|()| jobs))
+    // A video can have a preview even without an ImageAttachment.
+    if rows.is_empty() && body.uploads.iter().any(|path| video_path(path)) {
+        let Some(enabled) = inline_images else {
+            return Ok(None);
+        };
+        automatic = enabled
+            && tx
+                .query_one(
+                    "SELECT inline_image_preview FROM zulip.zerver_realm WHERE id = $1",
+                    &[&realm],
+                )
+                .await?
+                .try_get::<_, bool>(0)?;
+    }
+
+    let mut audio = HashSet::new();
+    if explicit && images.len() < body.uploads.len() {
+        let candidates: Vec<_> = body
+            .uploads
+            .iter()
+            .map(String::as_str)
+            .filter(|path| !images.contains_key(path) && paths.contains(path))
+            .collect();
+        let attachments = tx
+            .query(
+                "SELECT path_id, content_type FROM zulip.zerver_attachment
+             WHERE realm_id = $1 AND path_id = ANY($2) AND content_type IS NOT NULL",
+                &[&realm, &candidates],
+            )
+            .await?;
+        for row in attachments {
+            let Ok(mime) = bare_content_type(row.try_get("content_type")?) else {
+                return Ok(None);
+            };
+            if AUDIO_TYPES.contains(&mime.as_str()) {
+                audio.insert(row.try_get::<_, String>("path_id")?);
+            }
+        }
+    }
+    Ok(render_media(body, &images, &audio, automatic).map(|()| jobs))
 }
 
 // StoredThumbnailFormat in zerver/lib/thumbnail.py. Display selection
@@ -98,30 +138,39 @@ struct StoredFormat {
     _byte_size: i64,
 }
 
+// Match the inline types in zerver/lib/mime_types.py.
+const AUDIO_TYPES: &[&str] = &[
+    "audio/aac",
+    "audio/flac",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/vnd.wave",
+    "audio/wav",
+    "audio/webm",
+    "audio/x-wav",
+];
+
 fn transcode(metadata: &str, mime: Option<&str>) -> Option<String> {
-    // Match the inline types in zerver/lib/mime_types.py.
-    let inline = [
-        "audio/aac",
-        "audio/flac",
-        "audio/mp4",
-        "audio/mpeg",
-        "audio/vnd.wave",
-        "audio/wav",
-        "audio/webm",
-        "audio/x-wav",
-        "application/pdf",
-        "image/apng",
-        "image/avif",
-        "image/gif",
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-        "text/plain",
-        "video/mp4",
-        "video/quicktime",
-        "video/webm",
-    ];
-    if !crate::thumbnail_status::transcode_required(mime, &inline)? {
+    static INLINE: LazyLock<Vec<&str>> = LazyLock::new(|| {
+        [
+            AUDIO_TYPES,
+            &[
+                "application/pdf",
+                "image/apng",
+                "image/avif",
+                "image/gif",
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "text/plain",
+                "video/mp4",
+                "video/quicktime",
+                "video/webm",
+            ],
+        ]
+        .concat()
+    });
+    if !crate::thumbnail_status::transcode_required(mime, &INLINE)? {
         return Some(String::new());
     }
     let formats: Vec<StoredFormat> = serde_json::from_str(metadata).ok()?;
@@ -151,7 +200,7 @@ struct Image<'a> {
 // Match only tokens emitted by scheduled_body. Capture all links, since
 // even ordinary web URLs count toward the automatic preview limit.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"</?(?:p|blockquote|li|table)>|<(a|zulip-image) href="([^"]+)"(?: title(?:="[^"]*")?)?>([^<]*)</(?:a|zulip-image)>"#)
+    Regex::new(r#"</?(?:p|blockquote|li|table)>|<(a|zulip-media) href="([^"]+)"(?: title(?:="[^"]*")?)?>([^<]*)</(?:a|zulip-media)>"#)
         .expect("valid scheduled upload token")
 });
 
@@ -165,14 +214,15 @@ struct Link<'a> {
 // Django walks the element tree breadth first. A shallower link wins
 // over an earlier duplicate. A URL needs at least one unquoted occurrence
 // to qualify, but its first occurrence in the walk determines placement.
-fn render_images(
+fn render_media(
     body: &mut Body,
     images: &HashMap<&str, Image<'_>>,
+    audio: &HashSet<String>,
     automatic: bool,
 ) -> Option<()> {
     let source = &body.html;
-    if images.is_empty() || (!automatic && !source.contains("<zulip-image ")) {
-        return (!source.contains("<zulip-image ")).then_some(());
+    if !automatic && !source.contains("<zulip-media ") {
+        return Some(());
     }
     let mut links = Vec::new();
     let mut unquoted = HashSet::new();
@@ -208,11 +258,24 @@ fn render_images(
             _ => {
                 let href = token.get(2)?.as_str();
                 let title = token.get(3)?.as_str();
-                if &token[1] == "zulip-image" {
+                if &token[1] == "zulip-media" {
                     let path = href.strip_prefix("/user_uploads/")?;
-                    let data = images.get(path)?;
-                    rewritten |= data.metadata != "[]";
-                    edits.push((span.range(), data.tag(path, Some(title))?));
+                    let element = if let Some(data) = images.get(path) {
+                        rewritten |= data.metadata != "[]";
+                        data.tag(path, Some(title))?
+                    } else if audio.contains(path) {
+                        let label = if title.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", attribute("title", title))
+                        };
+                        format!(
+                            r#"<audio controls preload="metadata" src="{href}"{label}></audio>"#
+                        )
+                    } else {
+                        return None;
+                    };
+                    edits.push((span.range(), element));
                 } else if automatic {
                     if quotes == 0 {
                         unquoted.insert(href);
@@ -252,14 +315,22 @@ fn render_images(
         {
             if unquoted.remove(href)
                 && let Some(path) = href.strip_prefix("/user_uploads/")
-                && let Some(data) = images.get(path)
             {
-                rewritten |= data.metadata != "[]";
-                let image = data.tag(path, None)?;
+                // Video detection precedes image metadata lookup.
+                let (class, element) = if video_path(path) {
+                    (
+                        "message_inline_image message_inline_video",
+                        format!(r#"<video preload="metadata" src="{href}"></video>"#),
+                    )
+                } else if let Some(data) = images.get(path) {
+                    rewritten |= data.metadata != "[]";
+                    ("message_inline_image", data.tag(path, None)?)
+                } else {
+                    continue;
+                };
                 let title = attribute("title", title);
-                let preview = format!(
-                    r#"<div class="message_inline_image"><a href="{href}" {title}>{image}</a></div>"#
-                );
+                let preview =
+                    format!(r#"<div class="{class}"><a href="{href}" {title}>{element}</a></div>"#);
                 let at = slots[slot];
                 if at != source.len() {
                     edits.push((at..at, preview));
@@ -299,7 +370,7 @@ fn render_images(
         start = span.end;
     }
     html.push_str(&source[start..]);
-    if html.contains("<zulip-image ") {
+    if html.contains("<zulip-media ") {
         return None;
     }
     // rewrite_thumbnailed_images serializes the whole document with
@@ -307,6 +378,9 @@ fn render_images(
     // That collapses whitespace after indented code, outside the pre.
     if rewritten && html.contains("</pre></div>\n\n") {
         html = html.replace("</pre></div>\n\n", "</pre></div>\n");
+    }
+    if rewritten && html.contains(r#"<img alt="""#) {
+        html = html.replace(r#"<img alt="""#, "<img alt");
     }
     body.html = html;
     Some(())
@@ -398,7 +472,7 @@ mod tests {
             frames,
             metadata,
         };
-        render_images(body, &HashMap::from([(path, image)]), true)
+        render_media(body, &HashMap::from([(path, image)]), &HashSet::new(), true)
     }
 
     fn body(text: &str) -> Body {
@@ -433,6 +507,58 @@ mod tests {
         unsafe_metadata[1]["extension"] = serde_json::json!("x\" onload=\"y");
         assert!(transcode(&unsafe_metadata.to_string(), Some("image/tiff")).is_none());
         assert!(transcode("[{}]", Some("image/tiff")).is_none());
+    }
+
+    #[test]
+    fn audio_requires_an_explicit_embed_and_matching_metadata() {
+        let path = "1/voice.txt";
+        let mut message = body("[sound](/user_uploads/1/voice.txt) ![](/user_uploads/1/voice.txt)");
+        assert!(render_media(&mut message, &HashMap::new(), &HashSet::new(), true).is_none());
+        render_media(
+            &mut message,
+            &HashMap::new(),
+            &HashSet::from([path.to_owned()]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            message.html,
+            r#"<p><a href="/user_uploads/1/voice.txt">sound</a> <audio controls preload="metadata" src="/user_uploads/1/voice.txt"></audio></p>"#
+        );
+    }
+
+    #[test]
+    fn video_previews_share_the_image_limit_and_quote_rules() {
+        let link = "[Video](/user_uploads/1/movie.MOV)";
+        for (text, enabled, count) in [
+            (link.to_owned(), false, 0),
+            (format!("> {link}"), true, 0),
+            (format!("{link} {link}"), true, 1),
+            (
+                format!(
+                    "{link} {}",
+                    (0..24)
+                        .map(|i| format!("https://example.com/{i}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+                true,
+                0,
+            ),
+        ] {
+            let mut message = body(&text);
+            render_media(&mut message, &HashMap::new(), &HashSet::new(), enabled).unwrap();
+            assert_eq!(message.html.matches("<video ").count(), count);
+        }
+    }
+
+    #[test]
+    fn ready_images_minimize_empty_alt_text() {
+        for (metadata, expected) in [("[]", r#"<img alt="" class="#), ("[{}]", "<img alt class=")] {
+            let mut image = body("![](/user_uploads/1/a.png)");
+            render_image(&mut image, "1/a.png", Some("image/png"), 1, 2, 1, metadata).unwrap();
+            assert!(image.html.contains(expected));
+        }
     }
 
     #[test]
@@ -560,7 +686,7 @@ mod tests {
         let path = "1/pic.png";
         let link = "[a](/user_uploads/1/pic.png)";
         let mut image = body(&format!("Here !{link} {link} !{link}"));
-        assert!(render_images(&mut image, &HashMap::new(), true).is_none());
+        assert!(render_media(&mut image, &HashMap::new(), &HashSet::new(), true).is_none());
         let data = Image {
             mime: None,
             width: 1,
@@ -568,10 +694,16 @@ mod tests {
             frames: 1,
             metadata: "[]",
         };
-        render_images(&mut image, &HashMap::from([(path, data)]), false).unwrap();
+        render_media(
+            &mut image,
+            &HashMap::from([(path, data)]),
+            &HashSet::new(),
+            false,
+        )
+        .unwrap();
         assert_eq!(image.html.matches("<img ").count(), 2);
         assert!(!image.html.contains("message_inline_image"));
-        assert!(!image.html.contains("zulip-image"));
+        assert!(!image.html.contains("zulip-media"));
     }
 
     #[test]
@@ -599,7 +731,7 @@ mod tests {
         };
         let images = HashMap::from([("1/a.png", data()), ("1/b.png", data())]);
         let mut image = body("Here [b](/user_uploads/1/b.png) [a](/user_uploads/1/a.png)");
-        render_images(&mut image, &images, true).unwrap();
+        render_media(&mut image, &images, &HashSet::new(), true).unwrap();
         let previews = image.html.split_once("</p>\n").unwrap().1;
         assert!(previews.contains("</div><div"));
         assert!(previews.find("title=\"b\"").unwrap() < previews.find("title=\"a\"").unwrap());
