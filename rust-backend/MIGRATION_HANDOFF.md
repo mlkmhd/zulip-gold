@@ -14784,3 +14784,24 @@ Over 24 warmed samples per side, the median DM creation took 14.02 ms
 in Rust and 20.48 ms in Django. Session-authenticated edits took
 15.25 ms and 25.88 ms respectively. The benchmark checked the exact
 HTML and event recipients on each iteration.
+
+### Local upload names and video URLs
+
+Root-relative paths covered by the upload scanner now accept arbitrary
+extensions and extensionless files. Preview selection uses the entire
+URL and matches the fixture's Python video types, compression suffixes
+and dotfile rules. The differential run compared 4,660 rendered messages
+and their attachment candidates with Django. All matched. The TLS test
+checked that a download query suppressed a preview, a query ending in
+a video extension triggered one, and four files with different suffix
+rules were all claimed with just one video preview.
+
+The private rehearsal passed 679 TLS requests and 268 events including
+rollback. Accounting passed 57 requests with one charge and activity
+each and 24 success events. Both Clippy runs, focused type and lint
+checks, 417 Rust tests (17 ignored) and 333 Django tests passed.
+For 24 warmed samples per side, the median POST took 16.25 ms in Rust
+and 21.03 ms in Django. Session PATCH took 13.44 ms and 22.83 ms.
+The benchmark checked the exact markup, attachment claim and events
+on each iteration. Recheck the MIME mappings when changing the
+deployment's operating system or Python reference environment.

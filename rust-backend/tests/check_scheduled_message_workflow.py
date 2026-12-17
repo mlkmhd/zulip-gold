@@ -1949,8 +1949,48 @@ def channel_edits(
                 row = update(WEB, content=f"> [Video]({src})")
                 assert "<video " not in row.rendered_content
                 assert row.attachment_set.get() == video
+                row = update(API, content=f"[Download]({src}?dl=1) [Start]({src}#t=4)")
+                assert row.rendered_content == (
+                    f'<p><a href="{src}?dl=1">Download</a> <a href="{src}#t=4">Start</a></p>'
+                )
+                assert row.has_attachment and row.attachment_set.get() == video
+                original_url = f"/user_uploads/{attachment.path_id}"
+                row = update(WEB, content=f"[Movie]({original_url}?dl=1&name=clip.mp4)")
+                escaped = f"{original_url}?dl=1&amp;name=clip.mp4"
+                assert row.rendered_content == (
+                    f'<p><a href="{escaped}">Movie</a></p>\n'
+                    '<div class="message_inline_image message_inline_video">'
+                    f'<a href="{escaped}" title="Movie"><video preload="metadata" src="{escaped}"></video></a></div>'
+                )
+                assert row.has_attachment and row.attachment_set.get() == attachment
             finally:
                 video.delete()
+            files = [
+                Attachment.objects.create(
+                    realm=owner.user.realm,
+                    owner=owner.user,
+                    file_name=name,
+                    path_id=f"{owner.user.realm_id}/synthetic/{id}/{name}",
+                    size=7,
+                    content_type="application/octet-stream",
+                    is_realm_public=False,
+                )
+                for name in ("README", "archive.bin", "movie.MPG4.gz", "...mp4")
+            ]
+            try:
+                row = update(
+                    API, content=" ".join(f"[File](/user_uploads/{file.path_id})" for file in files)
+                )
+                assert row.has_attachment
+                assert set(row.attachment_set.all()) == set(files)
+                assert row.rendered_content.count("<video ") == 1
+                assert (
+                    f'<video preload="metadata" src="/user_uploads/{files[2].path_id}">'
+                    in row.rendered_content
+                )
+            finally:
+                for file in files:
+                    file.delete()
             row = update(WEB, content="No document")
             assert not row.has_attachment and not row.attachment_set.exists()
         finally:
@@ -3524,7 +3564,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (262 if channel_writes else 130 if direct_writes else 16)
+    assert events.count == (268 if channel_writes else 130 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

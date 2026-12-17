@@ -279,10 +279,22 @@ fn document_extension(extension: &str) -> bool {
 }
 
 pub(super) fn video_path(path: &str) -> bool {
+    // Python's mimetypes.guess_type removes one case-sensitive
+    // encoding suffix before matching the type case-insensitively.
+    // splitext ignores leading dots in the last path component.
+    let path = path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('.');
+    let path = match path.rsplit_once('.') {
+        Some((stem, "gz" | "Z" | "bz2" | "xz" | "br")) => stem,
+        _ => path,
+    };
     path.rsplit_once('.').is_some_and(|(_, ext)| {
         matches!(
             ext.to_ascii_lowercase().as_str(),
-            "m4v" | "mov" | "mp4" | "qt" | "webm"
+            "m4v" | "mov" | "mp4" | "mpg4" | "qt" | "webm"
         )
     })
 }
@@ -303,7 +315,7 @@ fn document<'a>(
     }
     let host = realm_url.and_then(|origin| origin.split_once("://").map(|(_, host)| host));
     let path = local_upload_path(url, host)?;
-    let extension = path.rsplit_once('.')?.1;
+    let extension = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     // For root-relative uploads Django checks ImageAttachment instead
     // of guessing from the extension. The writer loads those rows before
     // accepting the body. Absolute links have different preview rules.
@@ -315,24 +327,19 @@ fn document<'a>(
         );
     // For uploaded media, only accept paths covered by the raw
     // attachment scanner. MIME metadata decides explicit audio embeds.
-    let media = url.strip_prefix("/user_uploads/") == Some(path)
+    let scanned = url.starts_with("/user_uploads/")
         && path
             .split_once('/')
             .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
         && path
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
-        && (video_path(path)
-            || matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "aac" | "flac" | "m4a" | "mp3" | "wav" | "weba"
-            ));
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
     // URL syntax and previews outside this set need the full renderer.
     if !valid_escapes(url)
         || !path
             .chars()
             .all(|c| word_char(c) || matches!(c, '/' | '_' | '.' | '-' | '~' | '%'))
-        || !(image || media || document_extension(extension))
+        || !(image || scanned || document_extension(extension))
         || (!explicit && label.is_empty())
         || label.trim() != label
         || !label
@@ -348,6 +355,7 @@ fn document<'a>(
         // The video preview check guesses the MIME type from the full
         // URL, so even a query ending in .mp4 can trigger a preview.
         if let Some((_, extension)) = suffix.rsplit_once('.')
+            && !scanned
             && !document_extension(extension)
         {
             return None;
@@ -1322,14 +1330,7 @@ mod tests {
             body.html,
             r#"<p><a href="/user_uploads/1/a%20b.rs?download=1&amp;raw=true">code</a> <a href="/user_uploads/1/a%20b.rs#page=2">page</a></p>"#
         );
-        for suffix in [
-            "?video=a.mp4",
-            "?name=x.webm.gz",
-            "?x=%",
-            "#",
-            "?#page=1",
-            "?x=%2F",
-        ] {
+        for suffix in ["?x=%", "#", "?#page=1", "?x=%2F"] {
             assert!(Body::parse(&format!("[f](/user_uploads/1/a.txt{suffix})"), 500).is_none());
         }
     }
@@ -1342,6 +1343,27 @@ mod tests {
             .join("\n\n");
         let text = format!("{links}\n\n[f](/user_uploads/1/0.txt)");
         assert_eq!(Body::parse(&text, 10000).unwrap().uploads.len(), 64);
+    }
+
+    #[test]
+    fn local_uploads_do_not_require_a_known_extension() {
+        for name in [
+            "README",
+            "data.bin",
+            "...mp4",
+            "movie.MPG4.gz",
+            "x.webm.gz.gz",
+        ] {
+            let path = format!("1/archive/{name}");
+            let link = format!("[file](/user_uploads/{path}?download=1#start)");
+            let body = Body::parse(&link, 500).unwrap();
+            assert_eq!(body.uploads, BTreeSet::from([path]));
+        }
+        assert!(!video_path("1/archive/...mp4"));
+        assert!(!video_path("1/archive/x.webm.gz.gz"));
+        assert!(!video_path("1/archive/x.webm.GZ"));
+        assert!(video_path("1/archive/.file.webm.gz"));
+        assert!(Body::parse("[f](/user_uploads/a.txt?video=a.mp4)", 500).is_none());
     }
 
     #[test]

@@ -78,8 +78,16 @@ pub(super) async fn prepare(
             });
         }
     }
-    // A video can have a preview even without an ImageAttachment.
-    if rows.is_empty() && body.uploads.iter().any(|path| video_path(path)) {
+    // Django guesses video MIME types from the entire href, including
+    // query and fragment. The attachment lookup uses the bare path.
+    if rows.is_empty()
+        && TOKEN.captures_iter(&body.html).any(|token| {
+            token
+                .get(2)
+                .and_then(|href| href.as_str().strip_prefix("/user_uploads/"))
+                .is_some_and(video_path)
+        })
+    {
         let Some(enabled) = inline_images else {
             return Ok(None);
         };
@@ -540,6 +548,28 @@ mod tests {
             (link.to_owned(), false, 0),
             (format!("> {link}"), true, 0),
             (format!("{link} {link}"), true, 1),
+            (
+                "[Clip](/user_uploads/1/movie.mp4?download=1)".to_owned(),
+                true,
+                0,
+            ),
+            ("[Clip](/user_uploads/1/movie.mp4#t=4)".to_owned(), true, 0),
+            (
+                "[Clip](/user_uploads/1/a.txt?name=a.mp4)".to_owned(),
+                true,
+                1,
+            ),
+            (
+                "[Clip](/user_uploads/1/a.txt#clip.webm)".to_owned(),
+                true,
+                1,
+            ),
+            (
+                "[Clip](/user_uploads/1/a.txt#clip.MPG4.gz)".to_owned(),
+                true,
+                1,
+            ),
+            ("[Clip](/user_uploads/1/clip.mp4.bz2)".to_owned(), true, 1),
             (
                 format!(
                     "{link} {}",

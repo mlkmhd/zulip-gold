@@ -1024,10 +1024,15 @@ For root-relative uploads, explicit Markdown embeds can also render
 audio. The writer checks the attachment's stored Content-Type in the
 authenticated realm, excluding files with image metadata. The title
 is optional. Unrecognized or complex types go to Django. Ordinary
-links to MP4, M4V, MOV, QT and WebM files can generate a video preview
-even without an image row. The site and realm image preview settings,
-quote rules and 24-URL limit also apply to these previews. External
-media links and video URLs with queries still require Django.
+links to MP4, MPG4, M4V, MOV, QT and WebM files can generate a video
+preview even without an image row. For paths matched by the upload
+scanner, an ordinary link can claim a file regardless of its extension.
+Rust matches the full URL for video detection, ignoring one compression
+suffix (`.gz`, `.Z`, `.bz2`, `.xz` or `.br`). For example, `clip.mp4?dl=1`
+has no video preview, while `doc.pdf?name=clip.mp4` has one. Only the
+path identifies the attachment. The site and realm image preview
+settings, quote rules and 24-URL limit apply. External media previews
+still require Django.
 
 For Unicode emoji and shortcodes, set
 `ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE` to the deployment's
