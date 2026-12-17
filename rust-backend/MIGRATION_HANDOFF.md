@@ -13625,3 +13625,25 @@ the median Django and Rust times were 2.96 and 3.80 ms for a missing
 recipient on a type change, 7.81 and 4.48 ms for an empty recipient list
 on an existing DM, and 3.00 and 3.79 ms for creation without a channel
 topic. Both checks that precede job lookup were slower in Rust.
+
+### Mixed inline formatting and attachment captions
+
+The private rehearsal passed 259 TLS requests and 78 owner events,
+including rollback. The API created a DM with a Persian file caption
+and combined bold and italic text. A browser edit mixed two uploads
+with formatting and escaped characters. An overlength Persian edit
+retained the same prefix and truncation marker as Django and did not
+claim the discarded upload. The accounting run passed 27 requests.
+
+In a pairwise sample of 18,252 Markdown inputs, Rust rendered 8,900
+and delegated the rest. In a separate seeded sample of 12,000 inputs
+it rendered 2,420. All rendered HTML matched Django. These samples
+combine plain English and Persian text, punctuation, formatting,
+literal code and links, including malformed combinations.
+
+For 24 warmed samples per side through the TLS proxy with rate limiting
+off and no concurrent build, median API creation latency was 26.30 ms
+for Django and 13.20 ms for Rust. Editing the mixed caption over the
+browser alias took 29.18 ms and 12.45 ms. The same upload appeared twice
+in the revised HTML and once in the attachment relation. The regression
+suite passed 345 Rust tests with 17 ignored and 311 Django tests.

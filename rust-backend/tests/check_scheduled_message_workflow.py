@@ -973,11 +973,32 @@ def exercise(
                     f"{anchor}<br>\n{other}<br>\n{anchor}</p>"
                 )
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+                mixed = request(
+                    proxy,
+                    owner,
+                    "PATCH",
+                    f"{WEB}/{id}",
+                    upstream,
+                    body=urlencode({"content": f"See: **one** {link} & *two* {second}. `x < y`"}),
+                )
+                row.refresh_from_db()
+                assert set(row.attachment_set.all()) == {attachment, extra}
+                assert row.rendered_content == (
+                    f"<p>See: <strong>one</strong> {anchor} &amp; <em>two</em> {other}. "
+                    "<code>x &lt; y</code></p>"
+                )
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
                 reduced = request(
-                    proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": link})
+                    proxy,
+                    owner,
+                    "PATCH",
+                    detail,
+                    upstream,
+                    body=urlencode({"content": f"{link} `{second}`"}),
                 )
                 row.refresh_from_db()
                 assert row.has_attachment and row.attachment_set.get() == attachment
+                assert row.rendered_content == f"<p>{anchor} <code>{second}</code></p>"
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             finally:
                 extra.delete()
@@ -987,6 +1008,22 @@ def exercise(
             row.refresh_from_db()
             assert not row.has_attachment and not row.attachment_set.exists()
             assert row.rendered_content == "<p>An <em>edit</em></p>"
+            announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            long_message = "س" * settings.MAX_MESSAGE_LENGTH
+            shortened = request(
+                proxy,
+                owner,
+                "PATCH",
+                detail,
+                upstream,
+                body=urlencode({"content": f"{long_message}\n{link}"}),
+            )
+            row.refresh_from_db()
+            suffix = "\n[message truncated]"
+            prefix = long_message[: -len(suffix)]
+            assert row.content == prefix + suffix
+            assert row.rendered_content == f"<p>{prefix}<br>{suffix}</p>"
+            assert not row.has_attachment and not row.attachment_set.exists()
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             attachment.owner = peer.user
             attachment.save(update_fields=["owner"])
@@ -1034,6 +1071,7 @@ def exercise(
             cancel(proxy, owner, events, id)
             attachment.owner = owner.user
             attachment.save(update_fields=["owner"])
+            caption = f"***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`."
             created = request(
                 proxy,
                 owner,
@@ -1044,7 +1082,7 @@ def exercise(
                     {
                         "type": "direct",
                         "to": json.dumps([peer.id]),
-                        "content": link,
+                        "content": caption,
                         "scheduled_delivery_timestamp": when,
                         "read_by_sender": "true",
                     }
@@ -1053,7 +1091,11 @@ def exercise(
             id = json.loads(created[1])["scheduled_message_id"]
             row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             assert row.has_attachment and row.attachment_set.get() == attachment
-            assert row.read_by_sender and row.content == link
+            assert row.read_by_sender and row.content == caption
+            assert row.rendered_content == (
+                "<p><strong><em>گزارش</em></strong> "
+                f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</p>'
+            )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             cancel(proxy, owner, events, id)
         finally:
@@ -1069,8 +1111,10 @@ def exercise(
             linked,
             retained,
             multiple,
+            mixed,
             reduced,
             cleared,
+            shortened,
             private,
             unsupported,
             rerouted,
@@ -1161,7 +1205,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (74 if channel_writes else 46 if direct_writes else 16)
+    assert events.count == (78 if channel_writes else 50 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

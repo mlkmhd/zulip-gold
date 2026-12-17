@@ -1,62 +1,106 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    draft_text::normalize_body, markdown_code::escape_code, markdown_emphasis::find_emphasis,
+    draft_text::{MESSAGE_TRUNCATION_SUFFIX, normalize_body},
+    markdown_code::escape_code,
+    markdown_emphasis::find_emphasis,
     markdown_upload::local_upload_path,
 };
 
-// Inline text with no links, HTML, emoji, mentions, attachments or block syntax.
-// Only interpolate text that cannot introduce HTML or additional inline syntax.
-fn plain(text: &str) -> bool {
-    text.chars().all(|ch| {
-        ch.is_ascii_alphanumeric()
-            || matches!(ch, ' ' | ',' | '!' | '?' | '\'' | '،' | '؟' | '\u{200c}')
-            || (('\u{0600}'..='\u{06ff}').contains(&ch) && ch.is_alphabetic())
-    })
+fn word_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric()
+        || ch == '\u{200c}'
+        || (('\u{0600}'..='\u{06ff}').contains(&ch) && ch.is_alphanumeric())
 }
 
-fn inline(content: &str) -> Option<String> {
-    let (body, punctuation) = content
-        .strip_suffix('.')
-        .map_or((content, ""), |s| (s, "."));
-    if body.is_empty() || body.starts_with(' ') {
+// Keep potential domains, emoji shortcodes, HTML tags and entities on
+// the Django path. Text accepted here still needs HTML escaping.
+fn text(html: &mut String, input: &str) -> Option<()> {
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '&' => html.push_str("&amp;"),
+            '>' => html.push_str("&gt;"),
+            '<' if chars.peek() == Some(&' ') => html.push_str("&lt;"),
+            '.' | ':' if matches!(chars.peek(), None | Some(' ')) => html.push(ch),
+            ' ' | ',' | '!' | '?' | '\'' | '"' | '(' | ')' | '،' | '؟' => html.push(ch),
+            _ if word_char(ch) => html.push(ch),
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn emphasis<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
+    let (kind, open, close) = if input.starts_with("***") {
+        ("strong,em", "<strong><em>", "</em></strong>")
+    } else if input.starts_with("**") {
+        ("strong", "<strong>", "</strong>")
+    } else if input.starts_with('*') {
+        ("em", "<em>", "</em>")
+    } else {
+        ("del", "<del>", "</del>")
+    };
+    let span = find_emphasis(input, kind)?;
+    if !span.before.is_empty()
+        || span.text.starts_with(' ')
+        || span.text.ends_with(' ')
+        || (!span.after.is_empty()
+            && !span
+                .after
+                .starts_with([' ', ',', '.', '!', '?', ')', '،', '؟', ':']))
+    {
         return None;
     }
-    if plain(body) {
-        return Some(content.to_owned());
+    html.push_str(open);
+    text(html, span.text)?;
+    html.push_str(close);
+    Some(span.after)
+}
+
+fn inline(html: &mut String, uploads: &mut BTreeSet<String>, mut line: &str) -> Option<()> {
+    if line == MESSAGE_TRUNCATION_SUFFIX.trim_start() {
+        html.push_str(line);
+        return Some(());
     }
-    // A single code span outside any other markup. Only the code may
-    // contain HTML metacharacters, which must be escaped as literal text.
-    if let Some((before, rest)) = body.split_once('`') {
-        let (code, after) = rest.split_once('`')?;
-        if code.is_empty() || code.chars().any(char::is_control) || !plain(before) || !plain(after)
-        {
-            return None;
+    let after_digits = line.trim_start_matches(char::is_numeric);
+    if line.starts_with([' ', '>']) || (after_digits != line && after_digits.starts_with(". ")) {
+        return None;
+    }
+    // Consume a complete span at a time. Never feed code, URLs or the
+    // generated HTML back through the inline parser.
+    while let Some(start) = line.find(['*', '~', '`', '[']) {
+        let (before, token) = line.split_at(start);
+        text(html, before)?;
+        if let Some(rest) = token.strip_prefix('`') {
+            let (code, after) = rest.split_once('`')?;
+            if code.is_empty() || code.chars().any(char::is_control) || after.starts_with('`') {
+                return None;
+            }
+            html.push_str("<code>");
+            html.push_str(&escape_code(code));
+            html.push_str("</code>");
+            line = after;
+        } else {
+            if !before.is_empty() && !before.ends_with([' ', '(']) {
+                return None;
+            }
+            if token.starts_with('[') {
+                let (link, after) = token.split_at(token.find(')')? + 1);
+                let (path, anchor) = document(link)?;
+                html.push_str(&anchor);
+                uploads.insert(path.to_owned());
+                // Bound sequential attachment lookups on the shared writer.
+                if uploads.len() > 16 {
+                    return None;
+                }
+                line = after;
+            } else {
+                line = emphasis(html, token)?;
+            }
         }
-        return Some(format!(
-            "{before}<code>{}</code>{after}{punctuation}",
-            escape_code(code)
-        ));
     }
-    for tag in ["strong", "em", "del"] {
-        let Some(span) = find_emphasis(body, tag) else {
-            continue;
-        };
-        if plain(span.before)
-            && plain(span.text)
-            && plain(span.after)
-            && !span.text.starts_with(' ')
-            && !span.text.ends_with(' ')
-            && (span.before.is_empty() || span.before.ends_with(' '))
-            && (span.after.is_empty() || span.after.starts_with(' '))
-        {
-            return Some(format!(
-                "{}<{tag}>{}</{tag}>{}{punctuation}",
-                span.before, span.text, span.after
-            ));
-        }
-    }
-    None
+    text(html, line)
 }
 
 fn document(content: &str) -> Option<(&str, String)> {
@@ -73,8 +117,8 @@ fn document(content: &str) -> Option<(&str, String)> {
         || label.trim().is_empty()
         || label.trim() != label
         || !label
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'.' | b'-'))
+            .chars()
+            .all(|c| word_char(c) || matches!(c, ' ' | '.' | '-'))
     {
         return None;
     }
@@ -128,16 +172,7 @@ impl Body {
             }
             html.push_str(if paragraph { "<br>\n" } else { "<p>" });
             paragraph = true;
-            if let Some((path, link)) = document(line) {
-                html.push_str(&link);
-                uploads.insert(path.to_owned());
-                // Bound sequential attachment lookups on the shared writer.
-                if uploads.len() > 16 {
-                    return None;
-                }
-            } else {
-                html.push_str(&inline(line)?);
-            }
+            inline(&mut html, &mut uploads, line)?;
         }
         html.push_str("</p>");
         Some(Self {
@@ -217,6 +252,40 @@ mod tests {
     }
 
     #[test]
+    fn mixes_disjoint_spans_and_escapes_text_once() {
+        assert_eq!(
+            render("سلام، **دنیا**! `x` و *y*."),
+            Some("<p>سلام، <strong>دنیا</strong>! <code>x</code> و <em>y</em>.</p>".into())
+        );
+        assert_eq!(
+            render("See: ***A & B***. ~~old~~ `<one>` `&two` and 1 < 2 > 0"),
+            Some("<p>See: <strong><em>A &amp; B</em></strong>. <del>old</del> <code>&lt;one&gt;</code> <code>&amp;two</code> and 1 &lt; 2 &gt; 0</p>".into())
+        );
+        let body = Body::parse(
+            "See [فایل](/user_uploads/1/a.pdf) and `[x](/user_uploads/1/b.txt)`.",
+            500,
+        )
+        .unwrap();
+        assert_eq!(body.uploads, BTreeSet::from(["1/a.pdf".into()]));
+        assert_eq!(
+            body.html,
+            r#"<p>See <a href="/user_uploads/1/a.pdf">فایل</a> and <code>[x](/user_uploads/1/b.txt)</code>.</p>"#
+        );
+    }
+
+    #[test]
+    fn truncates_before_rendering_and_extracting_links() {
+        let body = Body::parse(
+            "سلام [فایل](/user_uploads/1/a.pdf)",
+            4 + MESSAGE_TRUNCATION_SUFFIX.len(),
+        )
+        .unwrap();
+        assert_eq!(body.content, "سلام\n[message truncated]");
+        assert_eq!(body.html, "<p>سلام<br>\n[message truncated]</p>");
+        assert!(body.uploads.is_empty());
+    }
+
+    #[test]
     fn only_renders_unambiguous_paragraphs() {
         assert_eq!(
             render("سلام **دنیا**."),
@@ -233,8 +302,13 @@ mod tests {
             "a\n# b",
             "`hello` <b>",
             "```code",
-            "`a` `b`",
-            "a & b",
+            "`a``b`",
+            "a &amp; b",
+            "۱. مثال",
+            "1. example",
+            "> example",
+            "text ![image](/user_uploads/1/a.txt)",
+            "[doc](/user_uploads/1/a.txt) <script>",
             "@**Me**",
             "**a *b***",
             ":smile:",

@@ -811,8 +811,10 @@ send permissions, then the sender's right to initiate the conversation
 or the presence of a sent message. A rejected request that would create
 a new recipient group goes to Django to preserve group creation semantics.
 The renderer accepts simple paragraphs separated by blank lines.
-Each line may contain one emphasis or inline code span, or consist of
-a local Markdown link to a PDF or text file. More than 16 distinct
+Each line can mix emphasis, strikethrough, inline code and local Markdown
+links to PDF or text files. Rust normalizes and truncates the text before
+collecting links. It ignores document syntax inside code spans. Nested
+markup and unsupported block syntax go to Django. More than 16 distinct
 document paths go to Django to bound sequential lookups in the writer.
 For each custom linkifier, Rust checks for a mandatory `#` or `-`
 in the literal prefix of its pattern. If a linkifier cannot be ruled
