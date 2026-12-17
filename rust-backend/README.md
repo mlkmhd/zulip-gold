@@ -1930,6 +1930,27 @@ Redis, RabbitMQ and signed sessions. Run `check_realm_domain_writes.py
 the [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Mute and unmute users through Rust
+
+Set `ZULIP_RUST_MUTED_USER_CACHE_MANIFEST` to a JSON file with a Memcached
+`address` and the wire `key_prefixes` that precede `muting_users_list:<id>`.
+The pilot uses `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` for the mobile
+notification queue. Configure signed Django sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the browser alias.
+
+The listener serves `POST` and `DELETE` on
+`/api/v1/users/me/muted_users/{id}` and `/json/users/me/muted_users/{id}`.
+Muting marks the target's unread messages as read for the caller. The
+relationship, read receipts, statistics and audit commit together.
+The listener invalidates the target's cached mute audience and sends the
+caller's read and mute events after commit. Guest and cross-organization
+access rules use Django.
+
+Include `muted-users-write-map.conf` and `muted-users-write-routes.conf`
+for the verified staging host. Run `check_realm_domain_writes.py --muted-users`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Update message display flags through Rust
 
 Set `ZULIP_RUST_MESSAGE_FLAG_WRITES=1` for `POST /api/v1/messages/flags`

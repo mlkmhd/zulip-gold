@@ -51,6 +51,7 @@ use super::{
         self, ChannelSelection as ChannelReadSelection, Outcome as MarkReadOutcome,
     },
     message_render,
+    muted_user_write::{self, Change as MutedUserChange},
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
@@ -145,6 +146,7 @@ enum Endpoint {
     InvitationList,
     UserGroups,
     UserTopics,
+    MutedUsers,
     GroupDetail(DetailKind, Option<i64>),
     GroupMembership(Option<i64>, Option<i32>),
     ScheduledMessages,
@@ -159,6 +161,7 @@ enum WriteOperation<'a> {
     SetDmPin,
     UpdateUserTopic,
     UpdateMutedTopic,
+    WriteMutedUser(MutedUserChange),
     RealmDomain(&'a RealmDomainChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -212,6 +215,7 @@ impl WriteOperation<'_> {
                 | Self::CreateSnippet
                 | Self::CreateDrafts
                 | Self::SetDmPin
+                | Self::WriteMutedUser(MutedUserChange { mute: true, .. })
                 | Self::UpdateUserTopic
                 | Self::RealmDomain(RealmDomainChange::Add(..))
                 | Self::RealmPlayground(RealmPlaygroundChange::Add { .. })
@@ -296,6 +300,7 @@ impl Endpoint {
             Self::InvitationList => "get_user_invites",
             Self::UserGroups => "get_user_groups",
             Self::UserTopics => "update_user_topic",
+            Self::MutedUsers => unreachable!("mute requests select their activity name"),
             Self::GroupDetail(DetailKind::Members, _) => "get_user_group_members",
             Self::GroupDetail(DetailKind::Subgroups, _) => "get_subgroups_of_user_group",
             Self::GroupMembership(..) => "get_is_user_group_member",
@@ -484,6 +489,7 @@ impl Endpoint {
             | Self::UserSettings
             | Self::PresencePing
             | Self::Typing
+            | Self::MutedUsers
             | Self::MessageHistory(..)
             | Self::ReadMessage(_)
             | Self::Bots
@@ -851,6 +857,7 @@ pub(super) struct UserReads {
     linkifier_cache_manifest: Option<Arc<FsPath>>,
     realm_emoji_cache_manifest: Option<Arc<FsPath>>,
     user_settings_cache_manifest: Option<Arc<FsPath>>,
+    muted_user_cache_manifest: Option<Arc<FsPath>>,
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
@@ -1082,6 +1089,7 @@ impl UserReads {
             linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
             realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
             user_settings_cache_manifest: settings.user_settings_cache_manifest.map(Arc::from),
+            muted_user_cache_manifest: settings.muted_user_cache_manifest.map(Arc::from),
             alert_word_lowercase,
             channel_topics_lowercase,
             sessions,
@@ -1795,6 +1803,62 @@ impl UserReads {
         Ok(())
     }
 
+    async fn update_muted_user(
+        &self,
+        change: MutedUserChange,
+        user: i32,
+        realm: i32,
+    ) -> Result<(), ApiError> {
+        use muted_user_write::Outcome;
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        let (event, read) = match change.apply(&transaction, user, realm).await? {
+            Outcome::MissingUser => return Err(ApiError::MissingTargetUser),
+            Outcome::SelfMute => return Err(ApiError::CannotMuteSelf),
+            Outcome::AlreadyMuted => return Err(ApiError::UserAlreadyMuted),
+            Outcome::NotMuted => return Err(ApiError::UserNotMuted),
+            Outcome::Updated { event, read } => (event, read),
+        };
+        let publisher = self.activity.as_ref().expect("mute activity configured");
+        let queue = publisher
+            .notification_queue(realm, user)
+            .await
+            .ok_or(ApiError::NotificationUnavailable)?;
+        let manifest = self
+            .muted_user_cache_manifest
+            .as_ref()
+            .expect("muted user cache configured");
+        let cache_error = |error| {
+            eprintln!(
+                "Could not invalidate mute cache for user {}: {error}",
+                change.target
+            );
+            ApiError::MutedUserCacheUnavailable
+        };
+        realm_cache::invalidate(manifest, Entries::MutedUsers, change.target)
+            .await
+            .map_err(cache_error)?;
+        transaction.commit().await?;
+        let invalidation = realm_cache::invalidate(manifest, Entries::MutedUsers, change.target)
+            .await
+            .map_err(cache_error);
+        if let Some(read) = read {
+            self.notify_read(publisher, queue, user, read).await?;
+        }
+        publisher
+            .notify_user(queue, user, event)
+            .await
+            .map_err(|error| {
+                eprintln!("Could not confirm mute notification for user {user}: {error}");
+                ApiError::NotificationUnavailable
+            })?;
+        invalidation
+    }
+
     async fn save_user_settings(
         &self,
         change: &UserSettingsChange,
@@ -2026,6 +2090,10 @@ enum ApiError {
     LinkifierCacheUnavailable,
     RealmEmojiCacheUnavailable,
     UserSettingsCacheUnavailable,
+    MutedUserCacheUnavailable,
+    CannotMuteSelf,
+    UserAlreadyMuted,
+    UserNotMuted,
     RealmOwnerRequired,
     InvalidChannelId,
     SubscriptionRequired(i64),
@@ -3508,6 +3576,38 @@ async fn subscription_write_from_request(
     .await
 }
 
+pub(super) async fn write_muted_user(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let mute = request.method() == axum::http::Method::POST;
+    let Some(target) = id.parse().ok().filter(|_| numeric_group_path(&id)) else {
+        return muted_user_write::django_fallback(browser);
+    };
+    let Ok(form) = Form::parse(request).await else {
+        return muted_user_write::django_fallback(browser);
+    };
+    if form.post_value("method").is_some() {
+        return muted_user_write::django_fallback(browser);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((
+            WriteOperation::WriteMutedUser(MutedUserChange { target, mute }),
+            Ok(form),
+        )),
+        Some(Endpoint::MutedUsers),
+    )
+    .await
+}
+
 pub(super) async fn deactivate_realm_emoji(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3972,6 +4072,7 @@ async fn respond_with_target(
             Some(WriteOperation::SetDmPin) => "update_dm_conversation_pin",
             Some(WriteOperation::UpdateUserTopic) => endpoint.activity_name(),
             Some(WriteOperation::UpdateMutedTopic) => "update_muted_topic",
+            Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
                 RealmDomainChange::Update(..) => "patch_realm_domain",
@@ -4100,6 +4201,12 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
+            if let Some(WriteOperation::WriteMutedUser(change)) = write
+                && !change.eligible(database.as_ref(), user.id, user.realm_id).await?
+            {
+                delegate = true;
+                return Ok(String::new());
+            }
             if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_))) {
                 delegate = true;
                 return Ok(String::new());
@@ -4225,6 +4332,12 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if let Some(WriteOperation::WriteMutedUser(change)) = write
+                && !change.eligible(database.as_ref(), user.id, user.realm_id).await?
+            {
+                delegate = true;
+                return Ok(String::new());
+            }
             if user.is_bot && matches!(write, Some(WriteOperation::UserSettings(_))) {
                 delegate = true;
                 return Ok(String::new());
@@ -4393,6 +4506,10 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::WriteMutedUser(change) = write {
+                state.update_muted_user(change, user_id, realm_id).await?;
+                return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
+            }
             if let WriteOperation::UserSettings(change) = write {
                 state.save_user_settings(change, user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, &change.processed(&form));
@@ -4992,6 +5109,7 @@ async fn respond_with_target(
                 | WriteOperation::SetDmPin
                 | WriteOperation::UpdateUserTopic
                 | WriteOperation::UpdateMutedTopic
+                | WriteOperation::WriteMutedUser(_)
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
@@ -5093,6 +5211,7 @@ async fn respond_with_target(
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::Typing => typing_write::django_fallback(browser),
             Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
+            Endpoint::MutedUsers => muted_user_write::django_fallback(browser),
             Endpoint::InvitationList => invitation_write::django_fallback(browser),
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
@@ -5445,6 +5564,7 @@ fn error_response(
             | Endpoint::ChannelDetails(_)
             | Endpoint::ChannelList
             | Endpoint::ReadReceipts(_)
+            | Endpoint::MutedUsers
             | Endpoint::MessageHistory(..)
             | Endpoint::ReadMessage(_)
             | Endpoint::ExportConsents
@@ -5505,6 +5625,16 @@ fn error_response(
         ApiError::InvalidStatusEmoji(ref error) => {
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", error.message())
         }
+        ApiError::CannotMuteSelf => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Cannot mute self"),
+        ApiError::UserAlreadyMuted => {
+            (StatusCode::BAD_REQUEST, "BAD_REQUEST", "User already muted")
+        }
+        ApiError::UserNotMuted => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "User is not muted"),
+        ApiError::MutedUserCacheUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "BAD_REQUEST",
+            "Muted user cache unavailable",
+        ),
         ApiError::InvalidMessage => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid message(s)"),
         ApiError::MissingBot => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "No such bot"),
         ApiError::MissingProfileField(_) => (
@@ -5993,6 +6123,9 @@ fn error_response(
         | ApiError::MissingReadTopic(_)
         | ApiError::ChannelListMissingBotOwner
         | ApiError::InvalidMessage
+        | ApiError::CannotMuteSelf
+        | ApiError::UserAlreadyMuted
+        | ApiError::UserNotMuted
         | ApiError::MessageHistoryDisabled
         | ApiError::ReadReceiptsDisabled
         | ApiError::AdministratorRequired

@@ -54,6 +54,7 @@ mod message_read_all;
 mod message_read_write;
 mod message_render;
 mod message_unread_details;
+mod muted_user_write;
 mod navigation_views;
 #[doc(hidden)]
 pub mod own_profile;
@@ -170,6 +171,7 @@ pub struct UserReadConfig<'a> {
     pub linkifier_cache_manifest: Option<&'a Path>,
     pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub user_settings_cache_manifest: Option<&'a Path>,
+    pub muted_user_cache_manifest: Option<&'a Path>,
     pub alert_word_lowercase_file: Option<&'a Path>,
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
@@ -301,6 +303,10 @@ pub async fn router_with_user_reads(
     let invitation_writes = config.invitation_writes;
     let message_flag_writes = config.message_flag_writes;
     let message_read_writes = config.message_read_mobile_shards.is_some();
+    let muted_user_writes = config.muted_user_cache_manifest.is_some();
+    if muted_user_writes && !message_read_writes {
+        return Err("Muting users requires ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS".into());
+    }
     if subscription_status_read_pilot && !browser_enabled {
         return Err("Subscription status read pilot requires signed Django sessions".into());
     }
@@ -412,6 +418,7 @@ pub async fn router_with_user_reads(
                 || invitation_writes
                 || message_flag_writes
                 || message_read_writes
+                || muted_user_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -571,6 +578,15 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(typing_write::SESSION_PATH, compose)
                 .route(typing_write::SESSION_EDIT_PATH, edit);
+        }
+    }
+    if muted_user_writes {
+        let mute = post(user_reads::write_muted_user)
+            .delete(user_reads::write_muted_user)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(muted_user_write::PATH, mute.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(muted_user_write::SESSION_PATH, mute);
         }
     }
     if realm_emoji_writes {

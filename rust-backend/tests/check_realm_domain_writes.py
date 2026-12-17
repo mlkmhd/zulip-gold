@@ -317,6 +317,7 @@ def main() -> None:
         "memcached",
     ):
         parser.add_argument(f"--{tool}", type=Path, required=True)
+    additional.add_argument("--muted-users", action="store_true", help="replay user mute writes")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -349,6 +350,7 @@ def main() -> None:
         or args.message_read
         or args.message_read_all
         or args.user_settings
+        or args.muted_users
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -495,6 +497,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.muted_users:
+        from check_muted_user_writes import CACHE_FLAG, cache_environment
+        from check_muted_user_writes import MAP as MUTED_USER_MAP
+        from check_muted_user_writes import exercise as exercise_muted_users
+
+        flag, routes_map, check = CACHE_FLAG, MUTED_USER_MAP, exercise_muted_users
     elif args.user_settings:
         from check_user_settings_writes import CACHE_FLAG, cache_environment
         from check_user_settings_writes import MAP as USER_SETTINGS_MAP
@@ -544,7 +552,7 @@ def main() -> None:
                 {
                     **(
                         cache_environment(stage)
-                        if args.linkifiers or args.emoji or args.user_settings
+                        if args.linkifiers or args.emoji or args.user_settings or args.muted_users
                         else {flag: "1"}
                     ),
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),

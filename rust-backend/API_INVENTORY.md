@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۹۳ از ۱۷۱ عملیات OpenAPI (۵۴٫۴٪)
-و ۹۸ از ۱۹۰ عملیات صریح وب (۵۱٫۶٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۹۵ از ۱۷۱ عملیات OpenAPI (۵۵٫۶٪)
+و ۱۰۰ از ۱۹۰ عملیات صریح وب (۵۲٫۶٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -43,6 +43,7 @@
 | `DELETE /api/v1/realm/emoji/{emoji_name}` و alias وب                                                                  | غیرفعال‌کردن با مجوز نویسنده یا مدیر، ممیزی، پاک‌سازی کش و رویداد سازمان                               | Rust و nginx آزمایشی با واگذاری خطاهای اعتبارسنجی به Django                          | Django               |
 | `POST /api/v1/users/me/subscriptions/properties` و `PATCH /api/v1/users/me/subscriptions/{stream_id}` و aliasهای وب      | تنظیم اشتراک فعال، ثبت مقدار قدیم و جدید و اعلان خصوصی پس از هر commit                                | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
 | `DELETE /api/v1/invites/{invite_id}` و `DELETE /api/v1/invites/multiuse/{invite_id}` و aliasهای وب                        | لغو دعوت‌نامه، حذف یادآوری ایمیلی، ممیزی و اعلان به دعوت‌کننده و مدیران                                | Rust و nginx آزمایشی با واگذاری درخواست‌های پشتیبانی‌نشده به Django                  | Django               |
+| `POST` و `DELETE /api/v1/users/me/muted_users/{muted_user_id}` و alias وب                                            | بی‌صداکردن کاربر، ثبت خواندن، ممیزی، پاک‌سازی کش و رویداد خصوصی                                     | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `POST /api/v1/messages/flags` و alias وب                                                                             | پرچم‌های نمایش و خواندن، ایجاد رسید تاریخی با مجوز، ثبت شمارنده و حذف اعلان موبایل        | Rust و nginx آزمایشی با واگذاری پرچم‌های پشتیبانی‌نشده به Django                     | Django               |
 | `POST /api/v1/mark_stream_as_read` و `POST /api/v1/mark_topic_as_read` و alias وب                                       | ثبت خواندن با کنترل دسترسی، به‌روزرسانی شمارنده‌های ساعتی و حذف اعلان موبایل                           | Rust و nginx آزمایشی با واگذاری ورودی پشتیبانی‌نشده به Django                        | Django               |
 | `POST /api/v1/mark_all_as_read` و alias وب                                                                            | ثبت خواندن گروهی در بسته‌های ۲۰۰۰تایی، شمارنده‌های ساعتی و حذف اعلان موبایل                            | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
@@ -877,8 +878,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/users/me/avatar`                               | `delete-avatar`                        | `zerver.views.user_settings.delete_avatar_backend`                             | Django                         |
 | `POST`   | `/api/v1/users/me/avatar`                               | `upload-avatar`                        | `zerver.views.user_settings.set_avatar_backend`                                | Django                         |
 | `POST`   | `/api/v1/users/me/dm_conversations/pin`                 | `update-dm-conversation-pin`           | `zerver.views.direct_message_groups.update_dm_conversation_pin`                | Rust اختیاری                   |
-| `DELETE` | `/api/v1/users/me/muted_users/{muted_user_id}`          | `unmute-user`                          | `zerver.views.muted_users.unmute_user`                                         | Django                         |
-| `POST`   | `/api/v1/users/me/muted_users/{muted_user_id}`          | `mute-user`                            | `zerver.views.muted_users.mute_user`                                           | Django                         |
+| `DELETE` | `/api/v1/users/me/muted_users/{muted_user_id}`          | `unmute-user`                          | `zerver.views.muted_users.unmute_user`                                         | Rust آزمایشی با واگذاری به Django |
+| `POST`   | `/api/v1/users/me/muted_users/{muted_user_id}`          | `mute-user`                            | `zerver.views.muted_users.mute_user`                                           | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/users/me/presence`                             | `update-presence`                      | `zerver.views.presence.update_active_status_backend`                           | Rust آزمایشی با واگذاری به Django |
 | `DELETE` | `/api/v1/users/me/profile_data`                         | `remove-profile-data`                  | `zerver.views.custom_profile_fields.remove_user_custom_profile_data`           | Rust آزمایشی با واگذاری به Django |
 | `PATCH`  | `/api/v1/users/me/profile_data`                         | `update-profile-data`                  | `zerver.views.custom_profile_fields.update_user_custom_profile_data`           | Rust آزمایشی با واگذاری به Django |
@@ -1071,7 +1072,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/apns_device_token`                    | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/avatar`                               | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/dm_conversations/pin`                 | `POST`                   | Rust اختیاری                                                    |
-| `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Django                                                          |
+| `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/onboarding_steps`                     | `POST`                   | Django                                                          |
 | `/json/users/me/presence`                             | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری به Django |
