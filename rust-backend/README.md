@@ -2045,6 +2045,22 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Upload ordinary local attachments through Rust
+
+Set `ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG` to a JSON file with `root`,
+`address`, `key_prefixes` and `max_file_bytes`. These are the local upload
+root, Memcached address and prefixes, and the deployment's file size limit
+in bytes. POST `/api/v1/user_uploads` and `/json/user_uploads` accept a
+single multipart file with a simple filename and an octet-stream or supported
+ASCII text content type in self-hosted realms. The listener checks the realm
+storage quota, saves the file and attachment, refreshes the storage usage
+cache and sends the owner an attachment event.
+
+Use `attachment-upload-map.conf` and `attachment-upload-routes.conf` in staging.
+`check_realm_domain_writes.py --attachment-upload` compares saved bytes,
+metadata, quota, cache and events. Django handles images, other storage and
+multipart shapes, and text requiring additional charset detection.
+
 ## Delete local attachments through Rust
 
 Set `ZULIP_RUST_ATTACHMENT_DELETE_CONFIG` to the JSON configuration for the

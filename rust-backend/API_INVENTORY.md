@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۳۷ از ۱۷۱ عملیات OpenAPI (۸۰٫۱٪) و ۱۴۴ از ۱۹۰ عملیات صریح
-وب (۷۵٫۸٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۳۸ از ۱۷۱ عملیات OpenAPI (۸۰٫۷٪) و ۱۴۵ از ۱۹۰ عملیات صریح
+وب (۷۶٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -869,7 +869,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/user_groups/{user_group_id}/subgroups`         | `get-user-group-subgroups`             | `zerver.views.user_groups.get_subgroups_of_user_group`                         | Rust اختیاری                   |
 | `POST`   | `/api/v1/user_groups/{user_group_id}/subgroups`         | `update-user-group-subgroups`          | `zerver.views.user_groups.update_subgroups_of_user_group`                      | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/user_topics`                                   | `update-user-topic`                    | `zerver.views.user_topics.update_user_topic`                                   | Rust اختیاری                   |
-| `POST`   | `/api/v1/user_uploads`                                  | `upload-file`                          | `zerver.views.upload.upload_file_backend`                                      | Django                         |
+| `POST`   | `/api/v1/user_uploads`                                  | `upload-file`                          | `zerver.views.upload.upload_file_backend`                                      | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/user_uploads/{realm_id_str}/{filename}`        | `get-file-temporary-url`               | `zerver.views.upload.serve_file_url_backend`                                   | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/users`                                         | `get-users`                            | `zerver.views.users.get_members_backend`                                       | Rust اختیاری                   |
 | `POST`   | `/api/v1/users`                                         | `create-user`                          | `zerver.views.users.create_user_backend`                                       | Django                         |
@@ -1071,7 +1071,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/user_groups/{user_group_id}/members/{user_id}` | `GET`                    | Rust اختیاری                                                    |
 | `/json/user_groups/{user_group_id}/subgroups`         | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری                         |
 | `/json/user_topics`                                   | `POST`                   | Rust اختیاری                                                    |
-| `/json/user_uploads`                                  | `POST`                   | Django                                                          |
+| `/json/user_uploads`                                  | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/user_uploads/{realm_id_str}/{filename}`        | `GET`                    | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/users`                                         | `GET`, `POST`            | GET: Rust اختیاری؛ POST: Django                                 |
 | `/json/users/me`                                      | `DELETE`, `GET`          | GET: Rust اختیاری؛ DELETE: Django                               |

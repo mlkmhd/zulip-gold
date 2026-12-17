@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::{
-    local_file_delete::{Deletion, LocalStorage},
+    local_storage::{Deletion, LocalStorage},
     realm_exports::{self, Outcome},
     realm_write::RealmWrite,
 };

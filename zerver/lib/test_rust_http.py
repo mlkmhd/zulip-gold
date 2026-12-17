@@ -105,6 +105,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_REALM_EXPORT_QUEUE", None)
     env.pop("ZULIP_RUST_LOCAL_EXPORT_DELETE_ROOT", None)
     env.pop("ZULIP_RUST_ATTACHMENT_DELETE_CONFIG", None)
+    env.pop("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG", None)
     env.pop("ZULIP_RUST_GROUP_MEMBERSHIP_WRITES", None)
     env.pop("ZULIP_RUST_REALM_PLAYGROUND_WRITES", None)
     env.pop("ZULIP_RUST_USER_GROUP_READ_PILOT", None)

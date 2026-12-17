@@ -11,7 +11,7 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 use crate::memcached;
 
 use super::{
-    local_file_delete::{Deletion, LocalStorage},
+    local_storage::{Deletion, LocalStorage},
     realm_write::RealmWrite,
 };
 
@@ -21,12 +21,14 @@ pub(super) const SESSION_PATH: &str = "/json/attachments/{id}";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    max_file_bytes: Option<i32>,
     root: std::path::PathBuf,
     address: SocketAddr,
     key_prefixes: Vec<String>,
 }
 
 pub(super) struct Storage {
+    max_file_bytes: Option<i32>,
     root: LocalStorage,
     address: SocketAddr,
     key_prefixes: Vec<String>,
@@ -45,10 +47,19 @@ impl Storage {
             return Err(io::Error::other("Attachment cache did not respond"));
         }
         Ok(Self {
+            max_file_bytes: manifest.max_file_bytes,
             root: LocalStorage::open(&manifest.root)?,
             address: manifest.address,
             key_prefixes: manifest.key_prefixes,
         })
+    }
+
+    pub fn max_file_bytes(&self) -> Option<i32> {
+        self.max_file_bytes
+    }
+
+    pub fn root(&self) -> &LocalStorage {
+        &self.root
     }
 
     pub async fn invalidate(&self, realm: i32) -> io::Result<()> {
@@ -126,20 +137,7 @@ pub(super) async fn prepare<'tx>(
     };
     tx.execute("DELETE FROM zulip.zerver_attachment WHERE id=$1", &[&id])
         .await?;
-    let usage: i64 = tx
-        .query_one(
-            "WITH last_count AS (
-             SELECT value,end_time FROM zulip.analytics_realmcount
-              WHERE realm_id=$1 AND property='upload_quota_used_bytes::day' AND subgroup IS NULL
-              ORDER BY end_time DESC LIMIT 1
-         )
-         SELECT COALESCE((SELECT value FROM last_count),0) + COALESCE(sum(size),0)
-         FROM zulip.zerver_attachment WHERE realm_id=$1
-            AND create_time >= COALESCE((SELECT end_time FROM last_count), '-infinity')",
-            &[&realm],
-        )
-        .await?
-        .try_get(0)?;
+    let usage = realm_upload_usage(tx, realm).await?;
     let event = json!({"type":"attachment", "op":"remove", "attachment":{"id":id}, "upload_space_used":usage});
     Ok(Some(Prepared {
         transaction: write.transaction,
@@ -147,6 +145,22 @@ pub(super) async fn prepare<'tx>(
         metadata,
         event,
     }))
+}
+
+pub(super) async fn realm_upload_usage(tx: &Transaction<'_>, realm: i32) -> Result<i64, Error> {
+    tx.query_one(
+        "WITH last_count AS (
+             SELECT value,end_time FROM zulip.analytics_realmcount
+              WHERE realm_id=$1 AND property='upload_quota_used_bytes::day' AND subgroup IS NULL
+              ORDER BY end_time DESC LIMIT 1
+         )
+         SELECT COALESCE((SELECT value FROM last_count),0) + COALESCE(sum(size),0)
+         FROM zulip.zerver_attachment WHERE realm_id=$1
+            AND create_time >= COALESCE((SELECT end_time FROM last_count), '-infinity')",
+        &[&realm],
+    )
+    .await?
+    .try_get(0)
 }
 
 fn supported_path(path: &str, realm: i32) -> bool {

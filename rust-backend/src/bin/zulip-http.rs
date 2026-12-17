@@ -723,6 +723,11 @@ async fn user_read_router(
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
+            attachment_upload: env::var_os("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")
+                .map(|path| {
+                    _zulip_backend::http::attachment_upload::Config::from_file(Path::new(&path))
+                })
+                .transpose()?,
             attachment_delete_config: env::var_os("ZULIP_RUST_ATTACHMENT_DELETE_CONFIG")
                 .as_deref()
                 .map(Path::new),

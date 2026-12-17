@@ -1,11 +1,11 @@
-//! Delete only files beneath an explicitly configured storage root.
+//! File operations anchored to an explicitly configured storage root.
 
 #[cfg(unix)]
 mod posix {
     use std::{
         ffi::CString,
         fs::File,
-        io,
+        io::{self, Write},
         os::fd::{AsRawFd, FromRawFd},
         path::Path,
     };
@@ -24,6 +24,56 @@ mod posix {
             Ok(Self(root))
         }
 
+        pub fn create_file(&self, name: &str, data: &[u8]) -> io::Result<()> {
+            let (parents, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
+            let basename = component(basename)?;
+            let mut directory = self.0.try_clone()?;
+            for part in parents.split('/') {
+                let part = component(part)?;
+                directory = match open_directory(&directory, &part) {
+                    Ok(child) => child,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        // SAFETY: these are an owned parent descriptor and a valid C string.
+                        if unsafe { libc::mkdirat(directory.as_raw_fd(), part.as_ptr(), 0o777) }
+                            != 0
+                        {
+                            let error = io::Error::last_os_error();
+                            if error.kind() != io::ErrorKind::AlreadyExists {
+                                return Err(error);
+                            }
+                        }
+                        open_directory(&directory, &part)?
+                    }
+                    Err(error) => return Err(error),
+                };
+            }
+            // SAFETY: directory and basename remain live; exclusive creation prevents replacing a file.
+            let fd = unsafe {
+                libc::openat(
+                    directory.as_raw_fd(),
+                    basename.as_ptr(),
+                    libc::O_WRONLY
+                        | libc::O_CREAT
+                        | libc::O_EXCL
+                        | libc::O_CLOEXEC
+                        | libc::O_NOFOLLOW,
+                    0o666,
+                )
+            };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: successful openat returns an owned descriptor.
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            if let Err(error) = file.write_all(data) {
+                drop(file);
+                // SAFETY: the name remains anchored to the same parent descriptor.
+                unsafe { libc::unlinkat(directory.as_raw_fd(), basename.as_ptr(), 0) };
+                return Err(error);
+            }
+            Ok(())
+        }
+
         pub fn plan_delete(&self, name: &str) -> io::Result<Deletion> {
             let (parent, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
             let basename = component(basename)?;
@@ -32,25 +82,13 @@ mod posix {
             for part in parent.split('/') {
                 let part = component(part)?;
                 let directory = directories.last().expect("directory stack has a root");
-                // SAFETY: the directory is an owned open descriptor and part is
-                // a NUL-terminated name valid for the duration of this call.
-                let fd = unsafe {
-                    libc::openat(
-                        directory.as_raw_fd(),
-                        part.as_ptr(),
-                        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-                    )
-                };
-                if fd < 0 {
-                    let error = io::Error::last_os_error();
-                    return if error.kind() == io::ErrorKind::NotFound {
-                        Ok(Deletion::Missing)
-                    } else {
-                        Err(error)
-                    };
+                match open_directory(directory, &part) {
+                    Ok(child) => directories.push(child),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        return Ok(Deletion::Missing);
+                    }
+                    Err(error) => return Err(error),
                 }
-                // SAFETY: successful openat returns an owned descriptor.
-                directories.push(unsafe { File::from_raw_fd(fd) });
                 names.push(part);
             }
             let directory = directories.last().expect("directory stack has a root");
@@ -137,6 +175,22 @@ mod posix {
         }
     }
 
+    fn open_directory(parent: &File, name: &CString) -> io::Result<File> {
+        // SAFETY: parent is an owned descriptor and name is a valid C string.
+        let fd = unsafe {
+            libc::openat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: successful openat returns an owned descriptor.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
     fn component(name: &str) -> io::Result<CString> {
         if name.is_empty()
             || matches!(name, "." | "..")
@@ -169,6 +223,10 @@ mod unsupported {
 
     impl LocalStorage {
         pub fn open(_path: &Path) -> io::Result<Self> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        pub fn create_file(&self, _name: &str, _data: &[u8]) -> io::Result<()> {
             Err(io::Error::from(io::ErrorKind::Unsupported))
         }
 

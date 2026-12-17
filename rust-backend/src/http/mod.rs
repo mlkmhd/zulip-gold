@@ -18,6 +18,7 @@ mod activity;
 pub mod alert_words;
 mod api_key_write;
 mod attachment_delete;
+pub mod attachment_upload;
 mod attachment_url;
 mod attachments;
 mod bot_reads;
@@ -94,7 +95,7 @@ mod persisted_send;
 mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
-mod local_file_delete;
+mod local_storage;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
@@ -199,6 +200,7 @@ pub struct UserReadConfig<'a> {
     pub realm_export_queue: Option<&'static str>,
     pub local_export_delete_root: Option<&'a Path>,
     pub attachment_delete_config: Option<&'a Path>,
+    pub attachment_upload: Option<attachment_upload::Config>,
     pub realm_domain_writes: bool,
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
@@ -413,6 +415,10 @@ pub async fn router_with_user_reads(
     let realm_export_writes = config.realm_export_queue.is_some();
     let realm_export_deletes = config.local_export_delete_root.is_some();
     let attachment_deletes = config.attachment_delete_config.is_some();
+    let attachment_upload_limit = config
+        .attachment_upload
+        .as_ref()
+        .map(attachment_upload::Config::body_limit);
     if (realm_export_writes || realm_export_deletes) && !realm_exports {
         return Err("Realm export writes require configured local export origins".into());
     }
@@ -522,6 +528,7 @@ pub async fn router_with_user_reads(
                 || realm_export_writes
                 || realm_export_deletes
                 || attachment_deletes
+                || attachment_upload_limit.is_some()
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -1247,6 +1254,13 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(realm_exports::PATH, get(user_reads::get))
             .route(realm_exports::SESSION_PATH, get(user_reads::get));
+    }
+    if let Some(limit) = attachment_upload_limit {
+        let write = post(user_reads::upload_attachment).layer(DefaultBodyLimit::max(limit));
+        routes = routes.route(attachment_upload::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(attachment_upload::SESSION_PATH, write);
+        }
     }
     if attachment_deletes {
         let write = axum::routing::delete(user_reads::delete_attachment)

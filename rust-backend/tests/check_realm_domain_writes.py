@@ -400,6 +400,9 @@ def main() -> None:
     additional.add_argument(
         "--attachment-delete", action="store_true", help="replay local attachment deletion"
     )
+    additional.add_argument(
+        "--attachment-upload", action="store_true", help="replay ordinary local uploads"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -459,6 +462,7 @@ def main() -> None:
         or args.channel_mutations
         or args.attachment_urls
         or args.attachment_delete
+        or args.attachment_upload
         or args.thumbnail_status
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
@@ -706,6 +710,13 @@ def main() -> None:
         from check_thumbnail_status_http import thumbnail_environment as cache_environment
 
         flag, routes_map, check = CONFIG, THUMBNAIL_STATUS_MAP, exercise_thumbnail_status
+    elif args.attachment_upload:
+        from check_attachment_upload import CONFIG
+        from check_attachment_upload import MAP as ATTACHMENT_UPLOAD_MAP
+        from check_attachment_upload import attachment_upload_environment as cache_environment
+        from check_attachment_upload import exercise as exercise_attachment_upload
+
+        flag, routes_map, check = CONFIG, ATTACHMENT_UPLOAD_MAP, exercise_attachment_upload
     elif args.attachment_delete:
         from check_attachment_delete import CONFIG
         from check_attachment_delete import MAP as ATTACHMENT_DELETE_MAP
@@ -853,7 +864,7 @@ def main() -> None:
                 email_gateway_pattern=email_gateway_pattern,
                 push_registration_shards=push_registration_shards,
                 local_uploads=stage / "uploads"
-                if args.realm_export_delete or args.attachment_delete
+                if args.realm_export_delete or args.attachment_delete or args.attachment_upload
                 else None,
             ) as proxy,
         ):
