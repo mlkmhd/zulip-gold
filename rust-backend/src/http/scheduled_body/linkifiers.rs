@@ -3,6 +3,7 @@
 //! when passed to a different engine.
 
 use super::{Emoji, autolinks};
+use crate::markdown_topic_links::{MAX_CANDIDATES, WireCandidate};
 
 #[derive(Default)]
 pub(in super::super) struct Linkifiers<'a> {
@@ -108,6 +109,40 @@ impl<'a> Linkifiers<'a> {
         self.other.iter().all(|pattern| body.unaffected_by(pattern))
     }
 
+    pub(in super::super) fn topic_candidates(&self, topic: &str) -> Option<Vec<WireCandidate>> {
+        if !self.other.is_empty() {
+            return None;
+        }
+        let mut candidates = Vec::new();
+        for (precedence, rule) in self.rules.iter().enumerate() {
+            if !topic.contains(rule.prefix) {
+                continue;
+            }
+            // The topic scanner tracks the reference RE2 match index, which
+            // includes any leading delimiter. Only handle ASCII candidates.
+            if !topic.is_ascii() {
+                return None;
+            }
+            let mut start = 0;
+            let mut boundary = true;
+            for (i, c) in topic.char_indices() {
+                if i >= start
+                    && boundary
+                    && let Some((label, url)) = rule.expand(&topic[i..])
+                {
+                    candidates.push((url, label.to_owned(), i.saturating_sub(1), Some(precedence)));
+                    if candidates.len() > MAX_CANDIDATES {
+                        return None;
+                    }
+                    start = i + label.len();
+                }
+                // RE2's ASCII whitespace class excludes vertical tab.
+                boundary = c != '\u{b}' && is_linkifier_boundary(c);
+            }
+        }
+        Some(candidates)
+    }
+
     // Only scan text left over after code, mentions, named links and
     // automatic links have been stashed. A stashed element is not a
     // start-of-line boundary. Every supported match ends in an ASCII
@@ -135,10 +170,14 @@ impl<'a> Linkifiers<'a> {
                 autolinks::custom(html, &href, label)?;
                 start = i + label.len();
             }
-            boundary = c.is_whitespace() || matches!(c, '\'' | '"' | '(' | ',' | ':' | '<');
+            boundary = is_linkifier_boundary(c);
         }
         emoji.text(html, &text[start..], start == 0 && at_start, at_end)
     }
+}
+
+fn is_linkifier_boundary(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\'' | '"' | '(' | ',' | ':' | '<')
 }
 
 #[cfg(test)]

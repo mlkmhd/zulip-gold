@@ -275,6 +275,9 @@ def main() -> None:
     additional.add_argument("--folders", action="store_true", help="replay channel folder writes")
     additional.add_argument("--render", action="store_true", help="replay message previews")
     additional.add_argument("--history", action="store_true", help="replay message history")
+    additional.add_argument(
+        "--read-message", action="store_true", help="replay single message reads"
+    )
     additional.add_argument("--bots", action="store_true", help="replay bot reads")
     additional.add_argument(
         "--profile-fields", action="store_true", help="replay profile field writes"
@@ -333,6 +336,7 @@ def main() -> None:
         or args.folders
         or args.render
         or args.history
+        or args.read_message
         or args.bots
         or args.profile_fields
         or args.presence
@@ -387,6 +391,15 @@ def main() -> None:
         from check_message_render import exercise as exercise_render
 
         flag, routes_map, check = "ZULIP_RUST_MESSAGE_RENDER", RENDER_MAP, exercise_render
+    elif args.read_message:
+        from check_read_message import MAP as MESSAGE_READ_MAP
+        from check_read_message import exercise as exercise_read_message
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_MESSAGE_READ_ONE",
+            MESSAGE_READ_MAP,
+            exercise_read_message,
+        )
     elif args.history:
         from check_message_history import MAP as HISTORY_MAP
         from check_message_history import exercise as exercise_history

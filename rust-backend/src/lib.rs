@@ -119,7 +119,7 @@ mod markdown_preview_urls;
 #[cfg(any(feature = "python", feature = "http"))]
 mod markdown_reply_links;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_topic_links;
 
 #[cfg(feature = "native-markdown")]

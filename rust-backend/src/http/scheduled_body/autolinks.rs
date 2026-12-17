@@ -3,25 +3,10 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use crate::markdown_autolinks::{Matcher, Spec};
+use crate::markdown_autolinks::default_matcher;
 use crate::markdown_links::{self, Policy};
 
 use super::{Inline, document_extension, word_char};
-
-// The reference matcher sorts by descending TLD length. Verify this snapshot
-// against the pinned tlds package in tests/check_autolink_parity.py.
-static LINKS: LazyLock<Option<Matcher>> = LazyLock::new(|| {
-    Matcher::new(&Spec {
-        tlds: include_str!("tlds.txt")
-            .split_ascii_whitespace()
-            .map(str::to_owned)
-            .collect(),
-        schemes: ["https?", "hansoft", "obsidian", "zotero", "asanadesktop"]
-            .map(str::to_owned)
-            .into(),
-        enable_file_links: false,
-    })
-});
 
 static POLICY: LazyLock<Policy> = LazyLock::new(|| Policy {
     allowed_schemes: [
@@ -295,7 +280,7 @@ pub(super) fn text(
             .windows(2)
             .any(|p| p[0] == b'.' && p[1] != b' ')
     {
-        let matcher = LINKS.as_ref()?;
+        let matcher = default_matcher()?;
         let mut budget = 32 * input.len();
         while let Some(range) = matcher.find(input, &mut budget)? {
             // Adjacent Markdown tokens can become part of the URL when

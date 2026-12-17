@@ -330,6 +330,7 @@ async fn verify_tcp(root: &Path) {
         message_flag_writes: false,
         message_read_mobile_shards: None,
         message_history_read_pilot: false,
+        message_read_one: false,
         bot_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),

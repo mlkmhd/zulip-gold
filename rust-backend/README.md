@@ -2110,6 +2110,25 @@ to Django before accounting. Include `bot-reads-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Read an individual message through Rust
+
+Set `ZULIP_RUST_MESSAGE_READ_ONE=1` for `GET` and `HEAD` on
+`/api/v1/messages/{id}` and `/json/messages/{id}`. Configure the
+own-profile or peer-profile avatar bundle as well as PostgreSQL, Redis
+and RabbitMQ. The web alias uses signed sessions. The listener checks
+message access before returning raw or rendered text, flags, reactions,
+submessages and participant information. Channel topics include raw URL
+links and simple numeric or repository linkifiers in organization order.
+They also support the empty topic preference.
+
+Anonymous requests and cases that require guest-specific presentation,
+cross-realm profiles, unsupported topic linkifiers, legacy file links, edits
+or rerendering go to Django before accounting. Include
+`message-read-one-map.conf` and `message-read-one-routes.conf` for the
+verified staging host. Run `check_realm_domain_writes.py --read-message`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Read message edit history through Rust
 
 Set `ZULIP_RUST_MESSAGE_HISTORY=1` for `GET` and `HEAD` on

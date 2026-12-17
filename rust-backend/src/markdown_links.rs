@@ -7,7 +7,7 @@
 //! is delegated to the reference renderer. A caller must discard the whole
 //! native plan on `Unsupported`, rather than rendering an unchecked URL.
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 use std::borrow::Cow;
 
 use crate::draft_text::is_python_whitespace;
@@ -33,7 +33,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) fragment: &'a str,
 }
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 pub(crate) fn clean_urlsplit_input(url: &str) -> Cow<'_, str> {
     let url = url.trim_start_matches(|c| c <= '\u{20}');
     if url.contains(['\t', '\r', '\n']) {

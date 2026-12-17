@@ -66,6 +66,7 @@ mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
 mod rate_limit;
+mod read_message;
 mod read_receipts;
 #[doc(hidden)]
 pub mod realm_assets;
@@ -148,6 +149,7 @@ pub struct UserReadConfig<'a> {
     pub message_flag_writes: bool,
     pub message_read_mobile_shards: Option<NonZeroU32>,
     pub message_history_read_pilot: bool,
+    pub message_read_one: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
@@ -375,6 +377,7 @@ pub async fn router_with_user_reads(
         .as_ref()
         .is_some_and(|writes| writes.render_preview);
     let message_history_read_pilot = config.message_history_read_pilot;
+    let message_read_one = config.message_read_one;
     let bot_read_pilot = config.bot_read_pilot;
     let reminder_writes = config
         .scheduled_writes
@@ -674,6 +677,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_history::PATH, history.clone());
         if browser_enabled {
             routes = routes.route(message_history::SESSION_PATH, history);
+        }
+    }
+    if message_read_one {
+        let read = get(user_reads::get_message);
+        routes = routes.route(read_message::PATH, read.clone());
+        if browser_enabled {
+            routes = routes.route(read_message::SESSION_PATH, read);
         }
     }
     if presence_writes {

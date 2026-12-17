@@ -21,6 +21,26 @@ pub struct Matcher {
     expression: Regex,
 }
 
+// The pinned tlds snapshot is checked against Django in check_autolink_parity.py.
+#[cfg(feature = "http")]
+pub(crate) fn default_matcher() -> Option<&'static Matcher> {
+    static LINKS: OnceLock<Option<Matcher>> = OnceLock::new();
+    LINKS
+        .get_or_init(|| {
+            Matcher::new(&Spec {
+                tlds: include_str!("http/scheduled_body/tlds.txt")
+                    .split_ascii_whitespace()
+                    .map(str::to_owned)
+                    .collect(),
+                schemes: ["https?", "hansoft", "obsidian", "zotero", "asanadesktop"]
+                    .map(str::to_owned)
+                    .into(),
+                enable_file_links: false,
+            })
+        })
+        .as_ref()
+}
+
 type Cache = VecDeque<(Spec, Arc<Matcher>)>;
 
 impl Matcher {

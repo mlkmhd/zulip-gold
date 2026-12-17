@@ -193,6 +193,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_RENDER")? {
                 return Err("Message rendering requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_MESSAGE_READ_ONE")? {
+                return Err("Single message reads require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_MESSAGE_HISTORY")? {
                 return Err("Message history requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -622,6 +625,7 @@ async fn user_read_router(
                 .map(|shards| shards.parse())
                 .transpose()?,
             message_history_read_pilot: enabled("ZULIP_RUST_MESSAGE_HISTORY")?,
+            message_read_one: enabled("ZULIP_RUST_MESSAGE_READ_ONE")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
             local_export_origins: optional_env("ZULIP_RUST_LOCAL_EXPORT_ORIGINS")?
