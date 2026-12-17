@@ -45,6 +45,7 @@ def cache_environment(stage: Path) -> dict[str, str]:
             }
         ),
         "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
+        "ZULIP_RUST_CROSS_REALM_BOT_EMAILS": json.dumps(sorted(settings.CROSS_REALM_BOT_EMAILS)),
         "ZULIP_RUST_SCHEDULED_REALM_URLS": json.dumps({realm.id: realm.url}),
         "ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE": str(emoji_codes_path),
     }
@@ -144,11 +145,13 @@ def exercise(
         *,
         sender_read: str | None = None,
         requested: list[int] | None = None,
+        direct_address: str | None = None,
         client: str = "StageThree",
         status: int = 200,
         local: bool = False,
         idle: list[int] | None = None,
         channel: Stream | None = None,
+        channel_address: str | None = None,
         topic: str = "",
         visibility: int | None = None,
         alerted: list[int] | None = None,
@@ -162,10 +165,12 @@ def exercise(
             "client": client,
         }
         if requested is not None:
-            payload["to"] = json.dumps(requested)
+            payload["to"] = direct_address or json.dumps(requested)
         if channel is not None:
             payload.update(
-                type="channel" if base == API else "stream", to=str(channel.id), topic=topic
+                type="channel" if base == API else "stream",
+                to=channel_address or str(channel.id),
+                topic=topic,
             )
         if sender_read is not None:
             payload["read_by_sender"] = sender_read
@@ -336,6 +341,35 @@ def exercise(
         request(WEB, fallback, "Empty recipients.", requested=[], status=400)
         request(WEB, upstream, "Other recipient.", requested=[peer.id], idle=[])
         request(API, upstream, "A direct message with three people.", requested=[third.id, peer.id])
+        request(
+            API,
+            upstream,
+            "A direct message by email.",
+            requested=[peer.id],
+            direct_address=peer.user.email.upper(),
+        )
+        request(
+            WEB,
+            upstream,
+            "Comma-separated names.",
+            requested=[third.id, peer.id],
+            direct_address=f"{third.email}, {peer.user.email}",
+        )
+        request(
+            API,
+            upstream,
+            "JSON email list.",
+            requested=[peer.id],
+            direct_address=json.dumps([peer.user.email, peer.user.email.upper()]),
+        )
+        request(
+            WEB,
+            fallback,
+            "An unknown email recipient.",
+            requested=[peer.id],
+            direct_address="stage-three-no-account@example.invalid",
+            status=400,
+        )
         set_presence(False)
         request(
             WEB, upstream, "An idle participant.", requested=[third.id, peer.id], idle=[third.id]
@@ -367,6 +401,39 @@ def exercise(
             channel=private,
             topic="Planning > two",
             local=True,
+        )
+        request(
+            API,
+            upstream,
+            "Raw name.",
+            channel=public,
+            channel_address=f" {public.name.upper()} ",
+            topic="Named recipient",
+        )
+        request(
+            WEB,
+            upstream,
+            "JSON name.",
+            channel=private,
+            channel_address=json.dumps(private.name),
+            topic="Named recipient",
+        )
+        request(
+            API,
+            upstream,
+            "Singleton name list.",
+            channel=public,
+            channel_address=json.dumps([public.name.lower()]),
+            topic="Named recipient",
+        )
+        request(
+            WEB,
+            fallback,
+            "Invalid name.",
+            channel=private,
+            channel_address="Unlisted channel by name",
+            topic="Named recipient",
+            status=400,
         )
         request(API, upstream, "A channel message without a topic.", channel=public)
         subscription = Subscription.objects.filter(

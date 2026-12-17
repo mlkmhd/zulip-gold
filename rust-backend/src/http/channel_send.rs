@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
@@ -46,23 +46,39 @@ const FIELDS_SUBJECT: &[&str] = &[
 
 type SendError = Box<dyn std::error::Error + Send + Sync>;
 
+enum Address {
+    Id(i64),
+    Name(String),
+}
+
 pub(super) struct Target {
-    stream: i64,
+    address: Address,
     topic: String,
     legacy_subject: bool,
 }
 
 impl Target {
     pub fn from_form(form: &Form) -> Option<Self> {
-        let address: serde_json::Value = serde_json::from_str(form.value("to")?).ok()?;
-        let stream = match &address {
-            serde_json::Value::Array(items) => {
+        let raw_address = form.value("to")?;
+        let address = serde_json::from_str::<Value>(raw_address)
+            .unwrap_or_else(|_| Value::String(raw_address.to_owned()));
+        let value = match &address {
+            Value::Array(items) => {
                 let [item] = items.as_slice() else {
                     return None;
                 };
-                item.as_i64()?
+                item
             }
-            value => value.as_i64()?,
+            value => value,
+        };
+        let address = if let Some(name) = value.as_str() {
+            let name = name.trim_matches(crate::draft_text::is_python_whitespace);
+            if name.is_empty() || name.contains('\0') {
+                return None;
+            }
+            Address::Name(name.to_owned())
+        } else {
+            Address::Id(value.as_i64()?)
         };
         let (raw, legacy_subject) = match (form.value("topic"), form.value("subject")) {
             (Some(topic), None) => (topic, false),
@@ -72,7 +88,7 @@ impl Target {
         let normalized = normalize_channel_topic(raw, EMPTY_TOPIC_NAME).ok()?;
         let topic = normalize_topic(normalized, 60)?.into_owned();
         Some(Self {
-            stream,
+            address,
             topic,
             legacy_subject,
         })
@@ -104,10 +120,26 @@ impl Target {
         else {
             return Ok(None);
         };
+        let stream = match &self.address {
+            Address::Id(id) => *id,
+            Address::Name(name) => {
+                let Some(row) = tx
+                    .query_opt(
+                        "SELECT id FROM zulip.zerver_stream
+                     WHERE realm_id=$1 AND upper(name::text) = upper($2::text) AND NOT deactivated",
+                        &[&realm, name],
+                    )
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                row.try_get(0)?
+            }
+        };
         let Some(channel) = tx.query_opt(
             "SELECT name, invite_only, is_web_public, history_public_to_subscribers, recipient_id
              FROM zulip.zerver_stream WHERE id = $1 AND realm_id = $2 AND NOT deactivated",
-            &[&self.stream, &realm],
+            &[&stream, &realm],
         ).await? else {
             return Ok(None);
         };
@@ -141,7 +173,7 @@ impl Target {
                AND upper(t.topic_name) = upper($4::text)
              WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active
              ORDER BY u.id",
-            &[&sender, &recipient, &self.stream, &self.topic],
+            &[&sender, &recipient, &stream, &self.topic],
         ).await?;
         let mut members = Vec::with_capacity(profiles.len());
         for profile in &profiles {
@@ -161,15 +193,8 @@ impl Target {
         let profile = &profiles[sender_index];
         if profile.try_get::<_, i16>("role")? == 600
             || !matches!(
-                scheduled_permissions::channel(
-                    &tx,
-                    sender,
-                    realm,
-                    self.stream,
-                    &self.topic,
-                    &mut None
-                )
-                .await?,
+                scheduled_permissions::channel(&tx, sender, realm, stream, &self.topic, &mut None)
+                    .await?,
                 Decision::Checked(_)
             )
         {
@@ -208,7 +233,7 @@ impl Target {
             public,
             web_public,
             realm,
-            stream: self.stream,
+            stream,
             recipient,
             topic: self.topic.clone(),
             links,

@@ -2221,8 +2221,11 @@ Set `ZULIP_RUST_MAX_MESSAGE_LENGTH` and `ZULIP_RUST_SCHEDULED_REALM_URLS`
 from Django, along with PostgreSQL, Redis and RabbitMQ. Configure signed
 sessions and `ZULIP_RUST_WEB_POST_SCHEME` for the web alias.
 
-The listener serves `POST /api/v1/messages` and `POST /json/messages`
-for notes to self with an explicit numeric recipient list. Add
+The listener serves `POST /api/v1/messages` and `POST /json/messages`.
+Direct messages accept numeric recipient lists, comma-separated email
+addresses, or JSON email lists. Email addressing requires
+`ZULIP_RUST_CROSS_REALM_BOT_EMAILS` with Django's configured system bot
+addresses and resolves public addresses within the organization. Add
 `offline_threshold_secs` to the cache configuration using Django's
 `OFFLINE_THRESHOLD_SECS` to send to other active non-guest human users in
 the same organization. The listener checks the permission to send or
@@ -2231,8 +2234,8 @@ private event to the recipients' Tornado queues. Presence, mutes and
 notification settings determine whether an idle recipient is eligible for
 notifications.
 
-With `offline_threshold_secs` set, the listener also accepts numeric
-channel IDs with a topic and an active sender subscription. It checks
+With `offline_threshold_secs` set, the listener also accepts channel IDs
+and names with a topic and an active sender subscription. It checks
 posting and topic permissions, updates the first message pointer and
 returns Django's channel link and Markdown label. It publishes only to
 authorized subscribers and includes the public-channel event fields when

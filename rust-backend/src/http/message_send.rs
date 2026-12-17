@@ -79,6 +79,7 @@ impl MessageSendCache {
 
 enum Target {
     Direct(Vec<i32>),
+    DirectEmails(Vec<String>),
     Channel(channel_send::Target),
 }
 
@@ -103,7 +104,7 @@ impl Input {
                 if form.value("topic").is_some() || form.value("subject").is_some() {
                     return None;
                 }
-                Target::Direct(serde_json::from_str::<Vec<i32>>(form.value("to")?).ok()?)
+                parse_direct(form.value("to")?)?
             }
             "channel" | "stream" => Target::Channel(channel_send::Target::from_form(form)?),
             _ => return None,
@@ -134,6 +135,14 @@ impl Input {
                 .prepare_direct(transaction, config, sender, realm, recipients)
                 .await?
                 .map(Prepared::Direct),
+            Target::DirectEmails(emails) => {
+                let Some(ids) = direct_email_ids(&transaction, config, realm, emails).await? else {
+                    return Ok(None);
+                };
+                self.prepare_direct(transaction, config, sender, realm, &ids)
+                    .await?
+                    .map(Prepared::Direct)
+            }
             Target::Channel(target) => target
                 .prepare(transaction, config, sender, realm, &self.content)
                 .await?
@@ -144,7 +153,7 @@ impl Input {
 
     pub fn fields(&self) -> &'static [&'static str] {
         match &self.target {
-            Target::Direct(_) => FIELDS,
+            Target::Direct(_) | Target::DirectEmails(_) => FIELDS,
             Target::Channel(target) => target.fields(),
         }
     }
@@ -261,6 +270,62 @@ impl Input {
             profiles,
         }))
     }
+}
+
+fn parse_direct(value: &str) -> Option<Target> {
+    if let Ok(ids) = serde_json::from_str::<Vec<i32>>(value) {
+        return Some(Target::Direct(ids));
+    }
+    let decoded =
+        serde_json::from_str::<Value>(value).unwrap_or_else(|_| Value::String(value.to_owned()));
+    let candidates: Vec<&str> = match &decoded {
+        Value::String(text) => text.split(',').collect(),
+        Value::Array(values) => values.iter().map(Value::as_str).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let mut emails: Vec<String> = candidates
+        .into_iter()
+        .map(|email| email.trim_matches(crate::draft_text::is_python_whitespace))
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if emails.is_empty() || emails.iter().any(|email| email.contains('\0')) {
+        return None;
+    }
+    emails.sort_unstable();
+    emails.dedup();
+    Some(Target::DirectEmails(emails))
+}
+
+async fn direct_email_ids(
+    tx: &Transaction<'_>,
+    config: &ScheduledWriteConfig,
+    realm: i32,
+    emails: &[String],
+) -> Result<Option<Vec<i32>>, Error> {
+    let Some(bots) = config.cross_realm_bot_emails.as_deref() else {
+        return Ok(None);
+    };
+    if emails
+        .iter()
+        .any(|email| crate::draft_recipients::is_cross_realm_bot(email, bots))
+    {
+        return Ok(None);
+    }
+    // API recipients use the public address. The delivery address may be private.
+    let rows = tx.query(
+        "SELECT u.id FROM unnest($1::text[]) WITH ORDINALITY AS supplied(email, position)
+         JOIN zulip.zerver_userprofile AS u ON u.realm_id=$2 AND upper(u.email::text) = upper(supplied.email)
+         ORDER BY supplied.position",
+        &[&emails, &realm],
+    ).await?;
+    if rows.len() != emails.len() {
+        return Ok(None);
+    }
+    rows.iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<_, Error>>()
+        .map(Some)
 }
 
 pub(super) async fn render_body(
