@@ -427,6 +427,9 @@ def main() -> None:
     additional.add_argument(
         "--realm-settings-write", action="store_true", help="replay realm settings writes"
     )
+    additional.add_argument(
+        "--avatar-upload", action="store_true", help="replay local PNG avatar uploads"
+    )
     additional.add_argument("--avatar-reset", action="store_true", help="replay own avatar resets")
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
@@ -496,6 +499,7 @@ def main() -> None:
         or args.invite_resend
         or args.bot_settings_write
         or args.realm_settings_write
+        or args.avatar_upload
         or args.avatar_reset
         or args.thumbnail_status
     ):
@@ -751,6 +755,13 @@ def main() -> None:
         from check_user_name_write import name_environment as cache_environment
 
         flag, routes_map, check = CONFIG, USER_NAME_WRITE_MAP, exercise_user_name_writes
+    elif args.avatar_upload:
+        from check_avatar_upload import CONFIG
+        from check_avatar_upload import MAP as AVATAR_UPLOAD_MAP
+        from check_avatar_upload import avatar_environment as cache_environment
+        from check_avatar_upload import exercise as exercise_avatar_upload
+
+        flag, routes_map, check = CONFIG, AVATAR_UPLOAD_MAP, exercise_avatar_upload
     elif args.avatar_reset:
         from check_avatar_reset import CONFIG
         from check_avatar_reset import MAP as AVATAR_RESET_MAP
@@ -961,7 +972,10 @@ def main() -> None:
                 email_gateway_pattern=email_gateway_pattern,
                 push_registration_shards=push_registration_shards,
                 local_uploads=stage / "uploads"
-                if args.realm_export_delete or args.attachment_delete or args.attachment_upload
+                if args.realm_export_delete
+                or args.attachment_delete
+                or args.attachment_upload
+                or args.avatar_upload
                 else None,
             ) as proxy,
         ):

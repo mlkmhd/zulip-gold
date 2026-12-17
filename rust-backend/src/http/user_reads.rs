@@ -21,6 +21,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio_postgres::Client;
 
 use super::avatar_reset;
+use super::avatar_upload;
 use super::bigbluebutton_link;
 use super::bot_settings_write::{self, Change as BotSettingsChange};
 use super::invite_resend;
@@ -194,6 +195,7 @@ enum Endpoint {
     RealmSettingsWrite,
     RealmAssetWrite,
     UserNameWrite,
+    AvatarUpload,
     AvatarReset,
     RealmLogo,
     SinglePresence,
@@ -250,6 +252,7 @@ enum WriteOperation<'a> {
     WriteRealmSettings(&'a RealmSettingsChange),
     WriteRealmAsset(&'a RealmAssetChange),
     WriteUserName(&'a UserNameChange),
+    UploadAvatar(&'a avatar_upload::Input),
     ResetAvatar,
     WriteDevice(DeviceChange),
     WriteApiKey(ApiKeyTarget),
@@ -364,6 +367,7 @@ impl WriteOperation<'_> {
                 | Self::WriteGroupMembership(_)
                 | Self::ReactivateUser(_)
                 | Self::ResendInvite(_)
+                | Self::UploadAvatar(_)
                 | Self::CreateMultiuseInvite(_)
                 | Self::WriteDevice(_)
                 | Self::WriteMessageNarrowFlags(..)
@@ -449,6 +453,7 @@ impl Endpoint {
             Self::ChannelIcon(_) => "serve_channel_icon",
             Self::RealmIcon => "get_icon_backend",
             Self::UserNameWrite => unreachable!("user name changes select the activity name"),
+            Self::AvatarUpload => "set_avatar_backend",
             Self::AvatarReset => "delete_avatar_backend",
             Self::BotSettingsWrite => "patch_bot_backend",
             Self::RealmSettingsWrite => "update_realm",
@@ -692,6 +697,7 @@ impl Endpoint {
             | Self::RealmSettingsWrite
             | Self::RealmAssetWrite
             | Self::UserNameWrite
+            | Self::AvatarUpload
             | Self::AvatarReset
             | Self::AttachmentDelete
             | Self::AttachmentUpload
@@ -1108,6 +1114,8 @@ pub(super) struct UserReads {
     realm_settings_cache: Option<Arc<api_key_write::CacheManifest>>,
     realm_asset_cache: Option<Arc<api_key_write::CacheManifest>>,
     user_name_cache: Option<Arc<api_key_write::CacheManifest>>,
+    avatar_upload: Option<Arc<avatar_upload::Config>>,
+    avatar_upload_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_reset_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_changes_disabled: bool,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
@@ -1262,6 +1270,7 @@ impl UserReads {
                         || settings.realm_settings_cache_manifest.is_some()
                         || settings.realm_asset_cache_manifest.is_some()
                         || settings.user_name_cache_manifest.is_some()
+                        || settings.avatar_upload.is_some()
                         || settings.avatar_reset_cache_manifest.is_some()
                         || settings.attachment_delete_config.is_some()
                         || settings.attachment_upload.is_some()
@@ -1349,6 +1358,9 @@ impl UserReads {
                 || settings.attachment_upload.is_some() =>
             {
                 return Err("Attachment writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.avatar_upload.is_some() => {
+                return Err("Avatar uploads require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.user_name_cache_manifest.is_some()
                 || settings.avatar_reset_cache_manifest.is_some() =>
@@ -1509,6 +1521,12 @@ impl UserReads {
             realm_asset_policy: settings.realm_asset_policy.map(Arc::new),
             user_name_cache: settings
                 .user_name_cache_manifest
+                .map(api_key_write::CacheManifest::load)
+                .transpose()?
+                .map(Arc::new),
+            avatar_upload: settings.avatar_upload.map(Arc::new),
+            avatar_upload_cache: settings
+                .avatar_upload_cache_manifest
                 .map(api_key_write::CacheManifest::load)
                 .transpose()?
                 .map(Arc::new),
@@ -4098,6 +4116,34 @@ pub(super) async fn update_user_name(
     .await
 }
 
+pub(super) async fn upload_avatar(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let config = state
+        .avatar_upload
+        .as_ref()
+        .expect("avatar uploads configured");
+    let (Some(input), Ok(form)) = (
+        avatar_upload::Input::from_multipart(request, config.max_file_bytes).await,
+        Form::from_query(uri.query()),
+    ) else {
+        return avatar_upload::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::UploadAvatar(&input), Ok(form))),
+        Some(Endpoint::AvatarUpload),
+    )
+    .await
+}
+
 pub(super) async fn reset_avatar(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5807,6 +5853,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteRealmSettings(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteRealmAsset(change)) => change.activity_name(),
             Some(WriteOperation::WriteUserName(change)) => change.activity_name(),
+            Some(WriteOperation::UploadAvatar(_)) => endpoint.activity_name(),
             Some(WriteOperation::ResetAvatar) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
@@ -5933,6 +5980,7 @@ async fn respond_with_target(
         let mut prepared_realm_settings = None;
         let mut prepared_realm_asset = None;
         let mut prepared_user_name = None;
+        let mut prepared_avatar_upload = None;
         let mut prepared_avatar_reset = None;
         let mut message_content_writer = None;
         let mut prepared_message_delete = None;
@@ -6025,6 +6073,15 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_user_name = change.prepare(writer.transaction().await?, user.id, user.realm_id, cache).await?;
                 if prepared_user_name.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::UploadAvatar(input)) = write {
+                let policy = state.own_profile_rehearsal.as_deref().expect("avatar presentation is configured");
+                let config = state.avatar_upload.as_ref().expect("avatar uploads are configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_avatar_upload = input.prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled, Arc::clone(&config.storage)).await?;
+                if prepared_avatar_upload.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6457,6 +6514,15 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_user_name = change.prepare(writer.transaction().await?, user.id, user.realm_id, cache).await?;
                 if prepared_user_name.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::UploadAvatar(input)) = write {
+                let policy = state.own_profile_rehearsal.as_deref().expect("avatar presentation is configured");
+                let config = state.avatar_upload.as_ref().expect("avatar uploads are configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_avatar_upload = input.prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled, Arc::clone(&config.storage)).await?;
+                if prepared_avatar_upload.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6946,6 +7012,24 @@ async fn respond_with_target(
                 }
                 let extra = ignored_parameters(&form, user_name_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_avatar_upload {
+                let activity = state.activity.as_ref().expect("avatar uploads require RabbitMQ");
+                let manifest = state.avatar_upload_cache.as_ref().expect("avatar upload cache is configured");
+                let config = state.avatar_upload.as_ref().expect("avatar uploads are configured");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                prepared.images.save(Arc::clone(&config.storage), &prepared.relative)
+                    .await.map_err(ApiError::database_unavailable)?;
+                prepared.transaction.commit().await?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                activity.notify_queues(queues, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm avatar upload for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let url = serde_json::json!(prepared.url);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"avatar_url\":{url}}}\n"));
             }
             if let Some(prepared) = prepared_avatar_reset {
                 if let Some(update) = prepared.update {
@@ -8161,6 +8245,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteRealmSettings(_)
                 | WriteOperation::WriteRealmAsset(_)
                 | WriteOperation::WriteUserName(_)
+                | WriteOperation::UploadAvatar(_)
                 | WriteOperation::ResetAvatar
                 | WriteOperation::WriteGroupMembership(_)
                 | WriteOperation::ChannelFolder(_)
@@ -8284,6 +8369,7 @@ async fn respond_with_target(
             Endpoint::RealmSettingsWrite => realm_settings_write::django_fallback(browser),
             Endpoint::RealmAssetWrite => realm_asset_write::django_fallback(browser),
             Endpoint::UserNameWrite => user_name_write::django_fallback(browser),
+            Endpoint::AvatarUpload => avatar_upload::django_fallback(browser),
             Endpoint::AvatarReset => avatar_reset::django_fallback(browser),
             Endpoint::ThumbnailStatus => thumbnail_read::django_fallback(browser),
             Endpoint::AttachmentUrl => {
@@ -8685,6 +8771,7 @@ fn error_response(
             | Endpoint::RealmSettingsWrite
             | Endpoint::RealmAssetWrite
             | Endpoint::UserNameWrite
+            | Endpoint::AvatarUpload
             | Endpoint::AvatarReset
             | Endpoint::AttachmentDelete
             | Endpoint::AttachmentUpload

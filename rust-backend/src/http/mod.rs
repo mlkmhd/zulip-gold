@@ -95,7 +95,9 @@ mod persisted_send;
 mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
+mod avatar_images;
 mod avatar_reset;
+pub mod avatar_upload;
 mod bigbluebutton_link;
 mod bot_settings_write;
 pub mod invite_resend;
@@ -238,6 +240,8 @@ pub struct UserReadConfig<'a> {
     pub realm_settings_cache_manifest: Option<&'a Path>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
     pub user_name_cache_manifest: Option<&'a Path>,
+    pub avatar_upload: Option<avatar_upload::Config>,
+    pub avatar_upload_cache_manifest: Option<&'a Path>,
     pub avatar_reset_cache_manifest: Option<&'a Path>,
     pub avatar_changes_disabled: bool,
     pub invite_resend_policy: Option<invite_resend::Policy>,
@@ -349,6 +353,21 @@ pub async fn router_with_user_reads(
     let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
     let user_name_writes = config.user_name_cache_manifest.is_some();
+    let avatar_uploads = config
+        .avatar_upload
+        .as_ref()
+        .map(avatar_upload::Config::body_limit);
+    if avatar_uploads.is_some()
+        && (config.avatar_upload_cache_manifest.is_none()
+            || config
+                .own_profile_rehearsal
+                .as_ref()
+                .is_none_or(|policy| policy.public_upload_root.is_some()))
+    {
+        return Err(
+            "Avatar uploads require the cache manifest and local avatar profile policy".into(),
+        );
+    }
     let avatar_resets = config.avatar_reset_cache_manifest.is_some();
     if avatar_resets && config.own_profile_rehearsal.is_none() {
         return Err("Avatar resets require the profile presentation policy".into());
@@ -586,6 +605,7 @@ pub async fn router_with_user_reads(
                 || realm_settings_writes
                 || realm_asset_writes
                 || user_name_writes
+                || avatar_uploads.is_some()
                 || avatar_resets
                 || attachment_deletes
                 || attachment_upload_limit.is_some()
@@ -1377,6 +1397,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(user_name_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(user_name_write::SESSION_PATH, write);
+        }
+    }
+    if let Some(body_limit) = avatar_uploads {
+        let write =
+            axum::routing::post(user_reads::upload_avatar).layer(DefaultBodyLimit::max(body_limit));
+        routes = routes.route(avatar_upload::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(avatar_upload::SESSION_PATH, write);
         }
     }
     if avatar_resets {

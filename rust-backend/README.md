@@ -2903,6 +2903,24 @@ includes to restore Django routing. Run `tests/check_realm_domain_writes.py
 --channel-email` in the isolated staging fixture to compare response bodies,
 accounting, token creation and reuse, and rollback.
 
+## Upload PNG avatars through Rust
+
+Enable `ZULIP_RUST_AVATAR_UPLOAD_CONFIG`,
+`ZULIP_RUST_AVATAR_UPLOAD_CACHE_MANIFEST` and
+`ZULIP_RUST_OWN_PROFILE_PILOT_DIR` for local uploads. The upload config
+sets `local_avatars_root` to Django's local avatar directory and
+`max_file_bytes` to the effective avatar limit in bytes. Configure
+`ZULIP_RUST_AVATAR_CHANGES_DISABLED` to match Django's server setting.
+
+The listener uses libvips 42 to render the standard 100px and 500px images.
+It stores those PNGs and the original under the next avatar version,
+records the source and audit, refreshes the profile cache and notifies
+the profile's viewers. Django handles other formats and storage backends.
+
+Use `avatar-upload-map.conf` and `avatar-upload-routes.conf` together.
+`check_realm_domain_writes.py --avatar-upload` verifies file bytes,
+authorization, cache and event effects, and routing rollback.
+
 ## Update user names and reset avatars through Rust
 
 Set `ZULIP_RUST_USER_NAME_CACHE_MANIFEST` to enable name-only PATCH
