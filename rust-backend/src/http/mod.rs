@@ -93,6 +93,7 @@ mod persisted_send;
 mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
+mod local_file_delete;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
@@ -106,6 +107,7 @@ mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
 mod realm_emoji_write;
+mod realm_export_delete;
 mod realm_export_write;
 mod realm_exports;
 mod realm_linkifier_write;
@@ -194,6 +196,7 @@ pub struct UserReadConfig<'a> {
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
     pub realm_export_queue: Option<&'static str>,
+    pub local_export_delete_root: Option<&'a Path>,
     pub realm_domain_writes: bool,
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
@@ -406,8 +409,9 @@ pub async fn router_with_user_reads(
     }
     let realm_exports = !config.local_export_origins.is_empty();
     let realm_export_writes = config.realm_export_queue.is_some();
-    if realm_export_writes && !realm_exports {
-        return Err("Realm export requests require configured local export origins".into());
+    let realm_export_deletes = config.local_export_delete_root.is_some();
+    if (realm_export_writes || realm_export_deletes) && !realm_exports {
+        return Err("Realm export writes require configured local export origins".into());
     }
     let realm_domain_writes = config.realm_domain_writes;
     let realm_user_default_writes = config.realm_user_default_writes;
@@ -513,6 +517,7 @@ pub async fn router_with_user_reads(
                 || channel_mutation_writes
                 || attachment_urls
                 || realm_export_writes
+                || realm_export_deletes
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -1238,6 +1243,14 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(realm_exports::PATH, get(user_reads::get))
             .route(realm_exports::SESSION_PATH, get(user_reads::get));
+    }
+    if realm_export_deletes {
+        let write = axum::routing::delete(user_reads::delete_realm_export)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(realm_export_delete::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(realm_export_delete::SESSION_PATH, write);
+        }
     }
     if realm_export_writes {
         let write = post(user_reads::request_realm_export)

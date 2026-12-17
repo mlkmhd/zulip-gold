@@ -394,6 +394,9 @@ def main() -> None:
     additional.add_argument(
         "--thumbnail-status", action="store_true", help="replay thumbnail readiness"
     )
+    additional.add_argument(
+        "--realm-export-delete", action="store_true", help="replay local realm export deletion"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -678,6 +681,13 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
         email_gateway_pattern = EMAIL_PATTERN
+    elif args.realm_export_delete:
+        from check_realm_export_delete import CONFIG
+        from check_realm_export_delete import MAP as REALM_EXPORT_DELETE_MAP
+        from check_realm_export_delete import exercise as exercise_realm_export_delete
+        from check_realm_export_delete import export_delete_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, REALM_EXPORT_DELETE_MAP, exercise_realm_export_delete
     elif args.realm_export_requests:
         from check_realm_export_write import CONFIG
         from check_realm_export_write import MAP as REALM_EXPORT_WRITE_MAP
@@ -831,6 +841,7 @@ def main() -> None:
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,
                 push_registration_shards=push_registration_shards,
+                local_uploads=stage / "uploads" if args.realm_export_delete else None,
             ) as proxy,
         ):
             check(

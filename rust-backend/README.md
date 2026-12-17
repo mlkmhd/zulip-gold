@@ -2768,6 +2768,20 @@ include `realm-domains-routes.conf` in `app.d/`. Run
 fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
 Restore the read map, validate nginx and reload to roll back.
 
+## Delete local realm exports through Rust
+
+Set `ZULIP_RUST_LOCAL_EXPORT_DELETE_ROOT` to the deployment's local upload
+directory and configure `ZULIP_RUST_LOCAL_EXPORT_ORIGINS` for the served realms.
+DELETE `/api/v1/export/realm/{id}` and its `/json/` alias verify administrator
+access and check that the completed export belongs to the current realm.
+The listener removes its tarball within the configured directory, records the
+deletion and its audit entry, and sends the updated list to human administrators.
+
+Use `realm-export-delete-map.conf` and `realm-export-delete-routes.conf` in
+staging. `check_realm_domain_writes.py --realm-export-delete` checks file
+removal, missing files, repeat requests, quota, event recipients and rollback.
+Django handles remote storage, other export states and unsupported paths.
+
 ## Request local realm exports through Rust
 
 Set `ZULIP_RUST_REALM_EXPORT_QUEUE` to the deployment's `deferred_work` or

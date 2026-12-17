@@ -98,6 +98,21 @@ pub(super) async fn read(
     Ok(Outcome::Exports(exports))
 }
 
+pub(super) async fn admin_recipients(
+    tx: &impl GenericClient,
+    realm: i32,
+) -> Result<Vec<i32>, Error> {
+    tx.query(
+        "SELECT id FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active
+           AND NOT is_bot AND role IN (100,200) ORDER BY id",
+        &[&realm],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
+}
+
 pub(super) fn django_fallback(browser: bool) -> Response {
     let location = if browser {
         "@zulip_django_realm_exports_web"

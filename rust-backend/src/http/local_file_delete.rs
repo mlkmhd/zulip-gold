@@ -1,0 +1,184 @@
+//! Delete only files beneath an explicitly configured storage root.
+
+#[cfg(unix)]
+mod posix {
+    use std::{
+        ffi::CString,
+        fs::File,
+        io,
+        os::fd::{AsRawFd, FromRawFd},
+        path::Path,
+    };
+
+    pub(crate) struct LocalStorage(File);
+
+    impl LocalStorage {
+        pub fn open(path: &Path) -> io::Result<Self> {
+            if !path.is_absolute() {
+                return Err(invalid_path());
+            }
+            let root = File::open(path)?;
+            if !root.metadata()?.is_dir() {
+                return Err(invalid_path());
+            }
+            Ok(Self(root))
+        }
+
+        pub fn plan_delete(&self, name: &str) -> io::Result<Deletion> {
+            let (parent, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
+            let basename = component(basename)?;
+            let mut directories = vec![self.0.try_clone()?];
+            let mut names = Vec::new();
+            for part in parent.split('/') {
+                let part = component(part)?;
+                let directory = directories.last().expect("directory stack has a root");
+                // SAFETY: the directory is an owned open descriptor and part is
+                // a NUL-terminated name valid for the duration of this call.
+                let fd = unsafe {
+                    libc::openat(
+                        directory.as_raw_fd(),
+                        part.as_ptr(),
+                        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+                    )
+                };
+                if fd < 0 {
+                    let error = io::Error::last_os_error();
+                    return if error.kind() == io::ErrorKind::NotFound {
+                        Ok(Deletion::Missing)
+                    } else {
+                        Err(error)
+                    };
+                }
+                // SAFETY: successful openat returns an owned descriptor.
+                directories.push(unsafe { File::from_raw_fd(fd) });
+                names.push(part);
+            }
+            let directory = directories.last().expect("directory stack has a root");
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+            // SAFETY: the output buffer is valid for one stat and both inputs
+            // remain alive. The raw name is a single path component.
+            let status = unsafe {
+                libc::fstatat(
+                    directory.as_raw_fd(),
+                    basename.as_ptr(),
+                    stat.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            };
+            if status != 0 {
+                let error = io::Error::last_os_error();
+                return if error.kind() == io::ErrorKind::NotFound {
+                    Ok(Deletion::Missing)
+                } else {
+                    Err(error)
+                };
+            }
+            // SAFETY: successful fstatat initialized the buffer.
+            let stat = unsafe { stat.assume_init() };
+            if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+                return Err(invalid_path());
+            }
+            Ok(Deletion::Present {
+                directories,
+                names,
+                basename,
+            })
+        }
+    }
+
+    pub(crate) enum Deletion {
+        Missing,
+        Present {
+            directories: Vec<File>,
+            names: Vec<CString>,
+            basename: CString,
+        },
+    }
+
+    impl Deletion {
+        pub fn remove(self) -> io::Result<()> {
+            let Self::Present {
+                directories,
+                names,
+                basename,
+            } = self
+            else {
+                return Ok(());
+            };
+            // SAFETY: the parent descriptor and NUL-terminated name remain alive.
+            // unlinkat cannot follow a symlink at the final path component.
+            let result = unsafe {
+                libc::unlinkat(
+                    directories.last().expect("open parent").as_raw_fd(),
+                    basename.as_ptr(),
+                    0,
+                )
+            };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::NotFound {
+                    return Err(error);
+                }
+            }
+            for (dir, name) in directories.iter().zip(names.iter()).rev() {
+                // SAFETY: dir and name remain valid and AT_REMOVEDIR constrains
+                // the operation to an empty directory relative to this descriptor.
+                if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) }
+                    != 0
+                {
+                    break;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn component(name: &str) -> io::Result<CString> {
+        if name.is_empty()
+            || matches!(name, "." | "..")
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            return Err(invalid_path());
+        }
+        CString::new(name).map_err(|_| invalid_path())
+    }
+
+    fn invalid_path() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported local storage path",
+        )
+    }
+}
+
+#[cfg(unix)]
+pub(super) use posix::{Deletion, LocalStorage};
+
+#[cfg(not(unix))]
+mod unsupported {
+    use std::{io, path::Path};
+
+    pub(crate) struct LocalStorage;
+    pub(crate) struct Deletion;
+
+    impl LocalStorage {
+        pub fn open(_path: &Path) -> io::Result<Self> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        pub fn plan_delete(&self, _name: &str) -> io::Result<Deletion> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+    }
+
+    impl Deletion {
+        pub fn remove(self) -> io::Result<()> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) use unsupported::{Deletion, LocalStorage};

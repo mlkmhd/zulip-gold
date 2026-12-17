@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۳۵ از ۱۷۱ عملیات OpenAPI (۷۸٫۹٪) و ۱۴۲ از ۱۹۰ عملیات صریح
-وب (۷۴٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۳۶ از ۱۷۱ عملیات OpenAPI (۷۹٫۵٪) و ۱۴۳ از ۱۹۰ عملیات صریح
+وب (۷۵٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -770,7 +770,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/export/realm`                                  | `get-realm-exports`                    | `zerver.views.realm_export.get_realm_exports`                                  | Rust اختیاری برای ذخیرهٔ محلی  |
 | `POST`   | `/api/v1/export/realm`                                  | `export-realm`                         | `zerver.views.realm_export.export_realm`                                       | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/export/realm/consents`                         | `get-realm-export-consents`            | `zerver.views.realm_export.get_users_export_consents`                          | Rust اختیاری                   |
-| `DELETE` | `/api/v1/export/realm/{export_id}`                      | `delete-realm-export`                  | `zerver.views.realm_export.delete_realm_export`                                | Django                         |
+| `DELETE` | `/api/v1/export/realm/{export_id}`                      | `delete-realm-export`                  | `zerver.views.realm_export.delete_realm_export`                                | Rust آزمایشی با واگذاری به Django                         |
 | `POST`   | `/api/v1/fetch_api_key`                                 | `fetch-api-key`                        | `zerver.views.auth.api_fetch_api_key`                                          | Django                         |
 | `GET`    | `/api/v1/get_stream_id`                                 | `get-stream-id`                        | `zerver.views.streams.json_get_stream_id`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Rust اختیاری                   |
@@ -991,7 +991,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/events`                                        | `DELETE`, `GET`          | Tornado                                                         |
 | `/json/export/realm`                                  | `GET`, `POST`            | `GET` و `POST` در Rust اختیاری برای ذخیرهٔ محلی با واگذاری به Django       |
 | `/json/export/realm/consents`                         | `GET`                    | Rust اختیاری                                                    |
-| `/json/export/realm/{export_id}`                      | `DELETE`                 | Django                                                          |
+| `/json/export/realm/{export_id}`                      | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
 | `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                         |

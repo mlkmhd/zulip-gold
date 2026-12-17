@@ -79,16 +79,7 @@ impl Change {
         let Outcome::Exports(exports) = realm_exports::read(tx, actor, realm, origin).await? else {
             return Ok(None);
         };
-        let recipients: Vec<i32> = tx
-            .query(
-                "SELECT id FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active
-               AND NOT is_bot AND role IN (100,200) ORDER BY id",
-                &[&realm],
-            )
-            .await?
-            .iter()
-            .map(|row| row.try_get(0))
-            .collect::<Result<_, Error>>()?;
+        let recipients = realm_exports::admin_recipients(tx, realm).await?;
         if recipients.is_empty() {
             return Ok(None);
         }
