@@ -61,6 +61,7 @@ pub mod realm_subdomain_response;
 mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_body;
+mod scheduled_channels;
 mod scheduled_emoji;
 pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_mentions;

@@ -266,7 +266,7 @@ pub(super) async fn check(
     }))
 }
 
-async fn channel_groups(tx: &Transaction<'_>, user: i32) -> Result<Vec<i64>, Error> {
+pub(super) async fn channel_groups(tx: &Transaction<'_>, user: i32) -> Result<Vec<i64>, Error> {
     tx.query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&user])
         .await?
         .iter()

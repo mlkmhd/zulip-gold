@@ -1,3 +1,4 @@
+#[cfg(feature = "python")]
 pub(crate) const GROUP_MEMBERS_SQL: &str = "
     WITH RECURSIVE subgroups(id, root_id) AS (
         SELECT id, id FROM zulip.zerver_usergroup

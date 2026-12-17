@@ -1184,6 +1184,7 @@ def channel_edits(
         ScheduledMessage,
         Stream,
         Subscription,
+        UserMessage,
         UserProfile,
     )
     from zerver.models.groups import SystemGroups
@@ -1475,6 +1476,43 @@ def channel_edits(
             realm.save(update_fields=["can_mention_many_users_group"])
             row = update(WEB, content=both)
             assert "topic-mention" in row.rendered_content
+            public_url = f"/#narrow/channel/{public.id}-Denmark"
+            anchor = topic.replace(" ", ".20")
+            row = update(API, content=f"#**Denmark** #**Denmark>{topic}** #**Denmark>@۰۰۷**")
+            assert row.rendered_content == (
+                f'<p><a class="stream" data-stream-id="{public.id}" href="{public_url}">#Denmark</a> '
+                f'<a class="stream-topic" data-stream-id="{public.id}" '
+                f'href="{public_url}/topic/{anchor}/with/{msg.id}">#Denmark &gt; {topic}</a> '
+                f'<a class="message-link" href="{public_url}/topic//near/۰۰۷">'
+                "#Denmark &gt; <em>general chat</em> @ 💬</a></p>"
+            )
+            # The private channel has a matching message but no receipt
+            # for the sender. Linking it must not reveal that message ID.
+            assert private.recipient is not None
+            protected = Message.objects.create(
+                realm=realm,
+                sender=users[0],
+                recipient=private.recipient,
+                sending_client=msg.sending_client,
+                subject=topic.upper(),
+                content="Private topic",
+                date_sent=now(),
+                is_channel_message=True,
+            )
+            original_history = private.history_public_to_subscribers
+            try:
+                private.history_public_to_subscribers = False
+                private.save(update_fields=["history_public_to_subscribers"])
+                raw_link = f"#**core team>{topic}**"
+                private_url = f"/#narrow/channel/{private.id}-core-team/topic/{anchor}"
+                row = update(WEB, content=raw_link)
+                assert f'href="{private_url}"' in row.rendered_content
+                UserMessage.objects.create(user_profile=owner.user, message=protected)
+                row = update(API, content=f"See {raw_link}")
+                assert f'href="{private_url}/with/{protected.id}"' in row.rendered_content
+            finally:
+                private.history_public_to_subscribers = original_history
+                private.save(update_fields=["history_public_to_subscribers"])
         finally:
             realm.can_mention_many_users_group_id = previous
             realm.save(update_fields=["can_mention_many_users_group"])
@@ -2986,7 +3024,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (204 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (210 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

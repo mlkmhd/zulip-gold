@@ -146,6 +146,7 @@ fn inline(
         matches!(c, '~' | '`' | '[')
             || (!keycap && c == '*')
             || (c == '<' && line[i..].starts_with("<time:"))
+            || (c == '#' && line[i..].starts_with("#**"))
             || (c == '@' && (line[i..].starts_with("@*") || line[i..].starts_with("@_*")))
     }) {
         let (before, token) = line.split_at(start);
@@ -165,6 +166,16 @@ fn inline(
             at_start,
             false,
         )?;
+        if token.starts_with('#') {
+            if !((at_start && before.is_empty())
+                || before.ends_with([' ', '(', '\'', '"', '{', '/']))
+            {
+                return None;
+            }
+            line = context.mentions.channels.render(html, token)?;
+            at_start = false;
+            continue;
+        }
         if token.starts_with('@') {
             if !((at_start && before.is_empty()) || before.ends_with([' ', '(', '\'', '"'])) {
                 return None;
@@ -614,7 +625,7 @@ fn table(
 // Hash headings, rules and fences have priority over lists and quotes.
 fn continues_block(row: &str) -> bool {
     !row.is_empty()
-        && !row.starts_with('#')
+        && (!row.starts_with('#') || row.starts_with("#**"))
         && parse_horizontal_rule(row).is_none()
         && parse_fence_line(row).is_none()
 }

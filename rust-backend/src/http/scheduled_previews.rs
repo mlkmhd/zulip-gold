@@ -200,8 +200,13 @@ struct Image<'a> {
 // Match only tokens emitted by scheduled_body. Capture all links, since
 // even ordinary web URLs count toward the automatic preview limit.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"</?(?:p|blockquote|li|table)>|<(a|zulip-media) href="([^"]+)"(?: title(?:="[^"]*")?)?>([^<]*)</(?:a|zulip-media)>"#)
-        .expect("valid scheduled upload token")
+    Regex::new(concat!(
+        r#"</?(?:p|blockquote|li|table)>|<(a|zulip-media)"#,
+        r#"(?: class="(?:stream(?:-topic)?|message-link)"(?: data-stream-id="[0-9]+")?)?"#,
+        r#" href="([^"]+)"(?: title(?:="[^"]*")?)?>([^<]*)"#,
+        r#"(?:<em>general chat</em>(?: @ 💬)?)?</(?:a|zulip-media)>"#,
+    ))
+    .expect("valid scheduled upload token")
 });
 
 struct Link<'a> {

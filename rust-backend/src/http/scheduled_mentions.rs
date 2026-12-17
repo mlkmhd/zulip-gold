@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use tokio_postgres::{Error, Transaction};
 
 use super::database::postgres_sql;
+use super::scheduled_channels::Channels;
 use crate::{
     draft_recipients::is_cross_realm_bot,
     markdown_code::escape_code,
@@ -59,6 +60,7 @@ struct User {
 
 #[derive(Default)]
 pub(super) struct Mentions {
+    pub(super) channels: Channels,
     groups: HashMap<String, Group>,
     users: HashMap<i32, User>,
     names: HashMap<String, Option<i32>>,
@@ -164,6 +166,9 @@ impl Mentions {
         bots: Option<&HashSet<String>>,
     ) -> Result<Option<Self>, Error> {
         let mut result = Self::default();
+        if content.contains("#**") {
+            result.channels = Channels::load(tx, realm, sender, content).await?;
+        }
         if !content.contains("@*") && !content.contains("@_*") {
             return Ok(Some(result));
         }

@@ -14477,3 +14477,28 @@ with an audio upload took 13.12 ms in Rust and 31.32 ms in Django.
 A session edit replacing it with a WebM link took 13.38 ms and
 60.91 ms respectively. The benchmark checked routing, saved text,
 HTML, attachment relations, ignored parameters and owner events.
+
+### Channel links in scheduled messages
+
+Rust resolves exact channel names with the sender's subscription,
+guest status and recursive group memberships. It reuses the topic
+anchor queries for public history and protected receipts. Explicit
+message IDs retain Unicode digits and leading zeros. Each link counts
+towards the preview limit. Inaccessible names, more than 64 channel
+candidates or more than 16 topic references require Django.
+
+A differential run caught 30 nested quote continuations split before a
+channel link. After the fix, 5,698 of 12,600 examples matched Django on
+HTML and attachment paths. The rest were delegated. The TLS rehearsal
+tested case-insensitive topic history, an explicit empty-topic link,
+and a protected message before and after the sender received a receipt.
+It checked rollback and 210 owner events on 621 requests. Accounting
+checked 57 charges and activities on 57 requests, including 24 owner
+events. Both Clippy configurations, focused type and lint checks,
+405 Rust tests (17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with a channel link took 13.35 ms in Rust and 25.38 ms in Django.
+A session edit to a topic link took 15.56 ms and 49.94 ms respectively.
+The benchmark checked routing, saved text and HTML, ignored parameters
+and owner events.

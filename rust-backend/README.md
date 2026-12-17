@@ -924,6 +924,16 @@ or multiple distinct group permission errors go to Django.
 System group labels use the Markdown worker's English default even
 on localized requests. Permission errors retain the raw group name.
 
+Channel links such as `#**Denmark**`, `#**Denmark>release**` and
+`#**Denmark>release@42**` require an exact channel name and content
+access for the sender. A bot cannot use its owner's subscription for
+this lookup. Topic links without a message ID use the latest matching
+message in public history or the sender's latest matching receipt in
+protected history. Explicit IDs keep their original digits. The
+writer needs read access to `zulip.zerver_usermessage`. Unknown or
+inaccessible channels, nonempty topics in empty-topic-only channels
+and scans above 64 channel candidates or 16 topics go to Django.
+
 Ordered lists preserve the initial number, including Persian digits
 and leading zeros. Unordered lists can mix `*`, `+` and `-` markers.
 Rust handles continuation lines, blank lines between items and nested

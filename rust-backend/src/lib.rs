@@ -53,7 +53,7 @@ mod markdown_blocks;
 #[cfg(any(feature = "http", feature = "python"))]
 mod markdown_blockquotes;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "python", feature = "http", test))]
 mod markdown_channel_links;
 
 #[cfg(feature = "native-markdown")]
@@ -188,7 +188,7 @@ mod markdown_whitespace;
 #[cfg(any(feature = "http", feature = "python"))]
 mod memcached;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod mention_data;
 
 #[cfg(any(feature = "http", feature = "python", test))]
