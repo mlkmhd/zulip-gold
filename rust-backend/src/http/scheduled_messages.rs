@@ -191,17 +191,18 @@ pub(super) enum RescheduleOutcome {
     NotUpdated,
 }
 
-pub(super) async fn read_message(
+pub(super) async fn read_job(
     transaction: &Transaction<'_>,
     user_id: i32,
     id: i64,
+    kind: JobKind,
 ) -> Result<ScheduledJob, Error> {
     static SELECT_SQL: LazyLock<String> =
         LazyLock::new(|| format!("{SELECT_JOB_FIELDS} WHERE m.id = $2 AND m.sender_id = $3"));
     let row = transaction
         .query_one(SELECT_SQL.as_str(), &[&STREAM, &id, &user_id])
         .await?;
-    ScheduledJob::from_row(&row, user_id, JobKind::Message)
+    ScheduledJob::from_row(&row, user_id, kind)
 }
 
 pub(super) async fn reschedule(
@@ -227,7 +228,9 @@ pub(super) async fn reschedule(
         .await?;
     let status: &str = status.try_get(0)?;
     let outcome = match status {
-        "updated" => RescheduleOutcome::Updated(read_message(&transaction, user_id, id).await?),
+        "updated" => {
+            RescheduleOutcome::Updated(read_job(&transaction, user_id, id, JobKind::Message).await?)
+        }
         "missing" => RescheduleOutcome::Missing,
         "delivered" => RescheduleOutcome::Delivered,
         _ => RescheduleOutcome::NotUpdated,

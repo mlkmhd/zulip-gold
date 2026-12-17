@@ -6,11 +6,12 @@ use super::{
     ScheduledWriteConfig,
     dm_recipient::group_recipient,
     form::Form,
+    reminder_write::ReminderWrite,
     scheduled_attachments,
     scheduled_body::{Body, Linkifiers},
     scheduled_bot_alert::BotAlert,
     scheduled_mentions::Mentions,
-    scheduled_messages,
+    scheduled_messages::{self, JobKind},
     scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
     scheduled_previews::{self, Thumbnail},
     scheduled_recipients::invalid_user,
@@ -53,6 +54,19 @@ pub(super) struct ScheduledWrite {
 }
 
 impl ScheduledWrite {
+    pub(super) fn reminder(sender: i32, content: String, config: ScheduledWriteConfig) -> Self {
+        Self {
+            id: None,
+            timestamp: None,
+            target: Some(Target::Direct(vec![sender])),
+            explicit_type: Some("direct"),
+            topic: None,
+            read_by_sender: Some(false),
+            content: Some(content),
+            config,
+        }
+    }
+
     pub fn from_form(form: &Form, id: Option<i64>, config: ScheduledWriteConfig) -> Option<Self> {
         // A physical POST can override the method before endpoint dispatch.
         if id.is_none() && form.post_value("method").is_some() {
@@ -649,9 +663,31 @@ impl<'a> Prepared<'a> {
 }
 
 impl Prepared<'_, Resolved> {
-    pub async fn save(
+    pub async fn save_message(
         self,
         request: &ScheduledWrite,
+        client: i32,
+        delivery: Option<SystemTime>,
+    ) -> Result<(i64, ScheduledJob), Error> {
+        self.save(request.id, request.read_by_sender, None, client, delivery)
+            .await
+    }
+
+    pub async fn save_reminder(
+        self,
+        request: &ReminderWrite,
+        client: i32,
+        delivery: SystemTime,
+    ) -> Result<(i64, ScheduledJob), Error> {
+        self.save(None, Some(false), Some(request), client, Some(delivery))
+            .await
+    }
+
+    async fn save(
+        self,
+        id: Option<i64>,
+        read_by_sender: Option<bool>,
+        reminder: Option<&ReminderWrite>,
         client: i32,
         delivery: Option<SystemTime>,
     ) -> Result<(i64, ScheduledJob), Error> {
@@ -662,7 +698,13 @@ impl Prepared<'_, Resolved> {
             topic,
             self_dm,
         } = self.destination;
-        let id = if let Some(id) = request.id {
+        let kind = if reminder.is_some() {
+            JobKind::Reminder
+        } else {
+            JobKind::Message
+        };
+        let editing = id.is_some();
+        let id = if let Some(id) = id {
             let (content, rendered) = self
                 .body
                 .as_ref()
@@ -682,7 +724,7 @@ impl Prepared<'_, Resolved> {
             id
         } else {
             let body = self.body.as_ref().expect("creation requires content");
-            let read = match request.read_by_sender {
+            let read = match read_by_sender {
                 Some(value) => value,
                 None if self_dm => false,
                 None => {
@@ -695,22 +737,26 @@ impl Prepared<'_, Resolved> {
                     default_read_by_sender(&row.try_get::<_, &str>(0)?.to_lowercase(), false)
                 }
             };
+            let target = reminder.map(|input| input.target);
+            let note = reminder.map(|input| input.note.as_str());
             tx.query_one(
                 "INSERT INTO zulip.zerver_scheduledmessage
                  (sender_id, recipient_id, realm_id, sending_client_id, subject, content, rendered_content,
                   scheduled_timestamp, request_timestamp, read_by_sender, delivery_type,
-                  delivered, failed, has_attachment, stream_id)
-                 VALUES ($1, $2, $3, $4, $9, $5, $6, $7, clock_timestamp(), $8, 1, false, false, false, $10)
+                  delivered, failed, has_attachment, stream_id, reminder_target_message_id, reminder_note)
+                 VALUES ($1, $2, $3, $4, $9, $5, $6, $7, clock_timestamp(), $8, $11,
+                         false, false, false, $10, $12, $13)
                  RETURNING id",
-                &[&self.sender, &recipient, &self.realm, &client, &body.content, &body.html, &delivery, &read, &topic, &stream],
+                &[&self.sender, &recipient, &self.realm, &client, &body.content, &body.html,
+                  &delivery, &read, &topic, &stream, &(kind as i16), &target, &note],
             ).await?.try_get(0)?
         };
         if let Some(body) = &self.body
-            && (request.id.is_some() || !body.uploads.is_empty())
+            && (editing || !body.uploads.is_empty())
         {
             scheduled_attachments::sync(&tx, id, self.sender, self.realm, &body.uploads).await?;
         }
-        let job = scheduled_messages::read_message(&tx, self.sender, id).await?;
+        let job = scheduled_messages::read_job(&tx, self.sender, id, kind).await?;
         tx.commit().await?;
         Ok((id, job))
     }
@@ -725,6 +771,7 @@ mod tests {
             bot_alerts: None,
             inline_image_preview: None,
             max_message_length: 10000,
+            reminder_note_limit: None,
             channels,
             cross_realm_bot_emails: None,
             realm_urls: Default::default(),

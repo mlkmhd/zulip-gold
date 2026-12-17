@@ -60,6 +60,7 @@ mod realm_emoji;
 pub mod realm_presence;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
+mod reminder_write;
 mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_body;
@@ -145,6 +146,7 @@ pub struct UserReadConfig<'a> {
 pub struct ScheduledWriteConfig {
     pub bot_alerts: Option<Arc<BotAlertConfig>>,
     pub max_message_length: usize,
+    pub reminder_note_limit: Option<usize>,
     pub inline_image_preview: Option<bool>,
     pub channels: bool,
     pub cross_realm_bot_emails: Option<Arc<HashSet<String>>>,
@@ -294,6 +296,10 @@ pub async fn router_with_user_reads(
     let user_topic_writes = config.user_topic_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
     let scheduled_writes_enabled = config.scheduled_writes.is_some();
+    let reminder_writes = config
+        .scheduled_writes
+        .as_ref()
+        .is_some_and(|writes| writes.reminder_note_limit.is_some());
     let scheduled_message_reschedules =
         config.scheduled_message_reschedules || scheduled_writes_enabled;
     let bot_storage_deletes = config.bot_storage_deletes;
@@ -359,6 +365,12 @@ pub async fn router_with_user_reads(
             .post(user_reads::create_scheduled_message)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     }
+    let mut reminders_route = get(user_reads::get);
+    if reminder_writes {
+        reminders_route = reminders_route
+            .post(user_reads::create_reminder)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    }
     let mut routes = Router::new()
         .route(
             user_reads::ALERT_WORDS_PATH,
@@ -392,7 +404,7 @@ pub async fn router_with_user_reads(
         .route(channel_folders::PATH, get(user_reads::get))
         .route(bot_storage::PATH, bot_storage_route.clone())
         .route(scheduled_messages::PATH, scheduled_route.clone())
-        .route(scheduled_messages::REMINDERS_PATH, get(user_reads::get))
+        .route(scheduled_messages::REMINDERS_PATH, reminders_route.clone())
         .route("/health/rust-alert-words", get(user_reads::ready));
     if emoji_reads {
         routes = routes.route(realm_emoji::PATH, get(user_reads::get));
@@ -694,7 +706,11 @@ pub async fn router_with_user_reads(
             )
             .route(
                 scheduled_messages::SESSION_REMINDERS_PATH,
-                get(user_reads::get),
+                if web_writes_enabled {
+                    reminders_route
+                } else {
+                    get(user_reads::get)
+                },
             )
             .route(saved_snippets::SESSION_PATH, web_snippet_route);
     }

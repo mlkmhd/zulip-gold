@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۵۴ از ۱۷۱ عملیات OpenAPI (۳۱٫۶٪)
-و ۵۴ از ۱۹۰ عملیات صریح وب (۲۸٫۴٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۵۵ از ۱۷۱ عملیات OpenAPI (۳۲٫۲٪)
+و ۵۵ از ۱۹۰ عملیات صریح وب (۲۸٫۹٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -72,7 +72,8 @@
 | `GET /api/v1/channel_folders` و alias وب با `HEAD` متناظر                                                             | پوشه‌های سازمان با فیلتر بایگانی و ترتیب نمایش از PostgreSQL                                          | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `GET /api/v1/get_stream_id` و alias وب با `HEAD` متناظر                                                               | شناسهٔ کانال مجاز همان سازمان از نام، Basic/نشست، سهمیه و فعالیت                                      | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/users/me/{stream_id}/topics` با `HEAD` متناظر                                                            | تاریخچهٔ موضوع‌های مجاز با Basic Auth، سهمیه و فعالیت؛ alias وب در Django                             | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
-| `POST /api/v1/scheduled_messages` و `POST /api/v1/reminders` و aliasهای وب                                            | ایجاد پیام ساده در HTTP و درج گروهی در تراکنش Django                                                  | Rust آزمایشی برای پیام ساده و Django برای یادآور                                  | Django               |
+| `POST /api/v1/scheduled_messages` و alias وب                                                                        | ایجاد پیام پشتیبانی‌شده در HTTP و درج گروهی در تراکنش Django                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
+| `POST /api/v1/reminders` و alias وب                                                                                  | یادآوری پیام به خود، بررسی دسترسی، نقل‌قول و ثبت رویداد خصوصی                                         | Rust و nginx آزمایشی برای پیام به خود با واگذاری به Django                        | Django               |
 | `PATCH /api/v1/scheduled_messages/{scheduled_message_id}` و alias وب                                                  | تغییر زمان و ویرایش پیام ساده                                                                         | Rust آزمایشی برای تغییر زمان و پیام ساده                                          | Django               |
 | worker تحویل پیام‌های زمان‌بندی‌شده و یادآوری‌ها                                                                      | انتخاب و قفل کار آماده و ثبت نتیجه در PostgreSQL                                                      | پردازش Django با افزونهٔ اختیاری Rust                                             | Django               |
 | `GET /api/v1/scheduled_messages` و alias وب با `HEAD` متناظر                                                          | پیام‌های زمان‌بندی‌شدهٔ ارسال‌نشدهٔ کاربر از PostgreSQL                                               | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
@@ -802,7 +803,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/register`                                      | `register-queue`                       | `zerver.views.events_register.events_register_backend`                         | Django                         |
 | `POST`   | `/api/v1/register_client_device`                        | `register-client-device`               | `zerver.views.devices.register_device`                                         | Django                         |
 | `GET`    | `/api/v1/reminders`                                     | `get-reminders`                        | `zerver.views.scheduled_messages.fetch_reminders`                              | Rust اختیاری                   |
-| `POST`   | `/api/v1/reminders`                                     | `create-message-reminder`              | `zerver.views.reminders.create_reminders_message_backend`                      | Django با افزونهٔ اختیاری Rust |
+| `POST`   | `/api/v1/reminders`                                     | `create-message-reminder`              | `zerver.views.reminders.create_reminders_message_backend`                      | Rust آزمایشی برای پیام به خود |
 | `DELETE` | `/api/v1/reminders/{reminder_id}`                       | `delete-reminder`                      | `zerver.views.reminders.delete_reminder`                                       | Rust اختیاری                   |
 | `POST`   | `/api/v1/remotes/push/e2ee/register`                    | `register-remote-push-device`          | `zilencer.views.register_remote_push_device_for_e2ee_push_notification`        | Django (push)                  |
 | `POST`   | `/api/v1/remove_client_device`                          | `remove-client-device`                 | `zerver.views.devices.remove_device`                                           | Django                         |
@@ -1011,7 +1012,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Django                                                          |
 | `/json/register`                                      | `POST`                   | Django                                                          |
 | `/json/register_client_device`                        | `POST`                   | Django                                                          |
-| `/json/reminders`                                     | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django با درج اختیاری Rust     |
+| `/json/reminders`                                     | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی برای پیام به خود |
 | `/json/reminders/{reminder_id}`                       | `DELETE`                 | Rust اختیاری                                                    |
 | `/json/remove_client_device`                          | `POST`                   | Django                                                          |
 | `/json/saved_snippets`                                | `GET`, `POST`            | Rust اختیاری                                                    |

@@ -1776,7 +1776,7 @@ Enable either development flag independently. For nginx staging, include
 `scheduled-messages-map.conf` and `reminders-map.conf` in the HTTP context and
 the corresponding `*-routes.conf` files in `app.d/`. Confirm that the
 allowlisted host and port resolve to the same organization in both services.
-Creation and editing use Django. Each proxy keeps its existing `OPTIONS`
+These read maps send writes to Django. Each proxy keeps its existing `OPTIONS`
 handling. Per-item deletion has its own opt-in routing. To roll back either
 read, remove its development flag or the corresponding routes include and
 reload nginx after validation.
@@ -1827,6 +1827,29 @@ per ordinary read, and no charge or activity on Rust-down probes. Removing
 the existing reminder read include and reloading the private nginx
 restores Django while Rust stays stopped. This does not exercise delivery
 or deletion, browser login, or an actual staging or production deployment.
+
+## Create note-to-self reminders through Rust
+
+Set `ZULIP_RUST_REMINDER_NOTE_LIMIT` to Django's `MAX_REMINDER_NOTE_LENGTH`
+along with the [scheduled-write settings](#schedule-direct-messages-through-rust-http).
+Set `ZULIP_RUST_SCHEDULED_REALM_URLS` to the canonical organization origins.
+This enables `POST /api/v1/reminders` and the session alias `/json/reminders`
+when the listener has signed sessions and `ZULIP_RUST_WEB_POST_SCHEME` configured.
+The listener also needs read access to `zulip.zerver_message` and
+`zulip.zerver_usermessage`.
+
+The pilot handles English reminders for the account's own messages in a
+conversation with itself. The target needs a UserMessage row. The saved
+job retains the original note and target ID and sends the private
+`reminders/add` event after commit. Other conversations, languages,
+and Markdown that the scheduled writer delegates go to Django before
+quota or activity is recorded.
+
+In staging, use `reminders-write-map.conf` in place of the read map and
+include `reminders-routes.conf` in `app.d/`. Scope the map to the staging
+organization. Restore the read map, validate nginx and reload to roll back.
+Run `rust-backend/tests/check_reminder_write_workflow.py` with the same
+private fixture and arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
 
 ## Delete scheduled messages and reminders through Rust
 

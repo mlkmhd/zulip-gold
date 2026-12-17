@@ -22,6 +22,7 @@ pub(crate) fn widget_label(content: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn append_topic_link_label(output: &mut Vec<u8>, label: &[u8]) {
     let mut bytes = label.iter().copied().peekable();
     while let Some(byte) = bytes.next() {
@@ -42,6 +43,7 @@ pub(crate) fn append_topic_link_label(output: &mut Vec<u8>, label: &[u8]) {
     }
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn channel_topic_link_bytes(channel: &[u8], topic: &[u8], url: &[u8]) -> Vec<u8> {
     let mut link = b"[#".to_vec();
     append_topic_link_label(&mut link, channel);
@@ -53,6 +55,7 @@ pub(crate) fn channel_topic_link_bytes(channel: &[u8], topic: &[u8], url: &[u8])
     link
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn channel_topic_link(channel: &str, topic: &str, url: &str) -> String {
     String::from_utf8(channel_topic_link_bytes(
         channel.as_bytes(),
@@ -62,6 +65,7 @@ pub(crate) fn channel_topic_link(channel: &str, topic: &str, url: &str) -> Strin
     .expect("replacing ASCII characters preserves valid UTF-8")
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn direct_recipient_mentions<'a>(
     sender_id: i32,
     recipients: impl IntoIterator<Item = (i32, &'a str)>,

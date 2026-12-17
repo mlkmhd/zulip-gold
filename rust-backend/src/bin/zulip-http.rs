@@ -482,6 +482,9 @@ async fn user_read_router(
                         "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW",
                     )?,
                     max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
+                    reminder_note_limit: optional_env("ZULIP_RUST_REMINDER_NOTE_LIMIT")?
+                        .map(|value| value.parse())
+                        .transpose()?,
                     channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
                     cross_realm_bot_emails: optional_env("ZULIP_RUST_CROSS_REALM_BOT_EMAILS")?
                         .map(|value| {

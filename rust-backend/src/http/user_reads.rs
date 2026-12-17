@@ -43,6 +43,7 @@ use super::{
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
     realm_domains, realm_emoji,
+    reminder_write::{self, ReminderWrite},
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
     scheduled_parameters::{self, ParameterError},
@@ -124,6 +125,7 @@ enum WriteOperation<'a> {
     DeleteDraft(Option<i64>),
     DeleteScheduledJob(JobKind, Option<i64>),
     ScheduleMessage(&'a ScheduledWrite),
+    ScheduleReminder(&'a ReminderWrite),
     InvalidSchedule { create: bool, error: ParameterError },
     RescheduleMessage { id: i64, timestamp: i64 },
     DeleteBotStorage,
@@ -135,6 +137,7 @@ impl WriteOperation<'_> {
         matches!(
             self,
             Self::ScheduleMessage(ScheduledWrite { id: None, .. })
+                | Self::ScheduleReminder(_)
                 | Self::InvalidSchedule { create: true, .. }
                 | Self::CreateSnippet
                 | Self::CreateDrafts
@@ -1776,6 +1779,31 @@ pub(super) async fn create_scheduled_message(
     write_scheduled_message(state, peer, None, request).await
 }
 
+pub(super) async fn create_reminder(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if Locales::for_request(&headers) != "en" {
+        return reminder_write::django_fallback(browser);
+    }
+    let Some(form) = scheduled_messages::write_form(request).await else {
+        return reminder_write::django_fallback(browser);
+    };
+    let limit = state
+        .scheduled_writes
+        .as_ref()
+        .and_then(|config| config.reminder_note_limit)
+        .expect("reminder POST configured");
+    let Some(input) = ReminderWrite::from_form(&form, limit) else {
+        return reminder_write::django_fallback(browser);
+    };
+    let write = WriteOperation::ScheduleReminder(&input);
+    respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
+}
+
 pub(super) async fn edit_scheduled_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1830,6 +1858,37 @@ async fn write_scheduled_message(
 fn thumbnail_error(error: impl std::fmt::Display) -> ApiError {
     eprintln!("Could not confirm scheduled message thumbnail: {error}");
     ApiError::NotificationUnavailable
+}
+
+async fn prepare_scheduled_operation<'a>(
+    write: WriteOperation<'_>,
+    transaction: tokio_postgres::Transaction<'a>,
+    sender: i32,
+    realm: i32,
+    state: &UserReads,
+) -> Result<Preparation<'a>, ApiError> {
+    Ok(match write {
+        WriteOperation::ScheduleMessage(input) => {
+            input
+                .prepare(transaction, sender, realm, &state.locales)
+                .await?
+        }
+        WriteOperation::ScheduleReminder(input) => {
+            input
+                .prepare(
+                    transaction,
+                    sender,
+                    realm,
+                    state
+                        .scheduled_writes
+                        .as_ref()
+                        .expect("reminder POST configured"),
+                    &state.locales,
+                )
+                .await?
+        }
+        _ => unreachable!("only scheduled creates or edits prepare before charging quota"),
+    })
 }
 
 async fn require_scheduled_write<'a>(
@@ -2040,6 +2099,7 @@ async fn respond_with_target(
             Some(WriteOperation::DeleteDraft(_)) => "delete_draft",
             Some(WriteOperation::DeleteScheduledJob(kind, _)) => kind.delete_activity(),
             Some(WriteOperation::ScheduleMessage(input)) if input.id.is_none() => "create_scheduled_message_backend",
+            Some(WriteOperation::ScheduleReminder(_)) => "create_reminders_message_backend",
             Some(WriteOperation::InvalidSchedule { create: true, .. }) => "create_scheduled_message_backend",
             Some(WriteOperation::InvalidSchedule { create: false, .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
@@ -2098,9 +2158,9 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
-            if let Some(WriteOperation::ScheduleMessage(input)) = write {
+            if let Some(write @ (WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_))) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id, &state.locales).await?;
+                prepared = prepare_scheduled_operation(write, writer.transaction().await?, user.id, user.realm_id, &state).await?;
                 if matches!(prepared, Preparation::Delegate) {
                     delegate_scheduled = true;
                     return Ok(String::new());
@@ -2138,9 +2198,9 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
-            if let Some(WriteOperation::ScheduleMessage(input)) = write {
+            if let Some(write @ (WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_))) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id, &state.locales).await?;
+                prepared = prepare_scheduled_operation(write, writer.transaction().await?, user.id, user.realm_id, &state).await?;
                 if matches!(prepared, Preparation::Delegate) {
                     delegate_scheduled = true;
                     return Ok(String::new());
@@ -2382,15 +2442,19 @@ async fn respond_with_target(
                     })?;
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
             }
-            if let WriteOperation::ScheduleMessage(input) = write {
+            if matches!(write, WriteOperation::ScheduleMessage(_) | WriteOperation::ScheduleReminder(_)) {
+                let (timestamp, create) = match write {
+                    WriteOperation::ScheduleMessage(input) => (input.timestamp, input.id.is_none()),
+                    WriteOperation::ScheduleReminder(input) => (Some(input.timestamp), true),
+                    _ => unreachable!(),
+                };
                 // Django checks the edit header before the delivery time,
                 // but validates recipient shape only after locking the job.
                 let delivery = match prepared {
                     Preparation::BadHeader(_) => None,
-                    _ => input.timestamp.map(delivery_time).transpose()?,
+                    _ => timestamp.map(delivery_time).transpose()?,
                 };
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
-                let create = input.id.is_none();
                 let mut prepared = require_scheduled_write(prepared, create, activity).await?;
                 let alert = prepared.start_alert(&state.database, activity, create).await
                     .map_err(|_| ApiError::NotificationUnavailable)?;
@@ -2408,33 +2472,44 @@ async fn respond_with_target(
                 // Creation renders before entering the save transaction.
                 // Edits render inside it and enqueue thumbnails on commit.
                 let thumbnails = std::mem::take(&mut prepared.thumbnails);
-                if input.id.is_none() {
+                if create {
                     activity.enqueue_thumbnails(&thumbnails).await.map_err(thumbnail_error)?;
                 }
-                let (id, job) = prepared
-                    .save(input, client_id.expect("scheduled write client"), delivery)
-                    .await?;
+                let client = client_id.expect("scheduled write client");
+                let (id, job) = match write {
+                    WriteOperation::ScheduleMessage(input) => prepared.save_message(input, client, delivery).await?,
+                    WriteOperation::ScheduleReminder(input) => prepared.save_reminder(
+                        input, client, delivery.expect("reminder requires a delivery timestamp"),
+                    ).await?,
+                    _ => unreachable!(),
+                };
                 drop(scheduled_writer);
                 if let Some(alert) = alert {
                     alert.publish().await.map_err(|_| ApiError::NotificationUnavailable)?;
                 }
-                if input.id.is_some() {
+                if !create {
                     activity.enqueue_thumbnails(&thumbnails).await.map_err(thumbnail_error)?;
                 }
-                let (event, fields) = if input.id.is_some() {
+                let (event, fields, processed) = if matches!(write, WriteOperation::ScheduleReminder(_)) {
+                    (serde_json::json!({
+                        "type": "reminders", "op": "add", "reminders": [job],
+                    }), format!(",\"reminder_id\":{id}"), vec![
+                        reminder_write::MESSAGE_ID, scheduled_messages::DELIVERY_TIMESTAMP,
+                        reminder_write::NOTE, "client",
+                    ])
+                } else if !create {
                     (serde_json::json!({
                         "type": "scheduled_messages", "op": "update", "scheduled_message": job,
-                    }), String::new())
+                    }), String::new(), scheduled_messages::processed_parameters(&form, false))
                 } else {
                     (serde_json::json!({
                         "type": "scheduled_messages", "op": "add", "scheduled_messages": [job],
-                    }), format!(",\"scheduled_message_id\":{id}"))
+                    }), format!(",\"scheduled_message_id\":{id}"), scheduled_messages::processed_parameters(&form, true))
                 };
                 activity.notify_user(queue, user_id, event).await.map_err(|error| {
                     eprintln!("Could not confirm notification for scheduled message {id}: {error}");
                     ApiError::NotificationUnavailable
                 })?;
-                let processed = scheduled_messages::processed_parameters(&form, input.id.is_none());
                 let extra = ignored_parameters(&form, &processed);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{fields}{extra}}}\n"));
             }
@@ -2609,6 +2684,7 @@ async fn respond_with_target(
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
+                | WriteOperation::ScheduleReminder(_)
                 | WriteOperation::InvalidSchedule { .. }
                 | WriteOperation::RescheduleMessage { .. }
                 | WriteOperation::DeleteBotStorage
@@ -2679,7 +2755,11 @@ async fn respond_with_target(
     }
     .await;
     if delegate_scheduled {
-        return scheduled_messages::django_fallback(browser);
+        return if matches!(endpoint, Endpoint::Reminders) {
+            reminder_write::django_fallback(browser)
+        } else {
+            scheduled_messages::django_fallback(browser)
+        };
     }
     let mut response = match (data, asset_reply) {
         (Ok(_), Some(AssetReply::Image(bytes))) => (

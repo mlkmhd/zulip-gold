@@ -581,10 +581,10 @@ mod python_tex_checkpoint;
 #[cfg(feature = "python")]
 mod reminder_access;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod reminder_context;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 mod reminder_quote;
 
 #[cfg(any(feature = "http", feature = "python", test))]
