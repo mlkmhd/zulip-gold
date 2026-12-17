@@ -1387,6 +1387,7 @@ impl UserReads {
                         || settings.avatar_reset_cache_manifest.is_some()
                         || settings.attachment_delete_config.is_some()
                         || settings.attachment_upload.is_some()
+                        || settings.bot_create_policy.is_some()
                         || settings.group_membership_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
@@ -1494,6 +1495,9 @@ impl UserReads {
             }
             None if settings.user_create_policy.is_some() => {
                 return Err("Account creation requires ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.bot_create_policy.is_some() => {
+                return Err("Bot creation requires ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.dev_api_key_policy.is_some() => {
                 return Err("Development API-key exchange requires ZULIP_RUST_AMQP_URL".into());
