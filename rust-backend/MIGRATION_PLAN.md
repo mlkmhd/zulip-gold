@@ -47,7 +47,7 @@ names and conflicting topic aliases before validating delivery time.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code, nested fenced quotes and spoilers,
 multilingual text, combining marks, literal punctuation, Unicode and custom emoji,
-inline code with same-line backtick delimiters and literal attachment syntax,
+inline code spanning lines within paragraphs and literal attachment syntax,
 named and numeric HTML references in prose,
 automatic links for web addresses and email, explicit links with titles,
 channel and DM reply links with separate sender and excerpt fields,

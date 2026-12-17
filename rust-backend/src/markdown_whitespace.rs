@@ -58,7 +58,7 @@ pub(crate) fn normalize_joined_whitespace(source: &[u8], tab_length: i32) -> Vec
     expanded
 }
 
-pub(crate) fn normalized_lines(expanded: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(crate) fn normalized_lines(expanded: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
     expanded
         .split(|&byte| byte == b'\n')
         .enumerate()

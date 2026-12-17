@@ -174,6 +174,9 @@ fn inline(
             || (c == '@' && (line[i..].starts_with("@*") || line[i..].starts_with("@_*")))
     }) {
         let (before, token) = line.split_at(start);
+        if before.contains('\n') {
+            return None;
+        }
         markers.record(before);
         let explicit = token.starts_with('[') && before.ends_with('!');
         let before = if explicit {
@@ -218,8 +221,10 @@ fn inline(
             let matched = find_inline_code(token, 0)?;
             let code = matched.code?;
             let delimiter = matched.delimiter?;
-            // Django can close the full opening run on a later line.
-            if matched.start != 0 || code.starts_with('`') || code.chars().any(char::is_control) {
+            if matched.start != 0
+                || code.starts_with('`')
+                || code.chars().any(|ch| ch != '\n' && ch.is_control())
+            {
                 return None;
             }
             html.push_str("<code>");
@@ -246,6 +251,9 @@ fn inline(
             line = emphasis(context.emoji, html, token)?;
         }
         markers.record(&token[..token.len() - line.len()]);
+    }
+    if line.contains('\n') {
+        return None;
     }
     markers.record(line);
     autolinks::text(context, html, uploads, line, realm_url, at_start, true)
@@ -691,6 +699,66 @@ fn continues_block(row: &str) -> bool {
         && parse_fence_line(row).is_none()
 }
 
+// Locate the first opening run that has no full-width closer on this line.
+// A shorter Python backtracking match can be superseded by a later full run.
+fn open_code_delimiter(mut line: &str) -> Option<usize> {
+    while let Some(start) = line.find('`') {
+        let token = &line[start..];
+        let width = token.bytes().take_while(|&ch| ch == b'`').count();
+        let Some(matched) = find_inline_code(token, 0) else {
+            return Some(width);
+        };
+        let code = matched.code?;
+        if matched.start != 0 || matched.delimiter?.len() != width || code.starts_with('`') {
+            return Some(width);
+        }
+        line = &token[2 * width + code.len()..];
+    }
+    None
+}
+
+fn closes_code_delimiter(line: &str, width: usize) -> bool {
+    let mut run = 0;
+    for ch in line.bytes().chain(std::iter::once(b' ')) {
+        if ch == b'`' {
+            run += 1;
+        } else {
+            if run == width {
+                return true;
+            }
+            run = 0;
+        }
+    }
+    false
+}
+
+fn join_paragraph_code<'line, 'source>(
+    line: &'line str,
+    lines: &mut std::iter::Peekable<impl Iterator<Item = &'source str> + Clone>,
+) -> std::borrow::Cow<'line, str> {
+    let Some(width) = open_code_delimiter(line) else {
+        return std::borrow::Cow::Borrowed(line);
+    };
+    let mut joined = line.to_owned();
+    let mut remaining = lines.clone();
+    // These are paragraph continuations. Headings, rules, fences and list
+    // block boundaries must never satisfy an opener in this paragraph.
+    while let Some(next) = remaining.next_if(|row| {
+        continues_block(row)
+            && !row.starts_with('\x02')
+            && !row.trim_start_matches(' ').starts_with('>')
+            && list_kind(row).is_none()
+    }) {
+        joined.push('\n');
+        joined.push_str(next);
+        if closes_code_delimiter(next, width) {
+            *lines = remaining;
+            return std::borrow::Cow::Owned(joined);
+        }
+    }
+    std::borrow::Cow::Borrowed(line)
+}
+
 impl Body {
     pub fn denied_group(&self) -> Option<&str> {
         self.markers.denied_group.as_deref()
@@ -811,7 +879,7 @@ impl Body {
     }
 
     fn render_lines<'a>(
-        lines: impl Iterator<Item = &'a str>,
+        lines: impl Iterator<Item = &'a str> + Clone,
         realm_url: Option<&str>,
         context: &Inline<'_>,
         code_blocks: &[String],
@@ -975,7 +1043,7 @@ impl Body {
                     return None;
                 }
                 let (inner, files, used) = Self::render_lines(
-                    quoted.into_iter(),
+                    quoted.iter().copied(),
                     realm_url,
                     context,
                     code_blocks,
@@ -1004,6 +1072,7 @@ impl Body {
             if !paragraph && !html.is_empty() {
                 html.push('\n');
             }
+            let line = join_paragraph_code(line, &mut lines);
             html.push_str(if paragraph { "<br>\n" } else { "<p>" });
             paragraph = true;
             inline(
@@ -1011,7 +1080,7 @@ impl Body {
                 &mut html,
                 &mut uploads,
                 &mut markers,
-                line,
+                &line,
                 realm_url,
             )?;
         }
@@ -1382,6 +1451,23 @@ mod tests {
 
     fn render(raw: &str) -> Option<String> {
         Some(Body::parse(raw, 10000)?.html)
+    }
+
+    #[test]
+    fn paragraph_code_spans_preserve_line_breaks_and_skip_uploads() {
+        let source = "هر دو `` one`two\n <&> /user_uploads/1/file.txt\n end `` جمله\nکار";
+        let body = Body::parse(source, 500).unwrap();
+        assert_eq!(
+            body.html,
+            "<p>هر دو <code> one`two\n &lt;&amp;&gt; /user_uploads/1/file.txt\n end </code> جمله<br>\nکار</p>"
+        );
+        assert!(body.uploads.is_empty());
+        assert!(render("first `a\n\nend` after").is_none());
+        assert!(render("first `a\n# heading` after").is_none());
+        assert_eq!(
+            render("> Quote `first\n> second` end").unwrap(),
+            "<blockquote>\n<p>Quote <code>first\nsecond</code> end</p>\n</blockquote>",
+        );
     }
 
     #[test]

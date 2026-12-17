@@ -3339,6 +3339,19 @@ def exercise(
                     f"Code: `` {literal} ``{suffix}.",
                     f"<p>Code: <code> {literal} </code>{link}.</p>",
                 )
+            from zerver.lib.markdown import markdown_convert
+
+            for path, visible, source in (
+                (WEB, False, f"Code: `` `snippet`\n{document}\n<&> ``.\nNext line."),
+                (API, True, f"> Code: `first\n> {document}\n> last` and {document}."),
+            ):
+                rendered = markdown_convert(
+                    source,
+                    message_realm=owner.user.realm,
+                    acting_user=owner.user,
+                    no_previews=True,
+                ).rendered_content
+                check_document(path, visible, source, rendered)
             check_document(
                 WEB,
                 False,
@@ -3615,7 +3628,8 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (288 if channel_writes else 148 if direct_writes else 16)
+    expected_events = 292 if channel_writes else 152 if direct_writes else 16
+    assert events.count == expected_events, (events.count, expected_events)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
