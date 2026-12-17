@@ -2743,6 +2743,21 @@ one map for the shared location. Run `tests/check_realm_domain_writes.py
 --message-edits` in the isolated staging fixture to compare history,
 receipts, cache invalidation, events and rollback.
 
+## Report ordinary channel messages through Rust
+
+Rust can file an English report of a plain-text message in a public
+channel and send the reporter a private confirmation. It checks message
+access, uses the configured private moderation channel, and sends both
+messages as the configured notification bot. The writer records receipts,
+warms the message cache, and delivers the two events in order.
+
+Set `ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL` to Django's `NOTIFICATION_BOT`
+with the native send cache and existing cross-realm bot configuration.
+Enable `message-report-map.conf` and `message-report-routes.conf` in the
+staged proxy. Private source messages, unsupported markup, and realms
+with custom linkifiers use Django. Run
+`check_realm_domain_writes.py --message-report` to compare both aliases.
+
 ## Send test notifications through the remote push bouncer
 
 Set `ZULIP_RUST_PUSH_TEST_CONFIG` on installations using the remote push

@@ -9,7 +9,7 @@ use super::{
     activity::ActivityPublisher,
     form::Form,
     locale::Locales,
-    message_send::{Input, PreparedDirect},
+    message_send::{DirectMode, Input, PreparedDirect},
     realm_write::RealmWrite,
 };
 use crate::{
@@ -81,7 +81,14 @@ pub(super) async fn prepare<'a>(
     };
     let input = Input::internal_direct(content.into_owned(), recipient);
     let Some(message) = input
-        .prepare_direct(write.transaction, config, sender, realm, &[recipient], true)
+        .prepare_direct(
+            write.transaction,
+            config,
+            sender,
+            realm,
+            &[recipient],
+            DirectMode::Welcome,
+        )
         .await?
     else {
         return Ok(None);

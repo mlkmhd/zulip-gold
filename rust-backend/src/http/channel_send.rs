@@ -58,6 +58,26 @@ pub(super) struct Target {
 }
 
 impl Target {
+    pub(super) fn internal_report(stream: i64, topic: String) -> Self {
+        Self {
+            address: Address::Id(stream),
+            topic,
+            legacy_subject: false,
+        }
+    }
+
+    pub(super) async fn prepare_report<'tx>(
+        &self,
+        tx: Transaction<'tx>,
+        config: &ScheduledWriteConfig,
+        sender: i32,
+        realm: i32,
+        body: Body,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
+        self.prepare_inner(tx, config, sender, realm, "", Some(body))
+            .await
+    }
+
     pub fn from_form(form: &Form) -> Option<Self> {
         let raw_address = form.value("to")?;
         let address = serde_json::from_str::<Value>(raw_address)
@@ -110,6 +130,20 @@ impl Target {
         realm: i32,
         content: &str,
     ) -> Result<Option<Prepared<'tx>>, Error> {
+        self.prepare_inner(tx, config, sender, realm, content, None)
+            .await
+    }
+
+    async fn prepare_inner<'tx>(
+        &self,
+        tx: Transaction<'tx>,
+        config: &ScheduledWriteConfig,
+        sender: i32,
+        realm: i32,
+        content: &str,
+        report: Option<Body>,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
+        let internal = report.is_some();
         let Some(origin) = config.realm_urls.get(&realm) else {
             return Ok(None);
         };
@@ -161,22 +195,39 @@ impl Target {
                     CASE WHEN u.id = $1 THEN
                         ARRAY(SELECT user_profile_id FROM zulip.zerver_muteduser WHERE muted_user_id = u.id)
                     END AS muted,
-                    sub.is_muted, COALESCE(t.visibility_policy, 0::smallint) AS visibility,
+                    sub.id IS NOT NULL AS subscribed,
+                    COALESCE(sub.is_muted, false) AS is_muted,
+                    COALESCE(t.visibility_policy, 0::smallint) AS visibility,
                     COALESCE(sub.push_notifications, u.enable_stream_push_notifications) AS channel_push,
                     COALESCE(sub.email_notifications, u.enable_stream_email_notifications) AS channel_email,
                     u.enable_followed_topic_push_notifications AS followed_push,
                     u.enable_followed_topic_email_notifications AS followed_email
-             FROM zulip.zerver_subscription sub
-             JOIN zulip.zerver_userprofile u ON u.id = sub.user_profile_id
+             FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
+             LEFT JOIN zulip.zerver_subscription sub ON sub.user_profile_id = u.id
+               AND sub.recipient_id = $2 AND sub.active AND sub.is_user_active
              LEFT JOIN zulip.zerver_usertopic t ON t.user_profile_id = u.id AND t.stream_id = $3
                AND upper(t.topic_name) = upper($4::text)
-             WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active
+             WHERE sub.id IS NOT NULL OR ($5::boolean AND u.id = $1)
              ORDER BY u.id",
-            &[&sender, &recipient, &stream, &self.topic],
+            &[&sender, &recipient, &stream, &self.topic, &internal],
         ).await?;
         let mut members = Vec::with_capacity(profiles.len());
-        for profile in &profiles {
+        let mut sender_index = None;
+        for (index, profile) in profiles.iter().enumerate() {
+            let id: i32 = profile.try_get("id")?;
+            if id == sender {
+                sender_index = Some(index);
+                if internal {
+                    if profile.try_get::<_, bool>("subscribed")?
+                        || !profile.try_get::<_, bool>("is_bot")?
+                        || !profile.try_get::<_, bool>("is_active")?
+                    {
+                        return Ok(None);
+                    }
+                    continue;
+                }
+            }
             if profile.try_get::<_, i32>("realm_id")? != realm
                 || !profile.try_get::<_, bool>("is_active")?
                 || profile.try_get::<_, bool>("is_bot")?
@@ -185,18 +236,26 @@ impl Target {
             {
                 return Ok(None);
             }
-            members.push(profile.try_get::<_, i32>("id")?);
+            members.push(id);
         }
-        let Ok(sender_index) = members.binary_search(&sender) else {
+        let Some(sender_index) = sender_index else {
             return Ok(None);
         };
         let profile = &profiles[sender_index];
-        if profile.try_get::<_, i16>("role")? == 600
-            || !matches!(
-                scheduled_permissions::channel(&tx, sender, realm, stream, &self.topic, &mut None)
+        if !internal
+            && (profile.try_get::<_, i16>("role")? == 600
+                || !matches!(
+                    scheduled_permissions::channel(
+                        &tx,
+                        sender,
+                        realm,
+                        stream,
+                        &self.topic,
+                        &mut None
+                    )
                     .await?,
-                Decision::Checked(_)
-            )
+                    Decision::Checked(_)
+                ))
         {
             return Ok(None);
         }
@@ -204,11 +263,22 @@ impl Target {
         let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
-        let automatic_visibility =
-            automatic_topic_visibility(&tx, profile, recipient, realm, &self.topic, shared_history)
-                .await?;
-        let Some(body) = render_body(&tx, config, realm, sender, content, origin).await? else {
-            return Ok(None);
+        let (body, automatic_visibility) = if let Some(body) = report {
+            (body, None)
+        } else {
+            let visibility = automatic_topic_visibility(
+                &tx,
+                profile,
+                recipient,
+                realm,
+                &self.topic,
+                shared_history,
+            )
+            .await?;
+            let Some(body) = render_body(&tx, config, realm, sender, content, origin).await? else {
+                return Ok(None);
+            };
+            (body, visibility)
         };
         let filters = tx.query(
             r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter WHERE realm_id=$1 ORDER BY "order""#,
@@ -217,7 +287,8 @@ impl Target {
         let Some(links) = topic_links(&self.topic, &filters) else {
             return Ok(None);
         };
-        let Some(alerts) = message_alert_words::matching_recipients(&tx, &members, content).await?
+        let Some(alerts) =
+            message_alert_words::matching_recipients(&tx, &members, &body.content).await?
         else {
             return Ok(None);
         };
@@ -316,22 +387,28 @@ impl Prepared<'_> {
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
     ) -> Result<Sent, SendError> {
-        let sender = self.members[self.sender_index];
         let profile = &self.profiles[self.sender_index];
+        let sender: i32 = profile.try_get("id")?;
         let others: Vec<_> = self
             .members
             .iter()
             .copied()
             .filter(|id| *id != sender)
             .collect();
-        let ordered: Vec<_> = std::iter::once(sender).chain(set_order(&others)).collect();
+        let ordered: Vec<_> = self
+            .members
+            .contains(&sender)
+            .then_some(sender)
+            .into_iter()
+            .chain(set_order(&others))
+            .collect();
         let queues = activity
             .notification_queues(self.realm, &ordered)
             .await
             .ok_or("no channel queues")?;
         let cached = MessageWrite {
             sender,
-            sender_realm: self.realm,
+            sender_realm: profile.try_get("realm_id")?,
             realm: self.realm,
             recipient: self.recipient,
             body: &self.body,
@@ -342,7 +419,7 @@ impl Prepared<'_> {
         .await?;
         let id = cached.id;
         let mut muted: Vec<i32> = profile.try_get("muted")?;
-        if input.read_by_sender(client.1) {
+        if self.members.contains(&sender) && input.read_by_sender(client.1) {
             muted.push(sender);
         }
         write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
@@ -359,7 +436,11 @@ impl Prepared<'_> {
         let mut push_disabled = Vec::new();
         let mut email_disabled = Vec::new();
         let mut devices = Vec::new();
-        for (&member, profile) in self.members.iter().zip(&self.profiles) {
+        for profile in &self.profiles {
+            if !profile.try_get::<_, bool>("subscribed")? {
+                continue;
+            }
+            let member: i32 = profile.try_get("id")?;
             let visibility: i16 = profile.try_get("visibility")?;
             let enabled =
                 visibility != 1 && (!profile.try_get::<_, bool>("is_muted")? || visibility == 2);

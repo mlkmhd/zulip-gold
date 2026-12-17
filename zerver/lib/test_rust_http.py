@@ -54,6 +54,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_MESSAGE_FETCH_READ", None)
     env.pop("ZULIP_RUST_MESSAGE_SEND_CACHE", None)
     env.pop("ZULIP_RUST_WELCOME_BOT_EMAIL", None)
+    env.pop("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL", None)
     env.pop("ZULIP_RUST_CHANNEL_EMAIL_GATEWAY", None)
     env.pop("ZULIP_RUST_BOT_READS", None)
     env.pop("ZULIP_RUST_PROFILE_FIELD_WRITES", None)

@@ -335,6 +335,7 @@ def main() -> None:
         "--flag-narrow", action="store_true", help="replay flag updates in a message narrow"
     )
     additional.add_argument("--welcome-message", action="store_true")
+    additional.add_argument("--message-report", action="store_true")
     additional.add_argument("--onboarding-write", action="store_true")
     additional.add_argument("--zcommand", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
@@ -1008,6 +1009,13 @@ def main() -> None:
         from check_onboarding_write import onboarding_environment as cache_environment
 
         flag, routes_map, check = ONBOARDING_CONFIG, ONBOARDING_MAP, exercise_onboarding
+    elif args.message_report:
+        from check_message_report import CONFIG
+        from check_message_report import MAP as REPORT_MAP
+        from check_message_report import exercise as exercise_reports
+        from check_message_report import report_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, REPORT_MAP, exercise_reports
     elif args.welcome_message:
         from check_welcome_message import CONFIG as WELCOME_CONFIG
         from check_welcome_message import MAP as WELCOME_MAP

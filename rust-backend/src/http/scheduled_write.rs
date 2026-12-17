@@ -737,6 +737,7 @@ mod tests {
             render_preview: false,
             send_cache: None,
             welcome_bot: None,
+            message_report_bot: None,
             bot_alerts: None,
             inline_image_preview: None,
             video_preview_proxy: None,

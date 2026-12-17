@@ -636,6 +636,10 @@ async fn user_read_router(
         return Err("Invitation-list policy does not match the authorized deployment host".into());
     }
     let welcome_bot = optional_env("ZULIP_RUST_WELCOME_BOT_EMAIL")?;
+    let message_report_bot = optional_env("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL")?;
+    if message_report_bot.is_some() && send_cache.is_none() {
+        return Err("Message reporting requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
+    }
     if welcome_bot.is_some() && send_cache.is_none() {
         return Err("Welcome message testing requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
     }
@@ -669,6 +673,7 @@ async fn user_read_router(
                     render_preview,
                     send_cache,
                     welcome_bot,
+                    message_report_bot,
                     bot_alerts: optional_env("ZULIP_RUST_SCHEDULED_BOT_ALERTS")?
                         .map(|value| {
                             serde_json::from_str::<_zulip_backend::http::BotAlertConfig>(&value)

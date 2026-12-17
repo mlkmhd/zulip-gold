@@ -77,6 +77,12 @@ impl MessageSendCache {
     }
 }
 
+pub(super) enum DirectMode {
+    User,
+    Welcome,
+    Report(Body),
+}
+
 enum Target {
     Direct(Vec<i32>),
     DirectEmails(Vec<String>),
@@ -142,14 +148,21 @@ impl Input {
     ) -> Result<Option<Prepared<'tx>>, Error> {
         let outcome = match &self.target {
             Target::Direct(recipients) => self
-                .prepare_direct(transaction, config, sender, realm, recipients, false)
+                .prepare_direct(
+                    transaction,
+                    config,
+                    sender,
+                    realm,
+                    recipients,
+                    DirectMode::User,
+                )
                 .await?
                 .map(Prepared::Direct),
             Target::DirectEmails(emails) => {
                 let Some(ids) = direct_email_ids(&transaction, config, realm, emails).await? else {
                     return Ok(None);
                 };
-                self.prepare_direct(transaction, config, sender, realm, &ids, false)
+                self.prepare_direct(transaction, config, sender, realm, &ids, DirectMode::User)
                     .await?
                     .map(Prepared::Direct)
             }
@@ -191,8 +204,10 @@ impl Input {
         sender: i32,
         realm: i32,
         recipients: &[i32],
-        internal: bool,
+        mode: DirectMode,
     ) -> Result<Option<PreparedDirect<'tx>>, Error> {
+        let internal = !matches!(mode, DirectMode::User);
+        let disable_external_notifications = matches!(mode, DirectMode::Welcome);
         if recipients.is_empty() {
             return Ok(None);
         }
@@ -204,7 +219,10 @@ impl Input {
             .send_cache
             .as_ref()
             .expect("message sends configured");
-        if !internal && members.len() > 1 && cache.offline_threshold_secs.is_none() {
+        if !disable_external_notifications
+            && members.len() > 1
+            && cache.offline_threshold_secs.is_none()
+        {
             return Ok(None);
         }
         let Some(origin) = config.realm_urls.get(&realm) else {
@@ -263,10 +281,16 @@ impl Input {
                 _ => return Ok(None),
             }
         }
-        let Some(body) =
-            render_body(&transaction, config, realm, sender, &self.content, origin).await?
-        else {
-            return Ok(None);
+        let body = match mode {
+            DirectMode::Report(body) => body,
+            _ => {
+                let Some(body) =
+                    render_body(&transaction, config, realm, sender, &self.content, origin).await?
+                else {
+                    return Ok(None);
+                };
+                body
+            }
         };
         let Some(alerts) =
             message_alert_words::matching_recipients(&transaction, &members, &self.content).await?
@@ -277,6 +301,7 @@ impl Input {
             alerts,
             realm,
             internal,
+            disable_external_notifications,
             transaction,
             origin: origin.clone(),
             body,
@@ -402,6 +427,7 @@ impl Prepared<'_> {
 pub(super) struct PreparedDirect<'a> {
     realm: i32,
     internal: bool,
+    disable_external_notifications: bool,
     alerts: Vec<i32>,
     transaction: Transaction<'a>,
     origin: String,
@@ -472,7 +498,7 @@ impl PreparedDirect<'_> {
             }
             Ok(set_order(&selected).collect())
         };
-        let idle = if self.internal {
+        let idle = if self.disable_external_notifications {
             Vec::new()
         } else {
             self.idle_recipients(user, &muted, cache.offline_threshold_secs)
@@ -493,7 +519,7 @@ impl PreparedDirect<'_> {
             "muted_sender_user_ids": set_order(&muted).collect::<Vec<_>>(),
             "all_bot_user_ids": if self.internal {vec![user]} else {vec![]},
             "push_device_registered_user_ids": selected("device", true)?,
-            "disable_external_notifications": self.internal,
+            "disable_external_notifications": self.disable_external_notifications,
         });
         input.add_local_fields(&mut event);
         cache.warm(id, bytes).await;

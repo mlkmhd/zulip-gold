@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۴ از ۱۷۱ عملیات OpenAPI (۹۵٫۹٪) و ۱۷۸ از ۱۹۰ عملیات صریح
-وب (۹۳٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۵ از ۱۷۱ عملیات OpenAPI (۹۶٫۵٪) و ۱۷۹ از ۱۹۰ عملیات صریح
+وب (۹۴٫۲٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -123,6 +123,7 @@
 | `PATCH /api/v1/bots/{id}` و alias وب | تنظیم کانال‌های ارسال و رویداد پیش‌فرض و اشتراک عمومی ربات، ممیزی و رویداد با رعایت دسترسی کانال خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/api_key/regenerate` و `POST /api/v1/bots/{id}/api_key/regenerate` با alias وب ربات               | تولید کلید، ثبت ممیزی، پاک‌سازی نشست دستگاه و کش اعتبارسنجی، پیام حذف توکن‌های push                  | Rust و nginx آزمایشی با واگذاری به Django                                           | Django               |
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
+| `POST /api/v1/messages/{message_id}/report` و alias وب | گزارش متن سادهٔ کانال عمومی، تحویل در کانال خصوصی مدیران و تأیید خصوصی گزارش‌دهنده | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/register` و alias وب | تخصیص صف واقعی Tornado، وضعیت اولیهٔ انتخاب‌شدهٔ پیام، واژهٔ هشدار، متن ذخیره‌شده، ارسال زمان‌بندی‌شده و یادآور | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/onboarding_steps` و alias وب | ثبت مرحلهٔ آشنایی، رویداد خصوصی و پیام زمان‌بندی‌شدهٔ ربات برای یادآور ویدیو | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/mobile_push/test_notification` و alias وب | اعلان آزمایشی APNs و FCM برای دستگاه‌های کاربر و تطبیق پاسخ پراکسی | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -823,7 +824,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/messages/{message_id}/reactions`               | `remove-reaction`                      | `zerver.views.reactions.remove_reaction`                                       | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/messages/{message_id}/reactions`               | `add-reaction`                         | `zerver.views.reactions.add_reaction`                                          | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/messages/{message_id}/read_receipts`           | `get-read-receipts`                    | `zerver.views.read_receipts.read_receipts`                                     | Rust اختیاری                   |
-| `POST`   | `/api/v1/messages/{message_id}/report`                  | `report-message`                       | `zerver.views.message_report.report_message_backend`                           | Django                         |
+| `POST`   | `/api/v1/messages/{message_id}/report`                  | `report-message`                       | `zerver.views.message_report.report_message_backend`                           | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/messages/{message_id}/typing`                  | `set-typing-status-for-message-edit`   | `zerver.views.typing.send_message_edit_notification_backend`                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/mobile_push/e2ee/test_notification`            | `e2ee-test-notify`                     | `zerver.views.push_notifications.send_e2ee_test_push_notification_api`         | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/mobile_push/register`                          | `register-push-device`                 | `zerver.views.push_notifications.register_push_device`                         | Rust آزمایشی با واگذاری       |
@@ -1039,7 +1040,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/{message_id}/history`                 | `GET`                    | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/messages/{message_id}/reactions`               | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/{message_id}/read_receipts`           | `GET`                    | Rust اختیاری                                                    |
-| `/json/messages/{message_id}/report`                  | `POST`                   | Django                                                          |
+| `/json/messages/{message_id}/report`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/{message_id}/typing`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mobile_push/e2ee/test_notification`            | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mobile_push/register`                          | `POST`                   | Rust آزمایشی با واگذاری                                        |

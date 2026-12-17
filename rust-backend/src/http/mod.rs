@@ -82,6 +82,7 @@ mod message_interaction_write;
 mod message_read_all;
 mod message_read_write;
 mod message_render;
+mod message_report;
 mod message_send;
 mod multiuse_invite_write;
 mod welcome_message;
@@ -315,6 +316,7 @@ pub struct ScheduledWriteConfig {
     pub render_preview: bool,
     pub send_cache: Option<MessageSendCache>,
     pub welcome_bot: Option<String>,
+    pub message_report_bot: Option<String>,
     pub bot_alerts: Option<Arc<BotAlertConfig>>,
     pub max_message_length: usize,
     pub reminder_note_limit: Option<usize>,
@@ -648,6 +650,13 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.welcome_bot.is_some());
+    let message_reports = config
+        .scheduled_writes
+        .as_ref()
+        .is_some_and(|writes| writes.message_report_bot.is_some());
+    if message_reports && !message_sends {
+        return Err("Message reports require native message sending".into());
+    }
     if welcome_messages && !message_sends {
         return Err("Welcome message testing requires the message send cache".into());
     }
@@ -1220,6 +1229,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_fetch_read::PATH, send.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, send);
+        }
+    }
+    if message_reports {
+        let report =
+            post(user_reads::report_message).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route("/api/v1/messages/{id}/report", report.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route("/json/messages/{id}/report", report);
         }
     }
     if welcome_messages {

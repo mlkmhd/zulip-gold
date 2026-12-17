@@ -133,8 +133,8 @@ use super::{
     visible_target::event_viewers,
 };
 use super::{
-    event_register, invite_create, oauth_video_call, realm_deactivate, video_call_create,
-    welcome_message,
+    event_register, invite_create, message_report, oauth_video_call, realm_deactivate,
+    video_call_create, welcome_message,
 };
 
 use super::{api_jwt, dev_api_key, onboarding_write, password_api_key, push_e2ee_test, push_test};
@@ -187,6 +187,7 @@ enum Endpoint {
     MessageRender,
     SendMessage,
     WelcomeMessage,
+    MessageReport,
     MessageContentWrite,
     MessageDeleteWrite,
     TopicDeleteWrite,
@@ -314,6 +315,7 @@ enum WriteOperation<'a> {
     RenderMessage(&'a str),
     SendMessage(&'a message_send::Input),
     SendWelcomeMessage(&'a str),
+    MessageReport(&'a message_report::Input),
     CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
     OAuthVideoCall(&'a oauth_video_call::Input),
     RegisterEvents(&'a event_register::Input),
@@ -391,6 +393,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::SendWelcomeMessage(_)
+                | Self::MessageReport(_)
                 | Self::CreateVideoCall(..)
                 | Self::OAuthVideoCall(_)
                 | Self::RegisterEvents(_)
@@ -482,6 +485,7 @@ impl Endpoint {
             Self::MessageRender => "render_message_backend",
             Self::SendMessage => "send_message_backend",
             Self::WelcomeMessage => "send_test_welcome_bot_custom_message",
+            Self::MessageReport => "report_message_backend",
             Self::MessageContentWrite => "update_message_backend",
             Self::MessageDeleteWrite => "delete_message_backend",
             Self::TopicDeleteWrite => "delete_in_topic",
@@ -783,6 +787,7 @@ impl Endpoint {
             | Self::MessageRender
             | Self::SendMessage
             | Self::WelcomeMessage
+            | Self::MessageReport
             | Self::MessageContentWrite
             | Self::MessageDeleteWrite
             | Self::TopicDeleteWrite
@@ -6267,6 +6272,34 @@ pub(super) async fn send_message(
     .await
 }
 
+pub(super) async fn report_message(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(id) = id.parse() else {
+        return message_report::django_fallback(browser);
+    };
+    let Ok(form) = Form::parse(request).await else {
+        return message_report::django_fallback(browser);
+    };
+    let Some(input) = message_report::Input::from_form(id, &form) else {
+        return message_report::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::MessageReport(&input), Ok(form))),
+        Some(Endpoint::MessageReport),
+    )
+    .await
+}
+
 pub(super) async fn send_welcome_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -6748,7 +6781,7 @@ async fn respond_with_target(
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
-            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_)) => endpoint.activity_name(),
+            Some(WriteOperation::RenderMessage(_) | WriteOperation::SendMessage(_) | WriteOperation::SendWelcomeMessage(_) | WriteOperation::MessageReport(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageFlags(_) | WriteOperation::WriteMessageNarrowFlags(..)) => endpoint.activity_name(),
             Some(WriteOperation::MarkChannelRead(selection)) => selection.activity_name(),
             Some(WriteOperation::MarkAllRead) => "mark_all_as_read",
@@ -6796,6 +6829,9 @@ async fn respond_with_target(
         let mut prepared_send = None;
         let mut welcome_writer = None;
         let mut prepared_welcome = None;
+        let mut report_writer = None;
+        let mut confirmation_writer = None;
+        let mut prepared_report = None;
         let mut prepared_oauth = None;
         let mut typing_notice = None;
         let mut history = None;
@@ -7197,6 +7233,26 @@ async fn respond_with_target(
                 let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
                 if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::MessageReport(input)) = write {
+                let config = state.scheduled_writes.as_ref().expect("message reports configured");
+                let bot = config.message_report_bot.as_deref().expect("reporting bot configured");
+                let (Ok(writer), Ok(confirmation)) = tokio::join!(
+                    state.database.independent_client(), state.database.independent_client(),
+                ) else {
+                    delegate = true;
+                    return Ok(String::new());
+                };
+                let writer = report_writer.insert(writer);
+                let confirmation = confirmation_writer.insert(confirmation);
+                prepared_report = message_report::prepare(
+                    (writer.transaction().await?, confirmation.transaction().await?), config,
+                    bot, (user.id, user.realm_id), input,
+                ).await?;
+                if prepared_report.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7728,6 +7784,26 @@ async fn respond_with_target(
                 let writer = send_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_send = input.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
                 if prepared_send.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::MessageReport(input)) = write {
+                let config = state.scheduled_writes.as_ref().expect("message reports configured");
+                let bot = config.message_report_bot.as_deref().expect("reporting bot configured");
+                let (Ok(writer), Ok(confirmation)) = tokio::join!(
+                    state.database.independent_client(), state.database.independent_client(),
+                ) else {
+                    delegate = true;
+                    return Ok(String::new());
+                };
+                let writer = report_writer.insert(writer);
+                let confirmation = confirmation_writer.insert(confirmation);
+                prepared_report = message_report::prepare(
+                    (writer.transaction().await?, confirmation.transaction().await?), config,
+                    bot, (user.id, user.realm_id), input,
+                ).await?;
+                if prepared_report.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -8583,6 +8659,16 @@ async fn respond_with_target(
                 })?;
                 let extra = ignored_parameters(&form, message_content_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"detached_uploads\":[]{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_report {
+                let config = state.scheduled_writes.as_ref().expect("message reports configured");
+                let activity = state.activity.as_ref().expect("reports require RabbitMQ");
+                prepared.send(config, activity).await.map_err(|error| {
+                    eprintln!("Message report failed for {user_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, message_report::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let Some(prepared) = prepared_welcome {
                 let config = state.scheduled_writes.as_ref().expect("welcome messages configured");
@@ -9520,6 +9606,7 @@ async fn respond_with_target(
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::SendMessage(_)
                 | WriteOperation::SendWelcomeMessage(_)
+                | WriteOperation::MessageReport(_)
                 | WriteOperation::CreateVideoCall(..)
                 | WriteOperation::OAuthVideoCall(_)
                 | WriteOperation::RegisterEvents(_)
@@ -9677,6 +9764,7 @@ async fn respond_with_target(
             | Endpoint::MessageDeleteWrite => read_message::django_fallback(browser),
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
             Endpoint::WelcomeMessage => welcome_message::django_fallback(browser),
+            Endpoint::MessageReport => message_report::django_fallback(browser),
             Endpoint::FetchMessages | Endpoint::SendMessage => {
                 message_fetch_read::django_fallback(browser)
             }
@@ -10078,6 +10166,7 @@ fn error_response(
             | Endpoint::MessageRender
             | Endpoint::SendMessage
             | Endpoint::WelcomeMessage
+            | Endpoint::MessageReport
             | Endpoint::MessageFlags
             | Endpoint::MessageFlagsNarrow
             | Endpoint::MarkChannelRead
