@@ -13647,3 +13647,21 @@ for Django and 13.20 ms for Rust. Editing the mixed caption over the
 browser alias took 29.18 ms and 12.45 ms. The same upload appeared twice
 in the revised HTML and once in the attachment relation. The regression
 suite passed 345 Rust tests with 17 ignored and 311 Django tests.
+
+### Scheduled channel errors over Rust HTTP
+
+The private rehearsal passed 277 TLS requests and 78 owner events.
+It checked the missing channel ID and error code, archive status, guest
+access, both restrictive topic policies and the precedence of posting
+and topic creation denials. Invalid topic characters returned the same
+one-based position in English and Persian on both aliases. A simultaneous
+topic error preceded a missing channel. The rejected writes left the
+scheduled message unchanged and did not publish an owner event.
+The separate Redis and RabbitMQ run verified 30 charges and activity
+records, 21 successful writes and 21 owner events across the routing
+change and rollback.
+
+Over 24 warmed POST samples per case without rate limiting or concurrent
+compilation, the median Django and Rust times were 10.38 and 5.02 ms for
+a missing channel on the API and 6.79 and 4.43 ms for an invalid topic
+on the browser alias. Bot owner notices still require Django.

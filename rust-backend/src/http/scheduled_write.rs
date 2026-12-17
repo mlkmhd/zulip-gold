@@ -9,7 +9,7 @@ use super::{
     scheduled_attachments,
     scheduled_body::Body,
     scheduled_messages,
-    scheduled_permissions::{self, Decision},
+    scheduled_permissions::{self, ChannelError, Decision},
 };
 use crate::{
     client_defaults::default_read_by_sender,
@@ -234,8 +234,8 @@ impl ScheduledWrite {
                     let Some(raw) = topic else {
                         return Ok(Preparation::Delegate);
                     };
-                    if validate_topic(&raw).is_err() {
-                        return Ok(Preparation::Delegate);
+                    if let Err(index) = validate_topic(&raw) {
+                        return Ok(Preparation::ChannelError(ChannelError::InvalidTopic(index)));
                     }
                     truncate(&raw, MAX_TOPIC_LENGTH, "...").into_owned()
                 } else {
@@ -291,53 +291,56 @@ impl ScheduledWrite {
                 return Ok(Preparation::Delegate);
             }
         }
-        let (destination, decision) = match target.expect("creation or locked job supplies target")
-        {
+        let destination = match target.expect("creation or locked job supplies target") {
             Target::Direct(mut members) => {
                 members.push(sender);
                 members.sort_unstable();
                 members.dedup();
-                let decision =
-                    scheduled_permissions::check(&transaction, sender, realm, &members).await?;
-                (Destination::Direct(members), decision)
+                match scheduled_permissions::check(&transaction, sender, realm, &members).await? {
+                    Decision::Delegate => return Ok(Preparation::Delegate),
+                    Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
+                    Decision::Allowed(()) => Destination::Direct(members),
+                }
             }
             Target::Channel(stream) => {
                 let raw = topic.expect("channel has a topic");
-                let Ok(normalized) = normalize_channel_topic(&raw, "general chat") else {
-                    return Ok(Preparation::Delegate);
+                let normalized = match normalize_channel_topic(&raw, "general chat") {
+                    Ok(topic) => topic,
+                    Err(index) => {
+                        return Ok(Preparation::ChannelError(ChannelError::InvalidTopic(index)));
+                    }
                 };
                 let checked = truncate(normalized, MAX_TOPIC_LENGTH, "...");
-                let Some((recipient, decision)) =
-                    scheduled_permissions::channel(&transaction, sender, realm, stream, &checked)
-                        .await?
-                else {
-                    return Ok(Preparation::Delegate);
+                let recipient = match scheduled_permissions::channel(
+                    &transaction,
+                    sender,
+                    realm,
+                    stream,
+                    &checked,
+                )
+                .await?
+                {
+                    Decision::Delegate => return Ok(Preparation::Delegate),
+                    Decision::Denied(error) => return Ok(Preparation::ChannelError(error)),
+                    Decision::Allowed(recipient) => recipient,
                 };
                 // Without a recipient change, Django stores the edited topic
                 // verbatim after validation and truncation.
                 let topic = if self.target.is_some() {
                     checked.into_owned()
                 } else {
-                    if validate_topic(&raw).is_err() {
-                        return Ok(Preparation::Delegate);
+                    if let Err(index) = validate_topic(&raw) {
+                        return Ok(Preparation::ChannelError(ChannelError::InvalidTopic(index)));
                     }
                     truncate(&raw, MAX_TOPIC_LENGTH, "...").into_owned()
                 };
-                (
-                    Destination::Resolved {
-                        recipient,
-                        stream: Some(stream),
-                        topic,
-                    },
-                    decision,
-                )
+                Destination::Resolved {
+                    recipient,
+                    stream: Some(stream),
+                    topic,
+                }
             }
         };
-        match decision {
-            Decision::Delegate => return Ok(Preparation::Delegate),
-            Decision::Denied(reason) => return Ok(Preparation::Rejected(reason)),
-            Decision::Allowed => {}
-        }
         Ok(Preparation::Ready(Prepared {
             transaction,
             destination,
@@ -356,6 +359,7 @@ pub(super) enum Preparation<'a> {
     NeedsTime,
     BadHeader(&'static str),
     Rejected(&'static str),
+    ChannelError(ChannelError),
     Ready(Prepared<'a>),
 }
 

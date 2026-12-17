@@ -42,6 +42,7 @@ use super::{
     realm_domains, realm_emoji,
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
+    scheduled_permissions::ChannelError,
     scheduled_write::{Preparation, ScheduledWrite},
     session::{SessionLookup, Sessions},
     subscribed_channels::{self, Outcome as SubscribedChannels},
@@ -1151,6 +1152,7 @@ enum ApiError {
     ScheduledJobNotFound(JobKind),
     ScheduledMessageAlreadySent,
     ScheduledBadRequest(&'static str),
+    ScheduledChannel(ChannelError),
     ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
 }
@@ -1696,6 +1698,7 @@ fn require_scheduled_write(
         Preparation::Ready(write) => Ok(write),
         Preparation::Missing => Err(ApiError::ScheduledJobNotFound(JobKind::Message)),
         Preparation::Delivered => Err(ApiError::ScheduledMessageAlreadySent),
+        Preparation::ChannelError(error) => Err(ApiError::ScheduledChannel(error)),
         Preparation::NeedsTime => Err(ApiError::ScheduledDeliveryTimeNotInFuture),
         Preparation::BadHeader(reason) | Preparation::Rejected(reason) => {
             Err(ApiError::ScheduledBadRequest(reason))
@@ -2964,6 +2967,33 @@ fn error_response(
             "BAD_REQUEST",
             "Scheduled message does not exist",
         ),
+        ApiError::ScheduledChannel(ref reason) => (
+            StatusCode::BAD_REQUEST,
+            if matches!(reason, ChannelError::Missing(_)) {
+                "STREAM_DOES_NOT_EXIST"
+            } else {
+                "BAD_REQUEST"
+            },
+            match reason {
+                ChannelError::Missing(_) => "Channel with ID '{stream_id}' does not exist",
+                ChannelError::Posting => "You do not have permission to post in this channel.",
+                ChannelError::TopicCreation => {
+                    "You do not have permission to create new topics in this channel."
+                }
+                ChannelError::Inaccessible(_) => {
+                    "Not authorized to send to channel '{channel_name}'"
+                }
+                ChannelError::InvalidTopic(_) => {
+                    "Invalid character in topic, at position {position}!"
+                }
+                ChannelError::TopicPolicy { empty: true, .. } => {
+                    "Sending messages to the {empty_topic_display_name} is not allowed in this channel."
+                }
+                ChannelError::TopicPolicy { empty: false, .. } => {
+                    "Only the {empty_topic_display_name} topic is allowed in this channel."
+                }
+            },
+        ),
         ApiError::ScheduledBadRequest(reason) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", reason),
         ApiError::ScheduledMessageAlreadySent => (
             StatusCode::BAD_REQUEST,
@@ -2995,7 +3025,22 @@ fn error_response(
     let message = match &error {
         ApiError::NoPresenceData(raw) => translated.replace("{user_id_or_email}", raw),
         ApiError::Csrf(reason) => translated.replace("{reason}", reason),
-        ApiError::InvalidChannelName(name) => translated.replace("{channel_name}", name),
+        ApiError::InvalidChannelName(name)
+        | ApiError::ScheduledChannel(ChannelError::Inaccessible(name)) => {
+            translated.replace("{channel_name}", name)
+        }
+        ApiError::ScheduledChannel(ChannelError::InvalidTopic(position)) => {
+            translated.replace("{position}", &position.to_string())
+        }
+        ApiError::ScheduledChannel(ChannelError::Missing(id)) => {
+            translated.replace("{stream_id}", &id.to_string())
+        }
+        ApiError::ScheduledChannel(ChannelError::TopicPolicy {
+            sender_language, ..
+        }) => translated.replace(
+            "{empty_topic_display_name}",
+            locales.gettext(sender_language, "general chat"),
+        ),
         ApiError::DraftSchema(error) => error.format(translated),
         ApiError::DraftWrite(error) => error.format(translated),
         ApiError::Form(
@@ -3025,6 +3070,14 @@ fn error_response(
     };
     let message = serde_json::to_string(&message).expect("strings can serialize to JSON");
     let details = match &error {
+        ApiError::ScheduledChannel(ChannelError::Missing(id)) => format!(",\"stream_id\":{id}"),
+        ApiError::ScheduledChannel(ChannelError::TopicPolicy {
+            sender_language, ..
+        }) => {
+            let name = serde_json::to_string(locales.gettext(sender_language, "general chat"))
+                .expect("strings can serialize to JSON");
+            format!(",\"empty_topic_display_name\":{name}")
+        }
         ApiError::Form(FormError::Missing(name)) => {
             format!(",\"var_name\":\"{name}\"")
         }
@@ -3068,6 +3121,7 @@ fn error_response(
         | ApiError::DraftNotFound
         | ApiError::DraftSchema(_)
         | ApiError::DraftWrite(_)
+        | ApiError::ScheduledChannel(_)
         | ApiError::ScheduledBadRequest(_)
         | ApiError::ScheduledMessageAlreadySent
         | ApiError::ScheduledDeliveryTimeNotInFuture

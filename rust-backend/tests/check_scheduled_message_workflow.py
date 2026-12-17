@@ -9,6 +9,7 @@ import os
 import socket
 import tempfile
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from time import time
 from typing import TYPE_CHECKING
@@ -383,18 +384,13 @@ def guest_edits(
                     and not row.attachment_set.exists()
                 )
                 announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
-                fallback = (
-                    upstream
-                    if upstream == proxy.django_address
-                    else f"{upstream} : {proxy.django_address}"
-                )
                 public = Stream.objects.get(realm=realm, name="Denmark")
                 not_subscribed = request(
                     proxy,
                     guest,
                     "PATCH",
                     detail,
-                    fallback,
+                    upstream,
                     status=400,
                     body=urlencode({"type": "channel", "to": public.id, "topic": "Denied"}),
                 )
@@ -517,14 +513,10 @@ def channel_edits(
 ) -> list[ReadResult]:
     from zerver.models import Attachment, Message, NamedUserGroup, ScheduledMessage, Stream
     from zerver.models.groups import SystemGroups
+    from zerver.models.streams import StreamTopicsPolicyEnum
 
     public = Stream.objects.get(realm=owner.user.realm, name="Denmark")
     private = Stream.objects.get(realm=owner.user.realm, name="core team")
-    fallback = (
-        proxy.django_address
-        if upstream == proxy.django_address
-        else f"{upstream} : {proxy.django_address}"
-    )
     result = request(
         proxy,
         owner,
@@ -557,15 +549,15 @@ def channel_edits(
         row.refresh_from_db()
         announce(events, {"op": "update", "scheduled_message": row.to_dict()})
 
-    def denied(reason: str) -> None:
+    def denied(reason: str, *, topic: str = "Synthetic new topic", path: str = API) -> None:
         before = row.to_dict()
         response = request(
             proxy,
             owner,
             "PATCH",
-            f"{API}/{id}",
+            f"{path}/{id}",
             upstream,
-            body=urlencode({"topic": "Synthetic new topic", "content": "Denied"}),
+            body=urlencode({"topic": topic, "content": "Denied"}),
             status=400,
         )
         assert json.loads(response[1])["msg"] == reason
@@ -576,10 +568,28 @@ def channel_edits(
 
     try:
         original = (public.can_send_message_group_id, public.can_create_topic_group_id)
+        original_policy = public.topics_policy
+        assert not public.deactivated
         groups = dict(
             NamedUserGroup.objects.filter(realm_for_sharding=public.realm).values_list("name", "id")
         )
         try:
+            public.topics_policy = StreamTopicsPolicyEnum.disable_empty_topic.value
+            public.save(update_fields=["topics_policy"])
+            denied(
+                "Sending messages to the general chat is not allowed in this channel.",
+                topic="(no topic)",
+                path=WEB,
+            )
+            public.topics_policy = StreamTopicsPolicyEnum.empty_topic_only.value
+            public.save(update_fields=["topics_policy"])
+            denied("Only the general chat topic is allowed in this channel.")
+            public.deactivated = True
+            public.save(update_fields=["deactivated"])
+            denied("Not authorized to send to channel 'Denmark'", path=WEB)
+            public.deactivated = False
+            public.save(update_fields=["deactivated"])
+            # Posting and topic creation errors both precede topic policy.
             public.can_send_message_group_id = groups[SystemGroups.NOBODY]
             public.save(update_fields=["can_send_message_group"])
             denied("You do not have permission to post in this channel.")
@@ -589,7 +599,45 @@ def channel_edits(
             denied("You do not have permission to create new topics in this channel.")
         finally:
             public.can_send_message_group_id, public.can_create_topic_group_id = original
-            public.save(update_fields=["can_send_message_group", "can_create_topic_group"])
+            public.topics_policy = original_policy
+            public.deactivated = False
+            public.save(
+                update_fields=[
+                    "can_send_message_group",
+                    "can_create_topic_group",
+                    "topics_policy",
+                    "deactivated",
+                ]
+            )
+        for path in (API, WEB):
+            for topic, code in (("Missing", "STREAM_DOES_NOT_EXIST"), ("آب\x07", "BAD_REQUEST")):
+                before = list(ScheduledMessage.objects.filter(sender=owner.user).values())
+                reply = request(
+                    proxy,
+                    owner,
+                    "POST",
+                    path,
+                    upstream,
+                    body=urlencode(
+                        {
+                            "type": "channel",
+                            "to": 0,
+                            "topic": topic,
+                            "content": "Denied",
+                            "scheduled_delivery_timestamp": when,
+                        }
+                    ),
+                    status=400,
+                )
+                payload = json.loads(reply[1])
+                assert payload["code"] == code
+                if code == "STREAM_DOES_NOT_EXIST":
+                    assert payload["stream_id"] == 0
+                else:
+                    assert payload["msg"] == "Invalid character in topic, at position 3!"
+                assert list(ScheduledMessage.objects.filter(sender=owner.user).values()) == before
+                events.assert_empty()
+                responses.append(reply)
         attachment = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -616,13 +664,32 @@ def channel_edits(
             owner,
             "PATCH",
             f"{WEB}/{id}",
-            fallback,
+            upstream,
             body=urlencode({"topic": "bad\x07topic"}),
             status=400,
         )
         assert json.loads(invalid[1])["msg"] == "Invalid character in topic, at position 4!"
         events.assert_empty()
         responses.append(invalid)
+        localized = replace(
+            owner,
+            basic={**owner.basic, "Accept-Language": "fa"},
+            web={**owner.web, "Accept-Language": "fa"},
+        )
+        for path in (API, WEB):
+            invalid = request(
+                proxy,
+                localized,
+                "PATCH",
+                f"{path}/{id}",
+                upstream,
+                body=urlencode({"topic": "سلام\x07"}),
+                status=400,
+            )
+            reason = json.loads(invalid[1])["msg"]
+            assert "5" in reason and not reason.isascii(), reason
+            responses.append(invalid)
+        events.assert_empty()
         update(
             WEB,
             type="stream",
@@ -796,6 +863,8 @@ def check_accounting(
             row = ScheduledMessage.objects.get(id=id, sender=owner.user)
             assert row.stream_id == stream.id
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
+            write("PATCH", f"{API}/{id}", upstream, update, status=400, topic="bad\x07topic")
+            events.assert_empty()
             write("PATCH", f"{API}/{id}", upstream, update, content=EDITED, topic="Changed")
             row.refresh_from_db()
             assert row.content == EDITED and row.topic_name() == "Changed"
@@ -812,7 +881,7 @@ def check_accounting(
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
     successes = 21 if check_channels else 12
-    requests = successes + 6
+    requests = successes + (9 if check_channels else 6)
     counter.verify_total(requests)
     assert events.count == successes
     assert activity.count == requests

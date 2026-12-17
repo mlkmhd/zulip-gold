@@ -842,8 +842,10 @@ add `ZULIP_RUST_SCHEDULED_CHANNEL_WRITES=1` to the listener. It uses
 the same map and rollback procedure. Run the private rehearsal with
 `--channel-writes` to include both channel and DM cases. The disposable
 fixture requires the Denmark and core team channels and the
-hamletcharacters group. It temporarily changes posting and topic
-creation permissions on Denmark. During the guest cases the fixture
+hamletcharacters group. It temporarily changes posting permissions,
+topic creation, topic policy and archive status on Denmark, then
+restores the original values. It requires the Persian Django catalog
+for localized invalid-topic errors. During the guest cases the fixture
 limits access to the full user directory to members, then restores
 the original permission. Polonius must subscribe to Verona, be absent
 from Denmark and have no existing conversation with Imported User.
@@ -853,9 +855,12 @@ channel type. For content or recipient changes Rust checks channel
 access, group membership, existing topics and the effective topic
 policy. A topic-only edit follows Django's separate validation rules.
 The pilot can move a scheduled message between a channel and a DM.
-It retains the DM pilot's limits on Markdown and linkifiers. Requests
-that require a translated empty-topic label or a channel access error
-containing the channel name still go to Django.
+It retains the DM pilot's limits on Markdown and linkifiers. For active
+human senders it handles missing, archived and inaccessible channels.
+Posting and access checks precede topic creation and topic policy.
+The empty-topic label uses the sender's language. The surrounding
+error message uses the language of the request. Channel requests from
+bots still go to Django for bot owner notifications.
 
 For a separate accounting check, add `--redis-server /usr/bin/redis-server`
 to the rehearsal command. It starts an isolated Redis and measures one

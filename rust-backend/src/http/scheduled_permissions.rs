@@ -10,9 +10,22 @@ use crate::{
 };
 
 #[derive(PartialEq, Eq)]
-pub(super) enum Decision {
-    Allowed,
-    Denied(&'static str),
+pub(super) enum ChannelError {
+    Missing(i64),
+    Posting,
+    TopicCreation,
+    Inaccessible(String),
+    InvalidTopic(usize),
+    TopicPolicy {
+        empty: bool,
+        sender_language: String,
+    },
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Decision<T = (), E = &'static str> {
+    Allowed(T),
+    Denied(E),
     Delegate,
 }
 
@@ -75,7 +88,7 @@ pub(super) async fn check(
     // Callers supply sorted, unique IDs including the sender.
     let sender_row = &people[members.binary_search(&sender).expect("sender in DM")];
     if members.len() == 1 {
-        return Ok(Decision::Allowed);
+        return Ok(Decision::Allowed(()));
     }
     // Guest visibility is checked before looking up or creating a DM group.
     // Otherwise an attempted send could itself create shared subscriptions.
@@ -122,7 +135,7 @@ pub(super) async fn check(
         )
         .await?
     {
-        return Ok(Decision::Allowed);
+        return Ok(Decision::Allowed(()));
     }
 
     // Django resolves the recipient before checking send permissions.
@@ -154,28 +167,29 @@ pub(super) async fn check(
         .await?
         .try_get(0)?;
     Ok(if exists {
-        Decision::Allowed
+        Decision::Allowed(())
     } else {
         Decision::Denied("You do not have permission to initiate direct message conversations.")
     })
 }
 
-// Check both send and topic creation permissions. Delegate denials with
-// channel names or translated topic labels.
+// Apply Django's checks in order. A posting restriction takes precedence
+// over access to the channel, followed by topic creation and topic policy.
 pub(super) async fn channel(
     tx: &Transaction<'_>,
     sender: i32,
     realm: i32,
     stream: i64,
     topic: &str,
-) -> Result<Option<(i32, Decision)>, Error> {
+) -> Result<Decision<i32, ChannelError>, Error> {
     use crate::{
         message_topic::channel_topic_policy_violation,
         send_permissions::{CHANNEL_TOPIC_EXISTS_SQL, RECURSIVE_GROUP_IDS_SQL},
     };
 
     let Some(row) = tx.query_opt(
-        "SELECT s.recipient_id, s.topics_policy, r.topics_policy AS realm_policy,
+        "SELECT s.id, s.recipient_id, s.name, s.deactivated, u.default_language,
+                s.topics_policy, r.topics_policy AS realm_policy,
                 s.can_send_message_group_id, s.can_create_topic_group_id,
                 s.can_subscribe_group_id, s.can_add_subscribers_group_id,
                 (s.history_public_to_subscribers AND u.role <> 600) AS history_access,
@@ -185,32 +199,43 @@ pub(super) async fn channel(
                 )) AS accessible,
                 (SELECT usergroup_ptr_id FROM zulip.zerver_namedusergroup
                  WHERE realm_id = r.id AND is_system_group AND name = 'role:everyone') AS everyone
-         FROM zulip.zerver_stream s
-         JOIN zulip.zerver_realm r ON r.id = s.realm_id
+         FROM zulip.zerver_realm r
          JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
-         WHERE s.id = $1 AND r.id = $2 AND u.id = $3
-           AND NOT s.deactivated AND NOT r.deactivated AND s.recipient_id IS NOT NULL
+         LEFT JOIN zulip.zerver_stream s ON s.realm_id = r.id AND s.id = $1
+         WHERE r.id = $2 AND u.id = $3 AND NOT r.deactivated
            AND u.is_active AND NOT u.is_bot",
         &[&stream, &realm, &sender],
     ).await? else {
-        return Ok(None);
+        return Ok(Decision::Delegate);
     };
-    if channel_topic_policy_violation(
-        row.try_get("topics_policy")?,
-        row.try_get("realm_policy")?,
-        topic.is_empty(),
-    )
-    .is_some()
-    {
-        return Ok(None);
+    if row.try_get::<_, Option<i64>>("id")?.is_none() {
+        return Ok(Decision::Denied(ChannelError::Missing(stream)));
     }
-    let recipient: i32 = row.try_get("recipient_id")?;
+    let Some(recipient) = row.try_get::<_, Option<i32>>("recipient_id")? else {
+        return Ok(Decision::Delegate);
+    };
+    let policy = || -> Result<Decision<i32, ChannelError>, Error> {
+        if channel_topic_policy_violation(
+            row.try_get("topics_policy")?,
+            row.try_get("realm_policy")?,
+            topic.is_empty(),
+        )
+        .is_some()
+        {
+            return Ok(Decision::Denied(ChannelError::TopicPolicy {
+                empty: topic.is_empty(),
+                sender_language: row.try_get("default_language")?,
+            }));
+        }
+        Ok(Decision::Allowed(recipient))
+    };
     let everyone: i64 = row.try_get("everyone")?;
     let send: i64 = row.try_get("can_send_message_group_id")?;
     let create: i64 = row.try_get("can_create_topic_group_id")?;
     let accessible: bool = row.try_get("accessible")?;
-    if accessible && send == everyone && create == everyone {
-        return Ok(Some((recipient, Decision::Allowed)));
+    let archived: bool = row.try_get("deactivated")?;
+    if !archived && accessible && send == everyone && create == everyone {
+        return policy();
     }
     let groups = tx
         .query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&sender])
@@ -219,17 +244,17 @@ pub(super) async fn channel(
         .map(|g| g.try_get(0))
         .collect::<Result<Vec<i64>, _>>()?;
     if send != everyone && !groups.contains(&send) {
-        return Ok(Some((
-            recipient,
-            Decision::Denied("You do not have permission to post in this channel."),
-        )));
+        return Ok(Decision::Denied(ChannelError::Posting));
     }
-    if !accessible
-        && (!row.try_get::<_, bool>("history_access")?
-            || !(groups.contains(&row.try_get("can_subscribe_group_id")?)
-                || groups.contains(&row.try_get("can_add_subscribers_group_id")?)))
+    if archived
+        || (!accessible
+            && (!row.try_get::<_, bool>("history_access")?
+                || !(groups.contains(&row.try_get("can_subscribe_group_id")?)
+                    || groups.contains(&row.try_get("can_add_subscribers_group_id")?))))
     {
-        return Ok(None);
+        return Ok(Decision::Denied(ChannelError::Inaccessible(
+            row.try_get("name")?,
+        )));
     }
     if create != everyone && !groups.contains(&create) {
         let exists: bool = tx
@@ -240,13 +265,8 @@ pub(super) async fn channel(
             .await?
             .try_get(0)?;
         if !exists {
-            return Ok(Some((
-                recipient,
-                Decision::Denied(
-                    "You do not have permission to create new topics in this channel.",
-                ),
-            )));
+            return Ok(Decision::Denied(ChannelError::TopicCreation));
         }
     }
-    Ok(Some((recipient, Decision::Allowed)))
+    policy()
 }
