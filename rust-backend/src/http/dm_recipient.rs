@@ -8,6 +8,21 @@ use crate::direct_message_group::{
 const DIRECT_MESSAGE_GROUP: i16 = 3;
 const DEFAULT_SUBSCRIPTION_COLOR: &str = "#c2c2c2";
 
+pub(super) async fn find_group_recipient(
+    transaction: &Transaction<'_>,
+    members: &[i32],
+) -> Result<Option<i32>, Error> {
+    let hash = member_hash(members);
+    let count = i32::try_from(members.len()).expect("form limits bound the member count");
+    match transaction
+        .query_opt(&postgres_sql(FIND_GROUP_SQL), &[&hash, &count])
+        .await?
+    {
+        Some(row) => row.try_get(1),
+        None => Ok(None),
+    }
+}
+
 pub(super) async fn group_recipient(
     transaction: &Transaction<'_>,
     members: &[i32],

@@ -38,11 +38,23 @@ const SELECT_JOB_FIELDS: &str = "
     JOIN zulip.zerver_recipient AS r ON r.id = m.recipient_id";
 
 pub(super) async fn write_form(request: Request) -> Option<Form> {
-    // Let Django parse encodings and edit fields outside this pilot's request shape.
+    // Browsers include an explicit UTF-8 charset on form submissions.
     let mut content_types = request.headers().get_all(header::CONTENT_TYPE).iter();
-    if !content_types
-        .next()
-        .is_some_and(|value| value.as_bytes() == b"application/x-www-form-urlencoded")
+    let value = content_types.next()?.to_str().ok()?;
+    let mut parts = value.split(';');
+    let media = parts.next()?.trim();
+    if !media.eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        || parts.next().is_some_and(|parameter| {
+            !parameter
+                .trim()
+                .split_once('=')
+                .is_some_and(|(key, value)| {
+                    key.trim().eq_ignore_ascii_case("charset")
+                        && (value.trim().eq_ignore_ascii_case("utf-8")
+                            || value.trim().eq_ignore_ascii_case("\"utf-8\""))
+                })
+        })
+        || parts.next().is_some()
         || content_types.next().is_some()
         || request.headers().contains_key(header::CONTENT_ENCODING)
     {

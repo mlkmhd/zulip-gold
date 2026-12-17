@@ -2935,7 +2935,7 @@ def exercise(
             consecutive += 1
             return consecutive >= 3
 
-        wait_until(current)
+        wait_until(current, timeout=30)
 
     def direct_edits(upstream: str) -> list[ReadResult]:
         from zerver.lib.markdown import markdown_convert

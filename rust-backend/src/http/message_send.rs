@@ -8,13 +8,17 @@ use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     direct_send::{DirectSend, write_receipts},
-    dm_recipient::group_recipient,
+    dm_recipient::{find_group_recipient, group_recipient},
     form::Form,
     message_render::Snapshot,
     scheduled_body::Body,
+    scheduled_permissions::{self, Decision, DirectPolicy},
     scheduled_recipients::set_order,
 };
-use crate::{client_defaults::default_read_by_sender, draft_text::normalize_body, memcached};
+use crate::{
+    client_defaults::default_read_by_sender, draft_text::normalize_body, memcached,
+    url_fragments::encode_user_ids,
+};
 
 pub(super) const FIELDS: &[&str] = &[
     "client",
@@ -31,6 +35,7 @@ pub(super) const FIELDS: &[&str] = &[
 pub struct MessageSendCache {
     address: SocketAddr,
     prefix: String,
+    offline_threshold_secs: Option<i32>,
 }
 
 impl MessageSendCache {
@@ -42,6 +47,12 @@ impl MessageSendCache {
                 .is_err()
         {
             return Err("Invalid message send cache configuration");
+        }
+        if self
+            .offline_threshold_secs
+            .is_some_and(|threshold| threshold <= 0)
+        {
+            return Err("Invalid offline threshold for sending messages");
         }
         Ok(())
     }
@@ -105,33 +116,75 @@ impl Input {
         sender: i32,
         realm: i32,
     ) -> Result<Option<Prepared<'tx>>, Error> {
-        if self.recipients.is_empty() || self.recipients.iter().any(|id| *id != sender) {
+        if self.recipients.is_empty() {
+            return Ok(None);
+        }
+        let mut members = self.recipients.clone();
+        members.push(sender);
+        members.sort_unstable();
+        members.dedup();
+        let cache = config
+            .send_cache
+            .as_ref()
+            .expect("message sends configured");
+        if members.len() > 1 && cache.offline_threshold_secs.is_none() {
             return Ok(None);
         }
         let Some(origin) = config.realm_urls.get(&realm) else {
             return Ok(None);
         };
-        let Some(profile) = transaction
-            .query_opt(
+        let profiles = transaction
+            .query(
                 "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
                         u.avatar_source, u.avatar_version, u.email_address_visibility,
-                        u.is_mirror_dummy, u.enable_online_push_notifications AS online,
+                        u.is_mirror_dummy,
+                        u.enable_online_push_notifications AS online,
                         u.enable_offline_email_notifications AS email_notify,
                         u.enable_offline_push_notifications AS push,
                         (EXISTS (SELECT 1 FROM zulip.zerver_device WHERE user_id = u.id AND push_token_id IS NOT NULL)
                          OR EXISTS (SELECT 1 FROM zulip.zerver_pushdevicetoken WHERE user_id = u.id)) AS device,
-                        ARRAY(SELECT user_profile_id FROM zulip.zerver_muteduser WHERE muted_user_id = u.id) AS muted
+                        CASE WHEN u.id = $3 THEN
+                            ARRAY(SELECT user_profile_id FROM zulip.zerver_muteduser WHERE muted_user_id = u.id)
+                        END AS muted
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
-                 WHERE u.id = $1 AND r.id = $2 AND u.is_active AND NOT r.deactivated
-                   AND NOT u.is_bot AND NOT u.is_mirror_dummy AND NOT u.long_term_idle
-                   AND u.role <> 600
-                   AND NOT EXISTS (SELECT 1 FROM zulip.zerver_alertword WHERE user_profile_id = u.id)",
-                &[&sender, &realm],
+                 WHERE u.id = ANY($1::integer[]) AND r.id = $2 AND u.is_active AND NOT r.deactivated
+                   AND NOT u.is_bot AND NOT u.is_mirror_dummy AND u.role <> 600
+                   AND NOT EXISTS (SELECT 1 FROM zulip.zerver_alertword WHERE user_profile_id = u.id)
+                 ORDER BY u.id",
+                &[&members, &realm, &sender],
             )
-            .await?
-        else {
+            .await?;
+        if profiles.len() != members.len() {
             return Ok(None);
-        };
+        }
+        if members.len() > 1 {
+            let result = scheduled_permissions::check(
+                &transaction,
+                sender,
+                realm,
+                &members,
+                Some(&self.recipients),
+                None,
+            )
+            .await?;
+            match result {
+                Decision::Checked(DirectPolicy::Allowed) => {}
+                Decision::Checked(policy @ DirectPolicy::RequiresHistory) => {
+                    let Some(recipient) = find_group_recipient(&transaction, &members).await?
+                    else {
+                        return Ok(None);
+                    };
+                    if policy
+                        .rejection(&transaction, realm, recipient)
+                        .await?
+                        .is_some()
+                    {
+                        return Ok(None);
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
         let Some(snapshot) =
             Snapshot::load(&transaction, config, realm, sender, &self.content).await?
         else {
@@ -148,7 +201,9 @@ impl Input {
             transaction,
             origin: origin.clone(),
             body,
-            profile,
+            sender_index: members.binary_search(&sender).expect("sender in DM"),
+            members,
+            profiles,
         }))
     }
 }
@@ -157,7 +212,9 @@ pub(super) struct Prepared<'a> {
     transaction: Transaction<'a>,
     origin: String,
     body: Body,
-    profile: Row,
+    members: Vec<i32>,
+    profiles: Vec<Row>,
+    sender_index: usize,
 }
 
 impl Prepared<'_> {
@@ -168,14 +225,22 @@ impl Prepared<'_> {
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
     ) -> Result<(i32, String), Box<dyn std::error::Error + Send + Sync>> {
-        let profile = &self.profile;
-        let user: i32 = profile.try_get("id")?;
+        let profile = &self.profiles[self.sender_index];
+        let user = self.members[self.sender_index];
         let realm: i32 = profile.try_get("realm_id")?;
-        let queue = activity
-            .notification_queue(realm, user)
+        // Django sends to the sender first to reduce the latency of the local echo.
+        let others: Vec<_> = self
+            .members
+            .iter()
+            .copied()
+            .filter(|id| *id != user)
+            .collect();
+        let ordered: Vec<_> = std::iter::once(user).chain(set_order(&others)).collect();
+        let queues = activity
+            .notification_queues(realm, &ordered)
             .await
-            .ok_or("no sender queue")?;
-        let recipient = group_recipient(&self.transaction, &[user])
+            .ok_or("no message recipient queues")?;
+        let recipient = group_recipient(&self.transaction, &self.members)
             .await?
             .ok_or("missing DM recipient")?;
         let cached = DirectSend {
@@ -197,21 +262,24 @@ impl Prepared<'_> {
         {
             muted.push(user);
         }
-        let read = muted.contains(&user);
-        write_receipts(&self.transaction, id, &[user], &muted).await?;
+        write_receipts(&self.transaction, id, &self.members, &muted).await?;
         let bytes = serde_json::to_vec(&cached)?;
-        let flags = if read { vec!["read"] } else { Vec::new() };
         let selected = |field: &str, value: bool| -> Result<Vec<i32>, Error> {
-            Ok(if profile.try_get::<_, bool>(field)? == value {
-                vec![user]
-            } else {
-                Vec::new()
-            })
+            let mut selected = Vec::new();
+            for (&member, profile) in self.members.iter().zip(&self.profiles) {
+                if profile.try_get::<_, bool>(field)? == value {
+                    selected.push(member);
+                }
+            }
+            Ok(set_order(&selected).collect())
         };
+        let idle = self
+            .idle_recipients(user, &muted, cache.offline_threshold_secs)
+            .await?;
         let host = self.origin.split_once("://").expect("validated origin").1;
         let mut event = json!({
-            "message": id, "message_dict": cached.wide(profile, std::slice::from_ref(profile))?,
-            "type": "message", "realm_host": host, "presence_idle_user_ids": [],
+            "message": id, "message_dict": cached.wide(profile, &self.profiles)?,
+            "type": "message", "realm_host": host, "presence_idle_user_ids": idle,
             "online_push_user_ids": selected("online", true)?,
             "dm_mention_push_disabled_user_ids": selected("push", false)?,
             "dm_mention_email_disabled_user_ids": selected("email_notify", false)?,
@@ -234,15 +302,60 @@ impl Prepared<'_> {
         }
         cache.warm(id, bytes).await;
         self.transaction.commit().await?;
-        activity
-            .publish(
-                queue,
-                json!({
-                    "event": event,
-                    "users": [{"id": user, "flags": flags, "mentioned_user_group_id": null}],
-                }),
+        for (queue, recipients) in queues {
+            let users = recipients
+                .into_iter()
+                .map(|id| {
+                    let flags = if muted.contains(&id) {
+                        &["read"][..]
+                    } else {
+                        &[]
+                    };
+                    json!({"id": id, "flags": flags, "mentioned_user_group_id": null})
+                })
+                .collect::<Vec<_>>();
+            activity
+                .publish(queue, json!({"event": event, "users": users}))
+                .await?;
+        }
+        let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
+        Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
+    }
+
+    async fn idle_recipients(
+        &self,
+        sender: i32,
+        muted: &[i32],
+        threshold: Option<i32>,
+    ) -> Result<Vec<i32>, Error> {
+        let Some(threshold) = threshold else {
+            return Ok(Vec::new());
+        };
+        let mut eligible = Vec::new();
+        for (&member, profile) in self.members.iter().zip(&self.profiles) {
+            if member != sender
+                && !muted.contains(&member)
+                && (profile.try_get::<_, bool>("email_notify")?
+                    || (profile.try_get::<_, bool>("push")?
+                        && profile.try_get::<_, bool>("device")?))
+            {
+                eligible.push(member);
+            }
+        }
+        if eligible.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.transaction
+            .query(
+                "SELECT uid FROM unnest($1::integer[]) uid WHERE NOT EXISTS (
+                 SELECT 1 FROM zulip.zerver_userpresence p WHERE p.user_profile_id = uid
+                 AND p.last_active_time >= statement_timestamp() - $2::integer * interval '1 second'
+             ) ORDER BY uid",
+                &[&eligible, &threshold],
             )
-            .await?;
-        Ok((id, format!("{}/#narrow/dm/{user}/near/{id}", self.origin)))
+            .await?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect()
     }
 }

@@ -397,7 +397,7 @@ pub async fn router_with_user_reads(
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.render_preview);
-    let message_send_self = config
+    let direct_message_sends = config
         .scheduled_writes
         .as_ref()
         .is_some_and(|writes| writes.send_cache.is_some());
@@ -451,7 +451,7 @@ pub async fn router_with_user_reads(
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
                 || message_render_pilot
-                || message_send_self
+                || direct_message_sends
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -770,9 +770,9 @@ pub async fn router_with_user_reads(
             routes = routes.route(message_history::SESSION_PATH, history);
         }
     }
-    if message_send_self {
-        let send =
-            post(user_reads::send_self_message).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    if direct_message_sends {
+        let send = post(user_reads::send_direct_message)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
         routes = routes.route(message_fetch_read::PATH, send.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, send);

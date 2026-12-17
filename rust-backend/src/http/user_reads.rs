@@ -4040,7 +4040,7 @@ async fn typing_from_request(
     .await
 }
 
-pub(super) async fn send_self_message(
+pub(super) async fn send_direct_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     request: Request,

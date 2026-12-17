@@ -1,5 +1,5 @@
 # ruff: noqa: INP001
-"""Compare immediate self-DMs, stored messages, cache entries and Tornado deliveries."""
+"""Compare direct sends, stored messages, cache entries and Tornado deliveries."""
 
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ def cache_environment(stage: Path) -> dict[str, str]:
             {
                 "address": settings.CACHES["default"]["LOCATION"],
                 "prefix": sample.removesuffix("message_dict:0"),
+                "offline_threshold_secs": settings.OFFLINE_THRESHOLD_SECS,
             }
         ),
         "ZULIP_RUST_MAX_MESSAGE_LENGTH": str(settings.MAX_MESSAGE_LENGTH),
@@ -55,8 +56,20 @@ def exercise(
     counters: dict[int, QuotaCounter],
     environment: dict[str, str],
 ) -> None:
+    from django.utils.timezone import now
+
     from zerver.lib.cache import cache_delete, cache_get, to_dict_cache_key_id
-    from zerver.models import AlertWord, Message, Recipient, UserMessage
+    from zerver.lib.user_groups import SystemGroups
+    from zerver.models import (
+        AlertWord,
+        Message,
+        MutedUser,
+        NamedUserGroup,
+        Recipient,
+        UserMessage,
+        UserPresence,
+        UserProfile,
+    )
     from zerver.models.alert_words import flush_realm_alert_words
     from zerver.models.clients import get_client
 
@@ -64,8 +77,24 @@ def exercise(
     bodies: list[dict[str, Any]] = []
     counter = counters[sender.id]
     requests = 0
-    alerts = AlertWord.objects.filter(user_profile_id=sender.id)
+    realm = sender.user.realm
+    third = UserProfile.objects.get(realm=realm, delivery_email="othello@zulip.com")
+    alerts = AlertWord.objects.filter(user_profile_id__in=[sender.id, peer.id, third.id])
     original_alerts = list(alerts)
+    permission_group = realm.direct_message_permission_group_id
+    initiator_group = realm.direct_message_initiator_group_id
+    nobody = NamedUserGroup.objects.get(realm=realm, name=SystemGroups.NOBODY, is_system_group=True)
+    muted = MutedUser.objects.filter(muted_user_id=sender.id)
+    initial_muted = set(muted.values_list("user_profile_id", flat=True))
+    email_notify = third.enable_offline_email_notifications
+    third_presence = UserPresence.objects.filter(user_profile=third)
+    original_presence = third_presence.first()
+
+    def set_presence(online: bool) -> None:
+        UserPresence.objects.update_or_create(
+            user_profile=third,
+            defaults={"realm": realm, "last_active_time": now() if online else None},
+        )
 
     def ready() -> None:
         calls = 0
@@ -96,6 +125,7 @@ def exercise(
         client: str = "StageThree",
         status: int = 200,
         local: bool = False,
+        idle: list[int] | None = None,
     ) -> float:
         nonlocal requests
         path = f"{base}/messages?extra=1"
@@ -117,7 +147,11 @@ def exercise(
         response, peer_address = proxy.observe(
             "POST",
             sender.host,
-            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+            {
+                **headers,
+                "Content-Type": "application/x-www-form-urlencoded"
+                + ("; charset=UTF-8" if base == WEB else ""),
+            },
             path,
             body=urlencode(payload),
         )
@@ -153,8 +187,10 @@ def exercise(
         assert since <= row.date_sent.timestamp() <= time()
         url = body.pop("message_url")
         assert body.pop("message_link") == url
-        users = [sender.id] if requested != [peer.id] else sorted([sender.id, peer.id])
+        users = sorted({sender.id, *(requested or [])})
         slug = ",".join(map(str, users))
+        if len(users) >= 3:
+            slug += "-group"
         assert url == f"{sender.user.realm.url}/#narrow/dm/{slug}/near/{id}"
         assert body == {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
 
@@ -166,6 +202,8 @@ def exercise(
         assert message["rendered_content"] == row.rendered_content
         assert message["client"] == stored_client
         assert sorted(user["id"] for user in packet["users"]) == users
+        if idle is not None:
+            assert event["presence_idle_user_ids"] == idle
         if local:
             assert (event["local_id"], event["sender_queue_id"]) == ("41.1", "private-queue")
         flags = UserMessage.objects.filter(message_id=id).values_list("user_profile_id", "flags")
@@ -175,6 +213,12 @@ def exercise(
             expected_read = stored_client in {"website", "ZulipDesktop"}
         actual = flags.get(user_profile_id=sender.id)[1]
         assert bool(actual & int(UserMessage.flags.read)) == expected_read
+        for recipient in packet["users"]:
+            uid = recipient["id"]
+            read = expected_read if uid == sender.id else muted.filter(user_profile_id=uid).exists()
+            expected_flags = int(UserMessage.flags.is_private) | int(read)
+            assert flags.get(user_profile_id=uid)[1] == expected_flags
+            assert recipient["flags"] == (["read"] if read else [])
         cached = cache_get(recorded[id])
         assert isinstance(cached, bytes), type(cached)
         cache_dict = json.loads(cached)
@@ -205,13 +249,34 @@ def exercise(
         request(API, fallback, "", requested=[sender.id], status=400)
         request(API, fallback, "Missing recipient.", status=400)
         request(WEB, fallback, "Empty recipients.", requested=[], status=400)
-        request(WEB, fallback, "Other recipient.", requested=[peer.id])
+        request(WEB, upstream, "Other recipient.", requested=[peer.id], idle=[])
+        request(API, upstream, "A direct message with three people.", requested=[third.id, peer.id])
+        set_presence(False)
+        request(
+            WEB, upstream, "An idle participant.", requested=[third.id, peer.id], idle=[third.id]
+        )
+        set_presence(True)
+        request(WEB, upstream, "A recent participant.", requested=[third.id, peer.id], idle=[])
+        realm.direct_message_initiator_group_id = nobody.id
+        realm.save(update_fields=["direct_message_initiator_group"])
+        request(API, upstream, "An established conversation.", requested=[peer.id])
+        realm.direct_message_initiator_group_id = initiator_group
+        realm.direct_message_permission_group_id = nobody.id
+        realm.save(
+            update_fields=["direct_message_initiator_group", "direct_message_permission_group"]
+        )
+        request(WEB, fallback, "A disallowed conversation.", requested=[peer.id], status=400)
+        realm.direct_message_permission_group_id = permission_group
+        realm.save(update_fields=["direct_message_permission_group"])
         return median(
             request(API, upstream, "Warm self message.", requested=[sender.id]) for _ in range(4)
         )
 
     try:
         alerts.delete()
+        MutedUser.objects.get_or_create(user_profile=peer.user, muted_user=sender.user)
+        UserProfile.objects.filter(id=third.id).update(enable_offline_email_notifications=True)
+        set_presence(True)
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, bodies = bodies, []
@@ -234,10 +299,28 @@ def exercise(
         print(
             f"{requests} send TLS requests, {requests} quota charges and activities, {len(recorded)} message events and cache entries"
         )
-        print(f"Median warmed self-message POST: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
+        print(
+            f"Median warmed direct message POST: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms"
+        )
     finally:
         for key in recorded.values():
             cache_delete(key)
         Message.objects.filter(id__in=recorded).delete()
         AlertWord.objects.bulk_create(original_alerts)
         flush_realm_alert_words(sender.user.realm_id)
+        muted.exclude(user_profile_id__in=initial_muted).delete()
+        UserProfile.objects.filter(id=third.id).update(
+            enable_offline_email_notifications=email_notify
+        )
+        if original_presence is None:
+            third_presence.delete()
+        else:
+            third_presence.update(last_active_time=original_presence.last_active_time)
+        realm.direct_message_initiator_group_id = initiator_group
+        realm.direct_message_permission_group_id = permission_group
+        realm.save(
+            update_fields=[
+                "direct_message_initiator_group",
+                "direct_message_permission_group",
+            ]
+        )
