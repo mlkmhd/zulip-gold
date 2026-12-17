@@ -825,7 +825,15 @@ inactive, the first error within that group follows CPython's integer
 set order. Such requests with more than 1024 explicit IDs go to Django.
 Edits retaining the conversation use
 ascending recipient IDs.
-Malformed JSON and unknown message types still go to Django.
+The writer checks missing fields, malformed JSON, incorrect JSON types,
+unknown recipient types and conflicting `topic` and `subject` values
+in the order of the Django view's parameters. On creation,
+`read_by_sender` precedes `to` and `type`. For edits, `type` and
+`scheduled_delivery_timestamp` precede `to`. These errors still require
+authentication, CSRF checks for web requests, quota and user activity.
+Invalid fields never acquire the scheduled message lock or publish a
+message change. Integer values outside the supported ranges and POST
+method overrides still go to Django.
 For guests, Rust checks visibility through group membership or shared
 subscriptions before checking account status. Only a visible, inactive
 recipient can produce the error containing the user's public email.

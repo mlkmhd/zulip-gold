@@ -14227,3 +14227,29 @@ of 12.50 ms in Rust and 23.40 ms in Django over 24 warmed samples per
 implementation. Session edits took 13.03 ms and 27.81 ms respectively.
 The benchmark checked actual upstreams, stored text and HTML, ignored
 parameters and owner events.
+
+### Scheduled write parameter errors
+
+The HTTP handler now validates malformed forms in Django's per-view
+argument order before looking up an existing job. Missing arguments,
+malformed JSON, invalid JSON types, unknown recipient types and the
+topic/subject conflict use the same error codes and details. A failed
+integer-or-list union reports the integer branch. A valid integer
+outside the supported storage range can still require Django.
+
+The first error or successful validation matched Django on all 20,000
+generated forms. The HTTPS replay checked both aliases, localized and
+English errors, storage, headers, owner events and rollback. Channel
+mode passed with 559 requests and 164 events. Direct-only mode passed
+with 378 requests and 104 events. Malformed forms without credentials
+or a valid CSRF token failed before quota and activity. The accounting
+replay verified one charge and activity per authenticated request on
+57 requests, including parameter failures, and 24 owner events.
+
+Both Clippy configurations, focused type and lint checks, 381 Rust
+tests (17 ignored) and 311 serial Django tests passed. Over 24 warmed
+samples per implementation, a missing recipient on API creation took
+4.77 ms in Rust and 3.95 ms in Django at the median. Session edits with
+a malformed recipient list took 5.24 ms and 8.20 ms respectively.
+The benchmark checked actual upstreams, error bodies, unchanged rows
+and the absence of scheduled message events.

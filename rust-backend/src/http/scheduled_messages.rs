@@ -24,7 +24,7 @@ pub(super) const SESSION_REMINDERS_PATH: &str = "/json/reminders";
 pub(super) const REMINDER_DETAIL_PATH: &str = "/api/v1/reminders/{id}";
 pub(super) const SESSION_REMINDER_DETAIL_PATH: &str = "/json/reminders/{id}";
 const STREAM: i16 = 2;
-const DELIVERY_TIMESTAMP: &str = "scheduled_delivery_timestamp";
+pub(super) const DELIVERY_TIMESTAMP: &str = "scheduled_delivery_timestamp";
 const MESSAGE_FIELDS: &[&str] = &["content", "to", "topic", "subject", "type"];
 const SELECT_JOB_FIELDS: &str = "
     SELECT m.id, m.subject, m.content, m.rendered_content, m.failed,

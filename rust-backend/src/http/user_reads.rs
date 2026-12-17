@@ -42,6 +42,7 @@ use super::{
     realm_domains, realm_emoji,
     saved_snippets::{self, SnippetEvent},
     scheduled_messages::{self, JobKind, RescheduleOutcome},
+    scheduled_parameters::{self, ParameterError},
     scheduled_permissions::ChannelError,
     scheduled_write::{Preparation, Resolution, ScheduledWrite},
     session::{SessionLookup, Sessions},
@@ -115,6 +116,7 @@ enum WriteOperation<'a> {
     DeleteDraft(Option<i64>),
     DeleteScheduledJob(JobKind, Option<i64>),
     ScheduleMessage(&'a ScheduledWrite),
+    InvalidSchedule { create: bool, error: ParameterError },
     RescheduleMessage { id: i64, timestamp: i64 },
     DeleteBotStorage,
     UpdateBotStorage,
@@ -125,6 +127,7 @@ impl WriteOperation<'_> {
         matches!(
             self,
             Self::ScheduleMessage(ScheduledWrite { id: None, .. })
+                | Self::InvalidSchedule { create: true, .. }
                 | Self::CreateSnippet
                 | Self::CreateDrafts
                 | Self::SetDmPin
@@ -1172,6 +1175,7 @@ enum ApiError {
     ScheduledJobNotFound(JobKind),
     ScheduledMessageAlreadySent,
     ScheduledBadRequest(&'static str),
+    ScheduledParameter(ParameterError),
     ScheduledInvalidUser(i32),
     ScheduledDeactivatedUser(String),
     ScheduledChannel(ChannelError),
@@ -1701,15 +1705,21 @@ async fn write_scheduled_message(
     {
         WriteOperation::RescheduleMessage { id, timestamp }
     } else {
-        let Some(input) = state
-            .scheduled_writes
-            .clone()
-            .and_then(|config| ScheduledWrite::from_form(&form, id, config))
-        else {
+        let Some(config) = &state.scheduled_writes else {
             return scheduled_messages::django_fallback(browser);
         };
-        scheduled = input;
-        WriteOperation::ScheduleMessage(&scheduled)
+        if let Some(input) = ScheduledWrite::from_form(&form, id, config.clone()) {
+            scheduled = input;
+            WriteOperation::ScheduleMessage(&scheduled)
+        } else if let Err(error) = scheduled_parameters::check(&form, id.is_none(), config.channels)
+        {
+            WriteOperation::InvalidSchedule {
+                create: id.is_none(),
+                error,
+            }
+        } else {
+            return scheduled_messages::django_fallback(browser);
+        }
     };
     respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
 }
@@ -1870,6 +1880,8 @@ async fn respond_with_target(
             Some(WriteOperation::DeleteDraft(_)) => "delete_draft",
             Some(WriteOperation::DeleteScheduledJob(kind, _)) => kind.delete_activity(),
             Some(WriteOperation::ScheduleMessage(input)) if input.id.is_none() => "create_scheduled_message_backend",
+            Some(WriteOperation::InvalidSchedule { create: true, .. }) => "create_scheduled_message_backend",
+            Some(WriteOperation::InvalidSchedule { create: false, .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::ScheduleMessage(_) | WriteOperation::RescheduleMessage { .. }) => "update_scheduled_message_backend",
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
@@ -1996,6 +2008,9 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::InvalidSchedule { error, .. } = write {
+                return Err(ApiError::ScheduledParameter(error));
+            }
             if matches!(write, WriteOperation::SetDmPin) {
                 let pin = Pin::from_form(&form).map_err(ApiError::Form)?;
                 state.update_dm_pin(pin, user_id, realm_id).await?;
@@ -2405,6 +2420,7 @@ async fn respond_with_target(
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
+                | WriteOperation::InvalidSchedule { .. }
                 | WriteOperation::RescheduleMessage { .. }
                 | WriteOperation::DeleteBotStorage
                 | WriteOperation::UpdateBotStorage => {
@@ -2503,9 +2519,16 @@ async fn respond_with_target(
                         | FormError::ExpectedList(_)
                 )
             );
-            let error_language = if typed_value_error
-                && (matches!(endpoint, Endpoint::ChannelList)
-                    || matches!(uri.path(), dm_pin::PATH | dm_pin::SESSION_PATH))
+            let scheduled_value_error = matches!(
+                error,
+                ApiError::ScheduledParameter(
+                    ParameterError::Json(_) | ParameterError::Integer(_) | ParameterError::Boolean
+                )
+            );
+            let error_language = if scheduled_value_error
+                || typed_value_error
+                    && (matches!(endpoint, Endpoint::ChannelList)
+                        || matches!(uri.path(), dm_pin::PATH | dm_pin::SESSION_PATH))
             {
                 "en"
             } else {
@@ -2924,12 +2947,24 @@ fn error_response(
             "SERVICE_UNAVAILABLE",
             "Alert-word cache unavailable",
         ),
-        ApiError::Form(FormError::InvalidJson(_)) => (
+        ApiError::ScheduledParameter(ParameterError::Type) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid {var_name}: {msg}",
+        ),
+        ApiError::ScheduledParameter(ParameterError::TopicAliases) => (
+            StatusCode::BAD_REQUEST,
+            "REQUEST_CONFUSING_VAR",
+            "Can't decide between '{var_name1}' and '{var_name2}' arguments",
+        ),
+        ApiError::Form(FormError::InvalidJson(_))
+        | ApiError::ScheduledParameter(ParameterError::Json(_)) => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "{var_name} is not valid JSON",
         ),
-        ApiError::Form(FormError::ExpectedIntegerItem(..)) => (
+        ApiError::Form(FormError::ExpectedIntegerItem(..))
+        | ApiError::ScheduledParameter(ParameterError::Integer(_)) => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "{var_name} is not an integer",
@@ -2939,7 +2974,8 @@ fn error_response(
             "BAD_REQUEST",
             "{var_name} is not a list",
         ),
-        ApiError::Form(FormError::ExpectedBoolean(_)) => (
+        ApiError::Form(FormError::ExpectedBoolean(_))
+        | ApiError::ScheduledParameter(ParameterError::Boolean) => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "{var_name} is not a boolean",
@@ -2954,7 +2990,8 @@ fn error_response(
             "BAD_REQUEST",
             "{var_name} is not a string",
         ),
-        ApiError::Form(FormError::Missing(_)) => (
+        ApiError::Form(FormError::Missing(_))
+        | ApiError::ScheduledParameter(ParameterError::Missing(_)) => (
             StatusCode::BAD_REQUEST,
             "REQUEST_VARIABLE_MISSING",
             "Missing '{var_name}' argument",
@@ -3101,7 +3138,27 @@ fn error_response(
         ),
         ApiError::DraftSchema(error) => error.format(translated),
         ApiError::DraftWrite(error) => error.format(translated),
-        ApiError::Form(
+        ApiError::ScheduledParameter(ParameterError::Type) => {
+            translated.replace("{var_name}", "type").replace(
+                "{msg}",
+                &format!(
+                    "Value error, {}",
+                    locales.gettext(language, "Not in the list of possible values")
+                ),
+            )
+        }
+        ApiError::ScheduledParameter(ParameterError::TopicAliases) => translated
+            .replace("{var_name1}", "topic")
+            .replace("{var_name2}", "subject"),
+        ApiError::ScheduledParameter(ParameterError::Boolean) => {
+            translated.replace("{var_name}", "read_by_sender")
+        }
+        ApiError::ScheduledParameter(
+            ParameterError::Missing(name)
+            | ParameterError::Json(name)
+            | ParameterError::Integer(name),
+        )
+        | ApiError::Form(
             FormError::Missing(name)
             | FormError::Blank(name)
             | FormError::InvalidJson(name)
@@ -3136,7 +3193,11 @@ fn error_response(
                 .expect("strings can serialize to JSON");
             format!(",\"empty_topic_display_name\":{name}")
         }
-        ApiError::Form(FormError::Missing(name)) => {
+        ApiError::ScheduledParameter(ParameterError::TopicAliases) => {
+            r#","var_name1":"topic","var_name2":"subject""#.to_owned()
+        }
+        ApiError::Form(FormError::Missing(name))
+        | ApiError::ScheduledParameter(ParameterError::Missing(name)) => {
             format!(",\"var_name\":\"{name}\"")
         }
         ApiError::Csrf(reason) => {
@@ -3181,6 +3242,7 @@ fn error_response(
         | ApiError::DraftWrite(_)
         | ApiError::ScheduledChannel(_)
         | ApiError::ScheduledBadRequest(_)
+        | ApiError::ScheduledParameter(_)
         | ApiError::ScheduledInvalidUser(_)
         | ApiError::ScheduledDeactivatedUser(_)
         | ApiError::ScheduledMessageAlreadySent

@@ -30,6 +30,8 @@ handles timestamp-only edits. The [scheduled DM pilot](README.md#schedule-direct
 and [channel extension](README.md#schedule-channel-messages-through-rust-http)
 also create messages and change text, topics, document links and recipients.
 Successful writes report ignored query and form parameters on both aliases.
+The pilots check required fields, JSON syntax and types, recipient type
+names and conflicting topic aliases before validating delivery time.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code,
 multilingual text, combining marks, Unicode and custom emoji,

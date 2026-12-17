@@ -852,6 +852,68 @@ def invalid_inputs(
         ("content=abc%00def", "Message must not contain null bytes"),
     ]
     for path in (API, WEB):
+        # typed_endpoint validates parameters before checking job ownership,
+        # recipient shape or delivery time, in a different order for each verb.
+        bad_type = "Invalid type: Value error, Not in the list of possible values"
+        invalid_forms = (
+            [
+                (
+                    "PATCH",
+                    "topic=one&subject=two",
+                    "Can't decide between 'topic' and 'subject' arguments",
+                ),
+                (
+                    "POST",
+                    "type=stream&to=0&content=x&topic=a&subject=b&scheduled_delivery_timestamp=1",
+                    "Can't decide between 'topic' and 'subject' arguments",
+                ),
+            ]
+            if channel
+            else [
+                ("POST", "type=bad&to=bad", "Missing 'content' argument"),
+                ("POST", "content=x&read_by_sender=bad", "read_by_sender is not valid JSON"),
+                ("POST", "content=x&read_by_sender=1&to=bad", "read_by_sender is not a boolean"),
+                ("POST", "content=x&type=bad", "Missing 'to' argument"),
+                ("POST", "content=x&type=bad&to=x", "to is not valid JSON"),
+                ("POST", "content=x&to=[]", "Missing 'type' argument"),
+                ("POST", "content=x&to=[]&type=bad&scheduled_delivery_timestamp=1", bad_type),
+                (
+                    "POST",
+                    "content=x&to=[]&type=direct",
+                    "Missing 'scheduled_delivery_timestamp' argument",
+                ),
+                ("PATCH", "type=bad&to=bad&scheduled_delivery_timestamp=x", bad_type),
+                (
+                    "PATCH",
+                    "scheduled_delivery_timestamp=bad&to=bad",
+                    "scheduled_delivery_timestamp is not valid JSON",
+                ),
+                (
+                    "PATCH",
+                    "scheduled_delivery_timestamp=true",
+                    "scheduled_delivery_timestamp is not an integer",
+                ),
+                ("PATCH", "to=[1,]", "to is not valid JSON"),
+                (
+                    "PATCH",
+                    "to=[1,false]&scheduled_delivery_timestamp=1",
+                    'to["int"] is not an integer',
+                ),
+                ("PATCH", "to=null", 'to["int"] is not an integer'),
+            ]
+        )
+        for verb, fields, reason in invalid_forms:
+            response = request(
+                proxy,
+                owner,
+                verb,
+                path if verb == "POST" else f"{path}/{id}",
+                upstream,
+                body=fields,
+                status=400,
+            )
+            assert json.loads(response[1])["msg"] == reason, (fields, response[1])
+            replies.append(response)
         for fields, reason in cases + bad_content:
             response = request(
                 proxy, owner, "PATCH", f"{path}/{id}", upstream, body=fields, status=400
@@ -1257,6 +1319,11 @@ def channel_edits(
             reason = json.loads(invalid[1])["msg"]
             assert "5" in reason and not reason.isascii(), reason
             responses.append(invalid)
+            for fields in ["type=unknown", "topic=x&subject=y", "to=bad", "to=[null]"]:
+                replies_localized = request(
+                    proxy, localized, "PATCH", f"{path}/{id}", upstream, body=fields, status=400
+                )
+                responses.append(replies_localized)
         events.assert_empty()
         row = update(
             WEB,
@@ -1761,9 +1828,29 @@ def check_accounting(
             body="content=forbidden",
         )
         assert (forbidden[0], actual) == (403, upstream)
+        # A malformed form must not bypass authentication or CSRF.
+        for path, invalid_headers, expected_status in [(API, {}, 401), (WEB, headers, 403)]:
+            response, actual = proxy.observe(
+                "POST",
+                owner.host,
+                {**invalid_headers, "Content-Type": "application/x-www-form-urlencoded"},
+                path,
+                body="to=invalid",
+            )
+            assert (response[0], actual) == (expected_status, upstream)
         assert before.arrival == counter.sample().arrival
         events.assert_empty()
         activity.assert_empty()
+        write(
+            "POST",
+            API,
+            upstream,
+            "create_scheduled_message_backend",
+            status=400,
+            content="Missing recipient",
+        )
+        write("PATCH", detail, upstream, update, status=400, to="[true]")
+        events.assert_empty()
         write("PATCH", detail, upstream, update, status=400, type="private")
         write("PATCH", f"{API}/{id}", upstream, update, status=400, to="[]")
         write("PATCH", detail, upstream, update, status=400, content="\n ")
@@ -1900,7 +1987,7 @@ def check_accounting(
     proxy.disable_route(ROUTE)
     phase(proxy.django_address)
     successes = 24 if check_channels else 15
-    requests = successes + (27 if check_channels else 24)
+    requests = successes + (33 if check_channels else 30)
     counter.verify_total(requests)
     assert events.count == successes
     assert activity.count == requests

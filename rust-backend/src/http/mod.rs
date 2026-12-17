@@ -64,6 +64,7 @@ mod scheduled_body;
 mod scheduled_emoji;
 pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_messages;
+mod scheduled_parameters;
 mod scheduled_permissions;
 mod scheduled_previews;
 mod scheduled_recipients;
