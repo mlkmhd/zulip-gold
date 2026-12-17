@@ -6,7 +6,7 @@ use tokio_postgres::{Error, Transaction};
 
 use super::{
     ScheduledWriteConfig,
-    scheduled_body::{Body, attribute, external_video_link, video_path},
+    scheduled_body::{Body, attribute, external_image_link, external_video_link, video_path},
 };
 use crate::{markdown_media::VideoPreviewProxy, mime_types::bare_content_type};
 
@@ -36,16 +36,16 @@ pub(super) async fn prepare(
 ) -> Result<Option<Vec<Thumbnail>>, Error> {
     let mut jobs = Vec::new();
     let explicit = body.html.contains("<zulip-media ");
-    let has_video = TOKEN.captures_iter(&body.html).any(|token| {
+    let has_inline_media = TOKEN.captures_iter(&body.html).any(|token| {
         token
             .get(2)
-            .is_some_and(|href| is_video_link(href.as_str()))
+            .is_some_and(|href| is_video_link(href.as_str()) || external_image_link(href.as_str()))
     });
     let paths: Vec<_> = UPLOAD
         .captures_iter(&body.content)
         .map(|c| c.extract::<1>().1[0])
         .collect();
-    if paths.is_empty() && !has_video {
+    if paths.is_empty() && !has_inline_media {
         return Ok((!explicit).then_some(jobs));
     }
     let rows = if paths.is_empty() {
@@ -94,7 +94,7 @@ pub(super) async fn prepare(
     }
     // Django guesses video MIME types from the entire href, including
     // query and fragment. The attachment lookup uses the bare path.
-    if rows.is_empty() && has_video {
+    if rows.is_empty() && has_inline_media {
         let Some(enabled) = config.inline_image_preview else {
             return Ok(None);
         };
@@ -361,6 +361,13 @@ fn render_media(
                         "message_inline_image message_inline_video",
                         format!(r#"<video preload="metadata" {video_source}></video>"#),
                     )
+                } else if external_image_link(href) {
+                    let (proxy, realm) = external_proxy?;
+                    let source = proxy.source(&href.replace("&amp;", "&"), realm).ok()?;
+                    (
+                        "message_inline_image",
+                        format!("<img {}>", attribute("src", &source)),
+                    )
                 } else if let Some(path) = href.strip_prefix("/user_uploads/")
                     && let Some(data) = images.get(path)
                 {
@@ -369,7 +376,7 @@ fn render_media(
                 } else {
                     continue;
                 };
-                let title = if external_video_link(href) {
+                let title = if external_video_link(href) || external_image_link(href) {
                     attribute("title", &title.replace("&amp;", "&"))
                 } else {
                     attribute("title", title)

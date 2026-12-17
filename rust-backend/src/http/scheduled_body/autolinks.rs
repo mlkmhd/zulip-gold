@@ -6,7 +6,9 @@ use std::sync::LazyLock;
 use crate::markdown_autolinks::default_matcher;
 use crate::markdown_links::{self, Policy};
 
-use super::{Inline, document_extension, external_video_link, video_path, word_char};
+use super::{
+    Inline, document_extension, external_image_link, external_video_link, video_path, word_char,
+};
 
 static POLICY: LazyLock<Policy> = LazyLock::new(|| Policy {
     allowed_schemes: [
@@ -66,10 +68,10 @@ fn anchor(
             return None;
         }
     } else if !(safe_suffix(parts.path)
-        || (video_path(parts.path)
-            && external_video_link(href)
-            && !label.is_empty()
-            && label != href))
+        || (!label.is_empty()
+            && label != href
+            && ((video_path(parts.path) && external_video_link(href))
+                || external_image_link(href))))
         || !safe_suffix(parts.query)
         || !safe_suffix(parts.fragment)
         || (parts.path.is_empty()

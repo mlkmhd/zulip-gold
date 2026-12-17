@@ -328,6 +328,41 @@ pub(super) fn external_video_link(href: &str) -> bool {
         .is_some_and(|(host, path)| !host.is_empty() && video_path(path))
 }
 
+pub(super) fn external_image_link(href: &str) -> bool {
+    let Ok(parts) = crate::markdown_links::split(href) else {
+        return false;
+    };
+    let host = parts.netloc.to_ascii_lowercase();
+    parts.scheme == "https"
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        && host.rsplit_once('.').is_some_and(|(_, tld)| {
+            !tld.is_empty() && tld.bytes().all(|byte| byte.is_ascii_alphabetic())
+        })
+        && ![
+            "dropbox.com",
+            "github.com",
+            "linx.li",
+            "pasteboard.co",
+            "wikipedia.org",
+        ]
+        .iter()
+        .any(|site| {
+            host == *site
+                || host
+                    .strip_suffix(*site)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        })
+        && !parts.path.starts_with("/user_uploads/")
+        && parts.path.rsplit_once('.').is_some_and(|(_, ext)| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "bmp" | "gif" | "jpe" | "jpeg" | "jpg" | "png" | "webp"
+            )
+        })
+}
+
 fn document<'a>(
     content: &'a str,
     realm_url: Option<&str>,
@@ -1704,7 +1739,7 @@ mod tests {
             "[x](file:///a.txt)",
             "[x](/a/../user_uploads/1/a.txt)",
             "[x](//example.com)",
-            "[x](https://example.org/a.png)",
+            "https://example.org/a.png",
             "[x](https://example.org/user_uploads/1/a.txt)",
             "[x](https://example.org/ \"x\" onload=\"y\")",
             "[@**A**](https://example.org/)",

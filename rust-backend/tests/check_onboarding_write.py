@@ -30,7 +30,6 @@ def onboarding_environment(stage: Path) -> dict[str, str]:
     from dataclasses import asdict
 
     from zerver.lib.onboarding_steps import ALL_ONBOARDING_STEPS
-    from zerver.lib.upload import get_public_upload_root_url
 
     config = stage / "onboarding-write.json"
     config.touch(mode=0o600)
@@ -43,6 +42,13 @@ def onboarding_environment(stage: Path) -> dict[str, str]:
             }
         )
     )
+
+    return {**welcome_environment(stage), CONFIG: str(config), **preview_environment(stage)}
+
+
+def preview_environment(stage: Path) -> dict[str, str]:
+    from zerver.lib.upload import get_public_upload_root_url
+
     video_config = stage / "onboarding-video-proxy.json"
     video_config.touch(mode=0o600)
     video_config.write_text(
@@ -59,8 +65,6 @@ def onboarding_environment(stage: Path) -> dict[str, str]:
         )
     )
     return {
-        **welcome_environment(stage),
-        CONFIG: str(config),
         "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW": str(int(settings.INLINE_IMAGE_PREVIEW)),
         "ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG": str(video_config),
     }

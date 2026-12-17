@@ -1773,6 +1773,22 @@ def channel_edits(
                 '<span class="gd">-&lt;old&gt;</span>\n'
                 '<span class="gi">+&lt;new&gt;&amp;</span>\n</code></pre></div>'
             )
+            from zerver.lib.camo import get_camo_url
+
+            href = "https://assets.fixture.invalid/image.JPEG?x=1&y=2"
+            escaped_href = href.replace("&", "&amp;")
+            row = update(API, content=f"[R&D]({href})")
+            assert row.rendered_content.startswith(f'<p><a href="{escaped_href}">R&amp;D</a></p>')
+            if settings.INLINE_IMAGE_PREVIEW and realm.inline_image_preview:
+                thumbnail = get_camo_url(href).replace("&", "&amp;")
+                assert row.rendered_content.endswith(
+                    f'<div class="message_inline_image"><a href="{escaped_href}" title="R&amp;D">'
+                    f'<img src="{thumbnail}"></a></div>'
+                )
+            row = update(WEB, content=f"> [R&D]({href})")
+            assert row.rendered_content == (
+                f'<blockquote>\n<p><a href="{escaped_href}">R&amp;D</a></p>\n</blockquote>'
+            )
             realm.can_mention_many_users_group_id = groups["hamletcharacters"]
             realm.save(update_fields=["can_mention_many_users_group"])
             row = update(WEB, content=both)
@@ -2634,6 +2650,7 @@ def listener_settings(
     direct_writes: bool,
     channel_writes: bool,
 ) -> dict[str, str]:
+    from check_onboarding_write import preview_environment
     from django.core.cache import cache
 
     from zerver.lib.cache import KEY_PREFIX
@@ -2670,9 +2687,7 @@ def listener_settings(
         **(
             {
                 "ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE": str(emoji_codes_path),
-                "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW": str(
-                    int(settings.INLINE_IMAGE_PREVIEW)
-                ),
+                **preview_environment(directory),
                 "ZULIP_RUST_CROSS_REALM_BOT_EMAILS": json.dumps(
                     sorted(settings.CROSS_REALM_BOT_EMAILS)
                 ),
@@ -3667,7 +3682,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    expected_events = 298 if channel_writes else 152 if direct_writes else 16
+    expected_events = 302 if channel_writes else 152 if direct_writes else 16
     assert events.count == expected_events, (events.count, expected_events)
     print(
         "Scheduled-message composition and rollback passed; "
