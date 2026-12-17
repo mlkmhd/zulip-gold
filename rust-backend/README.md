@@ -1930,6 +1930,26 @@ Redis, RabbitMQ and signed sessions. Run `check_realm_domain_writes.py
 the [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Manage default channels through Rust
+
+Set `ZULIP_RUST_DEFAULT_CHANNEL_WRITES=1` to add or remove default channels
+and create, edit or remove default channel groups and their memberships.
+The listener uses the realm administrator and channel access checks.
+Active organization users other than guests receive the refreshed list.
+Setting an existing default again produces no event. Removing an absent
+default publishes the current list.
+
+Include `default-channels-write-map.conf` and
+`default-channels-write-routes.conf` for the verified staging host.
+Use signed sessions and `ZULIP_RUST_WEB_POST_SCHEME` for the browser
+aliases. The listener delegates validation failures before recording
+quota and activity. This also preserves Django's partial membership
+updates when a later channel in a group edit is rejected.
+
+Run `check_realm_domain_writes.py --default-channels` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Mute and unmute users through Rust
 
 Set `ZULIP_RUST_MUTED_USER_CACHE_MANIFEST` to a JSON file with a Memcached

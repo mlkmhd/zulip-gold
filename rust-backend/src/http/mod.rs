@@ -31,6 +31,7 @@ mod compatibility;
 mod csrf;
 mod custom_profile_fields;
 mod database;
+mod default_channels_write;
 mod dm_pin;
 mod dm_recipient;
 mod draft_writes;
@@ -172,6 +173,7 @@ pub struct UserReadConfig<'a> {
     pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub user_settings_cache_manifest: Option<&'a Path>,
     pub muted_user_cache_manifest: Option<&'a Path>,
+    pub default_channels_writes: bool,
     pub alert_word_lowercase_file: Option<&'a Path>,
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
@@ -304,6 +306,7 @@ pub async fn router_with_user_reads(
     let message_flag_writes = config.message_flag_writes;
     let message_read_writes = config.message_read_mobile_shards.is_some();
     let muted_user_writes = config.muted_user_cache_manifest.is_some();
+    let default_channels_writes = config.default_channels_writes;
     if muted_user_writes && !message_read_writes {
         return Err("Muting users requires ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS".into());
     }
@@ -419,6 +422,7 @@ pub async fn router_with_user_reads(
                 || message_flag_writes
                 || message_read_writes
                 || muted_user_writes
+                || default_channels_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -578,6 +582,30 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(typing_write::SESSION_PATH, compose)
                 .route(typing_write::SESSION_EDIT_PATH, edit);
+        }
+    }
+    if default_channels_writes {
+        let defaults = post(user_reads::write_default_channels)
+            .delete(user_reads::write_default_channels)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let create = post(user_reads::create_default_channel_group)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let detail = patch(user_reads::write_default_channel_group)
+            .delete(user_reads::write_default_channel_group)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let members = patch(user_reads::edit_default_channel_group_members)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(default_channels_write::PATH, defaults.clone())
+            .route(default_channels_write::CREATE_PATH, create.clone())
+            .route(default_channels_write::DETAIL_PATH, detail.clone())
+            .route(default_channels_write::MEMBERS_PATH, members.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(default_channels_write::SESSION_PATH, defaults)
+                .route(default_channels_write::SESSION_CREATE_PATH, create)
+                .route(default_channels_write::SESSION_DETAIL_PATH, detail)
+                .route(default_channels_write::SESSION_MEMBERS_PATH, members);
         }
     }
     if muted_user_writes {

@@ -34,6 +34,9 @@ use super::{
     channel_members::{self, Outcome as ChannelMembers},
     channel_topics, custom_profile_fields,
     database::Database,
+    default_channels_write::{
+        self, Change as DefaultChannelChange, Target as DefaultChannelTarget,
+    },
     dm_pin::{self, Pin},
     draft_writes, drafts,
     emoji_request::InvalidEmoji,
@@ -147,6 +150,7 @@ enum Endpoint {
     UserGroups,
     UserTopics,
     MutedUsers,
+    DefaultChannels,
     GroupDetail(DetailKind, Option<i64>),
     GroupMembership(Option<i64>, Option<i32>),
     ScheduledMessages,
@@ -162,6 +166,7 @@ enum WriteOperation<'a> {
     UpdateUserTopic,
     UpdateMutedTopic,
     WriteMutedUser(MutedUserChange),
+    WriteDefaultChannels(&'a DefaultChannelChange),
     RealmDomain(&'a RealmDomainChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -215,6 +220,10 @@ impl WriteOperation<'_> {
                 | Self::CreateSnippet
                 | Self::CreateDrafts
                 | Self::SetDmPin
+                | Self::WriteDefaultChannels(
+                    DefaultChannelChange::Default { add: true, .. }
+                        | DefaultChannelChange::Create { .. }
+                )
                 | Self::WriteMutedUser(MutedUserChange { mute: true, .. })
                 | Self::UpdateUserTopic
                 | Self::RealmDomain(RealmDomainChange::Add(..))
@@ -301,6 +310,9 @@ impl Endpoint {
             Self::UserGroups => "get_user_groups",
             Self::UserTopics => "update_user_topic",
             Self::MutedUsers => unreachable!("mute requests select their activity name"),
+            Self::DefaultChannels => {
+                unreachable!("default channel requests select their activity name")
+            }
             Self::GroupDetail(DetailKind::Members, _) => "get_user_group_members",
             Self::GroupDetail(DetailKind::Subgroups, _) => "get_subgroups_of_user_group",
             Self::GroupMembership(..) => "get_is_user_group_member",
@@ -489,6 +501,7 @@ impl Endpoint {
             | Self::UserSettings
             | Self::PresencePing
             | Self::Typing
+            | Self::DefaultChannels
             | Self::MutedUsers
             | Self::MessageHistory(..)
             | Self::ReadMessage(_)
@@ -962,6 +975,7 @@ impl UserReads {
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.realm_emoji_cache_manifest.is_some()
                         || settings.user_settings_cache_manifest.is_some()
+                        || settings.default_channels_writes
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
@@ -1023,6 +1037,9 @@ impl UserReads {
             }
             None if settings.realm_emoji_cache_manifest.is_some() => {
                 return Err("Realm emoji writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.default_channels_writes => {
+                return Err("Default channel writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.user_settings_cache_manifest.is_some() => {
                 return Err("User settings writes require ZULIP_RUST_AMQP_URL".into());
@@ -3576,6 +3593,77 @@ async fn subscription_write_from_request(
     .await
 }
 
+pub(super) async fn write_default_channels(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let add = request.method() == axum::http::Method::POST;
+    write_default_channels_response(state, peer, request, DefaultChannelTarget::Default(add)).await
+}
+
+pub(super) async fn create_default_channel_group(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_default_channels_response(state, peer, request, DefaultChannelTarget::Create).await
+}
+
+pub(super) async fn write_default_channel_group(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(id) = id.parse().ok().filter(|_| numeric_group_path(&id)) else {
+        return default_channels_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    let target = if request.method() == axum::http::Method::DELETE {
+        DefaultChannelTarget::Delete(id)
+    } else {
+        DefaultChannelTarget::Info(id)
+    };
+    write_default_channels_response(state, peer, request, target).await
+}
+
+pub(super) async fn edit_default_channel_group_members(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(id) = id.parse().ok().filter(|_| numeric_group_path(&id)) else {
+        return default_channels_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_default_channels_response(state, peer, request, DefaultChannelTarget::Members(id)).await
+}
+
+async fn write_default_channels_response(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    target: DefaultChannelTarget,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return default_channels_write::django_fallback(browser);
+    };
+    let Some(change) = DefaultChannelChange::from_form(&form, target) else {
+        return default_channels_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteDefaultChannels(&change), Ok(form))),
+        Some(Endpoint::DefaultChannels),
+    )
+    .await
+}
+
 pub(super) async fn write_muted_user(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4073,6 +4161,7 @@ async fn respond_with_target(
             Some(WriteOperation::UpdateUserTopic) => endpoint.activity_name(),
             Some(WriteOperation::UpdateMutedTopic) => "update_muted_topic",
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
+            Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
                 RealmDomainChange::Update(..) => "patch_realm_domain",
@@ -4147,6 +4236,8 @@ async fn respond_with_target(
         let mut prepared_profile = None;
         let mut prepared_emoji = None;
         let mut prepared_invitation = None;
+        let mut default_channel_writer = None;
+        let mut prepared_defaults = None;
         let mut exports = None;
         let mut message_preview = None;
         let mut typing_notice = None;
@@ -4200,6 +4291,14 @@ async fn respond_with_target(
                     .expect("web write route configured")
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
+            }
+            if let Some(WriteOperation::WriteDefaultChannels(change)) = write {
+                let writer = default_channel_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_defaults = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_defaults.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if let Some(WriteOperation::WriteMutedUser(change)) = write
                 && !change.eligible(database.as_ref(), user.id, user.realm_id).await?
@@ -4332,6 +4431,14 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if let Some(WriteOperation::WriteDefaultChannels(change)) = write {
+                let writer = default_channel_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_defaults = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_defaults.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(WriteOperation::WriteMutedUser(change)) = write
                 && !change.eligible(database.as_ref(), user.id, user.realm_id).await?
             {
@@ -4506,6 +4613,25 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let (WriteOperation::WriteDefaultChannels(change), Some(prepared)) = (write, prepared_defaults) {
+                let (events, recipients) = prepared.apply().await?;
+                if events.is_empty() {
+                    prepared.commit().await?;
+                } else {
+                    let publisher = state.activity.as_ref().expect("default channel activity configured");
+                    let queues = publisher.notification_queues(realm_id, &recipients)
+                        .await.ok_or(ApiError::NotificationUnavailable)?;
+                    prepared.commit().await?;
+                    for event in events {
+                        publisher.notify_queues(queues.clone(), event).await.map_err(|error| {
+                            eprintln!("Could not confirm default channel notification for realm {realm_id}: {error}");
+                            ApiError::NotificationUnavailable
+                        })?;
+                    }
+                }
+                let extra = ignored_parameters(&form, change.fields());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let WriteOperation::WriteMutedUser(change) = write {
                 state.update_muted_user(change, user_id, realm_id).await?;
                 return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
@@ -5110,6 +5236,7 @@ async fn respond_with_target(
                 | WriteOperation::UpdateUserTopic
                 | WriteOperation::UpdateMutedTopic
                 | WriteOperation::WriteMutedUser(_)
+                | WriteOperation::WriteDefaultChannels(_)
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
@@ -5212,6 +5339,7 @@ async fn respond_with_target(
             Endpoint::Typing => typing_write::django_fallback(browser),
             Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
             Endpoint::MutedUsers => muted_user_write::django_fallback(browser),
+            Endpoint::DefaultChannels => default_channels_write::django_fallback(browser),
             Endpoint::InvitationList => invitation_write::django_fallback(browser),
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
@@ -5564,6 +5692,7 @@ fn error_response(
             | Endpoint::ChannelDetails(_)
             | Endpoint::ChannelList
             | Endpoint::ReadReceipts(_)
+            | Endpoint::DefaultChannels
             | Endpoint::MutedUsers
             | Endpoint::MessageHistory(..)
             | Endpoint::ReadMessage(_)

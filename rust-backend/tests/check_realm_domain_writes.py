@@ -318,6 +318,9 @@ def main() -> None:
     ):
         parser.add_argument(f"--{tool}", type=Path, required=True)
     additional.add_argument("--muted-users", action="store_true", help="replay user mute writes")
+    additional.add_argument(
+        "--default-channels", action="store_true", help="replay default channel writes"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -351,6 +354,7 @@ def main() -> None:
         or args.message_read_all
         or args.user_settings
         or args.muted_users
+        or args.default_channels
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -496,6 +500,15 @@ def main() -> None:
             "ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS",
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
+        )
+    elif args.default_channels:
+        from check_default_channel_writes import MAP as DEFAULT_CHANNEL_MAP
+        from check_default_channel_writes import exercise as exercise_default_channels
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_DEFAULT_CHANNEL_WRITES",
+            DEFAULT_CHANNEL_MAP,
+            exercise_default_channels,
         )
     elif args.muted_users:
         from check_muted_user_writes import CACHE_FLAG, cache_environment

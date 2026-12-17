@@ -217,6 +217,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST").is_some() {
                 return Err("Realm emoji writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_DEFAULT_CHANNEL_WRITES")? {
+                return Err("Default channel writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_MUTED_USER_CACHE_MANIFEST").is_some() {
                 return Err("Muted user writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -540,6 +543,7 @@ async fn user_read_router(
             realm_emoji_cache_manifest: realm_emoji_cache_manifest.as_deref(),
             user_settings_cache_manifest: user_settings_cache_manifest.as_deref(),
             muted_user_cache_manifest: muted_user_cache_manifest.as_deref(),
+            default_channels_writes: enabled("ZULIP_RUST_DEFAULT_CHANNEL_WRITES")?,
             alert_word_lowercase_file,
             alert_word_posts,
             draft_deletes,

@@ -159,6 +159,7 @@ async fn verify_tcp(root: &Path) {
         realm_emoji_cache_manifest: None,
         user_settings_cache_manifest: None,
         muted_user_cache_manifest: None,
+        default_channels_writes: false,
         realm_asset_policy: None,
         invitation_policy: None,
         invitation_writes: false,
