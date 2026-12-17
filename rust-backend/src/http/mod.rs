@@ -16,6 +16,7 @@ pub use rate_limit::ClientIpSource;
 
 mod activity;
 pub mod alert_words;
+mod api_key_write;
 mod attachments;
 mod bot_reads;
 mod bot_storage;
@@ -208,6 +209,7 @@ pub struct UserReadConfig<'a> {
     pub linkifier_cache_manifest: Option<&'a Path>,
     pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub user_settings_cache_manifest: Option<&'a Path>,
+    pub api_key_cache_manifest: Option<&'a Path>,
     pub muted_user_cache_manifest: Option<&'a Path>,
     pub default_channels_writes: bool,
     pub message_interaction_cache_manifest: Option<&'a Path>,
@@ -401,6 +403,7 @@ pub async fn router_with_user_reads(
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
     let user_settings_writes = config.user_settings_cache_manifest.is_some();
+    let api_key_writes = config.api_key_cache_manifest.is_some();
     if realm_exports
         && (!browser_enabled
             || !config
@@ -474,6 +477,7 @@ pub async fn router_with_user_reads(
                 || local_push_token_writes
                 || push_registration_writes
                 || group_metadata_writes
+                || api_key_writes
                 || group_subgroups_writes
                 || group_deactivate_writes
                 || group_create_writes
@@ -839,6 +843,17 @@ pub async fn router_with_user_reads(
         if browser_enabled && web_writes_enabled {
             routes = routes.route(push_token_write::ANDROID_SESSION_PATH, write.clone());
             routes = routes.route(push_token_write::APPLE_SESSION_PATH, write);
+        }
+    }
+    if api_key_writes {
+        let write_own =
+            post(user_reads::write_own_api_key).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let write_bot =
+            post(user_reads::write_bot_api_key).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(api_key_write::OWN_PATH, write_own);
+        routes = routes.route(api_key_write::BOT_PATH, write_bot.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(api_key_write::BOT_SESSION_PATH, write_bot);
         }
     }
     if device_writes {

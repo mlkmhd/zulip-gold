@@ -26,7 +26,9 @@ use super::{
     DraftWriteConfig, PresenceWritePolicy, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig,
     WebPostScheme,
     activity::{ActivityPublisher, client_name},
-    alert_words, attachments, bot_reads, bot_storage, channel_details,
+    alert_words,
+    api_key_write::{self, Target as ApiKeyTarget},
+    attachments, bot_reads, bot_storage, channel_details,
     channel_email::{self, ChannelEmailConfig},
     channel_folder_write::{self, Change as ChannelFolderChange},
     channel_folders,
@@ -128,6 +130,7 @@ enum Endpoint {
     RealmDomains,
     RealmUserDefaults,
     DeviceWrite,
+    ApiKeyWrite(ApiKeyTarget),
     PushTokenWrite,
     PushRegistrationWrite,
     GroupMetadataWrite,
@@ -204,6 +207,7 @@ enum WriteOperation<'a> {
     RealmDomain(&'a RealmDomainChange),
     RealmUserDefaults(&'a RealmUserDefaultsChange),
     WriteDevice(DeviceChange),
+    WriteApiKey(ApiKeyTarget),
     WritePushToken(&'a PushTokenChange),
     WritePushRegistration(&'a PushRegistrationChange),
     WriteGroupMetadata(&'a GroupMetadataChange),
@@ -292,6 +296,7 @@ impl WriteOperation<'_> {
                 | Self::WriteGroupDeactivate(_)
                 | Self::WriteGroupCreate(_)
                 | Self::WritePushRegistration(_)
+                | Self::WriteApiKey(_)
                 | Self::WriteGroupMembership(_)
                 | Self::CreateMultiuseInvite(_)
                 | Self::WriteDevice(_)
@@ -332,6 +337,7 @@ impl Endpoint {
             Self::RealmDomains => "list_realm_domains",
             Self::RealmUserDefaults => "update_realm_user_settings_defaults",
             Self::GroupMetadataWrite => "edit_user_group",
+            Self::ApiKeyWrite(target) => target.activity_name(),
             Self::GroupSubgroupsWrite => "update_subgroups_of_user_group",
             Self::GroupDeactivateWrite => "deactivate_user_group",
             Self::GroupCreateWrite => "add_user_group",
@@ -579,6 +585,7 @@ impl Endpoint {
             | Self::RealmUserDefaults
             | Self::MultiuseInviteWrite
             | Self::GroupMetadataWrite
+            | Self::ApiKeyWrite(_)
             | Self::GroupSubgroupsWrite
             | Self::GroupDeactivateWrite
             | Self::GroupCreateWrite
@@ -971,6 +978,7 @@ pub(super) struct UserReads {
     linkifier_cache_manifest: Option<Arc<FsPath>>,
     realm_emoji_cache_manifest: Option<Arc<FsPath>>,
     user_settings_cache_manifest: Option<Arc<FsPath>>,
+    api_key_cache_manifest: Option<Arc<api_key_write::CacheManifest>>,
     muted_user_cache_manifest: Option<Arc<FsPath>>,
     message_interaction_cache_manifest: Option<Arc<FsPath>>,
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
@@ -1104,6 +1112,7 @@ impl UserReads {
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.realm_emoji_cache_manifest.is_some()
                         || settings.user_settings_cache_manifest.is_some()
+                        || settings.api_key_cache_manifest.is_some()
                         || settings.default_channels_writes
                         || settings.realm_user_default_writes
                         || settings.device_writes
@@ -1211,6 +1220,9 @@ impl UserReads {
             None if settings.default_channels_writes => {
                 return Err("Default channel writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.api_key_cache_manifest.is_some() => {
+                return Err("API key rotation requires ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.user_settings_cache_manifest.is_some() => {
                 return Err("User settings writes require ZULIP_RUST_AMQP_URL".into());
             }
@@ -1287,6 +1299,11 @@ impl UserReads {
             linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
             realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
             user_settings_cache_manifest: settings.user_settings_cache_manifest.map(Arc::from),
+            api_key_cache_manifest: settings
+                .api_key_cache_manifest
+                .map(api_key_write::CacheManifest::load)
+                .transpose()?
+                .map(Arc::new),
             muted_user_cache_manifest: settings.muted_user_cache_manifest.map(Arc::from),
             message_interaction_cache_manifest: settings
                 .message_interaction_cache_manifest
@@ -3790,6 +3807,54 @@ pub(super) async fn write_group_subgroups(
     .await
 }
 
+pub(super) async fn write_own_api_key(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_api_key(state, peer, ApiKeyTarget::Own, request).await
+}
+
+pub(super) async fn write_bot_api_key(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return api_key_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_api_key(state, peer, ApiKeyTarget::Bot(id), request).await
+}
+
+async fn write_api_key(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    target: ApiKeyTarget,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return api_key_write::django_fallback(browser);
+    };
+    if form.value("method").is_some() {
+        return api_key_write::django_fallback(browser);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteApiKey(target), Ok(form))),
+        Some(Endpoint::ApiKeyWrite(target)),
+    )
+    .await
+}
+
 pub(super) async fn write_group_membership(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4891,6 +4956,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
+            Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageContent(_)) => endpoint.activity_name(),
@@ -4991,6 +5057,7 @@ async fn respond_with_target(
         let mut channel_email = None;
         let mut group_writer = None;
         let mut prepared_group_metadata = None;
+        let mut prepared_api_key = None;
         let mut prepared_group_subgroups = None;
         let mut prepared_group_deactivate = None;
         let mut prepared_group_create = None;
@@ -5048,7 +5115,15 @@ async fn respond_with_target(
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
             }
-            if let Some(WriteOperation::WriteGroupSubgroups(change)) = write {
+            if let Some(WriteOperation::WriteApiKey(target)) = write {
+                let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                if prepared_api_key.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteGroupSubgroups(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_subgroups = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_group_subgroups.is_none() {
@@ -5314,7 +5389,15 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
-            if let Some(WriteOperation::WriteGroupSubgroups(change)) = write {
+            if let Some(WriteOperation::WriteApiKey(target)) = write {
+                let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                if prepared_api_key.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteGroupSubgroups(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_subgroups = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_group_subgroups.is_none() {
@@ -5693,6 +5776,25 @@ async fn respond_with_target(
                 })?;
                 let extra = ignored_parameters(&form, group_membership_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_api_key {
+                let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
+                let cache_error = |error| {
+                    eprintln!("Could not invalidate profile cache during API key rotation: {error}");
+                    ApiError::UserSettingsCacheUnavailable
+                };
+                manifest.invalidate(&prepared.cache).await.map_err(cache_error)?;
+                prepared.transaction.commit().await?;
+                let invalidation = manifest.invalidate(&prepared.cache).await.map_err(cache_error);
+                let activity = state.activity.as_ref().expect("API key rotation requires RabbitMQ");
+                activity.publish(api_key_write::QUEUE, prepared.job).await.map_err(|error| {
+                    eprintln!("Could not confirm push cleanup after API key rotation: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                invalidation?;
+                let extra = ignored_parameters(&form, &["client"]);
+                let api_key = serde_json::to_string(&prepared.api_key).expect("API key is a string");
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{api_key}{extra}}}\n"));
             }
             if let Some(prepared) = prepared_group_metadata {
                 let activity = state.activity.as_ref().expect("group metadata writes require RabbitMQ");
@@ -6530,6 +6632,7 @@ async fn respond_with_target(
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
+                | WriteOperation::WriteApiKey(_)
                 | WriteOperation::WriteGroupSubgroups(_)
                 | WriteOperation::WriteGroupDeactivate(_)
                 | WriteOperation::WriteGroupCreate(_)
@@ -6633,6 +6736,7 @@ async fn respond_with_target(
             Endpoint::PushTokenWrite => push_token_write::django_fallback(browser),
             Endpoint::PushRegistrationWrite => push_registration_write::django_fallback(browser),
             Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
+            Endpoint::ApiKeyWrite(_) => api_key_write::django_fallback(browser),
             Endpoint::GroupSubgroupsWrite => group_subgroups_write::django_fallback(browser),
             Endpoint::GroupDeactivateWrite => group_deactivate_write::django_fallback(browser),
             Endpoint::GroupCreateWrite => group_create_write::django_fallback(browser),
@@ -6979,6 +7083,7 @@ fn error_response(
             | Endpoint::RealmUserDefaults
             | Endpoint::MultiuseInviteWrite
             | Endpoint::GroupMetadataWrite
+            | Endpoint::ApiKeyWrite(_)
             | Endpoint::GroupSubgroupsWrite
             | Endpoint::GroupDeactivateWrite
             | Endpoint::GroupCreateWrite

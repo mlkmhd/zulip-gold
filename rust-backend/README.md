@@ -2190,6 +2190,24 @@ to Django before accounting. Include `bot-reads-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Rotate API keys through Rust
+
+Set `ZULIP_RUST_API_KEY_CACHE_MANIFEST` to a JSON file with the loopback
+Memcached `address`, the Django `key_prefixes`, and the configured
+`cross_realm_bot_emails` list. Configure PostgreSQL and RabbitMQ with the
+`deferred_work` queue. The writer replaces the key and deletes encrypted
+device registrations in one transaction with the audit entry. It invalidates
+the affected authentication and profile cache entries and queues legacy push
+token cleanup after commit.
+
+Accounts rotate their own key using Basic authentication at
+`/api/v1/users/me/api_key/regenerate`. Authorized users can rotate a bot's
+key at `/api/v1/bots/{id}/api_key/regenerate` and the signed-session web alias.
+Django handles validation failures and configured cross-realm bots. Use
+`api-key-write-map.conf` and `api-key-write-routes.conf` in the private nginx
+fixture and run `check_realm_domain_writes.py --api-key-writes` to verify
+authorization, revocation of the previous key, audit entries, cleanup and rollback.
+
 ## Read message pages through Rust
 
 Set `ZULIP_RUST_MESSAGE_FETCH_READ=1` for `GET` and `HEAD` on

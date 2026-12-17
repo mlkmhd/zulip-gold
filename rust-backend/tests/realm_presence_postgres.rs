@@ -185,6 +185,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         linkifier_cache_manifest: None,
         realm_emoji_cache_manifest: None,
         user_settings_cache_manifest: None,
+        api_key_cache_manifest: None,
         muted_user_cache_manifest: None,
         message_interaction_cache_manifest: None,
         default_channels_writes: false,

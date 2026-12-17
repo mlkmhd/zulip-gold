@@ -273,6 +273,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_MUTED_USER_CACHE_MANIFEST").is_some() {
                 return Err("Muted user writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_API_KEY_CACHE_MANIFEST").is_some() {
+                return Err("API key rotation requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST").is_some() {
                 return Err("User settings writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -471,6 +474,8 @@ async fn user_read_router(
         env::var_os("ZULIP_RUST_MESSAGE_INTERACTION_CACHE_MANIFEST").map(PathBuf::from);
     let muted_user_cache_manifest =
         env::var_os("ZULIP_RUST_MUTED_USER_CACHE_MANIFEST").map(PathBuf::from);
+    let api_key_cache_manifest =
+        env::var_os("ZULIP_RUST_API_KEY_CACHE_MANIFEST").map(PathBuf::from);
     let user_settings_cache_manifest =
         env::var_os("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST").map(PathBuf::from);
     let cookie_name = optional_env("ZULIP_RUST_SESSION_COOKIE_NAME")?;
@@ -597,6 +602,7 @@ async fn user_read_router(
             linkifier_cache_manifest: linkifier_cache_manifest.as_deref(),
             realm_emoji_cache_manifest: realm_emoji_cache_manifest.as_deref(),
             user_settings_cache_manifest: user_settings_cache_manifest.as_deref(),
+            api_key_cache_manifest: api_key_cache_manifest.as_deref(),
             muted_user_cache_manifest: muted_user_cache_manifest.as_deref(),
             message_interaction_cache_manifest: message_interaction_cache_manifest.as_deref(),
             default_channels_writes: enabled("ZULIP_RUST_DEFAULT_CHANNEL_WRITES")?,

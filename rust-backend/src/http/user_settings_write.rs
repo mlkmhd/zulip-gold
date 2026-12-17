@@ -272,17 +272,13 @@ impl UserCache {
         else {
             return Ok(None);
         };
-        let hash = |input: &str| Sha1::from(input.trim_matches(is_python_whitespace)).digest();
-        let email = hash(row.try_get("email")?);
-        let delivery = hash(row.try_get("delivery_email")?);
-        let api_key: &str = row.try_get("api_key")?;
-        let mut keys = vec![
-            format!("user_profile_by_id:{user}"),
-            format!("user_profile_narrow_by_id:{user}"),
-            format!("user_profile_by_api_key:{api_key}"),
-            format!("user_profile:{email}:{realm}"),
-            format!("user_profile_by_delivery_email:{delivery}:{realm}"),
-        ];
+        let mut keys = Self::profile_keys(
+            user,
+            realm,
+            row.try_get("email")?,
+            row.try_get("delivery_email")?,
+            row.try_get("api_key")?,
+        );
         if full {
             keys.extend([
                 format!("realm_user_dicts:{realm}"),
@@ -305,9 +301,58 @@ impl UserCache {
         Ok(Some(Self { keys }))
     }
 
+    fn profile_keys(
+        user: i32,
+        realm: i32,
+        email: &str,
+        delivery_email: &str,
+        api_key: &str,
+    ) -> Vec<String> {
+        let hash = |input: &str| Sha1::from(input.trim_matches(is_python_whitespace)).digest();
+        let email = hash(email);
+        let delivery = hash(delivery_email);
+        vec![
+            format!("user_profile_by_id:{user}"),
+            format!("user_profile_narrow_by_id:{user}"),
+            format!("user_profile_by_api_key:{api_key}"),
+            format!("user_profile:{email}:{realm}"),
+            format!("user_profile_by_delivery_email:{delivery}:{realm}"),
+        ]
+    }
+
+    pub fn for_key_rotation(
+        user: i32,
+        realm: i32,
+        email: &str,
+        delivery_email: &str,
+        old: &str,
+        new: &str,
+        is_bot: bool,
+    ) -> Self {
+        let mut keys = Self::profile_keys(user, realm, email, delivery_email, old);
+        keys.push(format!("user_profile_by_api_key:{new}"));
+        if is_bot {
+            keys.push(format!("bot_dicts_in_realm:{realm}"));
+        }
+        Self { keys }
+    }
+
+    pub fn namespaced_keys(&self, prefixes: &[String]) -> Vec<String> {
+        prefixes
+            .iter()
+            .flat_map(|prefix| {
+                self.keys
+                    .iter()
+                    .map(move |suffix| format!("{prefix}{suffix}"))
+            })
+            .collect()
+    }
+
     pub async fn invalidate(&self, path: &Path) -> io::Result<()> {
         let path = path.to_owned();
-        let suffixes = self.keys.clone();
+        let cache = Self {
+            keys: self.keys.clone(),
+        };
         tokio::task::spawn_blocking(move || {
             let manifest: Manifest = serde_json::from_slice(&fs::read(path)?)?;
             if manifest.key_prefixes.is_empty()
@@ -318,15 +363,7 @@ impl UserCache {
                     "Missing user cache prefixes",
                 ));
             }
-            let keys = manifest
-                .key_prefixes
-                .iter()
-                .flat_map(|prefix| {
-                    suffixes
-                        .iter()
-                        .map(move |suffix| format!("{prefix}{suffix}"))
-                })
-                .collect::<Vec<_>>();
+            let keys = cache.namespaced_keys(&manifest.key_prefixes);
             memcached::delete_keys(manifest.address, &keys)
         })
         .await?
