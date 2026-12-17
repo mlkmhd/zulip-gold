@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۰۹ از ۱۷۱ عملیات OpenAPI (۶۳٫۷٪)
-و ۱۱۷ از ۱۹۰ عملیات صریح وب (۶۱٫۶٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۱۳ از ۱۷۱ عملیات OpenAPI (۶۶٫۱٪)
+و ۱۲۱ از ۱۹۰ عملیات صریح وب (۶۳٫۷٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -876,11 +876,11 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/users/me/alert_words`                          | `remove-alert-words`                   | `zerver.views.alert_words.remove_alert_words`                                  | Rust اختیاری                   |
 | `GET`    | `/api/v1/users/me/alert_words`                          | `get-alert-words`                      | `zerver.views.alert_words.list_alert_words`                                    | Rust اختیاری                   |
 | `POST`   | `/api/v1/users/me/alert_words`                          | `add-alert-words`                      | `zerver.views.alert_words.add_alert_words`                                     | Rust اختیاری                   |
-| `DELETE` | `/api/v1/users/me/android_gcm_reg_id`                   | `remove-fcm-token`                     | `zerver.views.push_notifications.remove_android_reg_id`                        | Django                         |
-| `POST`   | `/api/v1/users/me/android_gcm_reg_id`                   | `add-fcm-token`                        | `zerver.views.push_notifications.add_android_reg_id`                           | Django                         |
+| `DELETE` | `/api/v1/users/me/android_gcm_reg_id`                   | `remove-fcm-token`                     | `zerver.views.push_notifications.remove_android_reg_id`                        | Rust آزمایشی با واگذاری       |
+| `POST`   | `/api/v1/users/me/android_gcm_reg_id`                   | `add-fcm-token`                        | `zerver.views.push_notifications.add_android_reg_id`                           | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/users/me/api_key/regenerate`                   | `regenerate-api-key`                   | `zerver.views.user_settings.regenerate_api_key`                                | Django                         |
-| `DELETE` | `/api/v1/users/me/apns_device_token`                    | `remove-apns-token`                    | `zerver.views.push_notifications.remove_apns_device_token`                     | Django                         |
-| `POST`   | `/api/v1/users/me/apns_device_token`                    | `add-apns-token`                       | `zerver.views.push_notifications.add_apns_device_token`                        | Django                         |
+| `DELETE` | `/api/v1/users/me/apns_device_token`                    | `remove-apns-token`                    | `zerver.views.push_notifications.remove_apns_device_token`                     | Rust آزمایشی با واگذاری       |
+| `POST`   | `/api/v1/users/me/apns_device_token`                    | `add-apns-token`                       | `zerver.views.push_notifications.add_apns_device_token`                        | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/users/me/avatar`                               | `delete-avatar`                        | `zerver.views.user_settings.delete_avatar_backend`                             | Django                         |
 | `POST`   | `/api/v1/users/me/avatar`                               | `upload-avatar`                        | `zerver.views.user_settings.set_avatar_backend`                                | Django                         |
 | `POST`   | `/api/v1/users/me/dm_conversations/pin`                 | `update-dm-conversation-pin`           | `zerver.views.direct_message_groups.update_dm_conversation_pin`                | Rust اختیاری                   |
@@ -1074,8 +1074,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users`                                         | `GET`, `POST`            | GET: Rust اختیاری؛ POST: Django                                 |
 | `/json/users/me`                                      | `DELETE`, `GET`          | GET: Rust اختیاری؛ DELETE: Django                               |
 | `/json/users/me/alert_words`                          | `DELETE`, `GET`, `POST`  | Rust اختیاری                                                    |
-| `/json/users/me/android_gcm_reg_id`                   | `DELETE`, `POST`         | Django                                                          |
-| `/json/users/me/apns_device_token`                    | `DELETE`, `POST`         | Django                                                          |
+| `/json/users/me/android_gcm_reg_id`                   | `DELETE`, `POST`         | Rust آزمایشی با واگذاری                                        |
+| `/json/users/me/apns_device_token`                    | `DELETE`, `POST`         | Rust آزمایشی با واگذاری                                        |
 | `/json/users/me/avatar`                               | `DELETE`, `POST`         | Django                                                          |
 | `/json/users/me/dm_conversations/pin`                 | `POST`                   | Rust اختیاری                                                    |
 | `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |

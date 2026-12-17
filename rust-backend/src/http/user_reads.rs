@@ -69,6 +69,7 @@ use super::{
     presence_write::{self, Update as PresenceUpdate},
     profile_data_write::{self, Change as ProfileDataChange},
     profile_field_write::{self, Change as ProfileFieldChange},
+    push_token_write::{self, Change as PushTokenChange},
     rate_limit::{RateLimit, RateLimiter},
     read_message::{self, Selection as ReadMessageSelection},
     read_receipts::{self, Outcome as ReadReceipts},
@@ -121,6 +122,7 @@ enum Endpoint {
     RealmDomains,
     RealmUserDefaults,
     DeviceWrite,
+    PushTokenWrite,
     GroupMetadataWrite,
     RealmPlaygrounds,
     RealmEmoji,
@@ -190,6 +192,7 @@ enum WriteOperation<'a> {
     RealmDomain(&'a RealmDomainChange),
     RealmUserDefaults(&'a RealmUserDefaultsChange),
     WriteDevice(DeviceChange),
+    WritePushToken(&'a PushTokenChange),
     WriteGroupMetadata(&'a GroupMetadataChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -238,6 +241,9 @@ enum WriteOperation<'a> {
 
 impl WriteOperation<'_> {
     fn is_post(self) -> bool {
+        if let Self::WritePushToken(change) = self {
+            return change.add;
+        }
         if let Self::WriteMessageInteraction(change) = self {
             return change.is_post();
         }
@@ -303,7 +309,9 @@ impl Endpoint {
             Self::RealmDomains => "list_realm_domains",
             Self::RealmUserDefaults => "update_realm_user_settings_defaults",
             Self::GroupMetadataWrite => "edit_user_group",
-            Self::DeviceWrite => unreachable!("device writes select the activity name"),
+            Self::DeviceWrite | Self::PushTokenWrite => {
+                unreachable!("device writes select the activity name")
+            }
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
             Self::RealmEmoji => "list_emoji",
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
@@ -543,6 +551,7 @@ impl Endpoint {
             | Self::MultiuseInviteWrite
             | Self::GroupMetadataWrite
             | Self::DeviceWrite
+            | Self::PushTokenWrite
             | Self::SubscriptionSettings
             | Self::ChannelEmail(_)
             | Self::MessageRender
@@ -1052,6 +1061,7 @@ impl UserReads {
                         || settings.default_channels_writes
                         || settings.realm_user_default_writes
                         || settings.device_writes
+                        || settings.local_push_token_writes
                         || settings.group_metadata_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
@@ -1122,6 +1132,9 @@ impl UserReads {
             }
             None if settings.group_metadata_writes => {
                 return Err("User group metadata writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.local_push_token_writes => {
+                return Err("Push token writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.device_writes => {
                 return Err("Device writes require ZULIP_RUST_AMQP_URL".into());
@@ -3652,6 +3665,34 @@ pub(super) async fn write_group_metadata(
     .await
 }
 
+pub(super) async fn write_push_token(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers, method) = (
+        request.uri().clone(),
+        request.headers().clone(),
+        request.method().clone(),
+    );
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return push_token_write::django_fallback(browser);
+    };
+    let Some(change) = PushTokenChange::from_form(uri.path(), &method, &form) else {
+        return push_token_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WritePushToken(&change), Ok(form))),
+        Some(Endpoint::PushTokenWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_device(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4612,6 +4653,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
+            Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::CreateMultiuseInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
@@ -4762,6 +4804,10 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            }
+            if user.is_bot && matches!(write, Some(WriteOperation::WritePushToken(_))) {
+                delegate = true;
+                return Ok(String::new());
             }
             if matches!(write, Some(WriteOperation::RealmUserDefaults(_)))
                 && !realm_user_defaults_write::eligible(&database, user.id, user.realm_id).await?
@@ -4975,6 +5021,10 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            }
+            if user.is_bot && matches!(write, Some(WriteOperation::WritePushToken(_))) {
+                delegate = true;
+                return Ok(String::new());
             }
             if matches!(write, Some(WriteOperation::RealmUserDefaults(_)))
                 && !realm_user_defaults_write::eligible(&database, user.id, user.realm_id).await?
@@ -5260,6 +5310,16 @@ async fn respond_with_target(
                     }
                 }
                 let extra = ignored_parameters(&form, &["client", "name", "description"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let WriteOperation::WritePushToken(change) = write {
+                let mut writer = state.database.writer().await.map_err(ApiError::database_unavailable)?;
+                let tx = writer.transaction().await?;
+                if !change.apply(&tx, user_id).await? {
+                    return Err(ApiError::BadRequest("Token does not exist"));
+                }
+                tx.commit().await?;
+                let extra = ignored_parameters(&form, change.fields());
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let WriteOperation::WriteDevice(change) = write {
@@ -6029,6 +6089,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::RealmUserDefaults(_)
                 | WriteOperation::WriteDevice(_)
+                | WriteOperation::WritePushToken(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
                 | WriteOperation::ChannelFolder(_)
@@ -6127,6 +6188,7 @@ async fn respond_with_target(
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
             Endpoint::DeviceWrite => device_write::django_fallback(),
+            Endpoint::PushTokenWrite => push_token_write::django_fallback(browser),
             Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
@@ -6469,6 +6531,7 @@ fn error_response(
             | Endpoint::MultiuseInviteWrite
             | Endpoint::GroupMetadataWrite
             | Endpoint::DeviceWrite
+            | Endpoint::PushTokenWrite
             | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields

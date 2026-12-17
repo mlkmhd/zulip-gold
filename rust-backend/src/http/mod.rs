@@ -22,6 +22,7 @@ mod bot_storage;
 pub mod channel_details;
 mod channel_email;
 mod device_write;
+mod push_token_write;
 pub use channel_email::ChannelEmailConfig;
 mod channel_folder_write;
 mod channel_folders;
@@ -176,6 +177,7 @@ pub struct UserReadConfig<'a> {
     pub realm_domain_writes: bool,
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
+    pub local_push_token_writes: bool,
     pub group_metadata_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
@@ -375,6 +377,7 @@ pub async fn router_with_user_reads(
     let realm_domain_writes = config.realm_domain_writes;
     let realm_user_default_writes = config.realm_user_default_writes;
     let device_writes = config.device_writes;
+    let local_push_token_writes = config.local_push_token_writes;
     let group_metadata_writes = config.group_metadata_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
@@ -449,6 +452,7 @@ pub async fn router_with_user_reads(
                 || user_topic_writes
                 || realm_domain_writes
                 || realm_user_default_writes
+                || local_push_token_writes
                 || group_metadata_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -760,6 +764,17 @@ pub async fn router_with_user_reads(
         routes = routes.route(group_metadata_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(group_metadata_write::SESSION_PATH, write);
+        }
+    }
+    if local_push_token_writes {
+        let write = post(user_reads::write_push_token)
+            .delete(user_reads::write_push_token)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(push_token_write::ANDROID_PATH, write.clone());
+        routes = routes.route(push_token_write::APPLE_PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(push_token_write::ANDROID_SESSION_PATH, write.clone());
+            routes = routes.route(push_token_write::APPLE_SESSION_PATH, write);
         }
     }
     if device_writes {

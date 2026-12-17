@@ -348,6 +348,9 @@ def main() -> None:
     additional.add_argument(
         "--multiuse-invites", action="store_true", help="replay reusable invitation link creation"
     )
+    additional.add_argument(
+        "--push-tokens", action="store_true", help="replay local mobile push token writes"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -392,6 +395,7 @@ def main() -> None:
         or args.devices
         or args.group_metadata
         or args.multiuse_invites
+        or args.push_tokens
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -540,6 +544,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.push_tokens:
+        from check_push_token_writes import CONFIG
+        from check_push_token_writes import MAP as LOCAL_PUSH_TOKEN_MAP
+        from check_push_token_writes import exercise as exercise_push_token_writes
+
+        flag, routes_map, check = CONFIG, LOCAL_PUSH_TOKEN_MAP, exercise_push_token_writes
     elif args.multiuse_invites:
         from check_multiuse_invite_write import CONFIG
         from check_multiuse_invite_write import MAP as MULTIUSE_INVITE_MAP

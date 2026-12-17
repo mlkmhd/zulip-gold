@@ -2442,6 +2442,23 @@ Use the private nginx `group-metadata-write-map.conf` and
 fixture to check recursive permissions, writes, audit entries, events and
 rollback after removing the includes.
 
+## Register and remove local mobile push tokens through Rust
+
+On installations where Django's `ZULIP_SERVICE_PUSH_NOTIFICATIONS` is disabled,
+set `ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES=1` to enable `POST` and `DELETE` on
+`/api/v1/users/me/android_gcm_reg_id` and `/api/v1/users/me/apns_device_token`
+and their `/json/` aliases. The listener uses PostgreSQL, RabbitMQ for
+activity, and signed sessions and CSRF for the browser routes. Device tokens
+are scoped to the authenticated user. Duplicate registration keeps the
+stored app ID and timestamp. APNs lookup is case-insensitive, while FCM
+lookup matches the token exactly. Invalid inputs and bot requests go to Django.
+
+Use the private nginx `push-token-write-map.conf` and
+`push-token-write-routes.conf` includes together. Run
+`tests/check_realm_domain_writes.py --push-tokens` in the isolated staging
+fixture to verify cross-account isolation, APNs case and whitespace handling,
+idempotency, Redis and activity, and rollback.
+
 ## Register and remove client devices through Rust
 
 Set `ZULIP_RUST_DEVICE_WRITES=1` to enable Basic Auth `POST` requests on
