@@ -52,7 +52,7 @@ The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.
 The pilots cover headings, horizontal rules, tables, blockquotes, ordered and
 unordered lists, indented and fenced plain code, nested fenced quotes and spoilers,
-a plain fenced code block ending a quoted message,
+a plain fenced code block ending a quoted message, syntax highlighting for valid JSON fences,
 multilingual text, combining marks, literal punctuation, Unicode and custom emoji,
 inline code spanning lines within paragraphs and literal attachment syntax,
 named and numeric HTML references in prose,

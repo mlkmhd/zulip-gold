@@ -1741,6 +1741,23 @@ def channel_edits(
                 "<pre><span></span><code>a &lt; b\n</code></pre></div><br>\n</p>\n"
                 "</blockquote>\n<p>After</p>"
             )
+            row = update(
+                API,
+                content='```json-object\n{\n  "name": "雪&<", "on": true, "p": [1, -2.5e6, null]\n}\n```',
+            )
+            assert row.rendered_content == (
+                '<div class="codehilite" data-code-language="JSON"><pre><span></span><code>'
+                '<span class="p">{</span>\n<span class="w">  </span>'
+                '<span class="nt">"name"</span><span class="p">:</span><span class="w"> </span>'
+                '<span class="s2">"雪&amp;&lt;"</span><span class="p">,</span><span class="w"> </span>'
+                '<span class="nt">"on"</span><span class="p">:</span><span class="w"> </span>'
+                '<span class="kc">true</span><span class="p">,</span><span class="w"> </span>'
+                '<span class="nt">"p"</span><span class="p">:</span><span class="w"> </span>'
+                '<span class="p">[</span><span class="mi">1</span><span class="p">,</span>'
+                '<span class="w"> </span><span class="mf">-2.5e6</span><span class="p">,</span>'
+                '<span class="w"> </span><span class="kc">null</span><span class="p">]</span>\n'
+                '<span class="p">}</span>\n</code></pre></div>'
+            )
             realm.can_mention_many_users_group_id = groups["hamletcharacters"]
             realm.save(update_fields=["can_mention_many_users_group"])
             row = update(WEB, content=both)
@@ -3637,7 +3654,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    expected_events = 294 if channel_writes else 152 if direct_writes else 16
+    expected_events = 296 if channel_writes else 152 if direct_writes else 16
     assert events.count == expected_events, (events.count, expected_events)
     print(
         "Scheduled-message composition and rollback passed; "

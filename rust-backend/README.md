@@ -914,14 +914,16 @@ Backtick and tilde fences also support plain code. An untagged fence
 uses the authenticated realm's `default_code_block_language`. The
 writer reads it from `zerver_realm` when the source includes a possible
 fence. The empty language, `text`, `txt` and `plain` are supported.
+Valid `json` and `json-object` fences use the same token classes as Pygments.
+JSON-like snippets containing comments or incomplete expressions use Django.
 The `quote` and `quoted` fence tags produce separate blockquotes.
 The `spoiler` tag renders its optional title and content independently.
 Mentions in spoilers still require the usual permissions. Plain code,
 quotes and spoilers can appear inside fenced quotes and spoilers when
 their block boundaries are supported. A plain fenced code block at the end
 of a quote keeps Django's paragraph and line break. Fenced code stays
-literal at every level. Empty unclosed quotes, ambiguous closing quote markers, other
-languages, shebangs and syntax highlighting go to Django.
+literal at every level. Empty unclosed quotes, ambiguous closing quote
+markers, other highlighted languages and shebangs go to Django.
 Blockquotes accept up to 16 nested levels. A line without a quote
 marker can continue the previous quote. Blank lines between quotes
 start new blocks. Document links in a quote can claim attachments,

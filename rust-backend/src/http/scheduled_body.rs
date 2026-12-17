@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod autolinks;
+mod json_code;
 mod linkifiers;
 mod list;
 pub(super) use linkifiers::{Linkifiers, supports_linkifier};
@@ -629,13 +630,6 @@ fn expand_fence<'a>(
 }
 
 fn render_fenced_code(code: &[std::borrow::Cow<'_, str>], language: &str) -> Option<String> {
-    let open = match language {
-        "" => "<div class=\"codehilite\">",
-        "text" => "<div class=\"codehilite\" data-code-language=\"Text only\">",
-        "plain" => "<div class=\"codehilite\" data-code-language=\"plain\">",
-        "txt" => "<div class=\"codehilite\" data-code-language=\"txt\">",
-        _ => return None,
-    };
     let source = code
         .iter()
         .map(|line| line.trim_end_matches(crate::draft_text::is_python_whitespace))
@@ -645,6 +639,16 @@ fn render_fenced_code(code: &[std::borrow::Cow<'_, str>], language: &str) -> Opt
     if source.starts_with('\u{feff}') || source.starts_with("::") || source.starts_with("#!") {
         return None;
     }
+    if language.eq_ignore_ascii_case("json") || language.eq_ignore_ascii_case("json-object") {
+        return json_code::highlight(source);
+    }
+    let open = match language {
+        "" => "<div class=\"codehilite\">",
+        "text" => "<div class=\"codehilite\" data-code-language=\"Text only\">",
+        "plain" => "<div class=\"codehilite\" data-code-language=\"plain\">",
+        "txt" => "<div class=\"codehilite\" data-code-language=\"txt\">",
+        _ => return None,
+    };
     Some(format!(
         "{open}<pre><span></span><code>{}\n</code></pre></div>",
         escape_code(source),
