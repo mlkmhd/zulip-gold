@@ -1023,7 +1023,10 @@ every attachment and queues all pending thumbnails.
 For root-relative uploads, explicit Markdown embeds can also render
 audio. The writer checks the attachment's stored Content-Type in the
 authenticated realm, excluding files with image metadata. The title
-is optional. Unrecognized or complex types go to Django. Ordinary
+is optional. If neither an image row nor a supported audio type
+matches the complete local URL, the original embed syntax remains
+visible and the bare path still goes through attachment checks.
+Complex Content-Type values can still require Django. Ordinary
 links to MP4, MPG4, M4V, MOV, QT and WebM files can generate a video
 preview even without an image row. For paths matched by the upload
 scanner, an ordinary link can claim a file regardless of its extension.

@@ -14805,3 +14805,21 @@ and 21.03 ms in Django. Session PATCH took 13.44 ms and 22.83 ms.
 The benchmark checked the exact markup, attachment claim and events
 on each iteration. Recheck the MIME mappings when changing the
 deployment's operating system or Python reference environment.
+
+### Explicit media without a matching preview
+
+Django retains the escaped embed text when both audio and image
+processing decline a local upload. Rust now does the same and keeps
+the authorized attachment, including when a query prevents a match
+against the stored audio path. All 4,660 differential probes matched
+the rendered HTML and the set of attachment candidates. A private web
+edit checked two claims in the same message and their removal on the
+next edit. The private HTTPS run passed 681 requests, 270 events and
+rollback. Accounting passed 57 requests with one charge and activity
+each and 24 success events.
+
+Over 24 warmed samples per side, the median DM POST took 14.24 ms in
+Rust and 22.99 ms in Django. The session-authenticated PATCH took
+12.32 ms and 24.83 ms. Each iteration checked the markup, authorized
+file and event recipients. Both Clippy runs, focused type and lint
+checks, 418 Rust tests (17 ignored) and 333 Django tests passed.

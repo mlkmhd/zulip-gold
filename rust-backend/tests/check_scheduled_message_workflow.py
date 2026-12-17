@@ -1946,6 +1946,11 @@ def channel_edits(
                     f'<a href="{src}" title="Video"><video preload="metadata" src="{src}"></video></a></div>'
                 )
                 assert row.has_attachment and row.attachment_set.get() == video
+                audio = f"/user_uploads/{attachment.path_id}"
+                raw = f"![Clip]({src}) ![]({audio}?t=2&dl=1)"
+                row = update(WEB, content=raw)
+                assert row.rendered_content == f"<p>{raw.replace('&', '&amp;')}</p>"
+                assert set(row.attachment_set.all()) == {video, attachment} and row.has_attachment
                 row = update(WEB, content=f"> [Video]({src})")
                 assert "<video " not in row.rendered_content
                 assert row.attachment_set.get() == video
@@ -3564,7 +3569,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (268 if channel_writes else 130 if direct_writes else 16)
+    assert events.count == (270 if channel_writes else 130 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

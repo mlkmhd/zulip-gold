@@ -61,7 +61,8 @@ images. It handles repeated links, quoted paragraphs and mixed text.
 Root-relative uploads support explicit audio embeds by stored MIME
 type and automatic video previews by full URL, including queries,
 fragments and compression suffixes. The upload scanner can also
-identify local files without an extension.
+identify local files without an extension. Explicit media without
+matching preview metadata stays literal and can still claim the file.
 The writer batches upload visibility refreshes and attachment claims
 while checking private file access separately for each attachment.
 Automatic previews in lists, tables and headings use Django's traversal

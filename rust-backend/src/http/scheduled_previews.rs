@@ -287,7 +287,10 @@ fn render_media(
                             r#"<audio controls preload="metadata" src="{href}"{label}></audio>"#
                         )
                     } else {
-                        return None;
+                        // Both the audio and image processors decline the
+                        // element. Django leaves the escaped source in the
+                        // paragraph but still considers its file for claims.
+                        format!("![{title}]({href})")
                     };
                     edits.push((span.range(), element));
                 } else if automatic {
@@ -526,8 +529,14 @@ mod tests {
     #[test]
     fn audio_requires_an_explicit_embed_and_matching_metadata() {
         let path = "1/voice.txt";
-        let mut message = body("[sound](/user_uploads/1/voice.txt) ![](/user_uploads/1/voice.txt)");
-        assert!(render_media(&mut message, &HashMap::new(), &HashSet::new(), true).is_none());
+        let text = "[sound](/user_uploads/1/voice.txt) ![](/user_uploads/1/voice.txt)";
+        let mut missing = body(text);
+        render_media(&mut missing, &HashMap::new(), &HashSet::new(), true).unwrap();
+        assert_eq!(
+            missing.html,
+            r#"<p><a href="/user_uploads/1/voice.txt">sound</a> ![](/user_uploads/1/voice.txt)</p>"#
+        );
+        let mut message = body(text);
         render_media(
             &mut message,
             &HashMap::new(),
@@ -721,8 +730,11 @@ mod tests {
     fn explicit_images_require_metadata_and_ignore_preview_settings() {
         let path = "1/pic.png";
         let link = "[a](/user_uploads/1/pic.png)";
-        let mut image = body(&format!("Here !{link} {link} !{link}"));
-        assert!(render_media(&mut image, &HashMap::new(), &HashSet::new(), true).is_none());
+        let text = format!("Here !{link} {link} !{link}");
+        let mut missing = body(&text);
+        render_media(&mut missing, &HashMap::new(), &HashSet::new(), true).unwrap();
+        assert_eq!(missing.html.matches(&format!("!{link}")).count(), 2);
+        let mut image = body(&text);
         let data = Image {
             mime: None,
             width: 1,
@@ -740,6 +752,27 @@ mod tests {
         assert_eq!(image.html.matches("<img ").count(), 2);
         assert!(!image.html.contains("message_inline_image"));
         assert!(!image.html.contains("zulip-media"));
+    }
+
+    #[test]
+    fn missing_previews_preserve_source_and_attachment_candidates() {
+        let mut missing =
+            body("![Video](/user_uploads/1/movie.mp4) ![](/user_uploads/1/voice.txt?t=2&dl=1)");
+        render_media(
+            &mut missing,
+            &HashMap::new(),
+            &HashSet::from(["1/voice.txt".to_owned()]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            missing.html,
+            "<p>![Video](/user_uploads/1/movie.mp4) ![](/user_uploads/1/voice.txt?t=2&amp;dl=1)</p>"
+        );
+        assert_eq!(
+            missing.uploads.into_iter().collect::<Vec<_>>(),
+            ["1/movie.mp4", "1/voice.txt"]
+        );
     }
 
     #[test]

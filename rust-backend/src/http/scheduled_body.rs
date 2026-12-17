@@ -371,11 +371,11 @@ fn document<'a>(
         }
     }
     // The preview pass replaces these tags using realm-scoped metadata.
-    // Only the validated, unescaped local path and plain label are allowed.
+    // Keep the entire href for matching preview metadata. A query or
+    // fragment still identifies the same attachment via the bare path.
     if explicit {
-        if url.strip_prefix("/user_uploads/")? != path {
-            return None;
-        }
+        url.strip_prefix("/user_uploads/")?;
+        let url = url.replace('&', "&amp;");
         return Some((
             path,
             format!(r#"<zulip-media href="{url}">{label}</zulip-media>"#),
@@ -1655,7 +1655,7 @@ mod tests {
             "۱. @**مثال**",
             "1. example\n\n    indented",
             "> ```\n> x\n> ```",
-            "text ![image](/user_uploads/1/a.txt?download=1)",
+            "text ![image](/user_uploads/1/a.txt?download=%22)",
             "[doc](/user_uploads/1/a.txt) <script>",
             "@**Me**",
             "**a *b***",
