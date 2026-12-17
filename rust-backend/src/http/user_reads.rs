@@ -44,6 +44,7 @@ use super::{
     invitation_write::{self, Kind as InviteKind},
     linkifiers,
     locale::Locales,
+    message_flag_write::{self, Change as MessageFlagChange},
     message_history, message_render,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
@@ -103,6 +104,7 @@ enum Endpoint {
     NavigationViews,
     ChannelFolders,
     MessageRender,
+    MessageFlags,
     ChannelId,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
@@ -159,6 +161,7 @@ enum WriteOperation<'a> {
     },
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
+    WriteMessageFlags(&'a MessageFlagChange),
     UpdatePresence(PresenceUpdate),
     WriteTyping(&'a Typing),
     CreateNavigationView,
@@ -202,6 +205,7 @@ impl WriteOperation<'_> {
                 | Self::ProfileField(ProfileFieldChange::Add(..))
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
+                | Self::WriteMessageFlags(_)
                 | Self::UpdatePresence(_)
                 | Self::WriteTyping(_)
                 | Self::WriteSubscriptions { bulk: true, .. }
@@ -241,6 +245,7 @@ impl Endpoint {
             Self::NavigationViews => "get_navigation_views",
             Self::ChannelFolders => "get_channel_folders",
             Self::MessageRender => "render_message_backend",
+            Self::MessageFlags => "update_message_flags",
             Self::ChannelId => "json_get_stream_id",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -454,6 +459,7 @@ impl Endpoint {
             | Self::ProfileData
             | Self::SubscriptionSettings
             | Self::MessageRender
+            | Self::MessageFlags
             | Self::PresencePing
             | Self::Typing
             | Self::MessageHistory(..)
@@ -928,6 +934,7 @@ impl UserReads {
                         || settings.typing_channel_limit.is_some()
                         || settings.subscription_writes
                         || settings.invitation_writes
+                        || settings.message_flag_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -996,6 +1003,9 @@ impl UserReads {
             }
             None if settings.invitation_writes => {
                 return Err("Invitation writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.message_flag_writes => {
+                return Err("Message flag writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -1538,6 +1548,40 @@ impl UserReads {
             }
         }
         Ok(())
+    }
+
+    async fn update_message_flags(
+        &self,
+        change: &MessageFlagChange,
+        user: i32,
+        realm: i32,
+    ) -> Result<(), ApiError> {
+        let publisher = self
+            .activity
+            .as_ref()
+            .expect("message flag activity configured");
+        let queue = publisher
+            .notification_queue(realm, user)
+            .await
+            .ok_or(ApiError::NotificationUnavailable)?;
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        let event = match change.apply(&transaction, user, realm).await? {
+            message_flag_write::Outcome::InvalidMessage => return Err(ApiError::InvalidMessage),
+            message_flag_write::Outcome::Updated(event) => event,
+        };
+        transaction.commit().await?;
+        publisher
+            .notify_user(queue, user, event)
+            .await
+            .map_err(|error| {
+                eprintln!("Could not confirm message flag notification for user {user}: {error}");
+                ApiError::NotificationUnavailable
+            })
     }
 
     async fn update_subscription_settings(
@@ -2990,6 +3034,30 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_message_flags(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return message_flag_write::django_fallback(browser);
+    };
+    let Some(change) = MessageFlagChange::from_form(&form) else {
+        return message_flag_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteMessageFlags(&change), Ok(form))),
+        Some(Endpoint::MessageFlags),
+    )
+    .await
+}
+
 pub(super) async fn write_subscriptions(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3556,6 +3624,7 @@ async fn respond_with_target(
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteMessageFlags(_)) => endpoint.activity_name(),
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
@@ -3882,6 +3951,12 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::WriteMessageFlags(change) = write {
+                state.update_message_flags(change, user_id, realm_id).await?;
+                let ids = serde_json::to_string(&change.requested).expect("message IDs serialize");
+                let extra = ignored_parameters(&form, message_flag_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":[]{extra}}}\n"));
+            }
             if let Some(removal) = prepared_invitation {
                 let (event, recipients) = removal.apply().await?;
                 let publisher = state.activity.as_ref().expect("invitation activity configured");
@@ -4471,6 +4546,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteSubscriptions { .. }
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
+                | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::UpdatePresence(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
@@ -4881,6 +4957,7 @@ fn error_response(
             | Endpoint::ProfileData
             | Endpoint::ChannelFolders
             | Endpoint::MessageRender
+            | Endpoint::MessageFlags
             | Endpoint::ChannelId
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)

@@ -291,6 +291,9 @@ def main() -> None:
     additional.add_argument(
         "--invitations", action="store_true", help="replay invitation revocation"
     )
+    additional.add_argument(
+        "--message-flags", action="store_true", help="replay message flag writes"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -329,6 +332,7 @@ def main() -> None:
         or args.emoji
         or args.subscription_settings
         or args.invitations
+        or args.message_flags
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -438,6 +442,15 @@ def main() -> None:
             "ZULIP_RUST_INVITATION_WRITES",
             INVITATIONS_MAP,
             exercise_invitations,
+        )
+    elif args.message_flags:
+        from check_message_flag_writes import MAP as MESSAGE_FLAGS_MAP
+        from check_message_flag_writes import exercise as exercise_message_flags
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_MESSAGE_FLAG_WRITES",
+            MESSAGE_FLAGS_MAP,
+            exercise_message_flags,
         )
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise

@@ -3,7 +3,10 @@
 // a receipt. Public history is available to non-guests. Restricted history
 // requires current content access and the original UserMessage row.
 // Recipient.STREAM = 2 and UserProfile.ROLE_GUEST = 600.
-pub(super) const VISIBLE_MESSAGE: &str = "
+macro_rules! visible_message_query {
+    ($ids:literal) => {
+        concat!(
+            "
     WITH RECURSIVE actor AS (
         SELECT id, realm_id, role FROM zulip.zerver_userprofile
         WHERE id = $1 AND realm_id = $2 AND is_active
@@ -27,7 +30,9 @@ pub(super) const VISIBLE_MESSAGE: &str = "
                 WHERE own.message_id = m.id AND own.user_profile_id = actor.id
             ) AS has_receipt
         ) AS own
-        WHERE m.id = $3::bigint AND CASE WHEN recipient.type <> 2 THEN own.has_receipt
+        WHERE ",
+            $ids,
+            " AND CASE WHEN recipient.type <> 2 THEN own.has_receipt
           ELSE s.realm_id = actor.realm_id AND (
             (NOT s.invite_only AND actor.role <> 600) OR (
               (s.history_public_to_subscribers OR own.has_receipt)
@@ -42,4 +47,10 @@ pub(super) const VISIBLE_MESSAGE: &str = "
             )
           ) END
     )
-";
+"
+        )
+    };
+}
+
+pub(super) const VISIBLE_MESSAGE: &str = visible_message_query!("m.id = $3::bigint");
+pub(super) const VISIBLE_MESSAGES: &str = visible_message_query!("m.id = ANY($3::integer[])");

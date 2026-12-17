@@ -47,6 +47,7 @@ mod invitation_write;
 mod linkifiers;
 mod locale;
 mod message_access;
+mod message_flag_write;
 mod message_history;
 mod message_render;
 mod navigation_views;
@@ -140,6 +141,7 @@ pub struct UserReadConfig<'a> {
     pub channel_details_read_pilot: bool,
     pub channel_list_read_pilot: bool,
     pub read_receipts_read_pilot: bool,
+    pub message_flag_writes: bool,
     pub message_history_read_pilot: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
@@ -288,6 +290,7 @@ pub async fn router_with_user_reads(
     let subscription_status_read_pilot = config.subscription_status_read_pilot;
     let subscription_writes = config.subscription_writes;
     let invitation_writes = config.invitation_writes;
+    let message_flag_writes = config.message_flag_writes;
     if subscription_status_read_pilot && !browser_enabled {
         return Err("Subscription status read pilot requires signed Django sessions".into());
     }
@@ -394,6 +397,7 @@ pub async fn router_with_user_reads(
                 || realm_emoji_writes
                 || subscription_writes
                 || invitation_writes
+                || message_flag_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -589,6 +593,14 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(invitation_write::EMAIL_SESSION_PATH, email)
                 .route(invitation_write::LINK_SESSION_PATH, link);
+        }
+    }
+    if message_flag_writes {
+        let flags = post(user_reads::write_message_flags)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(message_flag_write::PATH, flags.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(message_flag_write::SESSION_PATH, flags);
         }
     }
     if message_render_pilot {

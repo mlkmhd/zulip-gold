@@ -53,6 +53,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_TYPING_CHANNEL_LIMIT", None)
     env.pop("ZULIP_RUST_SUBSCRIPTION_WRITES", None)
     env.pop("ZULIP_RUST_INVITATION_WRITES", None)
+    env.pop("ZULIP_RUST_MESSAGE_FLAG_WRITES", None)
     env.pop("ZULIP_RUST_PRESENCE_WRITE_CONFIG", None)
     env.pop("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE", None)
     env.pop("ZULIP_RUST_REMINDER_DELETES", None)
