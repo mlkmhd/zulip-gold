@@ -6928,7 +6928,7 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
-                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages) {
+                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages | Endpoint::ChannelTopics(_)) {
                         delegate = true;
                         return Ok(String::new());
                     }
@@ -9808,6 +9808,7 @@ async fn respond_with_target(
             Endpoint::PushTest => push_test::django_fallback(browser),
             Endpoint::E2eePushTest => push_e2ee_test::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
+            Endpoint::ChannelTopics(_) => channel_topics::web_fallback(),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
             Endpoint::AttachmentUpload => attachment_upload::django_fallback(browser),

@@ -1780,7 +1780,11 @@ pub async fn router_with_user_reads(
             .route(realm_assets::LOGO_SESSION_PATH, read);
     }
     if channel_topics {
-        routes = routes.route(channel_topics::PATH, get(user_reads::get_channel_topics));
+        let read = get(user_reads::get_channel_topics);
+        routes = routes.route(channel_topics::PATH, read.clone());
+        if browser_enabled {
+            routes = routes.route(channel_topics::SESSION_PATH, read);
+        }
     }
     let snippet_detail_route = patch(user_reads::write_saved_snippet_detail)
         .delete(user_reads::write_saved_snippet_detail)

@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۰ از ۱۹۰ عملیات صریح
-وب (۹۴٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۱ از ۱۹۰ عملیات صریح
+وب (۹۵٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -105,7 +105,7 @@
 | `GET /api/v1/channel_folders` و alias وب با `HEAD` متناظر                                                             | پوشه‌های سازمان با فیلتر بایگانی و ترتیب نمایش از PostgreSQL                                          | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `POST /api/v1/channel_folders/create` و `PATCH` روی `/api/v1/channel_folders` و `/api/v1/channel_folders/{id}` و aliasهای وب | ایجاد، ویرایش و ترتیب‌دهی پوشه با ممیزی و اعلان اعضای فعال                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `GET /api/v1/get_stream_id` و alias وب با `HEAD` متناظر                                                               | شناسهٔ کانال مجاز همان سازمان از نام، Basic/نشست، سهمیه و فعالیت                                      | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
-| `GET /api/v1/users/me/{stream_id}/topics` با `HEAD` متناظر                                                            | تاریخچهٔ موضوع‌های مجاز با Basic Auth، سهمیه و فعالیت؛ alias وب در Django                             | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
+| `GET /api/v1/users/me/{stream_id}/topics` و alias وب با `HEAD` متناظر | تاریخچهٔ موضوع‌های مجاز با Basic Auth یا نشست، سهمیه و فعالیت | Rust مستقیم و nginx آزمایشی. بازدید بدون نشست در Django | Django |
 | `POST /api/v1/messages/render` و alias وب                                                                             | پیش‌نمایش Markdown و صف تصویر بندانگشتی، بدون ثبت پیام و پیوند پیوست                                 | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `POST /api/v1/scheduled_messages` و alias وب                                                                        | ایجاد پیام پشتیبانی‌شده در HTTP و درج گروهی در تراکنش Django                                          | Rust و nginx آزمایشی با واگذاری به Django                                        | Django               |
 | `POST /api/v1/reminders` و alias وب                                                                                  | یادآوری پیام کانال و پیام مستقیم، بررسی دسترسی، نقل‌قول و ثبت رویداد خصوصی                           | Rust و nginx آزمایشی برای پیام پشتیبانی‌شده در همان سازمان با واگذاری به Django    | Django               |
@@ -1118,7 +1118,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/subscriptions/muted_topics`           | `PATCH`                  | Rust اختیاری                                                    |
 | `/json/users/me/subscriptions/properties`             | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/subscriptions/{stream_id}`            | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
-| `/json/users/me/{stream_id}/topics`                   | `GET`                    | Django                                                          |
+| `/json/users/me/{stream_id}/topics`                   | `GET`                    | Rust اختیاری با نشست. بازدید بدون نشست در Django |
 | `/json/users/{email}`                                 | `GET`, `PATCH`           | GET: Rust اختیاری؛ PATCH: Rust آزمایشی با واگذاری                                |
 | `/json/users/{user_id_or_email}/presence`             | `GET`                    | Rust اختیاری                                                    |
 | `/json/users/{user_id}`                               | `DELETE`, `GET`, `PATCH` | GET: Rust اختیاری؛ PATCH: Rust آزمایشی با واگذاری؛ DELETE: Rust آزمایشی با واگذاری                         |

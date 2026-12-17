@@ -1,5 +1,9 @@
 //! Read topic history visible to an authenticated API client.
 
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use tokio_postgres::{Client, Error};
 
 use super::unicode_lowercase::UnicodeLowercase;
@@ -9,7 +13,16 @@ use crate::{
 };
 
 pub(super) const PATH: &str = "/api/v1/users/me/{id}/topics";
+pub(super) const SESSION_PATH: &str = "/json/users/me/{id}/topics";
 pub(super) const ALLOW_EMPTY: &str = "allow_empty_topic_name";
+
+pub(super) fn web_fallback() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", "@zulip_django_channel_topics_web")],
+    )
+        .into_response()
+}
 
 pub(super) async fn read(
     database: &Client,

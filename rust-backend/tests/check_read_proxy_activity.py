@@ -222,7 +222,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
 
         stream_id = Stream.objects.get(realm=member.realm, name=PUBLIC).id
         maps = ("channel-topics-map.conf",)
-        route_groups = ((1, ("channel-topics-routes.conf",)),)
+        route_groups = ((2, ("channel-topics-routes.conf",)),)
         paths = ((f"/users/me/{stream_id}/topics", "get_topics_backend"),)
         lowercase = directory / "python-lowercase.json"
         publish_json(lowercase, lowercase_tables())
@@ -406,9 +406,7 @@ def pilot(args: argparse.Namespace, directory: Path, cleanup: ExitStack) -> None
     mobile_id, website_id = get_client("ZulipMobile").id, get_client("website").id
     surfaces = (
         ("/api/v1", member, basic(member), "ZulipMobile", mobile_id),
-        ("/api/v1", browser_user, basic(browser_user), "website", website_id)
-        if args.channel_topics
-        else ("/json", browser_user, cookie, "website", website_id),
+        ("/json", browser_user, cookie, "website", website_id),
     )
     cases = [
         ActivityCase(
@@ -689,7 +687,7 @@ def main() -> None:
         "--channel-id", action="store_true", help="rehearse channel lookup by name"
     )
     group_modes.add_argument(
-        "--channel-topics", action="store_true", help="rehearse authenticated API topic history"
+        "--channel-topics", action="store_true", help="rehearse authenticated topic history"
     )
     group_modes.add_argument(
         "--user-status", action="store_true", help="rehearse authenticated user status reads"

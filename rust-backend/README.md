@@ -7537,15 +7537,14 @@ with no upstream. If Rust stops, the selected requests return 502 until the
 route include is removed and nginx is reloaded. There is no automatic
 failover. Production routing, ingress and load are not covered by this test.
 
-### Rehearse authenticated API topic history and rollback
+### Rehearse authenticated topic history and rollback
 
-Only the loopback `GET` and `HEAD` for
-`/api/v1/users/me/{stream_id}/topics` are eligible, with Basic Auth and
-existing channel-content access. The browser `/json/` alias, including
-anonymous web-public access, remains in Django. Public history is grouped
-over channel messages, while restricted history uses only the caller's
-user-message rows. Archived channels are readable when the caller has the
-same content access Django requires.
+The loopback `GET` and `HEAD` for `/api/v1/users/me/{stream_id}/topics`
+use Basic Auth. The `/json/` alias uses signed Django sessions and the
+same channel-content policy. Anonymous requests use Django's web-public
+access and IP limits. Public history is grouped over channel messages.
+Restricted history uses only the caller's user-message rows. Archived
+channels are readable when the caller has content access.
 
 Generate a runtime lowercase table with the Python interpreter used by
 the corresponding Django deployment. Regenerate it if that interpreter's
@@ -7556,8 +7555,8 @@ Unicode version changes. From the provisioned checkout:
 export ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE="$PWD/var/rust-channel-topics-lowercase.json"
 ```
 
-This setting registers the direct read with a configured database. Keep it
-unset to leave the direct route disabled. The separate nginx opt-in uses
+This setting registers the API read with a configured database. Configure
+Django session signing to register the browser alias. The nginx opt-in uses
 `channel-topics-map.conf` and `channel-topics-routes.conf` in
 `rust-backend/staging/nginx/`; neither is installed by default.
 

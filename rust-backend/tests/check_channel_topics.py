@@ -1,5 +1,5 @@
 # ruff: noqa: INP001
-"""Rehearse public and member-only topic history without moving the web alias."""
+"""Rehearse authenticated topic history and preserve spectator access."""
 
 from __future__ import annotations
 
@@ -10,14 +10,18 @@ import socket
 import subprocess
 import tempfile
 from base64 import b64encode
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
+from statistics import median
+from time import perf_counter
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import django
 from check_draft_workflow import Actor, actor, request
 from check_user_group_details_direct import verify_method_map
+from django.conf import settings
 from django.utils.timezone import now
 from read_proxy_fixture import (
     PrivateReadProxy,
@@ -54,7 +58,7 @@ def basic(user: UserProfile) -> dict[str, str]:
     return {"Authorization": f"Basic {token}"}
 
 
-def make_cases() -> list[TopicCase]:
+def make_cases(cleanup: ExitStack) -> list[TopicCase]:
     from zerver.lib.streams import create_stream_if_needed
     from zerver.models import Message, Stream, Subscription, UserMessage, UserProfile
     from zerver.models.clients import get_client
@@ -67,6 +71,7 @@ def make_cases() -> list[TopicCase]:
     ).first()
     assert other is not None
     assert guest.is_guest and admin.is_realm_admin
+    signed = {user.id: cleanup.enter_context(actor(user)).web for user in (member, guest, admin)}
     member.realm.enable_spectator_access = True
     member.realm.save(update_fields=["enable_spectator_access"])
     assert member.realm.web_public_streams_enabled(), (
@@ -140,14 +145,14 @@ def make_cases() -> list[TopicCase]:
         web_alias: bool = False,
         host: str | None = None,
     ) -> TopicCase:
-        headers = {} if anonymous else basic(actor)
+        headers = {} if anonymous else (signed[actor.id] if web_alias else basic(actor))
         if language is not None:
             headers["Accept-Language"] = language
         prefix = "/json" if web_alias else "/api/v1"
         path = f"{prefix}/users/me/{channel}/topics"
         if data:
             path += "?" + urlencode(data)
-        mapped = not web_alias and host in {None, "zulip.testserver:8880"}
+        mapped = (not web_alias or not anonymous) and host in {None, "zulip.testserver:8880"}
         mapped = mapped and actor.realm == member.realm and method != "OPTIONS"
         return TopicCase(
             label,
@@ -162,12 +167,24 @@ def make_cases() -> list[TopicCase]:
         )
 
     read = case("public history", member, public.id, public_topics)
+    web_read = case("signed public history", member, public.id, public_topics, web_alias=True)
     return [
         read,
+        web_read,
         replace(read, label="public history HEAD", method="HEAD"),
+        replace(web_read, label="signed public history HEAD", method="HEAD"),
         case("empty channel", member, empty_channel.id, ()),
         case("member history", member, restricted.id, (("Visible topic", visible),)),
+        case(
+            "signed member history",
+            member,
+            restricted.id,
+            (("Visible topic", visible),),
+            web_alias=True,
+        ),
+        case("signed admin without private content", admin, restricted.id, None, web_alias=True),
         case("guest public denied", guest, public.id, None),
+        case("signed guest public denied", guest, public.id, None, web_alias=True),
         case("guest web-public API", guest, web.id, (("Web public", web_id),)),
         case("archived history", member, archived.id, (("Archived topic", archived_id),)),
         case(
@@ -260,7 +277,7 @@ def exercise_topic_workflow(
             nonlocal consecutive
             for path, headers, expected in (
                 (api, owner.basic, upstream),
-                (web, owner.web, django_address),
+                (web, owner.web, upstream),
             ):
                 reply, route = proxy.observe("GET", owner.host, headers, path)
                 if reply[0] != 200 or route != expected:
@@ -289,6 +306,18 @@ def exercise_topic_workflow(
         head = request(proxy, owner, "HEAD", path, upstream)
         assert head[1] == b""
         return get, head
+
+    def benchmark_web(topics: tuple[tuple[str, int], ...]) -> float:
+        samples = []
+        for _ in range(9):
+            start = perf_counter()
+            status, body, *_ = proxy.request("GET", owner.host, owner.web, web)
+            samples.append((perf_counter() - start) * 1000)
+            assert status == 200
+            assert json.loads(body)["topics"] == [
+                {"name": name, "max_id": id} for name, id in topics
+            ]
+        return median(samples)
 
     def post(topic: str, content: str) -> int:
         result = request(
@@ -345,37 +374,53 @@ def exercise_topic_workflow(
         ) == [topic, topic, control_name]
 
     baseline = snapshot(api, django_address, expected(first_name))
-    snapshot(web, django_address, expected(first_name))
-    with rust_http_service({LOWERCASE: str(lowercase)}) as port:
+    baseline_web = snapshot(web, django_address, expected(first_name))
+    django_ms = benchmark_web(expected(first_name))
+    secret = lowercase.parent / "synthetic-secret"
+    secret.write_text(settings.SECRET_KEY)
+    secret.chmod(0o600)
+    with rust_http_service(
+        {
+            LOWERCASE: str(lowercase),
+            "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
+            "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
+            "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
+            "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
+        }
+    ) as port:
         rust = f"127.0.0.1:{port}"
-        proxy.enable_routes((ROUTES,), port, upstreams_per_route=1)
+        proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
         ready(rust)
         enabled = snapshot(api, rust, expected(first_name))
+        enabled_web = snapshot(web, rust, expected(first_name))
         for actual, previous in zip(enabled, baseline, strict=True):
             compare_read_headers(actual, previous, "topic history before rename")
+        for actual, previous in zip(enabled_web, baseline_web, strict=True):
+            compare_read_headers(actual, previous, "web topic history before rename")
+        rust_ms = benchmark_web(expected(first_name))
 
         rename(first, renamed)
         assert_committed(renamed)
         snapshot(api, rust, expected(renamed))
-        snapshot(web, django_address, expected(renamed))
+        snapshot(web, rust, expected(renamed))
 
     failed = request(proxy, owner, "GET", api, rust, status=502)
     assert json.loads(failed[1]) == json.loads(proxy.error_body())
     assert request(proxy, owner, "HEAD", api, rust, status=502)[1] == b""
-    snapshot(web, django_address, expected(renamed))
+    assert request(proxy, owner, "HEAD", web, rust, status=502)[1] == b""
 
     rename(first, restored_name)
     assert_committed(restored_name)
-    during_outage = snapshot(web, django_address, expected(restored_name))
     proxy.disable_route(ROUTES)
     ready(django_address)
     restored_api = snapshot(api, django_address, expected(restored_name))
     restored_web = snapshot(web, django_address, expected(restored_name))
-    assert json.loads(restored_api[0][1]) == json.loads(during_outage[0][1])
-    for actual, previous in zip(restored_web, during_outage, strict=True):
-        compare_read_headers(actual, previous, "web topic history during API rollback")
+    assert json.loads(restored_api[0][1]) == json.loads(restored_web[0][1])
     assert_committed(restored_name)
     print(f"Topic-history rename and read rollback passed; {proxy.requests} private TLS requests.")
+    print(
+        f"Median signed topic history over TLS: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms."
+    )
 
 
 def main() -> None:
@@ -401,7 +446,10 @@ def main() -> None:
         publish_json,
     )
 
-    with tempfile.TemporaryDirectory(prefix="channel-topics-", dir=root) as tmp:
+    with (
+        tempfile.TemporaryDirectory(prefix="channel-topics-", dir=root) as tmp,
+        ExitStack() as cleanup,
+    ):
         stage = Path(tmp)
         lowercase = stage / "python-lowercase.json"
         publish_json(lowercase, lowercase_tables())
@@ -426,7 +474,7 @@ def main() -> None:
                 exercise_topic_workflow(proxy, owner, channel.id, lowercase)
             return
 
-        cases = make_cases()
+        cases = make_cases(cleanup)
         startup = subprocess.run(
             [os.environ["ZULIP_RUST_HTTP_BIN"], "127.0.0.1:0"],
             env={LOWERCASE: str(lowercase)},
@@ -458,8 +506,6 @@ def main() -> None:
                 validate=validate,
                 compare=compare,
                 rust_extra_env={LOWERCASE: str(lowercase)},
-                paired_surfaces=1,
-                upstreams_per_route=1,
             )
 
 
