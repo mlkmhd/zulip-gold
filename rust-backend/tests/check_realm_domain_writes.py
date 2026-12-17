@@ -276,6 +276,9 @@ def main() -> None:
     additional.add_argument("--render", action="store_true", help="replay message previews")
     additional.add_argument("--history", action="store_true", help="replay message history")
     additional.add_argument("--bots", action="store_true", help="replay bot reads")
+    additional.add_argument(
+        "--profile-fields", action="store_true", help="replay profile field writes"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -307,6 +310,7 @@ def main() -> None:
         or args.render
         or args.history
         or args.bots
+        or args.profile_fields
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -358,6 +362,15 @@ def main() -> None:
         from check_bot_reads import exercise as exercise_bots
 
         flag, routes_map, check = "ZULIP_RUST_BOT_READS", BOTS_MAP, exercise_bots
+    elif args.profile_fields:
+        from check_profile_field_writes import MAP as PROFILE_FIELDS_MAP
+        from check_profile_field_writes import exercise as exercise_profile_fields
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_PROFILE_FIELD_WRITES",
+            PROFILE_FIELDS_MAP,
+            exercise_profile_fields,
+        )
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise
     with (

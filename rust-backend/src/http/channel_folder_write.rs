@@ -5,7 +5,10 @@ use axum::{
 use serde_json::{Value, json};
 use tokio_postgres::Error;
 
-use super::{form::Form, realm_write::RealmWrite};
+use super::{
+    form::Form,
+    realm_write::{Ordered, RealmWrite},
+};
 use crate::draft_text::is_python_whitespace;
 
 pub(super) const CREATE_PATH: &str = "/api/v1/channel_folders/create";
@@ -175,26 +178,9 @@ impl Change {
                 }))
             }
             Self::Reorder(ids) => {
-                if tx
-                    .query_opt(
-                        "SELECT 1 FROM zulip.zerver_channelfolder
-                     WHERE realm_id = $1 AND NOT (id = ANY($2::bigint[])) LIMIT 1",
-                        &[&write.realm, ids],
-                    )
-                    .await?
-                    .is_some()
-                {
+                if !write.reorder(Ordered::ChannelFolders, ids).await? {
                     return Ok(Err(Rejection::InvalidOrder));
                 }
-                tx.execute(
-                    "UPDATE zulip.zerver_channelfolder AS folder SET \"order\" = ordering.position
-                     FROM (SELECT id, (max(ordinality) - 1)::integer AS position
-                           FROM unnest($2::bigint[]) WITH ORDINALITY AS supplied(id, ordinality)
-                           GROUP BY id) AS ordering
-                     WHERE folder.realm_id = $1 AND folder.id = ordering.id",
-                    &[&write.realm, ids],
-                )
-                .await?;
                 Ok(Ok(Updated {
                     id: None,
                     event: Some(json!({"type": "channel_folder", "op": "reorder", "order": ids})),

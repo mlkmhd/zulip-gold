@@ -46,6 +46,7 @@ use super::{
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
+    profile_field_write::{self, Change as ProfileFieldChange},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
     realm_cache::{self, Entries},
@@ -137,6 +138,7 @@ enum WriteOperation<'a> {
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
     ChannelFolder(&'a ChannelFolderChange),
+    ProfileField(&'a ProfileFieldChange),
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     CreateNavigationView,
@@ -171,6 +173,7 @@ impl WriteOperation<'_> {
                 | Self::RealmPlayground(RealmPlaygroundChange::Add { .. })
                 | Self::RealmLinkifier(RealmLinkifierChange::Add(_))
                 | Self::ChannelFolder(ChannelFolderChange::Add { .. })
+                | Self::ProfileField(ProfileFieldChange::Add(..))
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
                 | Self::CreateNavigationView
@@ -185,6 +188,7 @@ impl WriteOperation<'_> {
                 | Self::RealmPlayground(_)
                 | Self::RealmLinkifier(_)
                 | Self::ChannelFolder(_)
+                | Self::ProfileField(_)
         )
     }
 }
@@ -867,6 +871,7 @@ impl UserReads {
                         || settings.realm_domain_writes
                         || settings.realm_playground_writes
                         || settings.channel_folder_writes
+                        || settings.profile_field_writes
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.reminder_deletes
@@ -909,6 +914,9 @@ impl UserReads {
             }
             None if settings.channel_folder_writes => {
                 return Err("Channel folder writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.profile_field_writes => {
+                return Err("Profile field writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.linkifier_cache_manifest.is_some() => {
                 return Err("Realm linkifier writes require ZULIP_RUST_AMQP_URL".into());
@@ -1436,7 +1444,8 @@ enum ApiError {
     RealmDomainDuplicate(String),
     RealmDomainMissing(String),
     RealmPlaygroundDuplicate,
-    ChannelFolderError(&'static str),
+    RealmSettingError(&'static str),
+    MissingProfileField(i64),
     LinkifierDuplicatePattern,
     LinkifierCacheUnavailable,
     RealmOwnerRequired,
@@ -2277,6 +2286,76 @@ async fn write_channel_folder(
     .await
 }
 
+enum ProfileFieldTarget {
+    Create,
+    Reorder,
+    Detail(i64),
+}
+
+pub(super) async fn create_profile_field(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_profile_field(state, peer, ProfileFieldTarget::Create, request).await
+}
+
+pub(super) async fn reorder_profile_fields(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_profile_field(state, peer, ProfileFieldTarget::Reorder, request).await
+}
+
+pub(super) async fn write_profile_field_detail(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(id) = id.parse() else {
+        return profile_field_write::django_fallback(request.uri().path().starts_with("/json/"));
+    };
+    write_profile_field(state, peer, ProfileFieldTarget::Detail(id), request).await
+}
+
+async fn write_profile_field(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    target: ProfileFieldTarget,
+    request: Request,
+) -> Response {
+    let deleting = request.method() == Method::DELETE;
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return profile_field_write::django_fallback(browser);
+    };
+    let change = match target {
+        ProfileFieldTarget::Create => ProfileFieldChange::from_post(&form),
+        ProfileFieldTarget::Reorder => ProfileFieldChange::reorder(&form),
+        ProfileFieldTarget::Detail(id) if deleting => Some(ProfileFieldChange::Remove(id)),
+        ProfileFieldTarget::Detail(id) => profile_field_write::Fields::from_form(&form)
+            .map(|fields| ProfileFieldChange::Update(id, fields)),
+    };
+    let Some(change) = change else {
+        return profile_field_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::ProfileField(&change), Ok(form))),
+        Some(Endpoint::CustomProfileFields),
+    )
+    .await
+}
+
 async fn prepare_realm_setting<'a>(
     write: WriteOperation<'_>,
     transaction: tokio_postgres::Transaction<'a>,
@@ -2288,6 +2367,7 @@ async fn prepare_realm_setting<'a>(
         WriteOperation::RealmPlayground(input) => input.prepare(transaction, actor, realm).await?,
         WriteOperation::RealmLinkifier(input) => input.prepare(transaction, actor, realm).await?,
         WriteOperation::ChannelFolder(input) => input.prepare(transaction, actor, realm).await?,
+        WriteOperation::ProfileField(input) => input.prepare(transaction, actor, realm).await?,
         _ => unreachable!("only realm settings use a realm write transaction"),
     })
 }
@@ -2305,18 +2385,62 @@ async fn apply_realm_setting(
     form: &Form,
 ) -> Result<RealmWriteReply, ApiError> {
     match write {
+        WriteOperation::ProfileField(input) => {
+            use profile_field_write::Rejection;
+            let id = input.apply(prepared).await?.map_err(|error| match error {
+                Rejection::AdministratorRequired => ApiError::AdministratorRequired,
+                Rejection::Missing(id) => ApiError::MissingProfileField(id),
+                Rejection::Duplicate => {
+                    ApiError::RealmSettingError("A field with that label already exists.")
+                }
+                Rejection::InvalidOrder => ApiError::RealmSettingError("Invalid order mapping."),
+                Rejection::SummaryLimit => ApiError::RealmSettingError(
+                    "Only 2 custom profile fields can be displayed in the profile summary.",
+                ),
+                Rejection::UnsupportedSummary => ApiError::RealmSettingError(
+                    "Field type not supported for display in profile summary.",
+                ),
+                Rejection::UnsupportedMatching => ApiError::RealmSettingError(
+                    "Field type not supported for use for user matching.",
+                ),
+            })?;
+            let mut processed = match input {
+                ProfileFieldChange::Add(..) => {
+                    let mut fields = profile_field_write::EDIT_FIELDS.to_vec();
+                    fields.push("field_type");
+                    Some(fields)
+                }
+                ProfileFieldChange::Update(..) => Some(profile_field_write::EDIT_FIELDS.to_vec()),
+                ProfileFieldChange::Reorder(_) => Some(vec![profile_field_write::ORDER]),
+                ProfileFieldChange::Remove(_) => None,
+            };
+            if let Some(fields) = &mut processed
+                && (write.is_post() || form.has_query_client())
+            {
+                fields.push("client");
+            }
+            let rows = custom_profile_fields::list(&prepared.transaction, prepared.realm).await?;
+            let event = serde_json::json!({"type": "custom_profile_fields", "fields": rows});
+            let data = id.map_or_else(String::new, |id| format!(",\"id\":{id}"));
+            Ok(RealmWriteReply {
+                data,
+                processed,
+                event: Some(event),
+                recipients: prepared.recipients().await?,
+            })
+        }
         WriteOperation::ChannelFolder(input) => {
             use channel_folder_write::Rejection;
             let result = input.apply(prepared).await?.map_err(|error| match error {
                 Rejection::AdministratorRequired => ApiError::AdministratorRequired,
-                Rejection::Missing => ApiError::ChannelFolderError("Invalid channel folder ID"),
+                Rejection::Missing => ApiError::RealmSettingError("Invalid channel folder ID"),
                 Rejection::Duplicate => {
-                    ApiError::ChannelFolderError("Channel folder name already in use")
+                    ApiError::RealmSettingError("Channel folder name already in use")
                 }
-                Rejection::InUse => ApiError::ChannelFolderError(
+                Rejection::InUse => ApiError::RealmSettingError(
                     "You need to remove all the channels from this folder to archive it.",
                 ),
-                Rejection::InvalidOrder => ApiError::ChannelFolderError("Invalid order mapping."),
+                Rejection::InvalidOrder => ApiError::RealmSettingError("Invalid order mapping."),
             })?;
             let mut processed = match input {
                 ChannelFolderChange::Add { .. } => vec!["name", "description"],
@@ -2887,6 +3011,12 @@ async fn respond_with_target(
                 ChannelFolderChange::Add { .. } => "create_channel_folder",
                 ChannelFolderChange::Reorder(_) => "reorder_realm_channel_folders",
                 ChannelFolderChange::Update(..) => "update_channel_folder",
+            },
+            Some(WriteOperation::ProfileField(change)) => match change {
+                ProfileFieldChange::Add(..) => "create_realm_custom_profile_field",
+                ProfileFieldChange::Update(..) => "update_realm_custom_profile_field",
+                ProfileFieldChange::Remove(_) => "delete_realm_custom_profile_field",
+                ProfileFieldChange::Reorder(_) => "reorder_realm_custom_profile_fields",
             },
             Some(WriteOperation::RealmLinkifier(change)) => match change {
                 RealmLinkifierChange::Add(_) => "create_linkifier",
@@ -3663,6 +3793,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::ChannelFolder(_)
+                | WriteOperation::ProfileField(_)
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::DeleteDraft(_)
@@ -3745,6 +3876,7 @@ async fn respond_with_target(
             Endpoint::RealmDomains => realm_domain_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
+            Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
@@ -4142,14 +4274,17 @@ fn error_response(
         ApiError::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", message),
         ApiError::BadRequest(message)
         | ApiError::InvalidNavigationView(message)
-        | ApiError::ChannelFolderError(message) => {
-            (StatusCode::BAD_REQUEST, "BAD_REQUEST", message)
-        }
+        | ApiError::RealmSettingError(message) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", message),
         ApiError::InvalidStatusEmoji(ref error) => {
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", error.message())
         }
         ApiError::InvalidMessage => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid message(s)"),
         ApiError::MissingBot => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "No such bot"),
+        ApiError::MissingProfileField(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Field id {id} not found.",
+        ),
         ApiError::MessageHistoryDisabled => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -4479,6 +4614,7 @@ fn error_response(
     };
     let translated = locales.gettext(language, message);
     let message = match &error {
+        ApiError::MissingProfileField(id) => translated.replace("{id}", &id.to_string()),
         ApiError::InvalidStatusEmoji(InvalidEmoji::Unknown(name)) => {
             translated.replace("{emoji_name}", name)
         }
@@ -4613,7 +4749,8 @@ fn error_response(
         | ApiError::RealmDomainDuplicate(_)
         | ApiError::RealmDomainMissing(_)
         | ApiError::RealmPlaygroundDuplicate
-        | ApiError::ChannelFolderError(_)
+        | ApiError::RealmSettingError(_)
+        | ApiError::MissingProfileField(_)
         | ApiError::LinkifierDuplicatePattern
         | ApiError::PublicSubscribersUnavailable
         | ApiError::PrivateSubscribersUnavailable

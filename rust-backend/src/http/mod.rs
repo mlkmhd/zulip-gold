@@ -54,6 +54,7 @@ pub mod own_profile;
 #[doc(hidden)]
 pub mod own_profile_presentation;
 pub mod peer_profile_card;
+mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
 mod rate_limit;
@@ -137,6 +138,7 @@ pub struct UserReadConfig<'a> {
     pub realm_domain_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
+    pub profile_field_writes: bool,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -263,6 +265,7 @@ pub async fn router_with_user_reads(
     let user_status_read_pilot = config.user_status_read_pilot;
     let user_status_writes = config.user_status_writes;
     let channel_folder_writes = config.channel_folder_writes;
+    let profile_field_writes = config.profile_field_writes;
     if user_status_read_pilot && !browser_enabled {
         return Err("User status read pilot requires signed Django sessions".into());
     }
@@ -371,6 +374,7 @@ pub async fn router_with_user_reads(
                 || linkifier_writes
                 || user_status_writes
                 || channel_folder_writes
+                || profile_field_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -386,6 +390,11 @@ pub async fn router_with_user_reads(
     let channel_folder_read = get(user_reads::get);
     let channel_folder_reorder = get(user_reads::get)
         .patch(user_reads::reorder_channel_folders)
+        .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+    let profile_field_read = get(user_reads::get);
+    let profile_field_write_route = get(user_reads::get)
+        .post(user_reads::create_profile_field)
+        .patch(user_reads::reorder_profile_fields)
         .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     let alert_word_route = get(user_reads::get);
     let mut alert_word_write_route = get(user_reads::get).delete(user_reads::remove_alert_words);
@@ -461,7 +470,14 @@ pub async fn router_with_user_reads(
         .route(attachments::PATH, get(user_reads::get))
         .route(linkifiers::PATH, linkifiers_route.clone())
         .route(realm_domains::PATH, realm_domains_route.clone())
-        .route(custom_profile_fields::PATH, get(user_reads::get))
+        .route(
+            custom_profile_fields::PATH,
+            if profile_field_writes {
+                profile_field_write_route.clone()
+            } else {
+                profile_field_read.clone()
+            },
+        )
         .route(
             navigation_views::PATH,
             if navigation_view_posts {
@@ -482,6 +498,15 @@ pub async fn router_with_user_reads(
         .route(scheduled_messages::PATH, scheduled_route.clone())
         .route(scheduled_messages::REMINDERS_PATH, reminders_route.clone())
         .route("/health/rust-alert-words", get(user_reads::ready));
+    if profile_field_writes {
+        let detail = patch(user_reads::write_profile_field_detail)
+            .delete(user_reads::write_profile_field_detail)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(profile_field_write::DETAIL_PATH, detail.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(profile_field_write::SESSION_DETAIL_PATH, detail);
+        }
+    }
     if message_render_pilot {
         let render = post(user_reads::render_message_preview)
             .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
@@ -880,7 +905,14 @@ pub async fn router_with_user_reads(
                     get(user_reads::get)
                 },
             )
-            .route(custom_profile_fields::SESSION_PATH, get(user_reads::get))
+            .route(
+                custom_profile_fields::SESSION_PATH,
+                if web_writes_enabled && profile_field_writes {
+                    profile_field_write_route
+                } else {
+                    profile_field_read
+                },
+            )
             .route(
                 navigation_views::SESSION_PATH,
                 if web_writes_enabled && navigation_view_posts {

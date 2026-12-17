@@ -10,6 +10,11 @@ pub(super) struct RealmWrite<'a> {
     pub default_code_language: String,
 }
 
+pub(super) enum Ordered {
+    ChannelFolders,
+    ProfileFields,
+}
+
 impl<'a> RealmWrite<'a> {
     pub async fn lock(transaction: Transaction<'a>, actor: i32, realm: i32) -> Result<Self, Error> {
         // Keep the live authorization and the realm settings used to choose
@@ -43,6 +48,37 @@ impl<'a> RealmWrite<'a> {
 
     pub fn is_administrator(&self) -> bool {
         matches!(self.role, Some(100 | 200))
+    }
+
+    pub async fn reorder(&self, ordered: Ordered, ids: &[i64]) -> Result<bool, Error> {
+        let table = match ordered {
+            Ordered::ChannelFolders => "zulip.zerver_channelfolder",
+            Ordered::ProfileFields => "zulip.zerver_customprofilefield",
+        };
+        let missing = format!(
+            "SELECT 1 FROM {table}
+             WHERE realm_id = $1 AND NOT (id = ANY($2::bigint[])) LIMIT 1"
+        );
+        if self
+            .transaction
+            .query_opt(&missing, &[&self.realm, &ids])
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        // Django's mapping uses the last occurrence of a repeated ID.
+        let update = format!(
+            "UPDATE {table} AS target SET \"order\" = ordering.position
+             FROM (SELECT id, (max(ordinality) - 1)::integer AS position
+                   FROM unnest($2::bigint[]) WITH ORDINALITY AS supplied(id, ordinality)
+                   GROUP BY id) AS ordering
+             WHERE target.realm_id = $1 AND target.id = ordering.id"
+        );
+        self.transaction
+            .execute(&update, &[&self.realm, &ids])
+            .await?;
+        Ok(true)
     }
 
     pub async fn audit_and_recipients(

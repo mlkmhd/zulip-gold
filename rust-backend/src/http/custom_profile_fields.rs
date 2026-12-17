@@ -1,5 +1,5 @@
 use serde::Serialize;
-use tokio_postgres::{Client, Error};
+use tokio_postgres::{Error, GenericClient};
 
 pub(super) const PATH: &str = "/api/v1/realm/profile_fields";
 pub(super) const SESSION_PATH: &str = "/json/realm/profile_fields";
@@ -22,7 +22,7 @@ pub(super) struct CustomProfileField {
 }
 
 pub(super) async fn list(
-    database: &Client,
+    database: &impl GenericClient,
     realm_id: i32,
 ) -> Result<Vec<CustomProfileField>, Error> {
     database

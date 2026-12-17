@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۷۳ از ۱۷۱ عملیات OpenAPI (۴۲٫۷٪)
-و ۷۴ از ۱۹۰ عملیات صریح وب (۳۸٫۹٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۷۷ از ۱۷۱ عملیات OpenAPI (۴۵٫۰٪)
+و ۷۸ از ۱۹۰ عملیات صریح وب (۴۱٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -67,6 +67,7 @@
 | `GET /api/v1/user_groups/{user_group_id}/members` و `GET /api/v1/user_groups/{user_group_id}/subgroups` و aliasهای وب | اعضا یا زیرگروه‌های مستقیم و بازگشتی با همان مجوز غیرمهمان، سهمیه و فعالیت                            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/user_groups/{user_group_id}/members/{user_id}` و alias وب با `HEAD` متناظر                               | عضویت مستقیم یا بازگشتی کاربر فعال همان سازمان، Basic/نشست، سهمیه و فعالیت                            | Rust مستقیم و nginx آزمایشی با پایلوت جداگانه                                     | Django               |
 | `GET /api/v1/realm/profile_fields` و alias وب با `HEAD` متناظر                                                        | تعاریف مرتب‌شدهٔ فیلدهای پروفایل سازمان از PostgreSQL                                                 | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
+| نوشتن و ترتیب‌دهی `/api/v1/realm/profile_fields` و `/api/v1/realm/profile_fields/{id}` و aliasهای وب                   | تغییر تعریف فیلد پروفایل با مجوز مدیر، حذف مقادیر وابسته و اعلان اعضای سازمان                        | Rust و nginx آزمایشی با واگذاری انواع پیچیده به Django                             | Django               |
 | `GET /api/v1/navigation_views` و alias وب با `HEAD` متناظر                                                            | تنظیمات شخصی نماهای ناوبری از PostgreSQL                                                              | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `POST /api/v1/navigation_views` و alias وب                                                                            | ثبت نما و ممیزی در PostgreSQL و رویداد مالک                                                           | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
 | `PATCH` و `DELETE /api/v1/navigation_views/{fragment}` و alias وب                                                     | ویرایش یا حذف نما، ممیزی و رویداد مالک                                                                | Rust مستقیم یا هدایت اختیاری در پروکسی توسعه و nginx آزمایشی                      | Django               |
@@ -802,10 +803,10 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/realm/playgrounds/{playground_id}`             | `remove-code-playground`               | `zerver.views.realm_playgrounds.delete_realm_playground`                       | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/realm/presence`                                | `get-presence`                         | `zerver.views.presence.get_statuses_for_realm`                                 | Rust اختیاری                   |
 | `GET`    | `/api/v1/realm/profile_fields`                          | `get-custom-profile-fields`            | `zerver.views.custom_profile_fields.list_realm_custom_profile_fields`          | Rust اختیاری                   |
-| `PATCH`  | `/api/v1/realm/profile_fields`                          | `reorder-custom-profile-fields`        | `zerver.views.custom_profile_fields.reorder_realm_custom_profile_fields`       | Django                         |
-| `POST`   | `/api/v1/realm/profile_fields`                          | `create-custom-profile-field`          | `zerver.views.custom_profile_fields.create_realm_custom_profile_field`         | Django                         |
-| `DELETE` | `/api/v1/realm/profile_fields/{field_id}`               | `delete-custom-profile-field`          | `zerver.views.custom_profile_fields.delete_realm_custom_profile_field`         | Django                         |
-| `PATCH`  | `/api/v1/realm/profile_fields/{field_id}`               | `update-custom-profile-field`          | `zerver.views.custom_profile_fields.update_realm_custom_profile_field`         | Django                         |
+| `PATCH`  | `/api/v1/realm/profile_fields`                          | `reorder-custom-profile-fields`        | `zerver.views.custom_profile_fields.reorder_realm_custom_profile_fields`       | Rust اختیاری با واگذاری به Django                         |
+| `POST`   | `/api/v1/realm/profile_fields`                          | `create-custom-profile-field`          | `zerver.views.custom_profile_fields.create_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
+| `DELETE` | `/api/v1/realm/profile_fields/{field_id}`               | `delete-custom-profile-field`          | `zerver.views.custom_profile_fields.delete_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
+| `PATCH`  | `/api/v1/realm/profile_fields/{field_id}`               | `update-custom-profile-field`          | `zerver.views.custom_profile_fields.update_realm_custom_profile_field`         | Rust اختیاری با واگذاری به Django                         |
 | `POST`   | `/api/v1/realm/test_welcome_bot_custom_message`         | `test-welcome-bot-custom-message`      | `zerver.views.welcome_bot_custom_message.send_test_welcome_bot_custom_message` | Django                         |
 | `PATCH`  | `/api/v1/realm/user_settings_defaults`                  | `update-realm-user-settings-defaults`  | `zerver.views.realm.update_realm_user_settings_defaults`                       | Django                         |
 | `POST`   | `/api/v1/register`                                      | `register-queue`                       | `zerver.views.events_register.events_register_backend`                         | Django                         |
@@ -1013,8 +1014,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/playgrounds`                             | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/playgrounds/{playground_id}`             | `DELETE`                 | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |
-| `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن در Django                          |
-| `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Django                                                          |
+| `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن اختیاری با واگذاری به Django                          |
+| `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                      |
 | `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Django                                                          |
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Django                                                          |

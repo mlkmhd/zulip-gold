@@ -1886,6 +1886,27 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Manage custom profile field definitions through Rust
+
+Set `ZULIP_RUST_PROFILE_FIELD_WRITES=1` for creation and ordering at
+`/api/v1/realm/profile_fields` and edits and deletion at
+`/api/v1/realm/profile_fields/{id}`. The pilot uses administrator
+authorization and sends the current field definitions to active
+organization users after commit. Deletion removes the field's values in
+the same transaction.
+
+Creation and edits cover short text, paragraph, date, link, users and
+pronouns. Creation and edits requiring dropdown or external-account
+configuration go to Django before accounting. Configure PostgreSQL,
+RabbitMQ and Redis. The web aliases use signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME`.
+
+Use the staging `profile-fields-write-map.conf` with
+`profile-fields-routes.conf` for the verified host. Run
+`check_realm_domain_writes.py --profile-fields` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Restore the read map and reload nginx to revert writes.
+
 ## Read bots and bot API keys through Rust
 
 Set `ZULIP_RUST_BOT_READS=1` for `GET` and `HEAD` on
