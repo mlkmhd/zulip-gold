@@ -1,5 +1,6 @@
 //! Normalize the line structure of UTF-8 or Python surrogate-pass bytes.
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn normalize_whitespace(lines: &[&str], tab_length: i32) -> Vec<String> {
     let source = lines.join("\n");
     let expanded = normalize_joined_whitespace(source.as_bytes(), tab_length);

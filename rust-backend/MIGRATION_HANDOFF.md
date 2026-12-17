@@ -13773,3 +13773,35 @@ focused mypy and lint passed. During a concurrent Rust build four
 Django reference assertions failed in the delete and draft HTTP tests.
 A removal event appeared after the initial empty RabbitMQ read.
 The unchanged 311-test suite passed on a serial rerun after the build.
+
+### Headings, horizontal rules and Markdown whitespace
+
+The HTTP renderer uses the same block recognizers as the native
+Markdown bridge. It expands tabs at four-column stops, normalizes CR
+and CRLF, and strips block markers before testing inline linkifier
+prefixes. Heading text can include emphasis, code and local documents.
+A single newline after the opening hashes may separate the title from
+its marker. Blank lines terminate the block. The check compares both
+the saved Markdown source and the HTML.
+
+The first line-ending comparison found 114 differences involving a
+heading split across CRLF. After normalization the three differential
+runs matched Django in 4388 accepted cases out of 8720 inputs. The
+rest were delegated. The TLS rehearsal passed 412 requests and 122
+owner events. It covered a Persian heading with two upload references,
+a linkifier in a heading, a recipient-only edit and rollback. Accounting
+checked 45 requests, each with a single Redis charge and activity
+record, and 24 successful writes with owner events.
+
+For a heading with an absolute upload and a horizontal rule, 24
+warmed sequential TLS requests per case had the following medians in
+milliseconds. These are local development builds. A simultaneous Rust
+build affected the first run, so the second used an idle build host.
+
+| Run                       | Django API POST | Rust API POST | Django web PATCH | Rust web PATCH |
+| ------------------------- | --------------: | ------------: | ---------------: | -------------: |
+| During compilation        |           34.75 |         38.42 |            36.57 |          35.05 |
+| Without concurrent builds |           29.04 |         13.67 |            32.02 |          13.04 |
+
+The Rust suite passed 349 tests with 17 ignored. Both Clippy runs,
+focused mypy, lint and all 311 serial Django tests passed.

@@ -1,8 +1,13 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    draft_text::MESSAGE_TRUNCATION_SUFFIX, markdown_code::escape_code,
-    markdown_emphasis::find_emphasis, markdown_upload::local_upload_path,
+    draft_text::MESSAGE_TRUNCATION_SUFFIX,
+    markdown_code::escape_code,
+    markdown_emphasis::find_emphasis,
+    markdown_headings::parse_heading,
+    markdown_horizontal_rules::parse_horizontal_rule,
+    markdown_upload::local_upload_path,
+    markdown_whitespace::{normalize_joined_whitespace, normalized_lines},
 };
 
 fn word_char(ch: char) -> bool {
@@ -160,13 +165,28 @@ pub(super) struct Body {
     pub content: String,
     pub html: String,
     pub uploads: BTreeSet<String>,
+    // Block markers disappear before Django applies inline linkifiers.
+    markers: Markers,
+}
+
+#[derive(Default)]
+struct Markers {
+    hash: bool,
+    dash: bool,
+}
+
+impl Markers {
+    fn record(&mut self, line: &str) {
+        self.hash |= line.contains('#');
+        self.dash |= line.contains('-');
+    }
 }
 
 // Do not interpret realm RE2 patterns with a different regex engine.
 // For a mandatory literal prefix, a missing punctuation mark proves
 // there can be no match. Neither inline placeholders nor our escapes
 // introduce these marks. An alternation could bypass the whole prefix.
-fn excludes_linkifier(pattern: &str, content: &str) -> bool {
+fn excludes_linkifier(pattern: &str, markers: &Markers) -> bool {
     if pattern.contains('|') {
         return false;
     }
@@ -179,13 +199,12 @@ fn excludes_linkifier(pattern: &str, content: &str) -> bool {
         prefix = prefix.saturating_sub(1);
     }
     let required = &pattern[..prefix];
-    (required.contains('#') && !content.contains('#'))
-        || (required.contains('-') && !content.contains('-'))
+    (required.contains('#') && !markers.hash) || (required.contains('-') && !markers.dash)
 }
 
 impl Body {
     pub fn unaffected_by(&self, pattern: &str) -> bool {
-        excludes_linkifier(pattern, &self.content)
+        excludes_linkifier(pattern, &self.markers)
     }
 
     #[cfg(test)]
@@ -202,27 +221,83 @@ impl Body {
     }
 
     pub fn render(content: String, realm_url: Option<&str>) -> Option<Self> {
-        let mut html = String::new();
-        let mut uploads = BTreeSet::new();
-        let mut paragraph = false;
-        for line in content.split('\n') {
-            if line.is_empty() {
-                if paragraph {
-                    html.push_str("</p>\n");
-                    paragraph = false;
-                }
-                continue;
-            }
-            html.push_str(if paragraph { "<br>\n" } else { "<p>" });
-            paragraph = true;
-            inline(&mut html, &mut uploads, line, realm_url)?;
-        }
-        html.push_str("</p>");
+        let (html, uploads, markers) = Self::render_blocks(&content, realm_url)?;
         Some(Self {
             content,
             html,
             uploads,
+            markers,
         })
+    }
+
+    fn render_blocks(
+        content: &str,
+        realm_url: Option<&str>,
+    ) -> Option<(String, BTreeSet<String>, Markers)> {
+        let mut html = String::new();
+        let mut uploads = BTreeSet::new();
+        let mut paragraph = false;
+        let mut markers = Markers::default();
+        // Match ZulipNormalizeWhitespace without changing the saved source.
+        let normalized;
+        let source = if content.contains(['\r', '\t', '\x02', '\x03']) {
+            normalized = normalize_joined_whitespace(content.as_bytes(), 4);
+            normalized.as_slice()
+        } else {
+            content.as_bytes()
+        };
+        let mut lines = normalized_lines(source)
+            .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"))
+            .peekable();
+        while let Some(line) = lines.next() {
+            // A newline can be the whitespace separating an ATX marker
+            // from its title, but a blank line ends the block.
+            let joined;
+            let line = if (1..=6).contains(&line.len())
+                && line.bytes().all(|ch| ch == b'#')
+                && let Some(title) = lines.next_if(|s| !s.is_empty())
+            {
+                joined = format!("{line}\n{title}");
+                joined.as_str()
+            } else {
+                line
+            };
+            let heading = line.starts_with('#').then(|| parse_heading(line)).flatten();
+            let rule = parse_horizontal_rule(line).is_some();
+            if line.is_empty() || heading.is_some() || rule {
+                if paragraph {
+                    html.push_str("</p>");
+                    paragraph = false;
+                }
+                if line.is_empty() {
+                    continue;
+                }
+                if !html.is_empty() {
+                    html.push('\n');
+                }
+                if let Some(heading) = heading {
+                    let level = heading.level;
+                    html.push_str(&format!("<h{level}>"));
+                    markers.record(heading.text);
+                    inline(&mut html, &mut uploads, heading.text, realm_url)?;
+                    html.push_str(&format!("</h{level}>"));
+                } else {
+                    html.push_str("<hr>");
+                }
+                continue;
+            }
+            if !paragraph && !html.is_empty() {
+                html.push('\n');
+            }
+            html.push_str(if paragraph { "<br>\n" } else { "<p>" });
+            paragraph = true;
+            markers.record(line);
+            inline(&mut html, &mut uploads, line, realm_url)?;
+        }
+        if paragraph {
+            html.push_str("</p>");
+        }
+        Some((html, uploads, markers))
     }
 }
 
@@ -232,12 +307,17 @@ mod tests {
 
     #[test]
     fn only_skips_linkifiers_when_a_required_marker_is_absent() {
+        fn excludes(pattern: &str, content: &str) -> bool {
+            let mut markers = Markers::default();
+            markers.record(content);
+            super::excludes_linkifier(pattern, &markers)
+        }
         for pattern in [
             "#D(?P<id>[0-9]+)",
             "zulip-(?P<repo>[a-zA-Z-_0-9]+)#(?P<id>[0-9]{2,8})",
         ] {
-            assert!(excludes_linkifier(pattern, "hello"));
-            assert!(!excludes_linkifier(pattern, "zulip-chat#123"));
+            assert!(excludes(pattern, "hello"));
+            assert!(!excludes(pattern, "zulip-chat#123"));
         }
         for pattern in [
             "#?abc",
@@ -249,8 +329,38 @@ mod tests {
             "(?i)abc",
             "abc",
         ] {
-            assert!(!excludes_linkifier(pattern, "abc"), "{pattern}");
+            assert!(!excludes(pattern, "abc"), "{pattern}");
         }
+    }
+
+    #[test]
+    fn normalizes_line_endings_only_during_rendering() {
+        let raw = "##\r\nHello\r---\r\nFirst\r\nNext";
+        let body = Body::parse(raw, 500).unwrap();
+        assert_eq!(body.content, raw);
+        assert_eq!(body.html, "<h2>Hello</h2>\n<hr>\n<p>First<br>\nNext</p>");
+        assert!(Body::parse("##\r\n\r\nNext", 500).is_none());
+        assert_eq!(
+            render("a\tbc\n  \nx\x02y\x03").as_deref(),
+            Some("<p>a   bc</p>\n<p>xy</p>")
+        );
+    }
+
+    #[test]
+    fn separates_blocks_and_only_checks_inline_text_for_linkifier_markers() {
+        let body = Body::parse("Intro\n### **عنوان** ###\nSee\nthis\n---\n\n# Last", 500).unwrap();
+        assert_eq!(
+            body.html,
+            "<p>Intro</p>\n<h3><strong>عنوان</strong></h3>\n<p>See<br>\nthis</p>\n<hr>\n<h1>Last</h1>"
+        );
+        assert!(body.unaffected_by("#D(?P<id>[0-9]+)"));
+        assert!(body.unaffected_by("zulip-(?P<id>[0-9]+)"));
+        assert!(
+            !Body::parse("# `#D23`", 500)
+                .unwrap()
+                .unaffected_by("#D(?P<id>[0-9]+)")
+        );
+        assert_eq!(Body::parse("___\n* * *", 500).unwrap().html, "<hr>\n<hr>");
     }
 
     #[test]
@@ -356,20 +466,22 @@ mod tests {
     }
 
     #[test]
-    fn only_renders_unambiguous_paragraphs() {
+    fn only_renders_unambiguous_blocks() {
         assert_eq!(
             render("سلام **دنیا**."),
             Some("<p>سلام <strong>دنیا</strong>.</p>".into())
         );
         assert_eq!(render("An *edit*"), Some("<p>An <em>edit</em></p>".into()));
         assert_eq!(render("~~later~~"), Some("<p><del>later</del></p>".into()));
+        assert_eq!(render("# heading").as_deref(), Some("<h1>heading</h1>"));
+        assert_eq!(render("a\n# b").as_deref(), Some("<p>a</p>\n<h1>b</h1>"));
         for text in [
             "<script>",
             "a.b",
-            "# heading",
+            "#heading",
             "* item",
             "[file](/user_uploads/x)",
-            "a\n# b",
+            "a\n####### b",
             "`hello` <b>",
             "```code",
             "`a``b`",

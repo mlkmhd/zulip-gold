@@ -80,10 +80,10 @@ pub mod markdown_unicode_emoji;
 #[cfg(feature = "python")]
 mod markdown_fences;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_headings;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_horizontal_rules;
 
 #[cfg(feature = "native-markdown")]
@@ -182,7 +182,7 @@ mod markdown_unescape;
 #[cfg(any(feature = "http", feature = "python", test))]
 mod markdown_upload;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "python", feature = "http", test))]
 mod markdown_whitespace;
 
 #[cfg(any(feature = "http", feature = "python"))]

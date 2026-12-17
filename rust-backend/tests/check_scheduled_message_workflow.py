@@ -1314,10 +1314,14 @@ def check_accounting(
             is_realm_public=None,
         )
         try:
-            link = f"[file]({owner.user.realm.url}/user_uploads/{file.path_id})"
+            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota"
             write("PATCH", detail, upstream, update, content=link)
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
+            assert (
+                row.rendered_content
+                == f'<h3><a href="user_uploads/{file.path_id}">file</a></h3>\n<hr>\n<p>Quota</p>'
+            )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
             row.refresh_from_db()
@@ -1557,6 +1561,20 @@ def exercise(
                     "<code>x &lt; y</code></p>"
                 )
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+                blocks = f"Intro\r\n### **عنوان** {second} ###\rFirst\tline\nNext\n* * *\n  \n#\r\n{link}"
+                headings = request(
+                    proxy, owner, "PATCH", detail, upstream, body=urlencode({"content": blocks})
+                )
+                row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+                assert row.content == blocks and set(row.attachment_set.all()) == {
+                    attachment,
+                    extra,
+                }
+                assert row.rendered_content == (
+                    f"<p>Intro</p>\n<h3><strong>عنوان</strong> {other}</h3>\n"
+                    f"<p>First   line<br>\nNext</p>\n<hr>\n<h1>{anchor}</h1>"
+                )
+                announce(events, {"op": "update", "scheduled_message": row.to_dict()})
                 reduced = request(
                     proxy,
                     owner,
@@ -1618,7 +1636,7 @@ def exercise(
                     "PATCH",
                     detail,
                     fallback,
-                    body=urlencode({"content": "Ticket 123"}),
+                    body=urlencode({"content": "## Ticket 123\n---"}),
                 )
                 row = ScheduledMessage.objects.get(id=id, sender=owner.user)
                 assert 'href="https://example.com/ticket/123"' in row.rendered_content
@@ -1640,7 +1658,7 @@ def exercise(
             cancel(proxy, owner, events, id)
             attachment.owner = owner.user
             attachment.save(update_fields=["owner"])
-            caption = f"***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`."
+            caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___"
             created = request(
                 proxy,
                 owner,
@@ -1662,8 +1680,8 @@ def exercise(
             assert row.has_attachment and row.attachment_set.get() == attachment
             assert row.read_by_sender and row.content == caption
             assert row.rendered_content == (
-                "<p><strong><em>گزارش</em></strong> "
-                f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</p>'
+                "<h2><strong><em>گزارش</em></strong> "
+                f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</h2>\n<hr>'
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             cancel(proxy, owner, events, id)
@@ -1681,6 +1699,7 @@ def exercise(
             retained,
             multiple,
             mixed,
+            headings,
             reduced,
             cleared,
             shortened,
@@ -1778,7 +1797,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (120 if channel_writes else 62 if direct_writes else 16)
+    assert events.count == (122 if channel_writes else 64 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
