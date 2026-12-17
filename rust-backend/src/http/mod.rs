@@ -85,6 +85,7 @@ mod user_agent;
 pub mod user_directory;
 mod user_reads;
 mod user_status_read;
+mod user_topics;
 mod visible_target;
 
 pub fn router(locale_dir: &Path) -> Result<Router, Box<dyn Error>> {
@@ -126,6 +127,7 @@ pub struct UserReadConfig<'a> {
     pub draft_deletes: bool,
     pub draft_writes: Option<DraftWriteConfig>,
     pub dm_pin_writes: bool,
+    pub user_topic_writes: bool,
     pub reminder_deletes: bool,
     pub scheduled_message_deletes: bool,
     pub scheduled_message_reschedules: bool,
@@ -289,6 +291,7 @@ pub async fn router_with_user_reads(
         .is_some_and(|writes| writes.patches);
     let reminder_deletes = config.reminder_deletes;
     let dm_pin_writes = config.dm_pin_writes;
+    let user_topic_writes = config.user_topic_writes;
     let scheduled_message_deletes = config.scheduled_message_deletes;
     let scheduled_writes_enabled = config.scheduled_writes.is_some();
     let scheduled_message_reschedules =
@@ -309,6 +312,7 @@ pub async fn router_with_user_reads(
                 || draft_posts
                 || draft_patches
                 || dm_pin_writes
+                || user_topic_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -591,6 +595,16 @@ pub async fn router_with_user_reads(
         .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
     if dm_pin_writes {
         routes = routes.route(dm_pin::PATH, dm_pin_route.clone());
+    }
+    if user_topic_writes {
+        let route = post(user_reads::update_user_topic)
+            .options(dm_pin::options)
+            .fallback(dm_pin::unsupported_method)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(user_topics::PATH, route.clone());
+        if web_writes_enabled {
+            routes = routes.route(user_topics::SESSION_PATH, route);
+        }
     }
     if browser_enabled {
         if web_writes_enabled && dm_pin_writes {

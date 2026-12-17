@@ -1860,6 +1860,40 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update topic visibility through Rust
+
+Set `ZULIP_RUST_USER_TOPIC_WRITES=1` to enable `POST /api/v1/user_topics`
+with Basic Auth. Configure signed Django sessions and
+`ZULIP_RUST_WEB_POST_SCHEME=https` for the `/json/user_topics` alias.
+Use the same PostgreSQL, Redis and RabbitMQ services as the other writes.
+The listener needs read access to channel permissions and read, insert,
+update and delete access to `zulip.zerver_usertopic`.
+
+Active channels require content access when setting a preference. Clearing
+the preference is allowed for channels in the user's organization, including
+archived channels. A repeated policy leaves the saved timestamp intact and
+produces no notification. A change commits before the private legacy
+`muted_topics` event and the `user_topic` event are published in that order.
+
+For nginx, scope `user-topics-write-map.conf` to the staging host and add
+`user-topics-write-routes.conf` to `app.d`. The map selects POST for the two
+aliases. The named Django locations receive requests containing a null byte
+in the topic before the listener records quota or activity. To roll back,
+remove the route include, run `nginx -t`, and reload nginx.
+
+Run the staged comparison in the [private Django fixture](#rehearse-saved-snippet-read-routing-and-rollback-locally)
+using only loopback networking.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$checkout/rust-backend/target/debug/zulip-http" \
+  PYTHONPATH="$PWD" "$venv/bin/python" \
+  "$checkout/rust-backend/tests/check_user_topic_workflow.py" \
+  --fixture-root "$fixture_root" --nginx /usr/sbin/nginx \
+  --uwsgi "$venv/bin/uwsgi" --venv "$venv" --openssl /usr/bin/openssl \
+  --rabbitmq-server /usr/lib/rabbitmq/bin/rabbitmq-server --epmd /usr/bin/epmd \
+  --redis-server /usr/bin/redis-server --memcached /usr/bin/memcached
+```
+
 ## Read organization icon and logo redirects through Rust
 
 Set `ZULIP_RUST_REALM_ASSET_POLICY` to a JSON file on the Rust listener.

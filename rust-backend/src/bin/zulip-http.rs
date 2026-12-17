@@ -133,6 +133,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_REALM_ASSET_POLICY").is_some() {
                 return Err("Realm asset reads require ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_USER_TOPIC_WRITES")? {
+                return Err("User-topic writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_LOCAL_CHANNEL_ICON_CONFIG").is_some() {
                 return Err("Local channel icon pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -464,6 +467,7 @@ async fn user_read_router(
             draft_deletes,
             draft_writes,
             dm_pin_writes: enabled("ZULIP_RUST_DM_PIN_WRITES")?,
+            user_topic_writes: enabled("ZULIP_RUST_USER_TOPIC_WRITES")?,
             reminder_deletes: enabled("ZULIP_RUST_REMINDER_DELETES")?,
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
             scheduled_writes: if enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")? {

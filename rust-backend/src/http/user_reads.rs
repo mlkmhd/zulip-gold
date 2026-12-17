@@ -19,6 +19,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio_postgres::Client;
 
 use super::realm_assets::{self, Asset};
+use super::user_topics::{self, TopicUpdate};
 use super::{
     DraftWriteConfig, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
     activity::{ActivityPublisher, client_name},
@@ -98,6 +99,7 @@ enum Endpoint {
     ExportConsents,
     InvitationList,
     UserGroups,
+    UserTopics,
     GroupDetail(DetailKind, Option<i64>),
     GroupMembership(Option<i64>, Option<i32>),
     ScheduledMessages,
@@ -110,6 +112,7 @@ enum WriteOperation<'a> {
     CreateDrafts,
     EditDraft(Option<i64>),
     SetDmPin,
+    UpdateUserTopic,
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -135,6 +138,7 @@ impl WriteOperation<'_> {
                 | Self::CreateSnippet
                 | Self::CreateDrafts
                 | Self::SetDmPin
+                | Self::UpdateUserTopic
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -177,6 +181,7 @@ impl Endpoint {
             Self::ExportConsents => "get_users_export_consents",
             Self::InvitationList => "get_user_invites",
             Self::UserGroups => "get_user_groups",
+            Self::UserTopics => "update_user_topic",
             Self::GroupDetail(DetailKind::Members, _) => "get_user_group_members",
             Self::GroupDetail(DetailKind::Subgroups, _) => "get_subgroups_of_user_group",
             Self::GroupMembership(..) => "get_is_user_group_member",
@@ -355,6 +360,7 @@ impl Endpoint {
             Self::ChannelIcon(_) | Self::RealmIcon | Self::RealmLogo => {
                 unreachable!("asset reads return a separate response")
             }
+            Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
             Self::UserDirectory => {
                 return directory_fields(state, database, Some(user_id), realm_id, query).await;
             }
@@ -796,6 +802,7 @@ impl UserReads {
                         || settings.draft_deletes
                         || settings.draft_writes.is_some()
                         || settings.dm_pin_writes
+                        || settings.user_topic_writes
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -821,6 +828,9 @@ impl UserReads {
             }
             None if settings.dm_pin_writes => {
                 return Err("Direct-message pin writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.user_topic_writes => {
+                return Err("User-topic writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
@@ -900,6 +910,45 @@ impl UserReads {
                     eprintln!("Could not confirm direct-message pin notification for user {user_id}: {error}");
                     ApiError::NotificationUnavailable
                 })
+            }
+        }
+    }
+
+    async fn save_user_topic(
+        &self,
+        input: TopicUpdate<'_>,
+        user_id: i32,
+        realm_id: i32,
+    ) -> Result<(), ApiError> {
+        let mut writer = self
+            .database
+            .writer()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = writer.transaction().await?;
+        match input.apply(&transaction, user_id, realm_id).await? {
+            user_topics::Outcome::InvalidChannel => Err(ApiError::InvalidChannelId),
+            user_topics::Outcome::Unchanged => {
+                transaction.commit().await?;
+                Ok(())
+            }
+            user_topics::Outcome::Changed(events) => {
+                let activity = self
+                    .activity
+                    .as_ref()
+                    .expect("user-topic writes require RabbitMQ");
+                let queue = activity
+                    .notification_queue(realm_id, user_id)
+                    .await
+                    .ok_or(ApiError::NotificationUnavailable)?;
+                transaction.commit().await?;
+                for event in events {
+                    activity.notify_user(queue, user_id, event).await.map_err(|error| {
+                        eprintln!("Could not confirm topic visibility notification for user {user_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                Ok(())
             }
         }
     }
@@ -1163,6 +1212,7 @@ enum ApiError {
     InvalidNavigationView(&'static str),
     InvalidChannelName(String),
     InvalidChannelId,
+    InvalidTopicVisibilityPolicy,
     ChannelListMissingBotOwner,
     InvalidMessage,
     ReadReceiptsDisabled,
@@ -1640,6 +1690,14 @@ pub(super) async fn set_dm_pin(
     respond_write(state, peer, request, WriteOperation::SetDmPin).await
 }
 
+pub(super) async fn update_user_topic(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    respond_write(state, peer, request, WriteOperation::UpdateUserTopic).await
+}
+
 pub(super) async fn edit_draft(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1843,13 +1901,21 @@ async fn respond_write(
 ) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
     let form = Form::parse(request).await;
-    if matches!(write, WriteOperation::SetDmPin)
-        && form.as_ref().is_ok_and(|form| {
-            form.post_value("method")
-                .is_some_and(|method| method != "POST")
-        })
-    {
+    if matches!(
+        write,
+        WriteOperation::SetDmPin | WriteOperation::UpdateUserTopic
+    ) && form.as_ref().is_ok_and(|form| {
+        form.post_value("method")
+            .is_some_and(|method| method != "POST")
+    }) {
         return dm_pin::method_not_allowed(&headers);
+    }
+    if matches!(write, WriteOperation::UpdateUserTopic)
+        && form
+            .as_ref()
+            .is_ok_and(|f| f.value("topic").is_some_and(|topic| topic.contains('\0')))
+    {
+        return user_topics::django_fallback(uri.path() == user_topics::SESSION_PATH);
     }
     respond(state, peer, uri, headers, Some((write, form)), None).await
 }
@@ -1896,6 +1962,7 @@ async fn respond_with_target(
         channel_folders::PATH | channel_folders::SESSION_PATH => Endpoint::ChannelFolders,
         channel_id::PATH | channel_id::SESSION_PATH => Endpoint::ChannelId,
         group_listing_request::PATH | group_listing_request::SESSION_PATH => Endpoint::UserGroups,
+        user_topics::PATH | user_topics::SESSION_PATH => Endpoint::UserTopics,
         scheduled_messages::PATH | scheduled_messages::SESSION_PATH => Endpoint::ScheduledMessages,
         scheduled_messages::REMINDERS_PATH | scheduled_messages::SESSION_REMINDERS_PATH => {
             Endpoint::Reminders
@@ -1935,6 +2002,7 @@ async fn respond_with_target(
             Some(WriteOperation::CreateDrafts) => "create_drafts",
             Some(WriteOperation::EditDraft(_)) => "edit_draft",
             Some(WriteOperation::SetDmPin) => "update_dm_conversation_pin",
+            Some(WriteOperation::UpdateUserTopic) => endpoint.activity_name(),
             Some(WriteOperation::CreateSnippet) => "create_saved_snippet",
             Some(WriteOperation::CreateNavigationView) => "add_navigation_view",
             Some(WriteOperation::EditNavigationView(_)) => "update_navigation_view",
@@ -2081,6 +2149,15 @@ async fn respond_with_target(
                 let pin = Pin::from_form(&form).map_err(ApiError::Form)?;
                 state.update_dm_pin(pin, user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, &["user_ids", "pinned", "client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if matches!(write, WriteOperation::UpdateUserTopic) {
+                let input = TopicUpdate::from_form(&form).map_err(|error| match error {
+                    user_topics::InputError::Form(error) => ApiError::Form(error),
+                    user_topics::InputError::Policy => ApiError::InvalidTopicVisibilityPolicy,
+                })?;
+                state.save_user_topic(input, user_id, realm_id).await?;
+                let extra = ignored_parameters(&form, &["stream_id", "topic", "visibility_policy", "client"]);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if matches!(write, WriteOperation::DeleteBotStorage | WriteOperation::UpdateBotStorage) {
@@ -2490,6 +2567,7 @@ async fn respond_with_target(
                 | WriteOperation::CreateDrafts
                 | WriteOperation::EditDraft(_)
                 | WriteOperation::SetDmPin
+                | WriteOperation::UpdateUserTopic
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
@@ -2618,6 +2696,7 @@ async fn respond_with_target(
                 ApiError::Form(
                     FormError::InvalidJson(_)
                         | FormError::ExpectedBoolean(_)
+                        | FormError::ExpectedInteger(_)
                         | FormError::ExpectedIntegerItem(..)
                         | FormError::ExpectedList(_)
                 )
@@ -2630,8 +2709,12 @@ async fn respond_with_target(
             );
             let error_language = if scheduled_value_error
                 || typed_value_error
-                    && (matches!(endpoint, Endpoint::ChannelList | Endpoint::RealmLogo)
-                        || matches!(uri.path(), dm_pin::PATH | dm_pin::SESSION_PATH))
+                    && (matches!(
+                        endpoint,
+                        Endpoint::ChannelList | Endpoint::RealmLogo | Endpoint::UserTopics
+                    ) || matches!(uri.path(), dm_pin::PATH | dm_pin::SESSION_PATH))
+                || matches!(endpoint, Endpoint::UserTopics)
+                    && matches!(error, ApiError::Form(FormError::TooLong(..)))
             {
                 "en"
             } else {
@@ -2894,6 +2977,7 @@ fn error_response(
             | Endpoint::ExportConsents
             | Endpoint::InvitationList
             | Endpoint::UserGroups
+            | Endpoint::UserTopics
             | Endpoint::GroupDetail(..)
             | Endpoint::GroupMembership(..)
             | Endpoint::ScheduledMessages
@@ -3058,6 +3142,11 @@ fn error_response(
             "BAD_REQUEST",
             "Invalid {var_name}: {msg}",
         ),
+        ApiError::InvalidTopicVisibilityPolicy => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid {var_name}: {msg}",
+        ),
         ApiError::ScheduledParameter(ParameterError::TopicAliases) => (
             StatusCode::BAD_REQUEST,
             "REQUEST_CONFUSING_VAR",
@@ -3069,7 +3158,7 @@ fn error_response(
             "BAD_REQUEST",
             "{var_name} is not valid JSON",
         ),
-        ApiError::Form(FormError::ExpectedIntegerItem(..))
+        ApiError::Form(FormError::ExpectedInteger(_) | FormError::ExpectedIntegerItem(..))
         | ApiError::ScheduledParameter(ParameterError::Integer(_)) => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3268,6 +3357,15 @@ fn error_response(
                 ),
             )
         }
+        ApiError::InvalidTopicVisibilityPolicy => translated
+            .replace("{var_name}", "visibility_policy")
+            .replace(
+                "{msg}",
+                &format!(
+                    "Value error, {}",
+                    locales.gettext(language, "Not in the list of possible values")
+                ),
+            ),
         ApiError::ScheduledParameter(ParameterError::TopicAliases) => translated
             .replace("{var_name1}", "topic")
             .replace("{var_name2}", "subject"),
@@ -3284,6 +3382,7 @@ fn error_response(
             | FormError::Blank(name)
             | FormError::InvalidJson(name)
             | FormError::ExpectedBoolean(name)
+            | FormError::ExpectedInteger(name)
             | FormError::ExpectedList(name)
             | FormError::ExpectedDict(name),
         ) => translated.replace("{var_name}", name),

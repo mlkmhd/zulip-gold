@@ -25,6 +25,9 @@ Track independent routes in [the API inventory](API_INVENTORY.md) and
 evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
 The [direct-message pin pilot](README.md#pin-direct-message-conversations-over-rust-http)
 passed isolated service checks and a full Zulip replay over both HTTP aliases.
+The [topic visibility pilot](README.md#update-topic-visibility-through-rust)
+uses the channel content policy to set preferences and admits clears from
+archived channels. It sends both owner events after the database commit.
 The [scheduled-message rescheduling pilot](README.md#reschedule-scheduled-messages-through-rust-http)
 handles timestamp-only edits. The [scheduled DM pilot](README.md#schedule-direct-messages-through-rust-http)
 and [channel extension](README.md#schedule-channel-messages-through-rust-http)
