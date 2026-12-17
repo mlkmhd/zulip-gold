@@ -22,6 +22,7 @@ mod bot_storage;
 pub mod channel_details;
 mod channel_email;
 mod device_write;
+mod push_registration_write;
 mod push_token_write;
 pub use channel_email::ChannelEmailConfig;
 mod channel_folder_write;
@@ -179,6 +180,7 @@ pub struct UserReadConfig<'a> {
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
     pub local_push_token_writes: bool,
+    pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
     pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
@@ -380,6 +382,7 @@ pub async fn router_with_user_reads(
     let realm_user_default_writes = config.realm_user_default_writes;
     let device_writes = config.device_writes;
     let local_push_token_writes = config.local_push_token_writes;
+    let push_registration_writes = config.push_registration_mobile_shards.is_some();
     let group_metadata_writes = config.group_metadata_writes;
     let group_membership_writes = config.group_membership_writes;
     let realm_playground_writes = config.realm_playground_writes;
@@ -456,6 +459,7 @@ pub async fn router_with_user_reads(
                 || realm_domain_writes
                 || realm_user_default_writes
                 || local_push_token_writes
+                || push_registration_writes
                 || group_metadata_writes
                 || group_membership_writes
                 || realm_playground_writes
@@ -776,6 +780,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(group_metadata_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(group_metadata_write::SESSION_PATH, write);
+        }
+    }
+    if push_registration_writes {
+        let write = post(user_reads::write_push_registration)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(push_registration_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(push_registration_write::SESSION_PATH, write);
         }
     }
     if local_push_token_writes {

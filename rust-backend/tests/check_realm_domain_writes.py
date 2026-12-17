@@ -354,6 +354,9 @@ def main() -> None:
     additional.add_argument(
         "--group-membership", action="store_true", help="replay user group membership writes"
     )
+    additional.add_argument(
+        "--push-registration", action="store_true", help="replay encrypted push registration writes"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -400,6 +403,7 @@ def main() -> None:
         or args.multiuse_invites
         or args.push_tokens
         or args.group_membership
+        or args.push_registration
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -413,6 +417,7 @@ def main() -> None:
 
     typing_channel_limit = None
     email_gateway_pattern = None
+    push_registration_shards = None
     cache_environment: Callable[[Path], dict[str, str]] | None = None
     if args.playgrounds:
         from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
@@ -548,6 +553,13 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.push_registration:
+        from check_push_registration_write import CONFIG, SHARDS
+        from check_push_registration_write import MAP as PUSH_REGISTRATION_MAP
+        from check_push_registration_write import exercise as exercise_push_registration
+
+        flag, routes_map, check = CONFIG, PUSH_REGISTRATION_MAP, exercise_push_registration
+        push_registration_shards = SHARDS
     elif args.push_tokens:
         from check_push_token_writes import CONFIG
         from check_push_token_writes import MAP as LOCAL_PUSH_TOKEN_MAP
@@ -685,6 +697,7 @@ def main() -> None:
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,
+                push_registration_shards=push_registration_shards,
             ) as proxy,
         ):
             check(

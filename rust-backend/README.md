@@ -2460,6 +2460,25 @@ Use the private nginx `group-metadata-write-map.conf` and
 fixture to check recursive permissions, writes, audit entries, events and
 rollback after removing the includes.
 
+## Register encrypted mobile push notifications through Rust
+
+On installations with the encrypted push service enabled, set
+`ZULIP_RUST_PUSH_REGISTRATION_MOBILE_SHARDS` to Django's
+`MOBILE_NOTIFICATIONS_SHARDS`. The listener enables `POST /api/v1/mobile_push/register`
+and its `/json/` alias. Browser requests use signed sessions and CSRF.
+The writer checks device ownership, locks the device while updating its
+key or pending token, and returns success without a notification for an
+identical registration. After commit, it publishes the owner event and sends
+registration jobs to the existing mobile notification worker. Unsupported
+encodings and validation errors use the Django route.
+
+Use the private nginx `push-registration-write-map.conf` and
+`push-registration-write-routes.conf` includes together.
+`tests/check_realm_domain_writes.py --push-registration` replays initial
+registration, key and token rotation, retry and rollback against the isolated
+Django reference. Its private RabbitMQ fixture captures jobs without starting
+a worker.
+
 ## Register and remove local mobile push tokens through Rust
 
 On installations where Django's `ZULIP_SERVICE_PUSH_NOTIFICATIONS` is disabled,

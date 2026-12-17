@@ -341,6 +341,7 @@ async fn verify_tcp(root: &Path) {
         realm_user_default_writes: false,
         device_writes: false,
         local_push_token_writes: false,
+        push_registration_mobile_shards: None,
         group_metadata_writes: false,
         group_membership_writes: false,
         realm_playground_writes: false,

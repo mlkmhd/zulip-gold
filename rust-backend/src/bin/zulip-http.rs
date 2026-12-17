@@ -190,6 +190,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if env::var_os("ZULIP_RUST_MULTIUSE_INVITE_DEFAULT_MINUTES").is_some() {
                 return Err("Multiuse invitation writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_PUSH_REGISTRATION_MOBILE_SHARDS").is_some() {
+                return Err("Push registration writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES")? {
                 return Err("Local push token writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -694,6 +697,11 @@ async fn user_read_router(
             realm_user_default_writes: enabled("ZULIP_RUST_REALM_USER_DEFAULT_WRITES")?,
             device_writes: enabled("ZULIP_RUST_DEVICE_WRITES")?,
             local_push_token_writes: enabled("ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES")?,
+            push_registration_mobile_shards: optional_env(
+                "ZULIP_RUST_PUSH_REGISTRATION_MOBILE_SHARDS",
+            )?
+            .map(|value| value.parse::<std::num::NonZeroU32>())
+            .transpose()?,
             group_metadata_writes: enabled("ZULIP_RUST_GROUP_METADATA_WRITES")?,
             group_membership_writes: enabled("ZULIP_RUST_GROUP_MEMBERSHIP_WRITES")?,
             realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,

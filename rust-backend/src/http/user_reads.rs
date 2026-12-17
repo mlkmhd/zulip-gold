@@ -70,6 +70,7 @@ use super::{
     presence_write::{self, Update as PresenceUpdate},
     profile_data_write::{self, Change as ProfileDataChange},
     profile_field_write::{self, Change as ProfileFieldChange},
+    push_registration_write::{self, Change as PushRegistrationChange},
     push_token_write::{self, Change as PushTokenChange},
     rate_limit::{RateLimit, RateLimiter},
     read_message::{self, Selection as ReadMessageSelection},
@@ -124,6 +125,7 @@ enum Endpoint {
     RealmUserDefaults,
     DeviceWrite,
     PushTokenWrite,
+    PushRegistrationWrite,
     GroupMetadataWrite,
     GroupMembershipWrite,
     RealmPlaygrounds,
@@ -195,6 +197,7 @@ enum WriteOperation<'a> {
     RealmUserDefaults(&'a RealmUserDefaultsChange),
     WriteDevice(DeviceChange),
     WritePushToken(&'a PushTokenChange),
+    WritePushRegistration(&'a PushRegistrationChange),
     WriteGroupMetadata(&'a GroupMetadataChange),
     WriteGroupMembership(&'a GroupMembershipChange),
     RealmPlayground(&'a RealmPlaygroundChange),
@@ -273,6 +276,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::WriteMessageFlags(_)
+                | Self::WritePushRegistration(_)
                 | Self::WriteGroupMembership(_)
                 | Self::CreateMultiuseInvite(_)
                 | Self::WriteDevice(_)
@@ -329,6 +333,7 @@ impl Endpoint {
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
             Self::UserSettings => unreachable!("setting writes select the activity name"),
+            Self::PushRegistrationWrite => "register_push_device",
             Self::ChannelId => "json_get_stream_id",
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
@@ -558,6 +563,7 @@ impl Endpoint {
             | Self::GroupMembershipWrite
             | Self::DeviceWrite
             | Self::PushTokenWrite
+            | Self::PushRegistrationWrite
             | Self::SubscriptionSettings
             | Self::ChannelEmail(_)
             | Self::MessageRender
@@ -934,6 +940,7 @@ pub(super) struct UserReads {
     presence_writes: Option<PresenceWritePolicy>,
     typing_channel_limit: Option<u32>,
     message_read_mobile_shards: Option<NonZeroU32>,
+    push_registration_mobile_shards: Option<NonZeroU32>,
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
@@ -1068,6 +1075,7 @@ impl UserReads {
                         || settings.realm_user_default_writes
                         || settings.device_writes
                         || settings.local_push_token_writes
+                        || settings.push_registration_mobile_shards.is_some()
                         || settings.group_metadata_writes
                         || settings.group_membership_writes
                         || settings.message_interaction_cache_manifest.is_some()
@@ -1142,6 +1150,9 @@ impl UserReads {
             }
             None if settings.group_metadata_writes => {
                 return Err("User group metadata writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.push_registration_mobile_shards.is_some() => {
+                return Err("Push registration writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.local_push_token_writes => {
                 return Err("Push token writes require ZULIP_RUST_AMQP_URL".into());
@@ -1223,6 +1234,7 @@ impl UserReads {
             presence_writes: settings.presence_writes,
             typing_channel_limit: settings.typing_channel_limit,
             message_read_mobile_shards: settings.message_read_mobile_shards,
+            push_registration_mobile_shards: settings.push_registration_mobile_shards,
             locales,
             rate_limiter,
             activity,
@@ -3703,6 +3715,30 @@ pub(super) async fn write_group_metadata(
     .await
 }
 
+pub(super) async fn write_push_registration(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return push_registration_write::django_fallback(browser);
+    };
+    let Some(change) = PushRegistrationChange::from_form(&form) else {
+        return push_registration_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WritePushRegistration(&change), Ok(form))),
+        Some(Endpoint::PushRegistrationWrite),
+    )
+    .await
+}
+
 pub(super) async fn write_push_token(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4693,6 +4729,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteGroupMembership(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
+            Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
             Some(WriteOperation::CreateMultiuseInvite(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
@@ -4787,6 +4824,8 @@ async fn respond_with_target(
         let mut channel_email = None;
         let mut group_writer = None;
         let mut prepared_group_metadata = None;
+        let mut registration_writer = None;
+        let mut prepared_push_registration = None;
         let mut prepared_group_membership = None;
         let bots;
         let (database, user_id, realm_id, is_bot, client_id) = if let Some(sessions) = browser_session {
@@ -4848,6 +4887,18 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_group_metadata.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::WritePushRegistration(change)) = write {
+                if user.is_bot {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                let writer = registration_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_push_registration = change.prepare(writer.transaction().await?, user.id).await?;
+                if prepared_push_registration.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5072,6 +5123,18 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_group_metadata.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::WritePushRegistration(change)) = write {
+                if user.is_bot {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                let writer = registration_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_push_registration = change.prepare(writer.transaction().await?, user.id).await?;
+                if prepared_push_registration.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5376,6 +5439,31 @@ async fn respond_with_target(
                     }
                 }
                 let extra = ignored_parameters(&form, &["client", "name", "description"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_push_registration {
+                let activity = state.activity.as_ref().expect("push registration writes require RabbitMQ");
+                let queue = if prepared.event.is_some() {
+                    Some(activity.notification_queue(realm_id, user_id).await.ok_or(ApiError::NotificationUnavailable)?)
+                } else {
+                    None
+                };
+                prepared.transaction.commit().await?;
+                if let (Some(queue), Some(event)) = (queue, prepared.event) {
+                    activity.notify_user(queue, user_id, event).await.map_err(|error| {
+                        eprintln!("Could not confirm push registration event for user {user_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                if let Some(event) = prepared.mobile_event {
+                    let shards = state.push_registration_mobile_shards.expect("mobile shards configured");
+                    let queue = message_read_write::mobile_queue_name(user_id as u32 % shards, shards);
+                    activity.publish(&queue, event).await.map_err(|error| {
+                        eprintln!("Could not confirm push registration job for user {user_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                let extra = ignored_parameters(&form, push_registration_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let WriteOperation::WritePushToken(change) = write {
@@ -6156,6 +6244,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmUserDefaults(_)
                 | WriteOperation::WriteDevice(_)
                 | WriteOperation::WritePushToken(_)
+                | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
                 | WriteOperation::WriteGroupMetadata(_)
                 | WriteOperation::WriteGroupMembership(_)
@@ -6256,6 +6345,7 @@ async fn respond_with_target(
             Endpoint::RealmUserDefaults => realm_user_defaults_write::django_fallback(browser),
             Endpoint::DeviceWrite => device_write::django_fallback(),
             Endpoint::PushTokenWrite => push_token_write::django_fallback(browser),
+            Endpoint::PushRegistrationWrite => push_registration_write::django_fallback(browser),
             Endpoint::GroupMetadataWrite => group_metadata_write::django_fallback(browser),
             Endpoint::GroupMembershipWrite => group_membership_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
@@ -6601,6 +6691,7 @@ fn error_response(
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
             | Endpoint::PushTokenWrite
+            | Endpoint::PushRegistrationWrite
             | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields

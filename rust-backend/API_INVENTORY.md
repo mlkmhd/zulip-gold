@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۱۴ از ۱۷۱ عملیات OpenAPI (۶۶٫۷٪)
-و ۱۲۲ از ۱۹۰ عملیات صریح وب (۶۴٫۲٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۱۵ از ۱۷۱ عملیات OpenAPI (۶۷٫۳٪)
+و ۱۲۳ از ۱۹۰ عملیات صریح وب (۶۴٫۷٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -797,7 +797,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/messages/{message_id}/report`                  | `report-message`                       | `zerver.views.message_report.report_message_backend`                           | Django                         |
 | `POST`   | `/api/v1/messages/{message_id}/typing`                  | `set-typing-status-for-message-edit`   | `zerver.views.typing.send_message_edit_notification_backend`                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/mobile_push/e2ee/test_notification`            | `e2ee-test-notify`                     | `zerver.views.push_notifications.send_e2ee_test_push_notification_api`         | Django                         |
-| `POST`   | `/api/v1/mobile_push/register`                          | `register-push-device`                 | `zerver.views.push_notifications.register_push_device`                         | Django                         |
+| `POST`   | `/api/v1/mobile_push/register`                          | `register-push-device`                 | `zerver.views.push_notifications.register_push_device`                         | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/mobile_push/test_notification`                 | `test-notify`                          | `zerver.views.push_notifications.send_test_push_notification_api`              | Django                         |
 | `GET`    | `/api/v1/navigation_views`                              | `get-navigation-views`                 | `zerver.views.navigation_views.get_navigation_views`                           | Rust اختیاری                   |
 | `POST`   | `/api/v1/navigation_views`                              | `add-navigation-view`                  | `zerver.views.navigation_views.add_navigation_view`                            | Rust اختیاری                   |
@@ -1013,7 +1013,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/{message_id}/report`                  | `POST`                   | Django                                                          |
 | `/json/messages/{message_id}/typing`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mobile_push/e2ee/test_notification`            | `POST`                   | Django                                                          |
-| `/json/mobile_push/register`                          | `POST`                   | Django                                                          |
+| `/json/mobile_push/register`                          | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/mobile_push/test_notification`                 | `POST`                   | Django                                                          |
 | `/json/navigation_views`                              | `GET`, `POST`            | Rust اختیاری                                                    |
 | `/json/navigation_views/{fragment}`                   | `DELETE`, `PATCH`        | Rust اختیاری                                                    |
