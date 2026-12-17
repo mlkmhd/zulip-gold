@@ -45,7 +45,8 @@ const RECEIPT_SCOPE: &str = "
         SELECT relation.supergroup_id FROM zulip.zerver_groupgroupmembership AS relation
         JOIN member_groups AS group_id ON group_id.id = relation.subgroup_id
     ), receipts AS NOT MATERIALIZED (
-        SELECT own.message_id AS id
+        SELECT own.message_id AS id, own.flags, recipient.type AS recipient_type,
+               recipient.id AS recipient_id, m.subject
         FROM actor JOIN zulip.zerver_usermessage AS own ON own.user_profile_id = actor.id
         JOIN zulip.zerver_message AS m ON m.id = own.message_id
         JOIN zulip.zerver_recipient AS recipient ON recipient.id = m.recipient_id
@@ -68,12 +69,13 @@ const RECEIPT_SCOPE: &str = "
 
 enum Request {
     Ids(Vec<i32>),
-    Window {
-        anchor: i64,
-        before: i64,
-        after: i64,
-        include_anchor: bool,
-    },
+    Window(RangeRequest),
+}
+
+#[derive(Clone, Copy)]
+enum Anchor {
+    Id(i64),
+    FirstUnread,
 }
 
 pub(super) struct Selection {
@@ -129,7 +131,6 @@ impl Selection {
             || after < 0
             || before.saturating_add(after) > PAGE_LIMIT
             || (!include_anchor && before > 0 && after > 0)
-            || first_unread
         {
             return None;
         }
@@ -141,6 +142,7 @@ impl Selection {
         let anchor = form.value("anchor");
         let request = if let Some(ids) = ids {
             if anchor.is_some()
+                || first_unread
                 || before != 0
                 || after != 0
                 || ids.len() > PAGE_LIMIT as usize
@@ -150,17 +152,22 @@ impl Selection {
             }
             Request::Ids(ids)
         } else {
-            let anchor = match anchor? {
-                "oldest" => 0,
-                "newest" => NEWEST,
-                value => value.trim().parse::<i64>().ok()?.clamp(0, NEWEST),
+            let anchor = if first_unread {
+                Anchor::FirstUnread
+            } else {
+                match anchor? {
+                    "oldest" => Anchor::Id(0),
+                    "newest" => Anchor::Id(NEWEST),
+                    "first_unread" => Anchor::FirstUnread,
+                    value => Anchor::Id(value.trim().parse::<i64>().ok()?.clamp(0, NEWEST)),
+                }
             };
-            Request::Window {
+            Request::Window(RangeRequest {
                 anchor,
                 before,
                 after,
                 include_anchor,
-            }
+            })
         };
         Some(Self {
             request,
@@ -199,27 +206,16 @@ impl Selection {
                 },
                 None,
             ),
-            Request::Window {
-                anchor,
-                before,
-                after,
-                include_anchor,
-            } => (
-                select_window(
-                    transaction,
-                    viewer,
-                    realm,
-                    cutoff,
-                    RangeRequest {
-                        anchor: *anchor,
-                        before: *before,
-                        after: *after,
-                        include_anchor: *include_anchor,
-                    },
+            Request::Window(range) => {
+                let anchor = match range.anchor {
+                    Anchor::Id(id) => id,
+                    Anchor::FirstUnread => first_unread(transaction, viewer, realm).await?,
+                };
+                (
+                    select_window(transaction, viewer, realm, cutoff, range, anchor).await?,
+                    Some(anchor),
                 )
-                .await?,
-                Some(*anchor),
-            ),
+            }
         };
         static PAYLOAD: LazyLock<String> = LazyLock::new(|| {
             format!(
@@ -253,7 +249,7 @@ impl Selection {
 }
 
 struct RangeRequest {
-    anchor: i64,
+    anchor: Anchor,
     before: i64,
     after: i64,
     include_anchor: bool,
@@ -264,7 +260,8 @@ async fn select_window(
     viewer: i32,
     realm: i32,
     cutoff: i32,
-    range: RangeRequest,
+    range: &RangeRequest,
+    anchor: i64,
 ) -> Result<Window, Error> {
     static BEFORE: LazyLock<String> = LazyLock::new(|| {
         format!(
@@ -279,11 +276,11 @@ async fn select_window(
     static SINGLE: LazyLock<String> =
         LazyLock::new(|| format!("{RECEIPT_SCOPE} SELECT id FROM receipts WHERE id = $3::bigint"));
     let RangeRequest {
-        anchor,
         before,
         after,
         include_anchor,
-    } = range;
+        ..
+    } = *range;
     let leftmost = anchor == 0;
     let rightmost = anchor >= NEWEST;
     let after = if rightmost { 0 } else { after };
@@ -348,4 +345,43 @@ async fn select_window(
         found_newest,
         history_limited: limited && found_oldest,
     })
+}
+
+async fn first_unread(
+    transaction: &Transaction<'_>,
+    viewer: i32,
+    realm: i32,
+) -> Result<i64, Error> {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{RECEIPT_SCOPE}
+         SELECT id FROM receipts
+         WHERE (flags & 1) = 0 AND NOT EXISTS (
+             SELECT 1 FROM zulip.zerver_usertopic AS topic
+             WHERE topic.user_profile_id = $1 AND topic.recipient_id = receipts.recipient_id
+               AND upper(topic.topic_name::text) = upper(receipts.subject::text)
+               AND topic.visibility_policy = 1
+         ) AND (
+             recipient_type <> 2
+             OR NOT EXISTS (
+                 SELECT 1 FROM zulip.zerver_subscription AS muted
+                 WHERE muted.user_profile_id = $1 AND muted.recipient_id = receipts.recipient_id
+                   AND muted.active AND muted.is_muted
+             )
+             OR EXISTS (
+                 SELECT 1 FROM zulip.zerver_usertopic AS topic
+                 WHERE topic.user_profile_id = $1 AND topic.recipient_id = receipts.recipient_id
+                   AND upper(topic.topic_name::text) = upper(receipts.subject::text)
+                   AND topic.visibility_policy IN (2, 3)
+             )
+         ) ORDER BY id LIMIT 1"
+        )
+    });
+    let row = transaction
+        .query_opt(SQL.as_str(), &[&viewer, &realm])
+        .await?;
+    match row {
+        Some(row) => Ok(i64::from(row.try_get::<_, i32>(0)?)),
+        None => Ok(NEWEST),
+    }
 }

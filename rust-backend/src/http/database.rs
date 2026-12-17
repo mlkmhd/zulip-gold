@@ -4,6 +4,7 @@ use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 use tokio_postgres::{Client, Config, NoTls, config::Host};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MESSAGE_SNAPSHOT_CONNECTIONS: usize = 4;
 
 // Shared SQL uses the Python driver's positional placeholders.
 pub(super) fn postgres_sql(query: &str) -> String {
@@ -20,6 +21,7 @@ pub(super) struct Database {
     read_only: bool,
     client: Mutex<Arc<Client>>,
     writer: Mutex<Option<Client>>,
+    snapshots: [Mutex<Option<Client>>; MESSAGE_SNAPSHOT_CONNECTIONS],
 }
 
 impl Database {
@@ -43,6 +45,7 @@ impl Database {
             read_only,
             client: Mutex::new(Arc::new(client)),
             writer: Mutex::new(None),
+            snapshots: std::array::from_fn(|_| Mutex::new(None)),
         })
     }
 
@@ -56,13 +59,29 @@ impl Database {
 
     pub(super) async fn writer(&self) -> io::Result<MappedMutexGuard<'_, Client>> {
         debug_assert!(!self.read_only);
-        // An open transaction must own its connection until commit or rollback.
-        let mut writer = tokio::time::timeout(CONNECT_TIMEOUT, self.writer.lock()).await?;
-        if writer.as_ref().is_none_or(Client::is_closed) {
-            *writer = Some(Self::open(&self.config, false).await?);
+        self.lock_connection(&self.writer, false).await
+    }
+
+    pub(super) async fn snapshot_reader(
+        &self,
+        user: i32,
+    ) -> io::Result<MappedMutexGuard<'_, Client>> {
+        let index = user as usize % self.snapshots.len();
+        self.lock_connection(&self.snapshots[index], true).await
+    }
+
+    async fn lock_connection<'a>(
+        &'a self,
+        slot: &'a Mutex<Option<Client>>,
+        read_only: bool,
+    ) -> io::Result<MappedMutexGuard<'a, Client>> {
+        // A transaction owns its connection until commit or rollback.
+        let mut connection = tokio::time::timeout(CONNECT_TIMEOUT, slot.lock()).await?;
+        if connection.as_ref().is_none_or(Client::is_closed) {
+            *connection = Some(Self::open(&self.config, read_only).await?);
         }
-        Ok(MutexGuard::map(writer, |client| {
-            client.as_mut().expect("writer connection was initialized")
+        Ok(MutexGuard::map(connection, |client| {
+            client.as_mut().expect("connection was initialized")
         }))
     }
 

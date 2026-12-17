@@ -2187,10 +2187,12 @@ Remove the route include and reload nginx to restore Django.
 
 Set `ZULIP_RUST_MESSAGE_FETCH_READ=1` for `GET` and `HEAD` on
 `/api/v1/messages` and the signed-session web alias. The listener serves
-explicit message IDs and numeric, oldest or newest anchors for the
-caller's unfiltered receipt history. It reads the window and renders
-the response in one repeatable-read snapshot. The organization cutoff
-and the found and history-limited fields follow Django.
+explicit message IDs and numeric, oldest, newest or first-unread anchors
+for the caller's unfiltered receipt history. First-unread selection
+applies muted channels and topic preferences. The listener reuses
+dedicated read connections and builds each response in one
+repeatable-read snapshot. The organization cutoff and the found and
+history-limited fields follow Django.
 
 Configure the own-profile or peer-profile avatar bundle and the
 PostgreSQL, Redis and RabbitMQ services. Anonymous, narrowed and

@@ -32,10 +32,18 @@ def exercise(
     counters: dict[int, QuotaCounter],
     environment: dict[str, str],
 ) -> None:
+    from django.db.models import F
     from django.utils.timezone import now as timezone_now
 
     from zerver.lib.streams import create_stream_if_needed
-    from zerver.models import Message, NamedUserGroup, Recipient, UserMessage
+    from zerver.models import (
+        Message,
+        NamedUserGroup,
+        Recipient,
+        Subscription,
+        UserMessage,
+        UserTopic,
+    )
     from zerver.models.clients import get_client
 
     realm = admin.user.realm
@@ -90,6 +98,35 @@ def exercise(
     )
     # A receipt left over after leaving protected history must not grant access.
     UserMessage.objects.create(user_profile=member.user, message=hidden, flags=0)
+    prior_unread = list(
+        UserMessage.objects.filter(user_profile=member.user, message_id__lt=first.id).extra(
+            where=[UserMessage.where_unread()]
+        )  # noqa: S610
+    )
+    UserMessage.objects.filter(id__in=[row.id for row in prior_unread]).update(
+        flags=F("flags").bitor(UserMessage.flags.read)
+    )
+    Subscription.objects.create(
+        user_profile=member.user,
+        recipient_id=public.recipient_id,
+        active=True,
+        is_user_active=True,
+        is_muted=True,
+    )
+    UserTopic.objects.create(
+        user_profile=member.user,
+        stream=public,
+        recipient_id=public.recipient_id,
+        topic_name="mIdDlE",
+        visibility_policy=UserTopic.VisibilityPolicy.MUTED,
+    )
+    followed = UserTopic.objects.create(
+        user_profile=member.user,
+        stream=public,
+        recipient_id=public.recipient_id,
+        topic_name="",
+        visibility_policy=UserTopic.VisibilityPolicy.FOLLOWED,
+    )
     realm.first_visible_message_id = first.id
     realm.save(update_fields=["first_visible_message_id"])
     bodies: list[dict[str, object]] = []
@@ -192,6 +229,24 @@ def exercise(
         request(
             WEB, fallback, {"message_ids": explicit, "narrow": json.dumps([["topic", "Middle"]])}
         )
+        data, _ = request(
+            API, upstream, {"anchor": "first_unread", "num_before": 1, "num_after": 1}
+        )
+        assert ids(data) == [middle.id, last.id] and data["anchor"] == last.id
+        assert data["found_anchor"] and data["found_newest"]
+        data, _ = request(
+            WEB, upstream, {"anchor": "oldest", "use_first_unread_anchor": "true", "num_before": 1}
+        )
+        assert data["anchor"] == last.id
+        followed.visibility_policy = UserTopic.VisibilityPolicy.MUTED
+        followed.save(update_fields=["visibility_policy"])
+        try:
+            data, _ = request(WEB, upstream, {"anchor": "first_unread", "num_before": 1})
+            assert ids(data) == [last.id] and data["anchor"] == 10_000_000_000_000_000
+            assert not data["found_anchor"] and data["found_newest"]
+        finally:
+            followed.visibility_policy = UserTopic.VisibilityPolicy.FOLLOWED
+            followed.save(update_fields=["visibility_policy"])
         request(API, upstream, {"anchor": "newest", "num_before": 2}, method="HEAD")
         samples = [
             request(API, upstream, {"anchor": "newest", "num_before": 2})[1] for _ in range(6)
@@ -214,7 +269,7 @@ def exercise(
         proxy.disable_route(ROUTES)
         ready(proxy.django_address)
         request(WEB, proxy.django_address, {"anchor": "newest", "num_before": 2})
-        counter.verify_total(31)
+        counter.verify_total(37)
         activity.assert_empty()
         events.assert_empty()
         print(
@@ -222,6 +277,7 @@ def exercise(
         )
         print(f"Median warmed page GET: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
     finally:
+        UserMessage.objects.bulk_update(prior_unread, ["flags"])
         realm.first_visible_message_id = initial_cutoff
         realm.save(update_fields=["first_visible_message_id"])
         Message.objects.filter(id__in=all_ids).delete()

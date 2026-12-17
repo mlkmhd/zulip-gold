@@ -1445,7 +1445,7 @@ impl UserReads {
         };
         let mut reader = self
             .database
-            .independent_client()
+            .snapshot_reader(user)
             .await
             .map_err(ApiError::database_unavailable)?;
         let transaction = reader
