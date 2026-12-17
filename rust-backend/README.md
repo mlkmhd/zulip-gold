@@ -919,11 +919,13 @@ markers and deeper nesting still go to Django.
 The writer resolves user mentions by name, numeric ID or exact name
 and ID. Name-only lookup requires `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`
 to include the same candidates as Django. Quoted mentions and inactive
-users are silent. Guests can mention visible users. If a candidate
-is inaccessible the entire request goes to Django. Direct messages
-support channel and topic wildcards. Ambiguous names, non-ASCII IDs, unsupported display
-characters and lookups above 64 candidates or rows still require
-Django. Only the owner receives the scheduling event.
+users are silent. Guest visibility filters the lookup before rendering.
+Unresolved references, including hidden users, can render as ordinary
+emphasis using only the supplied text. Addressing a DM to a hidden
+recipient still fails. Direct messages support channel and topic
+wildcards. Ambiguous names, non-ASCII IDs, unsupported display characters
+and excessive duplicate database matches still require Django.
+Only the owner receives the scheduling event.
 
 For custom and system groups the writer checks all mention policies
 in one query using the sender's direct and inherited memberships.

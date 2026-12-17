@@ -8,7 +8,7 @@ use crate::{
     role_permissions::has_system_group_permission,
     send_permissions::{
         CHANNEL_HAS_ACTIVE_SUBSCRIBERS_SQL, CONVERSATION_EXISTS_SQL, HAS_ACTIVE_MEMBER_SQL,
-        HAS_INACCESSIBLE_RECIPIENTS_SQL, RECURSIVE_GROUP_IDS_SQL,
+        INACCESSIBLE_RECIPIENTS_SQL, RECURSIVE_GROUP_IDS_SQL,
     },
 };
 
@@ -96,12 +96,12 @@ impl DirectPolicy {
 
 // Mention lookup and DM addressing use the same visibility rules.
 // Check all candidates together before exposing names or identifiers.
-pub(super) async fn guest_can_access(
+pub(super) async fn inaccessible_users(
     tx: &Transaction<'_>,
     sender: i32,
     visibility: i64,
     users: &[i32],
-) -> Result<bool, Error> {
+) -> Result<HashSet<i32>, Error> {
     let unrestricted: bool = tx
         .query_one(
             &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
@@ -110,16 +110,16 @@ pub(super) async fn guest_can_access(
         .await?
         .try_get(0)?;
     if unrestricted {
-        return Ok(true);
+        return Ok(HashSet::new());
     }
-    let inaccessible: bool = tx
-        .query_one(
-            &postgres_sql(HAS_INACCESSIBLE_RECIPIENTS_SQL),
-            &[&users, &sender, &3i16, &2i16],
-        )
-        .await?
-        .try_get(0)?;
-    Ok(!inaccessible)
+    tx.query(
+        &postgres_sql(INACCESSIBLE_RECIPIENTS_SQL),
+        &[&users, &sender, &3i16, &2i16],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
 }
 
 pub(super) enum DirectError {
@@ -190,7 +190,10 @@ pub(super) async fn check(
             .copied()
             .filter(|&id| explicit_sender || id != sender)
             .collect();
-        if !guest_can_access(tx, sender, visibility, &recipients).await? {
+        if !inaccessible_users(tx, sender, visibility, &recipients)
+            .await?
+            .is_empty()
+        {
             return Ok(Decision::Denied(DirectError::Inaccessible));
         }
     }

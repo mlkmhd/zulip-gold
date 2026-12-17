@@ -14688,3 +14688,27 @@ Median channel creation with 24 distinct topic links took 14.05 ms
 in Rust and 71.81 ms in Django over 24 warmed samples per backend.
 A session edit took 14.38 ms and 78.33 ms respectively. The benchmark
 verified responses, ignored parameters, source, HTML, client and events.
+
+### Unresolved and hidden mentions
+
+The guest visibility query now returns the IDs to exclude from the
+mention snapshot. Direct messages still reject inaccessible recipients.
+An unresolvable reference uses the original text and ordinary Markdown
+emphasis, without adding information from a hidden account. The query
+allows more than 64 distinct references while bounding duplicate rows.
+
+In an isolated guest edit, one visible user, one hidden user, an unknown
+group and 65 missing IDs produced just one user span. The visibility
+query matched Django on all 576 user pairs including 265 inaccessible
+pairs. The boolean adapter passed 72 additional checks. A Markdown
+comparison matched HTML and attachment candidates on all 1,728 accepted
+inputs out of 3,312 cases. The workflow checked 657 TLS requests, 242
+private events and rollback. Accounting checked 57 requests, one charge
+and activity each and 24 owner events. Both Clippy runs, focused type and
+lint checks, 413 Rust tests (17 ignored) and 333 serial Django tests passed.
+
+With 24 warmed samples per backend, median guest DM creation with
+visible and hidden references took 20.42 ms in Rust and 34.91 ms in
+Django. Session edits took 20.24 ms and 42.02 ms respectively. The
+benchmark checked HTML, saved content, client, ignored parameters and
+recipients. A separate read-only rendering comparison ran concurrently.

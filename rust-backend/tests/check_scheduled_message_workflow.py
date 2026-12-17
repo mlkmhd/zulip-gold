@@ -781,28 +781,42 @@ def guest_edits(
                 row.refresh_from_db()
                 assert row.stream_id == subscribed.id and row.content == EDITED
                 announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
-                fallback = (
-                    upstream
-                    if upstream == proxy.django_address
-                    else f"{upstream} : {proxy.django_address}"
-                )
                 hidden_mention = request(
                     proxy,
                     guest,
                     "PATCH",
                     detail,
-                    fallback,
+                    upstream,
                     body=urlencode({"content": f"@**|{hidden.id}**"}),
                 )
                 row.refresh_from_db()
-                assert hidden.full_name not in row.rendered_content
-                assert "data-user-id" not in row.rendered_content
+                assert row.rendered_content == f"<p>@<strong>|{hidden.id}</strong></p>"
+                announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                missing = " ".join(f"@**|{2_000_000_000 + i}**" for i in range(65))
+                content = f"@**|{owner.id}** @_**|{hidden.id}** @*UnknownGroup* {missing}"
+                mixed = request(
+                    proxy,
+                    guest,
+                    "PATCH",
+                    f"{API}/{id}",
+                    upstream,
+                    body=urlencode({"content": content}),
+                )
+                row.refresh_from_db()
+                assert row.content == content and hidden.full_name not in row.rendered_content
+                assert row.rendered_content.count("data-user-id") == 1
+                assert f'data-user-id="{owner.id}"' in row.rendered_content
+                assert (
+                    f"@_<strong>|{hidden.id}</strong> @<em>UnknownGroup</em>"
+                    in row.rendered_content
+                )
+                assert row.rendered_content.count("<strong>") == 66
                 announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
             finally:
                 attachment.delete()
                 cancel(proxy, guest, notices, id)
             events.count += notices.count
-            return [denied, inactive_denied, document, not_subscribed, moved, hidden_mention]
+            return [denied, inactive_denied, document, not_subscribed, moved, hidden_mention, mixed]
     finally:
         realm.can_access_all_users_group_id = original
         realm.save(update_fields=["can_access_all_users_group"])
@@ -3270,7 +3284,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (240 if channel_writes else 128 if direct_writes else 16)
+    assert events.count == (242 if channel_writes else 128 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

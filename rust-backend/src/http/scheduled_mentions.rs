@@ -64,6 +64,8 @@ pub(super) struct Mentions {
     groups: HashMap<String, Group>,
     users: HashMap<i32, User>,
     names: HashMap<String, Option<i32>>,
+    checked_users: HashSet<String>,
+    checked_groups: HashSet<String>,
     possible_topic: bool,
 }
 
@@ -112,6 +114,7 @@ impl Mentions {
             postgres_sql(RECURSIVE_GROUP_IDS_SQL)
         );
         let rows = tx.query(&query, &[&sender, &realm, &names]).await?;
+        self.checked_groups = candidates.into_keys().collect();
         for row in rows {
             let name: String = row.try_get("name")?;
             let Some(id) = i32::try_from(row.try_get::<_, i64>("usergroup_ptr_id")?).ok() else {
@@ -175,9 +178,6 @@ impl Mentions {
         if candidates.is_empty() {
             return Ok(Some(result));
         }
-        if candidates.len() > 64 {
-            return Ok(None);
-        }
         let mut ids = Vec::new();
         let mut expected = Vec::new();
         let mut names = Vec::new();
@@ -204,6 +204,10 @@ impl Mentions {
         let emails: Vec<_> = bots.into_iter().flatten().map(String::as_str).collect();
         // Match UserFilter.Q before building either lookup. Even a
         // mention inside code can contribute candidates to the snapshot.
+        // A name can match many accounts. Cap duplicate results without
+        // limiting how many distinct users a message can mention.
+        let max_rows = candidates.len().max(64);
+        let limit = max_rows as i64 + 1;
         let rows = tx
             .query(
                 "SELECT u.id, u.full_name, u.is_active, sender.role, r.can_access_all_users_group_id
@@ -215,13 +219,14 @@ impl Mentions {
                             WHERE u.id = refs.id AND (refs.name = '' OR upper(u.full_name) = upper(refs.name)))
                     OR upper(u.full_name) IN
                     (SELECT upper(name) FROM unnest($6::text[]) AS names(name)))
-             LIMIT 65",
-                &[&sender, &realm, &emails, &ids, &expected, &names],
+             LIMIT $7",
+                &[&sender, &realm, &emails, &ids, &expected, &names, &limit],
             )
             .await?;
-        if rows.len() > 64 {
+        if rows.len() > max_rows {
             return Ok(None);
         }
+        let mut hidden = HashSet::new();
         if let Some(first) = rows.first()
             && first.try_get::<_, i16>("role")? == 600
         {
@@ -229,19 +234,22 @@ impl Mentions {
                 .iter()
                 .map(|row| row.try_get("id"))
                 .collect::<Result<Vec<i32>, _>>()?;
-            if !super::scheduled_permissions::guest_can_access(
+            hidden = super::scheduled_permissions::inaccessible_users(
                 tx,
                 sender,
                 first.try_get("can_access_all_users_group_id")?,
                 &users,
             )
-            .await?
-            {
-                return Ok(None);
-            }
+            .await?;
         }
         for row in rows {
-            result.insert(row.try_get(0)?, row.try_get(1)?, row.try_get(2)?);
+            let id = row.try_get(0)?;
+            if !hidden.contains(&id) {
+                result.insert(id, row.try_get(1)?, row.try_get(2)?);
+            }
+        }
+        if bots.is_some() {
+            result.checked_users = candidates;
         }
         Ok(Some(result))
     }
@@ -266,9 +274,21 @@ impl Mentions {
         if name.contains(['<', '>', '`', '[', ']', '\\']) || name.chars().any(char::is_control) {
             return None;
         }
+        // Unresolved mentions are ordinary Markdown. Leave the stars for
+        // the emphasis parser and never copy any hidden account metadata.
+        let unresolved = |html: &mut String| {
+            let prefix = if candidate.silent { "@_" } else { "@" };
+            html.push_str(prefix);
+            token.strip_prefix(prefix)
+        };
         let mut span = match kind {
             Kind::Group => {
-                let group = self.groups.get(&name.to_lowercase())?;
+                let Some(group) = self.groups.get(&name.to_lowercase()) else {
+                    if self.checked_groups.contains(name) {
+                        return unresolved(html);
+                    }
+                    return None;
+                };
                 let span = group_mention_span(
                     group.id,
                     group.display_name()?,
@@ -285,7 +305,7 @@ impl Mentions {
                 }
                 span
             }
-            Kind::User => prepare_user(name, candidate.silent, &POLICY, |reference| {
+            Kind::User => match prepare_user(name, candidate.silent, &POLICY, |reference| {
                 let id = match reference {
                     UserReference::Id(id) => id,
                     UserReference::Name(name) => (*self.names.get(&name.to_lowercase())?)?,
@@ -297,7 +317,16 @@ impl Mentions {
                     is_active: user.active,
                 })
             })
-            .ok()??,
+            .ok()?
+            {
+                Some(span) => span,
+                None if self.checked_users.contains(name)
+                    && self.names.get(&name.to_lowercase()) != Some(&None) =>
+                {
+                    return unresolved(html);
+                }
+                None => return None,
+            },
         };
         match span.notification {
             Some(MentionNotification::Channel) => wildcards.channel = true,
@@ -348,6 +377,21 @@ mod tests {
         mentions.insert(9, "ALICE".to_owned(), true);
         assert!(render(&mentions, "@**alice**").is_none());
         assert_eq!(render(&mentions, "@**Alice|8**").as_deref(), Some(html));
+    }
+
+    #[test]
+    fn unresolved_candidates_use_emphasis_without_exposing_account_data() {
+        let mut mentions = Mentions::default();
+        mentions.insert(8, "Alice".to_owned(), true);
+        mentions
+            .checked_users
+            .extend(["Bob|8".to_owned(), "|9".to_owned()]);
+        mentions.checked_groups.insert("Unknown".to_owned());
+        assert_eq!(
+            render(&mentions, "@**Bob|8** @_**|9** @*Unknown*").unwrap(),
+            "<p>@<strong>Bob|8</strong> @_<strong>|9</strong> @<em>Unknown</em></p>"
+        );
+        assert!(render(&mentions, "@**|7**").is_none());
     }
 
     #[test]
