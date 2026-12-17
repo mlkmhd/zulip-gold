@@ -12,14 +12,22 @@ pub(super) async fn write_receipts(
     message: i32,
     members: &[i32],
     read_users: &[i32],
+    alert_users: &[i32],
     private: bool,
 ) -> Result<(), Error> {
     let order: Vec<_> = set_order(members).collect();
     tx.execute(
         "INSERT INTO zulip.zerver_usermessage(user_profile_id,message_id,flags)
          SELECT uid, $2, $4::integer + (uid = ANY($3::integer[]))::integer
+                            + 512 * (uid = ANY($5::integer[]))::integer
          FROM unnest($1::integer[]) uid",
-        &[&order, &message, &read_users, &(2048 * i32::from(private))],
+        &[
+            &order,
+            &message,
+            &read_users,
+            &(2048 * i32::from(private)),
+            &alert_users,
+        ],
     )
     .await?;
     Ok(())

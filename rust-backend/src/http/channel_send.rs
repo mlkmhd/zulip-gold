@@ -5,6 +5,7 @@ use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     form::Form,
+    message_alert_words,
     message_send::{Input, MessageSendCache, Sent, render_body},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
@@ -125,7 +126,6 @@ impl Target {
                     u.automatically_unmute_topics_in_muted_streams_policy AS auto_unmute,
                     (EXISTS (SELECT 1 FROM zulip.zerver_device WHERE user_id = u.id AND push_token_id IS NOT NULL)
                      OR EXISTS (SELECT 1 FROM zulip.zerver_pushdevicetoken WHERE user_id = u.id)) AS device,
-                    EXISTS (SELECT 1 FROM zulip.zerver_alertword WHERE user_profile_id = u.id) AS has_alerts,
                     CASE WHEN u.id = $1 THEN
                         ARRAY(SELECT user_profile_id FROM zulip.zerver_muteduser WHERE muted_user_id = u.id)
                     END AS muted,
@@ -150,7 +150,6 @@ impl Target {
                 || profile.try_get::<_, bool>("is_bot")?
                 || profile.try_get::<_, bool>("is_mirror_dummy")?
                 || profile.try_get::<_, bool>("long_term_idle")?
-                || profile.try_get::<_, bool>("has_alerts")?
             {
                 return Ok(None);
             }
@@ -193,7 +192,12 @@ impl Target {
         let Some(links) = topic_links(&self.topic, &filters) else {
             return Ok(None);
         };
+        let Some(alerts) = message_alert_words::matching_recipients(&tx, &members, content).await?
+        else {
+            return Ok(None);
+        };
         Ok(Some(Prepared {
+            alerts,
             tx,
             sender_index,
             members,
@@ -260,6 +264,7 @@ async fn automatic_topic_visibility(
 }
 
 pub(super) struct Prepared<'a> {
+    alerts: Vec<i32>,
     tx: Transaction<'a>,
     sender_index: usize,
     members: Vec<i32>,
@@ -315,7 +320,7 @@ impl Prepared<'_> {
         if input.read_by_sender(client.1) {
             muted.push(sender);
         }
-        write_receipts(&self.tx, id, &self.members, &muted, false).await?;
+        write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
         self.tx.execute(
             "UPDATE zulip.zerver_stream SET first_message_id = $2 WHERE id = $1 AND first_message_id IS NULL",
             &[&self.stream, &id],
@@ -438,7 +443,7 @@ impl Prepared<'_> {
                 activity.notify_user(queue, sender, event).await?;
             }
         }
-        super::message_send::publish(activity, queues, event, &muted).await?;
+        super::message_send::publish(activity, queues, event, &muted, &self.alerts).await?;
         Ok(Sent {
             id,
             message_url: url,

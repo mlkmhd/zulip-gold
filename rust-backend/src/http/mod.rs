@@ -50,6 +50,7 @@ mod invitation_write;
 mod linkifiers;
 mod locale;
 mod message_access;
+mod message_alert_words;
 mod message_fetch_read;
 mod message_flag_write;
 mod message_history;

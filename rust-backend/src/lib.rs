@@ -44,7 +44,7 @@ mod own_profile_payload;
 #[cfg(feature = "python")]
 mod python_own_profile;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod markdown_alerts;
 
 #[cfg(feature = "python")]

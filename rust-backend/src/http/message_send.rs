@@ -10,6 +10,7 @@ use super::{
     channel_send,
     dm_recipient::{find_group_recipient, group_recipient},
     form::Form,
+    message_alert_words,
     message_render::Snapshot,
     persisted_send::{MessageWrite, write_receipts},
     scheduled_body::Body,
@@ -199,7 +200,6 @@ impl Input {
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
                  WHERE u.id = ANY($1::integer[]) AND r.id = $2 AND u.is_active AND NOT r.deactivated
                    AND NOT u.is_bot AND NOT u.is_mirror_dummy AND u.role <> 600
-                   AND NOT EXISTS (SELECT 1 FROM zulip.zerver_alertword WHERE user_profile_id = u.id)
                  ORDER BY u.id",
                 &[&members, &realm, &sender],
             )
@@ -240,7 +240,13 @@ impl Input {
         else {
             return Ok(None);
         };
+        let Some(alerts) =
+            message_alert_words::matching_recipients(&transaction, &members, &self.content).await?
+        else {
+            return Ok(None);
+        };
         Ok(Some(PreparedDirect {
+            alerts,
             transaction,
             origin: origin.clone(),
             body,
@@ -308,6 +314,7 @@ impl Prepared<'_> {
 }
 
 pub(super) struct PreparedDirect<'a> {
+    alerts: Vec<i32>,
     transaction: Transaction<'a>,
     origin: String,
     body: Body,
@@ -358,7 +365,15 @@ impl PreparedDirect<'_> {
         if input.read_by_sender(client.1) {
             muted.push(user);
         }
-        write_receipts(&self.transaction, id, &self.members, &muted, true).await?;
+        write_receipts(
+            &self.transaction,
+            id,
+            &self.members,
+            &muted,
+            &self.alerts,
+            true,
+        )
+        .await?;
         let bytes = serde_json::to_vec(&cached)?;
         let selected = |field: &str, value: bool| -> Result<Vec<i32>, Error> {
             let mut selected = Vec::new();
@@ -391,7 +406,7 @@ impl PreparedDirect<'_> {
         input.add_local_fields(&mut event);
         cache.warm(id, bytes).await;
         self.transaction.commit().await?;
-        publish(activity, queues, event, &muted).await?;
+        publish(activity, queues, event, &muted, &self.alerts).await?;
         let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
         Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
     }
@@ -425,16 +440,19 @@ pub(super) async fn publish(
     queues: BTreeMap<&str, Vec<i32>>,
     event: Value,
     muted: &[i32],
+    alerts: &[i32],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for (queue, recipients) in queues {
         let users = recipients
             .into_iter()
             .map(|id| {
-                let flags = if muted.contains(&id) {
-                    &["read"][..]
-                } else {
-                    &[]
-                };
+                let flags = [
+                    (muted.contains(&id), "read"),
+                    (alerts.contains(&id), "has_alert_word"),
+                ]
+                .into_iter()
+                .filter_map(|(present, label)| present.then_some(label))
+                .collect::<Vec<_>>();
                 json!({"id": id, "flags": flags, "mentioned_user_group_id": null})
             })
             .collect::<Vec<_>>();

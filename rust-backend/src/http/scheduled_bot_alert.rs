@@ -291,7 +291,7 @@ impl BotAlert {
         let id = cached.id;
         let event = self.event(&cached)?;
         let bytes = serde_json::to_vec(&cached)?;
-        write_receipts(tx, id, &self.members, &self.muted, true).await?;
+        write_receipts(tx, id, &self.members, &self.muted, &[], true).await?;
         tx.execute(
             "UPDATE zulip.zerver_userprofile SET last_reminder=clock_timestamp() WHERE id=$1",
             &[&self.bot],

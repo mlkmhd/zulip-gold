@@ -2222,9 +2222,9 @@ sessions and `ZULIP_RUST_WEB_POST_SCHEME` for the web alias.
 The listener serves `POST /api/v1/messages` and `POST /json/messages`
 for notes to self with an explicit numeric recipient list. Add
 `offline_threshold_secs` to the cache configuration using Django's
-`OFFLINE_THRESHOLD_SECS` to send to other active members of the same
-organization. The listener checks the permission to send or initiate a
-conversation, commits the message and receipts together, and sends the
+`OFFLINE_THRESHOLD_SECS` to send to other active non-guest human users in
+the same organization. The listener checks the permission to send or
+initiate a conversation, commits the message and receipts together, and sends the
 private event to the recipients' Tornado queues. Presence, mutes and
 notification settings determine whether an idle recipient is eligible for
 notifications.
@@ -2236,12 +2236,14 @@ returns Django's channel link and Markdown label. It publishes only to
 authorized subscribers and includes the public-channel event fields when
 appropriate. The sender's automatic follow and unmute settings apply on
 send, with the preference events published before the message event.
-Requests involving alert words or unsupported Markdown go to Django.
+Alert words update individual receipts and events for supported ASCII
+messages without fenced blocks. Other alert-word cases and unsupported
+Markdown go to Django.
 
 Include `message-send-map.conf` and `message-fetch-read-routes.conf`.
 To stage both reading and sending, use one map for `GET`, `HEAD` and
 `POST` on these routes and enable both features on the listener. Run
-`check_realm_domain_writes.py --send-self` with the
+`check_realm_domain_writes.py --message-sends` with the
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 

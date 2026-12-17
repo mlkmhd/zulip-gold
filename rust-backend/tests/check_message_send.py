@@ -151,6 +151,7 @@ def exercise(
         channel: Stream | None = None,
         topic: str = "",
         visibility: int | None = None,
+        alerted: list[int] | None = None,
     ) -> float:
         nonlocal requests, topic_events
         path = f"{base}/messages?extra=1"
@@ -292,11 +293,16 @@ def exercise(
         for recipient in packet["users"]:
             uid = recipient["id"]
             read = expected_read if uid == sender.id else muted.filter(user_profile_id=uid).exists()
-            expected_flags = (int(UserMessage.flags.is_private) if channel is None else 0) | int(
-                read
+            alert = uid in (alerted or [])
+            expected_flags = (
+                (int(UserMessage.flags.is_private) if channel is None else 0)
+                | int(read)
+                | (int(UserMessage.flags.has_alert_word) if alert else 0)
             )
             assert flags.get(user_profile_id=uid)[1] == expected_flags
-            assert recipient["flags"] == (["read"] if read else [])
+            assert recipient["flags"] == (["read"] if read else []) + (
+                ["has_alert_word"] if alert else []
+            )
         cached = cache_get(recorded[id])
         assert isinstance(cached, bytes), type(cached)
         cache_dict = json.loads(cached)
@@ -447,6 +453,31 @@ def exercise(
         finally:
             sender_subscription.update(is_muted=False)
             set_topic_policies(never, never)
+        words = [
+            AlertWord.objects.create(realm=realm, user_profile=sender.user, word="stack trace"),
+            AlertWord.objects.create(realm=realm, user_profile=peer.user, word="release"),
+            AlertWord.objects.create(realm=realm, user_profile=third, word="break glass"),
+        ]
+        try:
+            request(API, upstream, "**Stack Trace!**", requested=[sender.id], alerted=[sender.id])
+            request(WEB, upstream, "ready\trelease", requested=[peer.id], alerted=[peer.id])
+            request(API, upstream, "prerelease", requested=[peer.id])
+            request(
+                WEB,
+                upstream,
+                "Release notes\n- break glass",
+                channel=public,
+                topic="Alerts",
+                alerted=[peer.id, third.id],
+            )
+            request(API, fallback, "```\nrelease\n```", requested=[peer.id])
+            special = AlertWord.objects.create(realm=realm, user_profile=third, word="résumé")
+            try:
+                request(WEB, fallback, "Un RÉSUMÉ", requested=[third.id], alerted=[third.id])
+            finally:
+                special.delete()
+        finally:
+            AlertWord.objects.filter(id__in=[word.id for word in words]).delete()
         return median(
             request(API, upstream, "Warm self message.", requested=[sender.id]) for _ in range(4)
         )
