@@ -8,6 +8,7 @@ use super::{
     form::Form,
     scheduled_attachments,
     scheduled_body::{Body, Linkifiers},
+    scheduled_bot_alert::BotAlert,
     scheduled_mentions::Mentions,
     scheduled_messages,
     scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
@@ -177,6 +178,7 @@ impl ScheduledWrite {
         transaction: Transaction<'a>,
         sender: i32,
         realm: i32,
+        locales: &super::locale::Locales,
     ) -> Result<Preparation<'a>, Error> {
         if self.id.is_some()
             && let Some(reason) = self.patch_header_error()
@@ -230,6 +232,7 @@ impl ScheduledWrite {
                 return Ok(Preparation::Ready(Prepared {
                     transaction,
                     body: None,
+                    alert: None,
                     thumbnails: Vec::new(),
                     sender,
                     realm,
@@ -367,6 +370,7 @@ impl ScheduledWrite {
         else {
             return Ok(Preparation::Delegate);
         };
+        let mut alert = None;
         let destination = match target {
             Target::Direct(mut members) => {
                 let requested = match &self.target {
@@ -425,17 +429,45 @@ impl ScheduledWrite {
                     }
                 };
                 let checked = truncate(normalized, MAX_TOPIC_LENGTH, "...");
-                let recipient = match scheduled_permissions::channel(
+                let mut alert_target = None;
+                let recipient = scheduled_permissions::channel(
                     &transaction,
                     sender,
                     realm,
                     stream,
                     &checked,
+                    &mut alert_target,
                 )
-                .await?
-                {
+                .await?;
+                if let Some(target) = alert_target {
+                    let Some(prepared) = BotAlert::prepare(
+                        &transaction,
+                        &self.config,
+                        locales,
+                        &rules,
+                        sender,
+                        target,
+                        stream,
+                    )
+                    .await?
+                    else {
+                        return Ok(Preparation::Delegate);
+                    };
+                    alert = Some(Box::new(prepared));
+                }
+                let recipient = match recipient {
                     Decision::Delegate => return Ok(Preparation::Delegate),
-                    Decision::Denied(error) => return Ok(Preparation::ChannelError(error)),
+                    Decision::Denied(error) => {
+                        if let Some(alert) = alert {
+                            return Ok(Preparation::OwnerAlert(
+                                transaction,
+                                alert,
+                                error,
+                                Vec::new(),
+                            ));
+                        }
+                        return Ok(Preparation::ChannelError(error));
+                    }
                     Decision::Checked(recipient) => recipient,
                 };
                 if let Some(error) = scheduled_permissions::check_wildcards(
@@ -450,6 +482,14 @@ impl ScheduledWrite {
                 {
                     // Creation renders outside the save transaction. A
                     // rejected edit instead rolls back thumbnail jobs.
+                    if let Some(alert) = alert {
+                        return Ok(Preparation::OwnerAlert(
+                            transaction,
+                            alert,
+                            error,
+                            thumbnails,
+                        ));
+                    }
                     if self.id.is_none() && !thumbnails.is_empty() {
                         return Ok(Preparation::RejectedAfterRender(error, thumbnails));
                     }
@@ -475,6 +515,7 @@ impl ScheduledWrite {
         };
         Ok(Preparation::Ready(Prepared {
             transaction,
+            alert,
             // A recipient-only edit can revalidate a now-restricted
             // group. Retain the denial until addressing is complete.
             body: (self.content.is_some() || body.denied_group().is_some()).then_some(body),
@@ -486,8 +527,8 @@ impl ScheduledWrite {
     }
 }
 
-// Only Ready owns the transaction and can write. Report rejections to
-// the client after normal activity and quota accounting.
+// A rejected send may still notify a bot owner. Delay all writes until
+// after normal activity and quota accounting.
 pub(super) enum Preparation<'a> {
     Delegate,
     Missing,
@@ -498,12 +539,14 @@ pub(super) enum Preparation<'a> {
     DeactivatedUser(String),
     Rejected(&'static str),
     ChannelError(ChannelError),
+    OwnerAlert(Transaction<'a>, Box<BotAlert>, ChannelError, Vec<Thumbnail>),
     RejectedAfterRender(ChannelError, Vec<Thumbnail>),
     Ready(Prepared<'a>),
 }
 
 pub(super) struct Prepared<'a, D = Destination> {
     transaction: Transaction<'a>,
+    alert: Option<Box<BotAlert>>,
     pub thumbnails: Vec<Thumbnail>,
     body: Option<Body>,
     destination: D,
@@ -526,6 +569,30 @@ pub(super) enum Resolution<'a> {
 }
 
 impl<'a> Prepared<'a> {
+    pub async fn start_alert<'b>(
+        &mut self,
+        database: &super::database::Database,
+        activity: &'b super::activity::ActivityPublisher,
+        create: bool,
+    ) -> Result<
+        Option<super::scheduled_bot_alert::Notification<'b>>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let Some(alert) = self.alert.take() else {
+            return Ok(None);
+        };
+        if create {
+            let mut writer = database.independent_writer().await?;
+            let tx = writer.transaction().await?;
+            let notification = alert.write(&tx, activity).await?;
+            tx.commit().await?;
+            notification.publish().await?;
+            Ok(None)
+        } else {
+            Ok(Some(alert.write(&self.transaction, activity).await?))
+        }
+    }
+
     // Resolve only after authentication, quota, activity and delivery time
     // checks. Creating a group is observable even on some rejected POSTs.
     pub async fn resolve(self, create: bool) -> Result<Resolution<'a>, Error> {
@@ -575,6 +642,7 @@ impl<'a> Prepared<'a> {
             sender: self.sender,
             realm: self.realm,
             body: self.body,
+            alert: None,
             thumbnails: self.thumbnails,
         }))
     }
@@ -654,6 +722,7 @@ mod tests {
 
     fn config(channels: bool) -> ScheduledWriteConfig {
         ScheduledWriteConfig {
+            bot_alerts: None,
             inline_image_preview: None,
             max_message_length: 10000,
             channels,

@@ -1122,8 +1122,36 @@ an active owner in the same realm, Rust checks the owner's subscription
 and posting and topic creation groups. For a missing channel or one
 with no active subscribers, Rust checks the bot's `last_reminder`
 against the one-minute owner alert interval. A recent alert suppresses
-another DM. Outside this interval, nginx sends the request to Django
-so the owner can receive the notification.
+another DM. Add `--memcached /usr/bin/memcached` to the channel rehearsal
+to test new alerts against a private loopback cache shared by the test
+process, Django and Rust. Without it, nginx sends requests needing a
+new alert to Django.
+
+To enable new alerts on the test listener, set
+`ZULIP_RUST_SCHEDULED_BOT_ALERTS` to a JSON object with these fields.
+
+| Field                    | Value                                                                            |
+| ------------------------ | -------------------------------------------------------------------------------- |
+| `notification_bot`       | Django's `NOTIFICATION_BOT`, also present in `ZULIP_RUST_CROSS_REALM_BOT_EMAILS` |
+| `offline_threshold_secs` | Positive integer matching `OFFLINE_THRESHOLD_SECS`                               |
+| `address`                | Loopback Memcached socket address, for example `127.0.0.1:11211`                 |
+| `cache_prefix`           | Current wire prefix from `cache.make_key(KEY_PREFIX)`                            |
+| `key_prefixes`           | Array of wire prefixes for all active deployments, including the current one     |
+
+Use the same realm origins, translation catalogs and Memcached instance
+as Django. The listener writes the encoded message under the current
+prefix and invalidates the sending bot's profile keys across deployments.
+The writer needs access to notification preferences, presence, devices,
+muted users and alert words. It must also be able to insert messages
+and user messages, allocate their IDs and update `last_reminder`.
+A successful POST to an empty channel uses a separate database
+connection for the notification. A rejected POST can also deliver the
+DM. During an edit the alert shares the scheduled message transaction.
+Its Tornado event is published only on commit, before the schedule
+update. Missing configuration, an unavailable cache at preflight,
+matching alert words or unsupported channel link syntax leave the
+request with Django. Unset the variable to restore that routing for
+all new alerts.
 
 For a separate accounting check, add `--redis-server /usr/bin/redis-server`
 to the rehearsal command. It starts an isolated Redis and measures one

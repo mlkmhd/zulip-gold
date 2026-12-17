@@ -409,12 +409,16 @@ http {{
         # process when a test changes a realm permission between requests.
         cache = settings.CACHES["default"]
         assert settings.TEST_SUITE and not settings.PRODUCTION
-        assert cache["BACKEND"] == "django.core.cache.backends.filebased.FileBasedCache"
-        assert cache["LOCATION"] == str(directory / "cache")
+        if cache["BACKEND"] == "django.core.cache.backends.filebased.FileBasedCache":
+            assert cache["LOCATION"] == str(directory / "cache")
+        else:
+            assert cache["BACKEND"] == "zerver.lib.singleton_bmemcached.SingletonBMemcached"
+            host, cache_port = cache["LOCATION"].split(":")
+            assert host == "127.0.0.1" and 0 < int(cache_port) < 65536
         cache_settings = (
             "from django.conf import settings\n"
             f"settings.CACHES['default'] = {{'BACKEND': {cache['BACKEND']!r}, "
-            f"'LOCATION': {cache['LOCATION']!r}}}\n"
+            f"'LOCATION': {cache['LOCATION']!r}, 'OPTIONS': {{}}}}\n"
         )
     quota_settings = ""
     if quota is not None:

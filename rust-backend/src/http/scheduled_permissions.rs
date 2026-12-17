@@ -285,6 +285,7 @@ pub(super) async fn channel(
     realm: i32,
     stream: i64,
     topic: &str,
+    alert: &mut Option<super::scheduled_bot_alert::Target>,
 ) -> Result<Decision<i32, ChannelError>, Error> {
     use crate::{
         message_topic::channel_topic_policy_violation, send_permissions::CHANNEL_TOPIC_EXISTS_SQL,
@@ -322,7 +323,16 @@ pub(super) async fn channel(
     // UserProfile.BOT_OWNER_STREAM_ALERT_WAITPERIOD suppresses a second
     // owner DM for one minute. Outside that window a missing or empty
     // channel needs the notification path even when sending will fail.
-    if owner.is_some() && !row.try_get::<_, bool>("recent_alert")? {
+    if let Some(owner) = owner
+        && !row.try_get::<_, bool>("recent_alert")?
+    {
+        if row.try_get::<_, Option<i64>>("id")?.is_none() {
+            *alert = Some(super::scheduled_bot_alert::Target {
+                owner,
+                channel: None,
+            });
+            return Ok(Decision::Denied(ChannelError::Missing(stream)));
+        }
         let Some(id) = row
             .try_get::<_, Option<i64>>("id")?
             .and_then(|id| i32::try_from(id).ok())
@@ -337,7 +347,10 @@ pub(super) async fn channel(
             .await?
             .try_get(0)?;
         if !occupied {
-            return Ok(Decision::Delegate);
+            *alert = Some(super::scheduled_bot_alert::Target {
+                owner,
+                channel: Some(row.try_get("name")?),
+            });
         }
     } else if row.try_get::<_, Option<i64>>("id")?.is_none() {
         return Ok(Decision::Denied(ChannelError::Missing(stream)));

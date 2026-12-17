@@ -465,6 +465,12 @@ async fn user_read_router(
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
             scheduled_writes: if enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")? {
                 Some(ScheduledWriteConfig {
+                    bot_alerts: optional_env("ZULIP_RUST_SCHEDULED_BOT_ALERTS")?
+                        .map(|value| {
+                            serde_json::from_str::<_zulip_backend::http::BotAlertConfig>(&value)
+                        })
+                        .transpose()?
+                        .map(Into::into),
                     inline_image_preview: optional_switch(
                         "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW",
                     )?,

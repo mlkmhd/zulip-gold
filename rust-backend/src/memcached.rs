@@ -50,6 +50,24 @@ pub(crate) fn ping(address: SocketAddr) -> io::Result<bool> {
     Ok(reply.starts_with(b"VERSION ") && reply.ends_with(b"\r\n"))
 }
 
+#[cfg(feature = "http")]
+pub(crate) fn set_bytes(address: SocketAddr, key: &str, bytes: &[u8]) -> io::Result<()> {
+    validate_address(address)?;
+    validate_key(key)?;
+    let mut stream = connect(address)?;
+    // python-binary-memcached's uncompressed binary flag, no expiry.
+    let mut command = format!("set {key} 16 0 {}\r\n", bytes.len()).into_bytes();
+    command.extend_from_slice(bytes);
+    command.extend_from_slice(b"\r\n");
+    stream.write_all(&command)?;
+    let mut reply = [0; 8];
+    stream.read_exact(&mut reply)?;
+    if &reply != b"STORED\r\n" {
+        return Err(io::Error::other("Memcached store failed"));
+    }
+    Ok(())
+}
+
 pub(crate) fn delete_keys(address: SocketAddr, keys: &[String]) -> io::Result<()> {
     validate_address(address)?;
     if keys.is_empty() {

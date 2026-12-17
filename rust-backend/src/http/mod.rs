@@ -64,12 +64,14 @@ mod scheduled_body;
 mod scheduled_channels;
 mod scheduled_emoji;
 pub use scheduled_emoji::ScheduledEmoji;
+mod scheduled_bot_alert;
 mod scheduled_mentions;
 mod scheduled_messages;
 mod scheduled_parameters;
 mod scheduled_permissions;
 mod scheduled_previews;
 mod scheduled_recipients;
+pub use scheduled_bot_alert::BotAlertConfig;
 mod scheduled_write;
 mod session;
 pub mod single_presence;
@@ -136,6 +138,7 @@ pub struct UserReadConfig<'a> {
 
 #[derive(Clone)]
 pub struct ScheduledWriteConfig {
+    pub bot_alerts: Option<Arc<BotAlertConfig>>,
     pub max_message_length: usize,
     pub inline_image_preview: Option<bool>,
     pub channels: bool,

@@ -47,8 +47,11 @@ the sender's emoticon preference, realm-local
 document URLs including download queries, and DM group creation or rollback on policy rejection.
 The DM pilot checks guest visibility before reporting inactive recipients.
 It can also resolve cross-realm recipients using Django's configured bot list.
-The channel pilot handles repeated bot requests during the owner alert
-interval. Sending a new alert still requires Django.
+The channel pilot suppresses repeat bot alerts for one minute. With
+the [bot alert configuration](README.md#schedule-channel-messages-through-rust-http),
+it sends the owner a private message about missing and empty channels
+and rolls back that notification for a failed edit. Unsupported alert
+content and configurations still go to Django.
 It checks active channel and topic wildcards against each audience
 and the realm's group permission above the 15-person threshold.
 The writer can requeue pending thumbnails and display placeholders or

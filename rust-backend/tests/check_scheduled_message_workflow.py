@@ -31,6 +31,8 @@ from read_proxy_fixture import (
     ReadResult,
     compare_read_headers,
     private_read_proxy,
+    process,
+    reserve_port,
     validate_fixture,
     validate_local_root,
     verify_private_database,
@@ -976,13 +978,21 @@ def invalid_inputs(
     return replies
 
 
-def expired_bot_alert(
-    proxy: PrivateReadProxy, bot: Actor, notices: Events, body: str, upstream: str
-) -> ReadResult:
+@contextmanager
+def expect_bot_alert(
+    bot: Actor, notices: Events, alerts: list[dict[str, object]], *, empty: bool
+) -> Iterator[None]:
+    from django.core.cache import cache
     from django.utils.timezone import now
 
+    from zerver.lib.cache import (
+        KEY_PREFIX,
+        to_dict_cache_key_id,
+        user_profile_narrow_by_id_cache_key,
+    )
     from zerver.lib.message import access_message
-    from zerver.models import ScheduledMessage, UserMessage
+    from zerver.lib.message_cache import MessageDict
+    from zerver.models import MutedUser, UserMessage
     from zerver.models.recipients import get_direct_message_group
     from zerver.models.users import get_system_bot
 
@@ -991,12 +1001,11 @@ def expired_bot_alert(
     sender = get_system_bot(settings.NOTIFICATION_BOT, owner.realm_id)
     members = sorted([owner.id, sender.id])
     existing = get_direct_message_group(members)
-    fallback = (
-        upstream if upstream == proxy.django_address else f"{upstream} : {proxy.django_address}"
-    )
+    profile_key = KEY_PREFIX + user_profile_narrow_by_id_cache_key(bot.user.id)
+    cache.set(profile_key, bot.user)
+    assert cache.get(profile_key) is not None
     before = now()
-    result = request(proxy, bot, "POST", API, fallback, body=body, status=400)
-    assert json.loads(result[1])["code"] == "STREAM_DOES_NOT_EXIST"
+    yield
     group = get_direct_message_group(members)
     assert group is not None and group.recipient is not None
     envelope = notices.next()
@@ -1006,16 +1015,33 @@ def expired_bot_alert(
     assert alert.realm_id == owner.realm_id and alert.sender_id == sender.id
     assert alert.recipient_id == group.recipient_id and alert.date_sent >= before
     try:
-        assert bot.user.delivery_email in alert.content and "channel ID 0" in alert.content
-        assert not ScheduledMessage.objects.filter(sender=bot.user).exists()
+        assert cache.get(profile_key) is None
         assert (
-            sorted(
-                UserMessage.objects.filter(message=alert).values_list("user_profile_id", flat=True)
-            )
-            == members
+            cache.get(KEY_PREFIX + to_dict_cache_key_id(alert.id))
+            == MessageDict.messages_to_encoded_cache([alert], owner.realm_id)[alert.id]
         )
+        assert event["message_dict"] == MessageDict.wide_dict(alert)
+        muted = MutedUser.objects.filter(user_profile=owner, muted_user=sender).exists()
+        assert dict(
+            UserMessage.objects.filter(message=alert).values_list("user_profile_id", "flags")
+        ) == {
+            owner.id: 2049 if muted else 2048,
+            sender.id: 2048,
+        }
+        assert bot.user.delivery_email in alert.content
+        assert ("#**Denmark**" if empty else "channel ID 0") in alert.content
+        assert alert.has_link == empty and not alert.has_attachment and not alert.has_image
+        assert alert.subject == "\x07" and alert.sending_client.name == "Internal"
+        assert not alert.is_channel_message and alert.rendered_content_version == 1
+        # Compare the complete Tornado envelope across both listeners. Only
+        # the newly allocated database IDs and send time may differ.
+        message = event["message_dict"]
+        for key in ("id", "recipient_type_id", "recipient_id", "timestamp"):
+            del message[key]
+        del event["message"]
+        alerts.append(envelope)
         assert isinstance(users, list) and sorted(user["id"] for user in users) == members
-        notices.assert_empty()
+        notices.count += 1
         bot.user.refresh_from_db(fields=["last_reminder"])
         assert bot.user.last_reminder is not None and bot.user.last_reminder >= before
     finally:
@@ -1023,11 +1049,35 @@ def expired_bot_alert(
         if existing is None:
             group.recipient.delete()
             group.delete()
+
+
+def expired_bot_alert(
+    proxy: PrivateReadProxy,
+    bot: Actor,
+    notices: Events,
+    body: str,
+    upstream: str,
+    alerts: list[dict[str, object]],
+) -> ReadResult:
+    from zerver.models import ScheduledMessage
+
+    with expect_bot_alert(bot, notices, alerts, empty=False):
+        result = request(
+            proxy, bot, "POST", API, alert_upstream(proxy, upstream), body=body, status=400
+        )
+    assert json.loads(result[1])["code"] == "STREAM_DOES_NOT_EXIST"
+    assert not ScheduledMessage.objects.filter(sender=bot.user).exists()
+    notices.assert_empty()
     return result
 
 
 def bot_channel_edits(
-    proxy: PrivateReadProxy, owner: Actor, events: Events, when: int, upstream: str
+    proxy: PrivateReadProxy,
+    owner: Actor,
+    events: Events,
+    when: int,
+    upstream: str,
+    alerts: list[dict[str, object]],
 ) -> list[ReadResult]:
     from datetime import timedelta
 
@@ -1035,6 +1085,7 @@ def bot_channel_edits(
 
     from zerver.models import (
         Message,
+        MutedUser,
         NamedUserGroup,
         ScheduledMessage,
         Stream,
@@ -1042,6 +1093,7 @@ def bot_channel_edits(
         UserProfile,
     )
     from zerver.models.groups import SystemGroups
+    from zerver.models.users import get_system_bot
 
     realm = owner.user.realm
     account = UserProfile.objects.get(realm=realm, is_active=True, bot_type=UserProfile.DEFAULT_BOT)
@@ -1080,7 +1132,7 @@ def bot_channel_edits(
             }
             messages = Message.objects.filter(realm=realm).count()
             missing_body = urlencode({**fields, "to": 0})
-            responses.append(expired_bot_alert(proxy, bot, notices, missing_body, upstream))
+            responses.append(expired_bot_alert(proxy, bot, notices, missing_body, upstream, alerts))
             missing = request(proxy, bot, "POST", API, upstream, body=missing_body, status=400)
             assert json.loads(missing[1])["code"] == "STREAM_DOES_NOT_EXIST"
             assert Message.objects.filter(realm=realm).count() == messages
@@ -1151,8 +1203,94 @@ def bot_channel_edits(
                         UserProfile.objects.get(id=account.id).last_reminder
                         == account.last_reminder
                     )
+                    account.last_reminder = now() - timedelta(minutes=2)
+                    account.save(update_fields=["last_reminder"])
+                    with expect_bot_alert(bot, notices, alerts, empty=True):
+                        reply = request(
+                            proxy,
+                            bot,
+                            "PATCH",
+                            detail,
+                            alert_upstream(proxy, upstream),
+                            body=urlencode({"to": public.id, "content": "Updated empty channel"}),
+                        )
+                    responses.append(reply)
+                    row.refresh_from_db()
+                    assert row.stream_id == public.id and row.content == "Updated empty channel"
+                    announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                    account.last_reminder = now() - timedelta(minutes=2)
+                    account.save(update_fields=["last_reminder"])
+                    muted = MutedUser.objects.create(
+                        user_profile=account.bot_owner,
+                        muted_user=get_system_bot(settings.NOTIFICATION_BOT, realm.id),
+                    )
+                    try:
+                        with expect_bot_alert(bot, notices, alerts, empty=True):
+                            created = request(
+                                proxy,
+                                bot,
+                                "POST",
+                                API,
+                                alert_upstream(proxy, upstream),
+                                body=urlencode({**fields, "to": public.id}),
+                            )
+                    finally:
+                        muted.delete()
+                    extra_id = json.loads(created[1])["scheduled_message_id"]
+                    try:
+                        extra = ScheduledMessage.objects.get(id=extra_id, sender=account)
+                        assert extra.stream_id == public.id and extra.content == INITIAL
+                        announce(notices, {"op": "add", "scheduled_messages": [extra.to_dict()]})
+                    finally:
+                        request(proxy, bot, "DELETE", f"{API}/{extra_id}", proxy.django_address)
+                        announce(notices, {"op": "remove", "scheduled_message_id": extra_id})
+                    # A refused POST still commits the internal notification.
+                    account.last_reminder = now() - timedelta(minutes=2)
+                    account.save(update_fields=["last_reminder"])
+                    previous_group = public.can_send_message_group_id
+                    try:
+                        public.can_send_message_group_id = nobody
+                        public.save(update_fields=["can_send_message_group"])
+                        with expect_bot_alert(bot, notices, alerts, empty=True):
+                            rejected = request(
+                                proxy,
+                                bot,
+                                "POST",
+                                API,
+                                alert_upstream(proxy, upstream),
+                                body=urlencode({**fields, "to": public.id}),
+                                status=400,
+                            )
+                        assert (
+                            json.loads(rejected[1])["msg"]
+                            == "You do not have permission to post in this channel."
+                        )
+                        assert list(ScheduledMessage.objects.filter(sender=account)) == [row]
+                        notices.assert_empty()
+                        responses.append(rejected)
+                    finally:
+                        public.can_send_message_group_id = previous_group
+                        public.save(update_fields=["can_send_message_group"])
                 finally:
                     active.update(active=True)
+                account.last_reminder = now() - timedelta(minutes=2)
+                account.save(update_fields=["last_reminder"])
+                failed_edit = request(
+                    proxy,
+                    bot,
+                    "PATCH",
+                    detail,
+                    alert_upstream(proxy, upstream),
+                    body=urlencode({"to": 0, "content": "Missing channel"}),
+                    status=400,
+                )
+                assert json.loads(failed_edit[1])["code"] == "STREAM_DOES_NOT_EXIST"
+                row.refresh_from_db()
+                assert row.stream_id == public.id and row.content == "Updated empty channel"
+                assert UserProfile.objects.get(id=account.id).last_reminder == account.last_reminder
+                assert Message.objects.filter(realm=realm).count() == messages
+                notices.assert_empty()
+                responses.append(failed_edit)
             finally:
                 request(proxy, bot, "DELETE", detail, proxy.django_address)
                 assert not ScheduledMessage.objects.filter(id=id).exists()
@@ -2321,6 +2459,49 @@ def pending_thumbnail_edits(
         file.delete()
 
 
+MEMCACHED_BACKEND = "zerver.lib.singleton_bmemcached.SingletonBMemcached"
+
+
+def alert_upstream(proxy: PrivateReadProxy, upstream: str) -> str:
+    if (
+        upstream == proxy.django_address
+        or settings.CACHES["default"]["BACKEND"] == MEMCACHED_BACKEND
+    ):
+        return upstream
+    return f"{upstream} : {proxy.django_address}"
+
+
+@contextmanager
+def shared_cache(directory: Path, binary: Path | None) -> Iterator[None]:
+    if binary is None:
+        backend = {
+            "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+            "LOCATION": str(directory / "cache"),
+        }
+        with override_settings(CACHES={**settings.CACHES, "default": backend}):
+            yield
+        return
+
+    port = reserve_port()
+    cache = {"BACKEND": MEMCACHED_BACKEND, "LOCATION": f"127.0.0.1:{port}", "OPTIONS": {}}
+    with (
+        process(
+            [str(binary), "-l", "127.0.0.1", "-p", str(port), "-U", "0"],
+            directory / "memcached.log",
+        ) as server,
+        override_settings(CACHES={**settings.CACHES, "default": cache}),
+    ):
+
+        def ready() -> bool:
+            assert server.poll() is None
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as sock:
+                sock.sendall(b"version\r\n")
+                return sock.recv(128).startswith(b"VERSION ")
+
+        wait_until(ready)
+        yield
+
+
 def listener_settings(
     directory: Path,
     broker: PrivateActivity,
@@ -2328,13 +2509,29 @@ def listener_settings(
     direct_writes: bool,
     channel_writes: bool,
 ) -> dict[str, str]:
+    from django.core.cache import cache
+
+    from zerver.lib.cache import KEY_PREFIX
     from zerver.lib.emoji import emoji_codes_path
     from zerver.lib.upload import get_public_upload_root_url
 
     secret = directory / "synthetic-secret"
     secret.write_text(settings.SECRET_KEY)
     secret.chmod(0o600)
+    alerts = {}
+    if channel_writes and settings.CACHES["default"]["BACKEND"] == MEMCACHED_BACKEND:
+        prefix = cache.make_key(KEY_PREFIX)
+        alerts["ZULIP_RUST_SCHEDULED_BOT_ALERTS"] = json.dumps(
+            {
+                "notification_bot": settings.NOTIFICATION_BOT,
+                "offline_threshold_secs": settings.OFFLINE_THRESHOLD_SECS,
+                "cache_prefix": prefix,
+                "key_prefixes": [prefix],
+                "address": settings.CACHES["default"]["LOCATION"],
+            }
+        )
     return {
+        **alerts,
         "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
         "ZULIP_RUST_DJANGO_AUTH_BACKENDS": json.dumps(settings.AUTHENTICATION_BACKENDS),
         "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
@@ -3232,7 +3429,10 @@ def exercise(
         )
     if channel_writes:
         reference_edits.extend(channel_edits(proxy, owner, peer, events, when, django_address))
-        reference_edits.extend(bot_channel_edits(proxy, owner, events, when, django_address))
+        reference_alerts: list[dict[str, object]] = []
+        reference_edits.extend(
+            bot_channel_edits(proxy, owner, events, when, django_address, reference_alerts)
+        )
         reference_edits.extend(guest_edits(proxy, owner, events, when, django_address))
         reference_edits.extend(attachment_access(proxy, owner, peer, events, when, django_address))
     original, response, original_writes = compose(django_address)
@@ -3250,7 +3450,9 @@ def exercise(
             edits.extend(pending_thumbnail_edits(proxy, owner, peer, events, when, rust))
             if channel_writes:
                 edits.extend(channel_edits(proxy, owner, peer, events, when, rust))
-                edits.extend(bot_channel_edits(proxy, owner, events, when, rust))
+                alerts: list[dict[str, object]] = []
+                edits.extend(bot_channel_edits(proxy, owner, events, when, rust, alerts))
+                assert alerts == reference_alerts
                 edits.extend(guest_edits(proxy, owner, events, when, rust))
                 edits.extend(attachment_access(proxy, owner, peer, events, when, rust))
             for actual, expected in zip(edits, reference_edits, strict=True):
@@ -3291,7 +3493,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (244 if channel_writes else 130 if direct_writes else 16)
+    assert events.count == (258 if channel_writes else 130 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
@@ -3306,6 +3508,7 @@ def main() -> None:
     )
     parser.add_argument("--direct-writes", action="store_true")
     parser.add_argument("--channel-writes", action="store_true")
+    parser.add_argument("--memcached", type=Path)
     for name in ("nginx", "uwsgi", "venv", "openssl", "rabbitmq-server", "epmd"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
@@ -3338,15 +3541,8 @@ def main() -> None:
         actor(peer_user) as peer,
     ):
         directory = Path(tmp)
-        caches = {
-            **settings.CACHES,
-            "default": {
-                "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
-                "LOCATION": str(directory / "cache"),
-            },
-        }
         with (
-            override_settings(CACHES=caches) if args.direct_writes else nullcontext(),
+            shared_cache(directory, args.memcached) if args.direct_writes else nullcontext(),
             (
                 private_redis(directory, args.redis_server) if args.redis_server else nullcontext()
             ) as quota_fixture,

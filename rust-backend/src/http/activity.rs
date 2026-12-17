@@ -194,7 +194,11 @@ impl ActivityPublisher {
         Ok(())
     }
 
-    async fn publish(&self, queue: &str, event: serde_json::Value) -> Result<(), ActivityError> {
+    pub(super) async fn publish(
+        &self,
+        queue: &str,
+        event: serde_json::Value,
+    ) -> Result<(), ActivityError> {
         let body = serde_json::to_vec(&event)?;
         let connection = self.connection().await?;
         let confirmation = timeout(BROKER_TIMEOUT, async {

@@ -66,6 +66,12 @@ impl Database {
         }))
     }
 
+    // A bot owner notification on creation commits independently while
+    // the scheduling transaction still owns the shared writer.
+    pub(super) async fn independent_writer(&self) -> io::Result<Client> {
+        Self::open(&self.config, self.read_only).await
+    }
+
     async fn open(config: &Config, read_only: bool) -> io::Result<Client> {
         tokio::time::timeout(CONNECT_TIMEOUT, async {
             let (client, connection) = config.connect(NoTls).await?;

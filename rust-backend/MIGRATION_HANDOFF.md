@@ -14737,3 +14737,28 @@ Over 24 warmed samples per backend, channel creation took a median
 13.88 ms in Rust and 24.60 ms in Django. Editing via a browser session
 took 14.76 ms and 29.35 ms respectively. The benchmark checked the exact
 markup and recipients on every successful write.
+
+### Scheduled bot owner alerts
+
+The channel writer now handles an expired alert for a missing ID or an
+empty channel with a supported link. The isolated test used a shared
+loopback Memcached and the deployment's notification bot. It compared
+the complete Tornado envelopes after removing generated IDs and send
+times, as well as message and receipt rows, the reminder timestamp,
+profile invalidation and exact cache bytes read by Django. The tests
+include a muted owner, a repeat within a minute, a rejected creation,
+a successful edit, and rollback of a rejected edit. The DM precedes
+the scheduled event. No scheduled event fires for a rejected request.
+
+The TLS comparison through nginx passed 668 requests and 258 private
+events including rollback. The separate accounting run passed 57
+requests with one Redis charge and activity each and 24 success events.
+With the alert setting absent, the focused rehearsal verified the
+Django fallback. Over 24 warmed samples per side, the median missing
+channel POST including an owner alert was 17.99 ms for Rust and
+56.95 ms for Django. The HTTP binary had no dynamic libpython dependency.
+
+Both Clippy configurations, focused type and lint checks, 415 Rust tests
+(17 ignored) and 333 serial Django tests passed. Alert words matching
+the notification, unsupported channel markup and missing settings still
+require Django. The independent route counts are unchanged.

@@ -31,7 +31,7 @@ fn insert(table: &mut [Option<i32>], id: i32) -> bool {
     }
 }
 
-fn set_order(ids: &[i32]) -> impl Iterator<Item = i32> {
+pub(super) fn set_order(ids: &[i32]) -> impl Iterator<Item = i32> {
     let mut table = vec![None; 8];
     let mut used = 0usize;
     for &id in ids {

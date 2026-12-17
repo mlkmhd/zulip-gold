@@ -739,6 +739,9 @@ impl UserReads {
             return Err("ZULIP_RUST_EMOJI_URL_BASE must be a URL prefix ending in /".into());
         }
         if let Some(config) = &settings.scheduled_writes {
+            if let Some(alerts) = &config.bot_alerts {
+                alerts.validate()?;
+            }
             for origin in config.realm_urls.values() {
                 let Some(("https" | "http", host)) = origin.split_once("://") else {
                     return Err(
@@ -1732,6 +1735,7 @@ fn thumbnail_error(error: impl std::fmt::Display) -> ApiError {
 
 async fn require_scheduled_write<'a>(
     prepared: Preparation<'a>,
+    create: bool,
     activity: &ActivityPublisher,
 ) -> Result<super::scheduled_write::Prepared<'a>, ApiError> {
     match prepared {
@@ -1741,6 +1745,26 @@ async fn require_scheduled_write<'a>(
         Preparation::InvalidUser(id) => Err(ApiError::ScheduledInvalidUser(id)),
         Preparation::DeactivatedUser(email) => Err(ApiError::ScheduledDeactivatedUser(email)),
         Preparation::ChannelError(error) => Err(ApiError::ScheduledChannel(error)),
+        Preparation::OwnerAlert(tx, alert, error, jobs) => {
+            let notification = alert
+                .write(&tx, activity)
+                .await
+                .map_err(|_| ApiError::NotificationUnavailable)?;
+            if create {
+                tx.commit().await?;
+                notification
+                    .publish()
+                    .await
+                    .map_err(|_| ApiError::NotificationUnavailable)?;
+                activity
+                    .enqueue_thumbnails(&jobs)
+                    .await
+                    .map_err(thumbnail_error)?;
+            } else {
+                tx.rollback().await?;
+            }
+            Err(ApiError::ScheduledChannel(error))
+        }
         Preparation::RejectedAfterRender(error, jobs) => {
             activity
                 .enqueue_thumbnails(&jobs)
@@ -1954,7 +1978,7 @@ async fn respond_with_target(
             }
             if let Some(WriteOperation::ScheduleMessage(input)) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id, &state.locales).await?;
                 if matches!(prepared, Preparation::Delegate) {
                     delegate_scheduled = true;
                     return Ok(String::new());
@@ -1994,7 +2018,7 @@ async fn respond_with_target(
             let (database, user) = state.authenticate(&headers).await?;
             if let Some(WriteOperation::ScheduleMessage(input)) = write {
                 let writer = scheduled_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                prepared = input.prepare(writer.transaction().await?, user.id, user.realm_id, &state.locales).await?;
                 if matches!(prepared, Preparation::Delegate) {
                     delegate_scheduled = true;
                     return Ok(String::new());
@@ -2224,7 +2248,11 @@ async fn respond_with_target(
                     _ => input.timestamp.map(delivery_time).transpose()?,
                 };
                 let activity = state.activity.as_ref().expect("scheduled writes require RabbitMQ");
-                let mut prepared = match require_scheduled_write(prepared, activity).await?.resolve(input.id.is_none()).await? {
+                let create = input.id.is_none();
+                let mut prepared = require_scheduled_write(prepared, create, activity).await?;
+                let alert = prepared.start_alert(&state.database, activity, create).await
+                    .map_err(|_| ApiError::NotificationUnavailable)?;
+                let mut prepared = match prepared.resolve(create).await? {
                     Resolution::Ready(write) => write,
                     Resolution::Denied(reason) => return Err(ApiError::ScheduledBadRequest(reason)),
                     Resolution::GroupMentionDenied(name, jobs) => {
@@ -2245,6 +2273,9 @@ async fn respond_with_target(
                     .save(input, client_id.expect("scheduled write client"), delivery)
                     .await?;
                 drop(scheduled_writer);
+                if let Some(alert) = alert {
+                    alert.publish().await.map_err(|_| ApiError::NotificationUnavailable)?;
+                }
                 if input.id.is_some() {
                     activity.enqueue_thumbnails(&thumbnails).await.map_err(thumbnail_error)?;
                 }
