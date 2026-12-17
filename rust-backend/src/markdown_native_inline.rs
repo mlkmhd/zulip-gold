@@ -1245,15 +1245,32 @@ fn find_not_strong(data: &str) -> Option<(usize, usize)> {
     None
 }
 
+#[cfg(any(feature = "http", feature = "python"))]
+pub(crate) const EMOTICON_CONVERSIONS: &[(&str, &str)] = &[
+    (":)", ":slight_smile:"),
+    ("(:", ":slight_smile:"),
+    (":(", ":frown:"),
+    ("<3", ":heart:"),
+    (":|", ":neutral:"),
+    (":/", ":confused:"),
+    (";)", ":wink:"),
+    (":D", ":smile:"),
+    (":o", ":open_mouth:"),
+    (":O", ":open_mouth:"),
+    (":p", ":stuck_out_tongue:"),
+    (":P", ":stuck_out_tongue:"),
+];
+
+pub(crate) fn emoticon_terminal(c: char) -> bool {
+    ",.;?!()[] \"'\n\t".contains(c)
+}
+
 fn find_emoticon(data: &str, conversions: &[(String, String)]) -> Option<(usize, usize)> {
-    fn terminal(c: char) -> bool {
-        ",.;?!()[] \"'\n\t".contains(c)
-    }
     for (start, _) in data.char_indices() {
         if data[..start]
             .chars()
             .next_back()
-            .is_some_and(|c| !terminal(c))
+            .is_some_and(|c| !emoticon_terminal(c))
         {
             continue;
         }
@@ -1262,7 +1279,7 @@ fn find_emoticon(data: &str, conversions: &[(String, String)]) -> Option<(usize,
                 continue;
             }
             let end = start + literal.len();
-            if data[end..].chars().next().is_none_or(terminal) {
+            if data[end..].chars().next().is_none_or(emoticon_terminal) {
                 return Some((start, end));
             }
         }

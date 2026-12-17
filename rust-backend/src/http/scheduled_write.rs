@@ -315,7 +315,9 @@ impl ScheduledWrite {
                 if content.contains(':') && content.contains(['\x02', '\x03']) {
                     return Ok(Preparation::Delegate);
                 }
-                catalog.for_message(&transaction, realm, &content).await?
+                catalog
+                    .for_message(&transaction, realm, sender, &content)
+                    .await?
             }
             None => Default::default(),
         };

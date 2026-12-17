@@ -13837,3 +13837,27 @@ and 28.85 ms in Django for API creation with a heading, rocket, shortcode
 and absolute CSV upload link. Browser edits with a flag, custom emoji
 and repeated upload link took 15.08 ms and 32.33 ms respectively.
 The benchmark asserted upstream selection and owner event delivery.
+
+### Sender-specific emoticons in scheduled messages
+
+The scheduled writer shares the twelve emoticon conversions and terminal
+character set with the existing Rust Markdown code. It reads the sender's
+preference on candidate writes. The isolated fixture created a message
+with translation disabled, enabled it for a browser edit and disabled it
+again for an API edit. It compared HTML, source text, the removal of the
+attachment, responses and private notifications with Django.
+
+For each setting, 4527 of 10439 renderer cases ran natively with no
+differences. The others went to the reference path. This includes two
+lines of `:|` which form a table before inline translation. Tests passed
+for 417 TLS requests, 126 owner events, rollback and a separate 45
+request replay with one Redis charge and activity entry per request
+and 24 successful write events. Both Clippy configurations, Python
+lint and focused type checks, 353 Rust tests (17 ignored) and 311
+serial Django tests passed.
+
+With translation enabled, local medians over 24 warmed samples per
+route were 15.51 ms for Rust and 27.90 ms for Django on API creation.
+Session edits took 14.73 ms and 30.56 ms respectively. The benchmark
+included an absolute upload link, emoji and code, and verified the
+upstream, stored HTML, attachment and owner events.

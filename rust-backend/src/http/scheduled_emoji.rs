@@ -4,6 +4,7 @@ use regex::Regex;
 use serde::Deserialize;
 use tokio_postgres::{Error, Transaction};
 
+use crate::markdown_native_inline::{EMOTICON_CONVERSIONS, emoticon_terminal};
 use crate::markdown_unicode_emoji::{self, UnicodeEmoji};
 
 static SHORTCODE: LazyLock<Regex> =
@@ -11,6 +12,7 @@ static SHORTCODE: LazyLock<Regex> =
 
 #[derive(Deserialize)]
 struct Codes {
+    emoticon_conversions: HashMap<String, String>,
     codepoint_to_name: HashMap<String, String>,
     name_to_codepoint: HashMap<String, String>,
 }
@@ -24,6 +26,16 @@ pub struct ScheduledEmoji {
 impl ScheduledEmoji {
     pub fn load(path: &Path, url_base: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
         let codes: Codes = serde_json::from_slice(&std::fs::read(path)?)?;
+        if codes.emoticon_conversions.len() != EMOTICON_CONVERSIONS.len()
+            || EMOTICON_CONVERSIONS.iter().any(|&(raw, syntax)| {
+                codes.emoticon_conversions.get(raw).map(String::as_str) != Some(syntax)
+                    || !codes
+                        .name_to_codepoint
+                        .contains_key(&syntax[1..syntax.len() - 1])
+            })
+        {
+            return Err("Unsupported scheduled message emoticon catalog".into());
+        }
         Self::new(codes, url_base).map_err(Into::into)
     }
 
@@ -59,12 +71,26 @@ impl ScheduledEmoji {
         &'a self,
         tx: &Transaction<'_>,
         realm: i32,
+        sender: i32,
         content: &str,
     ) -> Result<Emoji<'a>, Error> {
         let mut emoji = Emoji {
             catalog: Some(self),
-            custom: HashMap::new(),
+            ..Default::default()
         };
+        if EMOTICON_CONVERSIONS
+            .iter()
+            .any(|&(literal, _)| content.contains(literal))
+        {
+            emoji.translate = tx
+                .query_one(
+                    "SELECT translate_emoticons FROM zulip.zerver_userprofile
+                 WHERE id = $1 AND realm_id = $2",
+                    &[&sender, &realm],
+                )
+                .await?
+                .try_get(0)?;
+        }
         let names: Vec<_> = SHORTCODE
             .find_iter(content)
             .map(|token| &content[token.start() + 1..token.end() - 1])
@@ -96,6 +122,7 @@ impl ScheduledEmoji {
 #[derive(Default)]
 pub(super) struct Emoji<'a> {
     catalog: Option<&'a ScheduledEmoji>,
+    translate: bool,
     custom: HashMap<String, Option<String>>,
 }
 
@@ -124,13 +151,34 @@ fn image(html: &mut String, src: &str, syntax: &str) -> Option<()> {
 }
 
 impl Emoji<'_> {
-    pub(super) fn text(&self, html: &mut String, input: &str) -> Option<()> {
+    pub(super) fn text(
+        &self,
+        html: &mut String,
+        input: &str,
+        at_start: bool,
+        at_end: bool,
+    ) -> Option<()> {
         let Some(catalog) = self.catalog else {
+            // A trailing colon would otherwise pass the plain text check.
+            if input.contains("(:") {
+                return None;
+            }
             return super::scheduled_body::plain(html, input);
+        };
+        // Stashed inline elements, including named emoji, are not
+        // terminal symbols for the subsequent emoticon pattern.
+        let render = |html: &mut String, start: usize, end: usize| {
+            catalog.emoticons(
+                html,
+                &input[start..end],
+                self.translate,
+                at_start && start == 0,
+                at_end && end == input.len(),
+            )
         };
         let mut start = 0;
         for token in SHORTCODE.find_iter(input) {
-            unicode(html, &input[start..token.start()], &catalog.unicode)?;
+            render(html, start, token.start())?;
             let syntax = token.as_str();
             let name = &syntax[1..syntax.len() - 1];
             if let Some(url) = self.custom.get(name) {
@@ -148,7 +196,55 @@ impl Emoji<'_> {
             }
             start = token.end();
         }
-        unicode(html, &input[start..], &catalog.unicode)
+        render(html, start, input.len())
+    }
+}
+
+impl ScheduledEmoji {
+    fn emoticons(
+        &self,
+        html: &mut String,
+        input: &str,
+        translate: bool,
+        at_start: bool,
+        at_end: bool,
+    ) -> Option<()> {
+        let mut start = 0;
+        for (index, _) in input.match_indices([':', '(', '<', ';']) {
+            if index < start
+                || (index == start && (index != 0 || !at_start))
+                || input[..index]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !emoticon_terminal(c))
+            {
+                continue;
+            }
+            let Some(&(raw, syntax)) = EMOTICON_CONVERSIONS
+                .iter()
+                .find(|&&(raw, _)| input[index..].starts_with(raw))
+            else {
+                continue;
+            };
+            let end = index + raw.len();
+            if !input[end..]
+                .chars()
+                .next()
+                .map_or(at_end, emoticon_terminal)
+            {
+                continue;
+            }
+            unicode(html, &input[start..index], &self.unicode)?;
+            if translate {
+                // Custom overrides apply to named syntax only.
+                let name = &syntax[1..syntax.len() - 1];
+                span(html, self.names.get(name)?, syntax);
+            } else {
+                html.push_str(if raw == "<3" { "&lt;3" } else { raw });
+            }
+            start = end;
+        }
+        unicode(html, &input[start..], &self.unicode)
     }
 }
 
@@ -186,6 +282,7 @@ mod tests {
 
     fn codes() -> Codes {
         Codes {
+            emoticon_conversions: HashMap::new(),
             codepoint_to_name: HashMap::from([
                 ("1f44d".into(), "thumbs_up".into()),
                 ("2764".into(), "heart".into()),
@@ -255,6 +352,43 @@ mod tests {
             emoji.custom.insert("heart".into(), url.map(str::to_owned));
             assert!(Body::render(":heart:".into(), None, &emoji).is_none());
         }
+    }
+
+    #[test]
+    fn translates_only_between_terminals_and_outside_code() {
+        let mut codes = codes();
+        codes
+            .name_to_codepoint
+            .insert("slight_smile".into(), "1f642".into());
+        codes
+            .name_to_codepoint
+            .insert("neutral".into(), "1f610".into());
+        let catalog = ScheduledEmoji::new(codes, None).unwrap();
+        let mut emoji = Emoji {
+            catalog: Some(&catalog),
+            ..Default::default()
+        };
+        let source = "(: <3 **:)** `(:` (:";
+        assert_eq!(
+            Body::render(source.into(), None, &emoji).unwrap().html,
+            "<p>(: &lt;3 <strong>:)</strong> <code>(:</code> (:</p>"
+        );
+        emoji.translate = true;
+        emoji.custom.insert("heart".into(), None);
+        let smile = r#"<span aria-label="slight smile" class="emoji emoji-1f642" role="img" title="slight smile">:slight_smile:</span>"#;
+        let heart = r#"<span aria-label="heart" class="emoji emoji-2764" role="img" title="heart">:heart:</span>"#;
+        assert_eq!(
+            Body::render(source.into(), None, &emoji).unwrap().html,
+            format!("<p>{smile} {heart} <strong>{smile}</strong> <code>(:</code> {smile}</p>")
+        );
+        assert_eq!(
+            Body::render("x(: (:`x`(: :)(:".into(), None, &emoji)
+                .unwrap()
+                .html,
+            format!("<p>x(: (:<code>x</code>(: {smile}(:</p>")
+        );
+        assert!(Body::render("(:".into(), None, &Emoji::default()).is_none());
+        assert!(Body::render(":|\n:|".into(), None, &emoji).is_none());
     }
 
     #[test]

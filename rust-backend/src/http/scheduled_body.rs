@@ -57,7 +57,7 @@ fn emphasis<'a>(emoji: &Emoji<'_>, html: &mut String, input: &'a str) -> Option<
         return None;
     }
     html.push_str(open);
-    emoji.text(html, span.text)?;
+    emoji.text(html, span.text, true, true)?;
     html.push_str(close);
     Some(span.after)
 }
@@ -85,9 +85,11 @@ fn inline(
     if keycap && line.matches('*').nth(1).is_some() {
         return None;
     }
+    let mut at_start = true;
     while let Some(start) = line.find(|c| matches!(c, '~' | '`' | '[') || (!keycap && c == '*')) {
         let (before, token) = line.split_at(start);
-        emoji.text(html, before)?;
+        emoji.text(html, before, at_start, false)?;
+        at_start = false;
         if let Some(rest) = token.strip_prefix('`') {
             let (code, after) = rest.split_once('`')?;
             if code.is_empty() || code.chars().any(char::is_control) || after.starts_with('`') {
@@ -116,7 +118,7 @@ fn inline(
             }
         }
     }
-    emoji.text(html, line)
+    emoji.text(html, line, at_start, true)
 }
 
 fn document<'a>(content: &'a str, realm_url: Option<&str>) -> Option<(&'a str, String)> {
@@ -259,6 +261,15 @@ impl Body {
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"))
             .peekable();
         while let Some(line) = lines.next() {
+            // Even two lines containing only :| can form a Markdown
+            // table. Its block parser runs before emoticon translation.
+            if line.contains('|')
+                && lines.peek().is_some_and(|next| {
+                    !next.is_empty() && next.bytes().all(|b| matches!(b, b'|' | b':' | b'-' | b' '))
+                })
+            {
+                return None;
+            }
             // A newline can be the whitespace separating an ATX marker
             // from its title, but a blank line ends the block.
             let joined;

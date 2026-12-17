@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyInt, PyString};
 
+use crate::markdown_native_inline::EMOTICON_CONVERSIONS as CONVERSIONS;
 use crate::python_text_bytes::{python_string_bytes, python_string_from_bytes};
 
 #[pyfunction]
@@ -165,21 +166,6 @@ pub(crate) fn select_prepared_emoji_metadata<'py>(
         .and_then(|code| code.cast_into_exact::<PyString>().ok())
         .map(|code| (code, 2)))
 }
-
-const CONVERSIONS: &[(&str, &str)] = &[
-    (":)", ":slight_smile:"),
-    ("(:", ":slight_smile:"),
-    (":(", ":frown:"),
-    ("<3", ":heart:"),
-    (":|", ":neutral:"),
-    (":/", ":confused:"),
-    (";)", ":wink:"),
-    (":D", ":smile:"),
-    (":o", ":open_mouth:"),
-    (":O", ":open_mouth:"),
-    (":p", ":stuck_out_tongue:"),
-    (":P", ":stuck_out_tongue:"),
-];
 
 fn translate_known_emoticons(mut text: String) -> String {
     for (from, to) in CONVERSIONS {

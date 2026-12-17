@@ -1325,14 +1325,15 @@ def check_accounting(
             is_realm_public=None,
         )
         try:
-            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket:"
+            assert not owner.user.translate_emoticons
+            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)"
             write("PATCH", detail, upstream, update, content=link)
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
             assert (
                 row.rendered_content
                 == f'<h3><a href="user_uploads/{file.path_id}">file</a></h3>\n<hr>\n<p>Quota '
-                '<span aria-label="rocket" class="emoji emoji-1f680" role="img" title="rocket">:rocket:</span></p>'
+                '<span aria-label="rocket" class="emoji emoji-1f680" role="img" title="rocket">:rocket:</span> :)</p>'
             )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
@@ -1672,7 +1673,8 @@ def exercise(
             cancel(proxy, owner, events, id)
             attachment.owner = owner.user
             attachment.save(update_fields=["owner"])
-            caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___\n🚀 :rocket: `:rocket:`"
+            assert not owner.user.translate_emoticons
+            caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___\n🚀 :rocket: `:rocket:` <3 (:"
             created = request(
                 proxy,
                 owner,
@@ -1697,7 +1699,7 @@ def exercise(
             assert row.rendered_content == (
                 "<h2><strong><em>گزارش</em></strong> "
                 f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</h2>\n<hr>\n'
-                f"<p>{rocket} {rocket} <code>:rocket:</code></p>"
+                f"<p>{rocket} {rocket} <code>:rocket:</code> &lt;3 (:</p>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             emoji_results = []
@@ -1713,13 +1715,17 @@ def exercise(
             try:
                 url = get_emoji_url("test.png", realm_id)
                 image = f'<img alt=":rocket:" class="emoji" src="{url}" title="rocket">'
+                smile = '<span aria-label="slight smile" class="emoji emoji-1f642" role="img" title="slight smile">:slight_smile:</span>'
                 for path, expected in ((WEB, image), (API, rocket)):
+                    owner.user.translate_emoticons = path == WEB
+                    owner.user.save(update_fields=["translate_emoticons"])
+                    face = smile if owner.user.translate_emoticons else ":)"
                     if path == API:
                         custom.deactivated = True
                         custom.save(update_fields=["deactivated"])
                     active = get_name_keyed_dict_for_active_realm_emoji(realm_id)
                     assert ("rocket" in active) == (expected == image)
-                    content = "**:rocket:** 🚀 :unknown_emoji: `🚀`"
+                    content = "**:rocket:** 🚀 :unknown_emoji: `🚀 :)` :)"
                     response = request(
                         proxy,
                         owner,
@@ -1734,10 +1740,12 @@ def exercise(
                     assert not row.attachment_set.exists()
                     assert (
                         row.rendered_content
-                        == f"<p><strong>{expected}</strong> {rocket} :unknown_emoji: <code>🚀</code></p>"
+                        == f"<p><strong>{expected}</strong> {rocket} :unknown_emoji: <code>🚀 :)</code> {face}</p>"
                     )
                     announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             finally:
+                owner.user.translate_emoticons = False
+                owner.user.save(update_fields=["translate_emoticons"])
                 custom.delete()
                 cancel(proxy, owner, events, id)
         finally:

@@ -861,12 +861,21 @@ write. They override standard shortcodes. Unicode characters retain
 their standard names. Inline code preserves the original syntax.
 Ambiguous asterisk keycaps next to emphasis still go to Django.
 
+The listener verifies all 12 emoticon conversions against the same
+catalog at startup. When text includes a possible emoticon, the writer
+reads `zerver_userprofile.translate_emoticons` for the sender. A
+translated smile or heart always uses the standard Unicode emoji.
+With translation off, Rust preserves the text and escapes HTML. Without
+the catalog, possible translations such as a trailing `(:` go to Django.
+
 nginx forwards unsupported shapes to Django. Checks that depend on the
 account or locked job run after authentication and before charging quota
 or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-writes-reads-and-rollback)
 with `--direct-writes` on an exclusive disposable database. It temporarily
-changes DM policies and adds a ticket linkifier in the synthetic realm,
-restoring both on exit. Use a realm with one active generic bot and no
+changes DM policies, toggles the sender's emoticon setting, and adds a
+ticket linkifier and a custom emoji in the synthetic realm. It restores
+these settings on exit. Start with emoticon translation off for Hamlet.
+Use a realm with one active generic bot and no
 pending messages for the bot. The group rejection cases need an unused
 DM group consisting of Hamlet, Cordelia and the first three other active
 humans by ID. They delete only the synthetic group and its recipient
