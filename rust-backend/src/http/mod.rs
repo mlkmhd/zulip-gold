@@ -96,6 +96,7 @@ mod presence_write;
 mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
 mod avatar_reset;
+mod bot_settings_write;
 mod local_storage;
 mod profile_field_write;
 #[doc(hidden)]
@@ -225,6 +226,7 @@ pub struct UserReadConfig<'a> {
     pub profile_data_writes: bool,
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
+    pub bot_settings_cache_manifest: Option<&'a Path>,
     pub realm_settings_cache_manifest: Option<&'a Path>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
     pub user_name_cache_manifest: Option<&'a Path>,
@@ -313,6 +315,10 @@ pub async fn router_with_user_reads(
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
     let realm_asset_reads = config.realm_asset_policy.is_some();
+    let bot_settings_writes = config.bot_settings_cache_manifest.is_some();
+    if bot_settings_writes && config.own_profile_rehearsal.is_none() {
+        return Err("Bot settings writes require ZULIP_RUST_OWN_PROFILE_PILOT_DIR".into());
+    }
     let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
     let user_name_writes = config.user_name_cache_manifest.is_some();
@@ -546,6 +552,7 @@ pub async fn router_with_user_reads(
                 || attachment_urls
                 || realm_export_writes
                 || realm_export_deletes
+                || bot_settings_writes
                 || realm_settings_writes
                 || realm_asset_writes
                 || user_name_writes
@@ -1348,6 +1355,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(avatar_reset::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(avatar_reset::SESSION_PATH, write);
+        }
+    }
+    if bot_settings_writes {
+        let write = axum::routing::patch(user_reads::update_bot_settings)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(bot_settings_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(bot_settings_write::SESSION_PATH, write);
         }
     }
     if realm_settings_writes {

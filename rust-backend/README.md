@@ -2925,6 +2925,22 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Update bot default channels through Rust
+
+Set `ZULIP_RUST_BOT_SETTINGS_CACHE_MANIFEST` and
+`ZULIP_RUST_OWN_PROFILE_PILOT_DIR` to enable PATCH on
+`/api/v1/bots/{id}` and its browser alias. Authorized users can set or
+clear the bot's default sending and event registration channels and
+update its public-channel setting. Each setting records an audit and
+publishes a bot update. When a selected channel is private, only the bot
+owner receives that update. Django handles other bot settings, avatar
+uploads and channel access through permission groups.
+
+Enable `bot-settings-write-map.conf` and `bot-settings-write-routes.conf`
+together. Run `check_realm_domain_writes.py --bot-settings-write` in a
+private fixture to rehearse both aliases, cache refresh, event audiences,
+audits and routing rollback.
+
 ## Update boolean organization settings through Rust
 
 Set `ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST` to opt in to
