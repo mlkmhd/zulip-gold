@@ -14080,3 +14080,27 @@ emoji and events with 24 warmed samples per route. API creation took
 a median 16.87 ms in Rust and 31.31 ms in Django. Session edits took
 16.03 ms and 32.69 ms respectively. The Rust test run overlapped the
 start of the benchmark, so these timings are indicative.
+
+### Extra request parameters on scheduled writes
+
+The HTTP writer now reports ignored query and form fields on success,
+including duplicate names and non-ASCII keys. Only creation consumes
+`read_by_sender`. Django's middleware reads `client` before dispatch
+unpacks a PATCH body. The replay verified that a body-only client
+was ignored and that a query client took precedence on rescheduling.
+Method overrides on physical POST requests still require Django.
+
+Both aliases passed the TLS replay, including errors without an
+ignored-field list, an edit with no recognized changes, unchanged
+read state, the saved client, owner events and rollback. Channel mode
+covered 463 requests with 150 private events and reschedule-only mode
+covered 116 requests with 16 events. There were 51 Redis charges and
+51 activity entries for 51 requests with 24 successful owner events.
+
+Both Clippy configurations, focused type and lint checks, 367 Rust
+tests (17 ignored) and 311 serial Django tests passed. A local
+benchmark checked the upstream, ignored names, database changes and
+events over 24 warmed samples per route. Median API creation took
+13.45 ms in Rust and 37.13 ms in Django. Session edits took 14.31 ms
+and 36.41 ms respectively. The Rust suite overlapped the start of
+the benchmark, so the timings are indicative.

@@ -780,7 +780,8 @@ reloading. The sample map is scoped to the staging realm host.
 
 The pilot accepts form-encoded PATCH requests that change only
 `scheduled_delivery_timestamp` to an integer within Django's datetime
-range. An unsupported request shape takes nginx's named internal
+range. Unrecognized parameters appear in the success response under
+`ignored_parameters_unsupported`. An unsupported request shape takes nginx's named internal
 redirect to Django before Rust authenticates, records activity, or
 writes. A RabbitMQ confirmation failure can return an error after the
 reschedule commits.
@@ -807,6 +808,12 @@ Django. With it, Rust checks the delivery address during lookup and
 rejects unlisted foreign IDs as invalid. After checking visibility
 and account status, it uses public addresses to exempt configured
 bots from the single-realm rule for conversations.
+
+On success, the writer lists unsupported query and form parameters
+once each, in sorted order. Errors omit this list. Only creation reads
+`read_by_sender`. A PATCH uses `client` from the query string or the
+user agent. A body-only `client` is reported as ignored on PATCH.
+POST requests with a method override still go to Django.
 
 Rust checks for empty edits and required fields on a type change before
 validating the delivery time. It checks the recipient shape after the

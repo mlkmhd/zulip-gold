@@ -2215,7 +2215,9 @@ async fn respond_with_target(
                     eprintln!("Could not confirm notification for scheduled message {id}: {error}");
                     ApiError::NotificationUnavailable
                 })?;
-                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{fields}}}\n"));
+                let processed = scheduled_messages::processed_parameters(&form, input.id.is_none());
+                let extra = ignored_parameters(&form, &processed);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{fields}{extra}}}\n"));
             }
             if let WriteOperation::RescheduleMessage { id, timestamp } = write {
                 let deliver_at = delivery_time(timestamp)?;
@@ -2268,7 +2270,9 @@ async fn respond_with_target(
                         eprintln!("Could not confirm notification for scheduled message {id}: {error}");
                         ApiError::NotificationUnavailable
                     })?;
-                return Ok("{\"result\":\"success\",\"msg\":\"\"}\n".to_owned());
+                let processed = scheduled_messages::processed_parameters(&form, false);
+                let extra = ignored_parameters(&form, &processed);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let WriteOperation::DeleteScheduledJob(kind, id) = write {
                 let id = id.ok_or(ApiError::ScheduledJobNotFound(kind))?;

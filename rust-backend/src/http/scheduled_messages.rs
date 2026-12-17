@@ -25,6 +25,7 @@ pub(super) const REMINDER_DETAIL_PATH: &str = "/api/v1/reminders/{id}";
 pub(super) const SESSION_REMINDER_DETAIL_PATH: &str = "/json/reminders/{id}";
 const STREAM: i16 = 2;
 const DELIVERY_TIMESTAMP: &str = "scheduled_delivery_timestamp";
+const MESSAGE_FIELDS: &[&str] = &["content", "to", "topic", "subject", "type"];
 const SELECT_JOB_FIELDS: &str = "
     SELECT m.id, m.subject, m.content, m.rendered_content, m.failed,
            m.reminder_target_message_id, r.type AS recipient_type, r.type_id AS recipient_type_id,
@@ -51,14 +52,24 @@ pub(super) async fn write_form(request: Request) -> Option<Form> {
 }
 
 pub(super) fn reschedule_timestamp(form: &Form) -> Option<i64> {
-    if form.post_value("client").is_some()
-        || !form
-            .ignored_parameters(&[DELIVERY_TIMESTAMP, "client"])
-            .is_empty()
-    {
+    // Unknown parameters do not turn a time change into a content edit.
+    if MESSAGE_FIELDS.iter().any(|name| form.value(name).is_some()) {
         return None;
     }
     timestamp(form)
+}
+
+pub(super) fn processed_parameters(form: &Form, creating: bool) -> Vec<&'static str> {
+    let mut fields = MESSAGE_FIELDS.to_vec();
+    fields.push(DELIVERY_TIMESTAMP);
+    if creating {
+        fields.push("read_by_sender");
+    }
+    // Middleware reads the client before Django unpacks a PATCH body.
+    if creating || form.has_query_client() {
+        fields.push("client");
+    }
+    fields
 }
 
 pub(super) fn timestamp(form: &Form) -> Option<i64> {

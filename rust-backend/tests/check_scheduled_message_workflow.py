@@ -158,15 +158,29 @@ def edit(
     when: int,
     upstream: str,
 ) -> APIScheduledDirectMessageDict:
+    from zerver.models import ScheduledMessage
+
     result = request(
         proxy,
         owner,
         "PATCH",
         f"{WEB}/{id}",
         upstream,
-        body=urlencode({"content": content, "scheduled_delivery_timestamp": when}),
+        body=urlencode(
+            {
+                "content": content,
+                "scheduled_delivery_timestamp": when,
+                "read_by_sender": "invalid",
+                "client": "ZulipMigration",
+            }
+        ),
     )
-    assert json.loads(result[1]) == OK
+    assert json.loads(result[1]) == {
+        **OK,
+        "ignored_parameters_unsupported": ["client", "read_by_sender"],
+    }
+    row = ScheduledMessage.objects.select_related("sending_client").get(id=id)
+    assert row.sending_client.name == "ZulipMobile" and row.read_by_sender
     result_card = card(id, owner, peer, content, when)
     announce(events, {"op": "update", "scheduled_message": result_card})
     return result_card
@@ -187,6 +201,8 @@ def reschedule(
     for path in (API, WEB):
         detail = f"{path}/{id}?client=ZulipMigration"
         body = urlencode({"scheduled_delivery_timestamp": when})
+        if path == API:
+            body += "&client=unused&extra=1&extra=2&read_by_sender=false"
         denied = request(proxy, peer, "PATCH", detail, upstream, body=body, status=404)
         assert json.loads(denied[1]) == {
             "result": "error",
@@ -230,9 +246,11 @@ def reschedule(
             delivered=False, failed=True, failure_message="Synthetic failure"
         )
         success = request(proxy, owner, "PATCH", detail, upstream, body=body)
-        assert json.loads(success[1]) == OK
+        expected = {**OK, "ignored_parameters_unsupported": ["extra", "read_by_sender"]}
+        assert json.loads(success[1]) == (expected if path == API else OK)
         row = ScheduledMessage.objects.select_related("sending_client").get(id=id)
         assert row.failure_message is None and row.sending_client.name == "ZulipMigration"
+        assert row.read_by_sender
         announce(events, {"op": "update", "scheduled_message": card(id, owner, peer, EDITED, when)})
         responses.extend((denied, past, already_sent, success))
     return tuple(responses)
@@ -1529,7 +1547,9 @@ def check_accounting(
             to=json.dumps([peer.id]),
             content=INITIAL,
             scheduled_delivery_timestamp=int(time()) + 86400,
+            extra="unknown",
         )
+        assert json.loads(created[1])["ignored_parameters_unsupported"] == ["extra"]
         id = json.loads(created[1])["scheduled_message_id"]
         row = ScheduledMessage.objects.get(id=id, sender=owner.user)
         announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
@@ -1608,7 +1628,8 @@ def check_accounting(
             assert not owner.user.translate_emoticons
             link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)\n\nA | B\n--|--\nx|y\n\n    :rocket:"
             link += "\n~~~text\n<file>\n~~~"
-            write("PATCH", detail, upstream, update, content=link)
+            reply = write("PATCH", detail, upstream, update, content=link, client="unused", extra=1)
+            assert json.loads(reply[1]) == {**OK, "ignored_parameters_unsupported": ["extra"]}
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
             assert (
@@ -1737,8 +1758,20 @@ def exercise(
                 "scheduled_delivery_timestamp": when,
             }
         )
-        result = request(proxy, owner, "POST", WEB, upstream, body=body)
+        result = request(
+            proxy,
+            owner,
+            "POST",
+            WEB + "?z=1&extra=2",
+            upstream,
+            body=body + "&" + urlencode({"extra": "3", "a": "yes", "موضوع": "test"}),
+        )
         id = json.loads(result[1])["scheduled_message_id"]
+        assert json.loads(result[1]) == {
+            **OK,
+            "scheduled_message_id": id,
+            "ignored_parameters_unsupported": ["a", "extra", "z", "موضوع"],
+        }
         row = ScheduledMessage.objects.get(id=id, sender=owner.user)
         assert not row.read_by_sender
         assert row.rendered_content == "<p>سلام <strong>دنیا</strong>.</p>"
@@ -1746,6 +1779,21 @@ def exercise(
         announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
         detail = f"{API}/{id}"
         invalid = invalid_inputs(proxy, owner, peer, events, when, upstream, id, channel=False)
+        ignored = request(
+            proxy,
+            owner,
+            "PATCH",
+            detail,
+            upstream,
+            body="read_by_sender=invalid&extra=1",
+            status=400,
+        )
+        assert json.loads(ignored[1]) == {
+            "result": "error",
+            "msg": "Nothing to change",
+            "code": "BAD_REQUEST",
+        }
+        events.assert_empty()
         denied = request(proxy, peer, "PATCH", detail, upstream, body="content=denied", status=404)
         past = request(
             proxy,
@@ -2149,6 +2197,7 @@ def exercise(
         return [
             *invalid,
             *rendered_edits,
+            ignored,
             denied,
             past,
             sent,

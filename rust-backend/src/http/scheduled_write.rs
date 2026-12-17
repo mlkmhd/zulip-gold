@@ -51,21 +51,8 @@ pub(super) struct ScheduledWrite {
 
 impl ScheduledWrite {
     pub fn from_form(form: &Form, id: Option<i64>, config: ScheduledWriteConfig) -> Option<Self> {
-        if !form
-            .ignored_parameters(&[
-                "content",
-                "to",
-                "topic",
-                "subject",
-                "type",
-                "scheduled_delivery_timestamp",
-                "client",
-                "read_by_sender",
-            ])
-            .is_empty()
-            || (id.is_some()
-                && (form.value("read_by_sender").is_some() || form.post_value("client").is_some()))
-        {
+        // A physical POST can override the method before endpoint dispatch.
+        if id.is_none() && form.post_value("method").is_some() {
             return None;
         }
         let timestamp = match form.value("scheduled_delivery_timestamp") {
@@ -108,7 +95,7 @@ impl ScheduledWrite {
                 },
             ),
         };
-        let read_by_sender = match form.value("read_by_sender") {
+        let read_by_sender = match form.value("read_by_sender").filter(|_| id.is_none()) {
             Some(raw) => {
                 let ScheduledArgument::Boolean(value) =
                     scheduled_input::parse(raw, ArgumentKind::Boolean)?
@@ -608,19 +595,60 @@ impl Prepared<'_, Resolved> {
 mod tests {
     use super::*;
 
+    fn config(channels: bool) -> ScheduledWriteConfig {
+        ScheduledWriteConfig {
+            max_message_length: 10000,
+            channels,
+            cross_realm_bot_emails: None,
+            realm_urls: Default::default(),
+            emoji: None,
+        }
+    }
+
     fn parse(query: &str, channels: bool, id: Option<i64>) -> Option<ScheduledWrite> {
         let form = Form::from_query(Some(query)).ok()?;
-        ScheduledWrite::from_form(
-            &form,
-            id,
-            ScheduledWriteConfig {
-                max_message_length: 10000,
-                channels,
-                cross_realm_bot_emails: None,
-                realm_urls: Default::default(),
-                emoji: None,
-            },
-        )
+        ScheduledWrite::from_form(&form, id, config(channels))
+    }
+
+    #[test]
+    fn extra_parameters_do_not_mask_edits() {
+        let timestamp = "scheduled_delivery_timestamp=2000000000";
+        for field in ["topic", "subject", "type", "content", "to"] {
+            let query = format!("{timestamp}&extra=1&{field}=");
+            let form = Form::from_query(Some(&query)).ok().unwrap();
+            assert!(scheduled_messages::reschedule_timestamp(&form).is_none());
+        }
+        let query = format!("{timestamp}&read_by_sender=invalid&extra=1");
+        let form = Form::from_query(Some(&query)).ok().unwrap();
+        assert_eq!(
+            scheduled_messages::reschedule_timestamp(&form),
+            Some(2000000000)
+        );
+        let input = parse("content=hi&read_by_sender=invalid", true, Some(1)).unwrap();
+        assert_eq!(input.read_by_sender, None);
+        assert!(
+            parse(
+                &format!("type=direct&content=hi&to=[1]&{query}"),
+                true,
+                None
+            )
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn method_override_stays_on_django_and_patch_client_is_query_only() {
+        use axum::{body::Body, http::Request};
+        let request = Request::builder()
+            .header("content-type", "application/x-www-form-urlencoded")
+            .method("POST")
+            .body(Body::from("method=GET&type=direct&content=hi&to=[1]&scheduled_delivery_timestamp=2000000000&client=ignored"))
+            .unwrap();
+        let form = scheduled_messages::write_form(request).await.unwrap();
+        assert!(ScheduledWrite::from_form(&form, None, config(true)).is_none());
+        let processed = scheduled_messages::processed_parameters(&form, false);
+        let ignored: Vec<_> = form.ignored_parameters(&processed).into_iter().collect();
+        assert_eq!(ignored, ["client", "method"]);
     }
 
     #[test]
