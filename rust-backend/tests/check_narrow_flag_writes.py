@@ -43,6 +43,7 @@ def exercise(
     )
     from zerver.models import Message, Recipient, Subscription, UserMessage
     from zerver.models.clients import get_client
+    from zerver.models.recipients import get_or_create_direct_message_group
 
     realm = admin.user.realm
     client = get_client("website")
@@ -63,12 +64,12 @@ def exercise(
         "ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE": str(lowercase),
     }
 
-    def message(topic: str) -> Message:
+    def message(topic: str, direct_recipient: int | None = None) -> Message:
         return Message.objects.create(
             sender=admin.user,
             realm=realm,
-            recipient_id=channel.recipient_id,
-            is_channel_message=True,
+            recipient_id=channel.recipient_id if direct_recipient is None else direct_recipient,
+            is_channel_message=direct_recipient is None,
             subject=topic,
             content="Original narrow flag proof",
             rendered_content="<p>Original narrow flag proof</p>",
@@ -79,6 +80,13 @@ def exercise(
 
     first, middle, last = (message(name) for name in ("First", "Middle", "Last"))
     ids = [row.id for row in (first, middle, last)]
+    direct_recipient = get_or_create_direct_message_group([admin.id, member.id]).recipient_id
+    assert direct_recipient is not None
+    direct = message(Message.DM_TOPIC, direct_recipient)
+    direct_flags = int(UserMessage.flags.is_private) | int(UserMessage.flags.read)
+    direct_receipt = UserMessage.objects.create(
+        user_profile=member.user, message=direct, flags=direct_flags
+    )
     owned = UserMessage.objects.filter(user_profile=member.user, message_id__in=ids)
     stats = UserCount.objects.filter(
         user=member.user,
@@ -117,6 +125,7 @@ def exercise(
         oldest: bool = False,
         newest: bool = False,
         status: int = 200,
+        narrow: list[dict[str, object]] | None = None,
     ) -> float:
         auth = member.basic if base == API else member.web
         quota = counter.sample()
@@ -135,7 +144,11 @@ def exercise(
                     "num_before": before,
                     "num_after": after,
                     "include_anchor": json.dumps(include),
-                    "narrow": json.dumps([{"operator": "channel", "operand": channel.id}]),
+                    "narrow": json.dumps(
+                        [{"operator": "channel", "operand": channel.id}]
+                        if narrow is None
+                        else narrow
+                    ),
                 }
             ),
         )
@@ -267,6 +280,35 @@ def exercise(
             middle.id: DEFAULT_HISTORICAL_FLAGS & ~read,
             last.id: read | star,
         }
+        dm_narrow = [{"operator": "dm", "operand": [admin.id]}]
+        request(
+            API,
+            upstream,
+            "starred",
+            "add",
+            direct.id,
+            0,
+            0,
+            processed=[direct.id],
+            changed=[direct.id],
+            narrow=dm_narrow,
+        )
+        direct_receipt.refresh_from_db()
+        assert int(direct_receipt.flags) == direct_flags | star
+        request(
+            WEB,
+            upstream,
+            "starred",
+            "remove",
+            direct.id,
+            0,
+            0,
+            processed=[direct.id],
+            changed=[direct.id],
+            narrow=dm_narrow,
+        )
+        direct_receipt.refresh_from_db()
+        assert int(direct_receipt.flags) == direct_flags
         samples = [
             request(
                 API if iteration % 2 == 0 else WEB,
@@ -311,10 +353,10 @@ def exercise(
             processed=[first.id],
             changed=[],
         )
-        counter.verify_total(27)
+        counter.verify_total(31)
         activity.assert_empty()
         events.assert_empty()
-        assert events.count == 25
+        assert events.count == 29
         print(
             f"{proxy.requests} narrow flag TLS requests, {activity.count} quota charges and activities, "
             f"{events.count} ordered owner events"
@@ -322,7 +364,7 @@ def exercise(
         print(f"Median warmed narrow flag POST: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms")
     finally:
         restore_stats()
-        Message.objects.filter(id__in=ids).delete()
+        Message.objects.filter(id__in=[*ids, direct.id]).delete()
         recipient = channel.recipient_id
         channel.delete()
         Recipient.objects.filter(id=recipient).delete()

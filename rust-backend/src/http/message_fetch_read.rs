@@ -12,6 +12,7 @@ use crate::{
 };
 
 use super::{
+    dm_recipient::find_group_recipient,
     form::Form,
     message_access::VISIBLE_MESSAGES,
     narrow_matches::Term,
@@ -105,6 +106,7 @@ enum Channel {
 #[derive(Default)]
 struct Narrow {
     channel: Option<Channel>,
+    direct: Option<Vec<i32>>,
     topic: Option<String>,
 }
 
@@ -112,6 +114,7 @@ struct Scope<'a> {
     recipient: Option<i32>,
     topic: Option<&'a str>,
     include_history: bool,
+    empty: bool,
 }
 
 impl Narrow {
@@ -137,6 +140,13 @@ impl Narrow {
                     };
                     filter.channel = Some(channel);
                 }
+                "dm" | "pm-with" if filter.direct.is_none() => {
+                    let ids = serde_json::from_value::<Vec<i32>>(operand).ok()?;
+                    if ids.is_empty() {
+                        return None;
+                    }
+                    filter.direct = Some(ids);
+                }
                 "topic" if filter.topic.is_none() => {
                     let topic = operand.as_str()?;
                     if topic.contains('\0') {
@@ -151,6 +161,9 @@ impl Narrow {
                 _ => return None,
             }
         }
+        if filter.direct.is_some() && (filter.channel.is_some() || filter.topic.is_some()) {
+            return None;
+        }
         Some(filter)
     }
 
@@ -160,6 +173,7 @@ impl Narrow {
         viewer: i32,
         realm: i32,
     ) -> Result<Option<Scope<'_>>, Error> {
+        let mut empty = false;
         let (recipient, include_history) = if let Some(channel) = &self.channel {
             let id = match channel {
                 Channel::Id(id) => *id,
@@ -185,12 +199,28 @@ impl Narrow {
                 return Ok(None);
             };
             (Some(row.try_get(0)?), row.try_get(1)?)
+        } else if let Some(requested) = &self.direct {
+            let mut members = requested.clone();
+            members.push(viewer);
+            members.sort_unstable();
+            members.dedup();
+            let known: i64 = transaction.query_one(
+                "SELECT count(*) FROM zulip.zerver_userprofile WHERE id = ANY($1::integer[]) AND realm_id = $2",
+                &[&members, &realm],
+            ).await?.try_get(0)?;
+            if known as usize != members.len() {
+                return Ok(None);
+            }
+            let recipient = find_group_recipient(transaction, &members).await?;
+            empty = recipient.is_none();
+            (recipient, false)
         } else {
             (None, false)
         };
         Ok(Some(Scope {
             recipient,
             include_history,
+            empty,
             topic: self.topic.as_deref(),
         }))
     }
@@ -357,7 +387,7 @@ impl Selection {
             return Ok(None);
         };
         let cutoff = visibility_cutoff(transaction, realm).await?;
-        let (window, anchor) = match &self.request {
+        let (mut window, anchor) = match &self.request {
             Request::Ids(ids) => (
                 Window {
                     ids: ids.iter().copied().filter(|id| *id >= cutoff).collect(),
@@ -375,6 +405,9 @@ impl Selection {
                 (window, Some(anchor))
             }
         };
+        if scope.empty {
+            window.ids.clear();
+        }
         static PAYLOAD: LazyLock<String> = LazyLock::new(|| {
             format!(
                 "{VISIBLE_MESSAGES}{}
@@ -464,6 +497,15 @@ async fn select_window(
     anchor: i64,
     scope: &Scope<'_>,
 ) -> Result<Window, Error> {
+    if scope.empty {
+        return Ok(Window {
+            ids: Vec::new(),
+            found_anchor: false,
+            found_oldest: anchor == 0 || range.before > 0,
+            found_newest: anchor >= NEWEST || range.after > 0,
+            history_limited: false,
+        });
+    }
     let source = if scope.include_history {
         CHANNEL_HISTORY_SCOPE
     } else {
@@ -576,6 +618,9 @@ async fn first_unread(
     realm: i32,
     scope: &Scope<'_>,
 ) -> Result<i64, Error> {
+    if scope.empty {
+        return Ok(NEWEST);
+    }
     static SQL: LazyLock<String> = LazyLock::new(|| {
         format!(
             "{RECEIPT_SCOPE}

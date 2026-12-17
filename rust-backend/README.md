@@ -2012,8 +2012,8 @@ The listener skips unsubscribed channels and supplies conversation, topic
 visibility and mention details in the owner's event. Unsupported flags
 and invalid forms go to Django.
 
-The `/narrow` variants share the message page selector for receipt history
-and accessible channel or topic history. They apply the flag change to
+The `/narrow` variants share the message page selector for receipt history,
+direct conversations and accessible channel or topic history. They apply the flag change to
 the selected IDs and return the processed and updated counts, the first
 and last processed IDs and the window boundaries.
 
@@ -2195,7 +2195,9 @@ Remove the route include and reload nginx to restore Django.
 Set `ZULIP_RUST_MESSAGE_FETCH_READ=1` for `GET` and `HEAD` on
 `/api/v1/messages` and the signed-session web alias. The listener serves
 explicit message IDs and numeric, oldest, newest or first-unread anchors
-for the caller's receipt history. A channel or topic narrow can also
+for the caller's receipt history. The `dm` and `pm-with` filters accept
+lists of user IDs in the requester's organization and select the exact
+conversation. A channel or topic narrow can also
 select accessible channel history. First-unread selection applies muted
 channels and topic preferences, matching the channel-specific rule. The listener reuses
 dedicated read connections and builds each response in one

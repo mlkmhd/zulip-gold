@@ -37,14 +37,20 @@ def exercise(
 
     from zerver.lib.streams import create_stream_if_needed
     from zerver.models import (
+        DirectMessageGroup,
         Message,
         NamedUserGroup,
         Recipient,
         Subscription,
         UserMessage,
+        UserProfile,
         UserTopic,
     )
     from zerver.models.clients import get_client
+    from zerver.models.recipients import (
+        get_direct_message_group_hash,
+        get_or_create_direct_message_group,
+    )
 
     realm = admin.user.realm
     initial_cutoff = realm.first_visible_message_id
@@ -86,6 +92,12 @@ def exercise(
     ]
     hidden = message(private.recipient_id, "Hidden")
     all_ids = [item.id for item in (earlier, first, middle, last, historical, hidden)]
+    recipient = get_or_create_direct_message_group([admin.id, member.id]).recipient_id
+    direct_ids = [message(recipient, Message.DM_TOPIC).id for _ in range(2)]
+    Message.objects.filter(id__in=direct_ids).update(is_channel_message=False)
+    direct_receipts = UserMessage.objects.filter(
+        user_profile=member.user, message_id__in=direct_ids
+    )
     UserMessage.objects.create(user_profile=member.user, message=earlier, flags=0)
     UserMessage.objects.create(
         user_profile=member.user, message=first, flags=UserMessage.flags.read
@@ -288,6 +300,72 @@ def exercise(
         samples = [
             request(API, upstream, {"anchor": "newest", "num_before": 2})[1] for _ in range(6)
         ]
+        try:
+            for i, id in enumerate(direct_ids):
+                flags = UserMessage.flags.is_private | (UserMessage.flags.read if i == 0 else 0)
+                UserMessage.objects.create(user_profile=member.user, message_id=id, flags=flags)
+            params = {
+                "anchor": "oldest",
+                "num_after": 4,
+                "narrow": json.dumps([{"operator": "dm", "operand": [admin.id]}]),
+            }
+            data, _ = request(API, upstream, params)
+            assert ids(data) == direct_ids and data["found_newest"]
+            data, _ = request(
+                WEB,
+                upstream,
+                {
+                    "anchor": "first_unread",
+                    "num_before": 1,
+                    "narrow": json.dumps(
+                        [{"operator": "pm-with", "operand": [member.id, admin.id, admin.id]}]
+                    ),
+                },
+            )
+            assert ids(data) == direct_ids and data["anchor"] == direct_ids[-1]
+            data, _ = request(
+                WEB,
+                upstream,
+                {
+                    "message_ids": json.dumps([*direct_ids, first.id]),
+                    "narrow": params["narrow"],
+                },
+            )
+            assert ids(data) == direct_ids
+            request(API, upstream, params, method="HEAD")
+            unused_group = list(
+                UserProfile.objects.filter(
+                    realm=realm,
+                    is_active=True,
+                    is_bot=False,
+                    role=UserProfile.ROLE_MEMBER,
+                ).values_list("id", flat=True)
+            )
+            assert not DirectMessageGroup.objects.filter(
+                huddle_hash=get_direct_message_group_hash([member.id, *unused_group])
+            ).exists()
+            empty, _ = request(
+                WEB,
+                upstream,
+                {
+                    "anchor": "first_unread",
+                    "num_before": 1,
+                    "narrow": json.dumps([{"operator": "dm", "operand": unused_group}]),
+                },
+            )
+            assert ids(empty) == [] and empty["found_oldest"] and empty["found_newest"]
+            request(
+                API,
+                fallback,
+                {
+                    "anchor": "newest",
+                    "num_before": 4,
+                    "narrow": json.dumps([{"operator": "dm", "operand": [2147483647]}]),
+                },
+                status=400,
+            )
+        finally:
+            direct_receipts.delete()
         return median(samples[2:])
 
     try:
@@ -306,7 +384,7 @@ def exercise(
         proxy.disable_route(ROUTES)
         ready(proxy.django_address)
         request(WEB, proxy.django_address, {"anchor": "newest", "num_before": 2})
-        counter.verify_total(45)
+        counter.verify_total(57)
         activity.assert_empty()
         events.assert_empty()
         print(
@@ -317,7 +395,7 @@ def exercise(
         UserMessage.objects.bulk_update(prior_unread, ["flags"])
         realm.first_visible_message_id = initial_cutoff
         realm.save(update_fields=["first_visible_message_id"])
-        Message.objects.filter(id__in=all_ids).delete()
+        Message.objects.filter(id__in=[*all_ids, *direct_ids]).delete()
         for channel in (public, private):
             recipient = channel.recipient_id
             channel.delete()
