@@ -28,6 +28,7 @@ use super::invite_resend;
 use super::local_images;
 use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
+use super::realm_emoji_upload;
 use super::realm_settings_write::{self, Change as RealmSettingsChange};
 use super::user_deactivate::{self, Target as DeactivationTarget};
 use super::user_name_write::{self, Change as UserNameChange};
@@ -169,6 +170,7 @@ enum Endpoint {
     GroupMembershipWrite,
     RealmPlaygrounds,
     RealmEmoji,
+    RealmEmojiUpload,
     CustomProfileFields,
     ProfileData,
     NavigationViews,
@@ -277,6 +279,7 @@ enum WriteOperation<'a> {
     ProfileField(&'a ProfileFieldChange),
     ProfileData(&'a ProfileDataChange),
     DeactivateEmoji(&'a str),
+    UploadEmoji(&'a realm_emoji_upload::Input),
     RevokeInvitation(InviteKind, i64),
     DeactivateUser(DeactivationTarget),
     ReactivateUser(i32),
@@ -370,6 +373,7 @@ impl WriteOperation<'_> {
                 | Self::ReactivateUser(_)
                 | Self::ResendInvite(_)
                 | Self::WriteChannelMutation(ChannelMutationChange::UploadIcon { .. })
+                | Self::UploadEmoji(_)
                 | Self::UploadAvatar(_)
                 | Self::CreateMultiuseInvite(_)
                 | Self::WriteDevice(_)
@@ -428,6 +432,7 @@ impl Endpoint {
                 unreachable!("device writes select the activity name")
             }
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
+            Self::RealmEmojiUpload => "upload_emoji",
             Self::RealmEmoji => "list_emoji",
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
             Self::ProfileData => unreachable!("profile data writes select the activity name"),
@@ -702,6 +707,7 @@ impl Endpoint {
             | Self::RealmSettingsWrite
             | Self::RealmAssetWrite
             | Self::UserNameWrite
+            | Self::RealmEmojiUpload
             | Self::AvatarUpload
             | Self::AvatarReset
             | Self::AttachmentDelete
@@ -1098,6 +1104,7 @@ pub(super) struct UserReads {
     activity: Option<ActivityPublisher>,
     alert_word_cache_manifest: Option<Arc<FsPath>>,
     linkifier_cache_manifest: Option<Arc<FsPath>>,
+    realm_emoji_upload: Option<Arc<local_images::Config>>,
     realm_emoji_cache_manifest: Option<Arc<FsPath>>,
     user_settings_cache_manifest: Option<Arc<FsPath>>,
     api_key_cache_manifest: Option<Arc<api_key_write::CacheManifest>>,
@@ -1509,6 +1516,7 @@ impl UserReads {
             activity,
             alert_word_cache_manifest: settings.alert_word_cache_manifest.map(Arc::from),
             linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
+            realm_emoji_upload: settings.realm_emoji_upload.map(Arc::new),
             realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
             user_settings_cache_manifest: settings.user_settings_cache_manifest.map(Arc::from),
             api_key_cache_manifest: settings
@@ -4127,6 +4135,38 @@ pub(super) async fn update_user_name(
     .await
 }
 
+pub(super) async fn upload_realm_emoji(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let config = state
+        .realm_emoji_upload
+        .as_ref()
+        .expect("emoji uploads configured");
+    let (Some(data), Ok(form)) = (
+        local_images::read_png(request, config.max_file_bytes).await,
+        Form::from_query(uri.query()),
+    ) else {
+        return realm_emoji_upload::django_fallback(browser);
+    };
+    let Some(input) = realm_emoji_upload::Input::new(&name, data) else {
+        return realm_emoji_upload::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::UploadEmoji(&input), Ok(form))),
+        Some(Endpoint::RealmEmojiUpload),
+    )
+    .await
+}
+
 pub(super) async fn upload_channel_icon(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5963,6 +6003,7 @@ async fn respond_with_target(
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             Some(WriteOperation::WriteTyping(typing)) => typing.activity_name(),
+            Some(WriteOperation::UploadEmoji(_)) => endpoint.activity_name(),
             Some(WriteOperation::DeactivateEmoji(_)) => "delete_emoji",
             Some(WriteOperation::RevokeInvitation(kind, _)) => kind.activity_name(),
             Some(WriteOperation::WriteSubscriptions { bulk: true, .. }) => "update_subscription_properties_backend",
@@ -5980,6 +6021,7 @@ async fn respond_with_target(
         let mut realm_writer = None;
         let mut prepared_realm = None;
         let mut prepared_profile = None;
+        let mut prepared_emoji_upload = None;
         let mut prepared_emoji = None;
         let mut prepared_invitation = None;
         let mut prepared_invite_resend = None;
@@ -6421,6 +6463,15 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            } else if let Some(WriteOperation::UploadEmoji(input)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let profile = state.own_profile_rehearsal.as_deref().expect("emoji uploads require the avatar salt");
+                let base = state.emoji_url_base.as_deref().expect("emoji URL configured");
+                prepared_emoji_upload = input.prepare(writer.transaction().await?, user.id, user.realm_id, &profile.storage_salt, base).await?;
+                if prepared_emoji_upload.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             } else if let Some(WriteOperation::DeactivateEmoji(name)) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_emoji = realm_emoji_write::Removal::prepare(writer.transaction().await?, user.id, user.realm_id, name).await?;
@@ -6859,6 +6910,15 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_profile = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_profile.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::UploadEmoji(input)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                let profile = state.own_profile_rehearsal.as_deref().expect("emoji uploads require the avatar salt");
+                let base = state.emoji_url_base.as_deref().expect("emoji URL configured");
+                prepared_emoji_upload = input.prepare(writer.transaction().await?, user.id, user.realm_id, &profile.storage_salt, base).await?;
+                if prepared_emoji_upload.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7712,6 +7772,23 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, processed);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
+            if let Some(prepared) = prepared_emoji_upload {
+                let publisher = state.activity.as_ref().expect("emoji uploads require RabbitMQ");
+                let config = state.realm_emoji_upload.as_ref().expect("emoji uploads configured");
+                let queues = publisher.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                state.invalidate_realm_emoji_cache(realm_id).await?;
+                realm_emoji_upload::save(Arc::clone(&config.storage), prepared.path, prepared.data, prepared.png)
+                    .await.map_err(ApiError::database_unavailable)?;
+                prepared.transaction.commit().await?;
+                state.invalidate_realm_emoji_cache(realm_id).await?;
+                publisher.notify_queues(queues, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm custom emoji upload for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = ignored_parameters(&form, &["client"]);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(removal) = prepared_emoji {
                 let base = state.emoji_url_base.as_deref().expect("emoji URL configured");
                 let (event, recipients) = removal.apply(base).await?;
@@ -8303,6 +8380,7 @@ async fn respond_with_target(
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::ProfileData(_)
                 | WriteOperation::WriteTyping(_)
+                | WriteOperation::UploadEmoji(_)
                 | WriteOperation::DeactivateEmoji(_)
                 | WriteOperation::RevokeInvitation(..)
                 | WriteOperation::WriteSubscriptions { .. }
@@ -8430,6 +8508,7 @@ async fn respond_with_target(
             Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
             Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::Typing => typing_write::django_fallback(browser),
+            Endpoint::RealmEmojiUpload => realm_emoji_upload::django_fallback(browser),
             Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
             Endpoint::MutedUsers => muted_user_write::django_fallback(browser),
             Endpoint::DefaultChannels => default_channels_write::django_fallback(browser),
@@ -8837,6 +8916,7 @@ fn error_response(
             | Endpoint::PushTokenWrite
             | Endpoint::PushRegistrationWrite
             | Endpoint::RealmPlaygrounds
+            | Endpoint::RealmEmojiUpload
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields
             | Endpoint::ProfileData

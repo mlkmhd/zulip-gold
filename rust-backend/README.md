@@ -2903,6 +2903,21 @@ includes to restore Django routing. Run `tests/check_realm_domain_writes.py
 --channel-email` in the isolated staging fixture to compare response bodies,
 accounting, token creation and reuse, and rollback.
 
+## Upload static PNG emoji through Rust
+
+Set `ZULIP_RUST_REALM_EMOJI_UPLOAD_CONFIG` with the local avatar directory
+as `local_root` and Django's emoji upload limit as `max_file_bytes`.
+Configure `ZULIP_RUST_OWN_PROFILE_PILOT_DIR`,
+`ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST` and `ZULIP_RUST_EMOJI_URL_BASE`
+for local assets. An administrator in the configured emoji permission group
+can add a PNG. Rust writes the original and 64px image, records the audit,
+refreshes the realm emoji cache and publishes the emoji add event.
+
+Enable `realm-emoji-upload-map.conf` with `realm-emoji-upload-routes.conf`
+and use `check_realm_domain_writes.py --realm-emoji-upload` to compare both
+aliases, name normalization, permission errors, image files and events.
+Django handles remaining formats and nonadministrator uploads.
+
 ## Upload PNG channel icons through Rust
 
 Set `ZULIP_RUST_CHANNEL_ICON_UPLOAD_CONFIG` to a JSON file with

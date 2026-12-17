@@ -115,6 +115,7 @@ mod realm_cache;
 mod realm_domain_write;
 mod realm_domains;
 mod realm_emoji;
+mod realm_emoji_upload;
 mod realm_emoji_write;
 mod realm_export_delete;
 mod realm_export_write;
@@ -254,6 +255,7 @@ pub struct UserReadConfig<'a> {
     pub activity: Option<ActivityConfig<'a>>,
     pub alert_word_cache_manifest: Option<&'a Path>,
     pub linkifier_cache_manifest: Option<&'a Path>,
+    pub realm_emoji_upload: Option<local_images::Config>,
     pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub user_settings_cache_manifest: Option<&'a Path>,
     pub api_key_cache_manifest: Option<&'a Path>,
@@ -518,6 +520,22 @@ pub async fn router_with_user_reads(
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
+    let realm_emoji_uploads = config
+        .realm_emoji_upload
+        .as_ref()
+        .map(local_images::Config::body_limit);
+    if realm_emoji_uploads.is_some()
+        && (!realm_emoji_writes
+            || config.emoji_url_base != Some("/user_avatars/")
+            || config
+                .own_profile_rehearsal
+                .as_ref()
+                .is_none_or(|profile| profile.public_upload_root.is_some()))
+    {
+        return Err(
+            "Custom emoji uploads require local avatar configuration, cache and URL base".into(),
+        );
+    }
     let user_settings_writes = config.user_settings_cache_manifest.is_some();
     let api_key_writes = config.api_key_cache_manifest.is_some();
     if realm_exports
@@ -618,6 +636,7 @@ pub async fn router_with_user_reads(
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
+                || realm_emoji_uploads.is_some()
                 || realm_emoji_writes
                 || user_settings_writes
                 || subscription_writes
@@ -1403,6 +1422,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(user_name_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(user_name_write::SESSION_PATH, write);
+        }
+    }
+    if let Some(body_limit) = realm_emoji_uploads {
+        let write = post(user_reads::upload_realm_emoji).layer(DefaultBodyLimit::max(body_limit));
+        routes = routes.route(realm_emoji_write::DETAIL_PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(realm_emoji_write::SESSION_DETAIL_PATH, write);
         }
     }
     if let Some(body_limit) = channel_icon_uploads {

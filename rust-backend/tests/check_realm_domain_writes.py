@@ -428,6 +428,9 @@ def main() -> None:
         "--realm-settings-write", action="store_true", help="replay realm settings writes"
     )
     additional.add_argument(
+        "--realm-emoji-upload", action="store_true", help="replay local custom PNG emoji"
+    )
+    additional.add_argument(
         "--channel-icon-upload", action="store_true", help="replay local channel PNG uploads"
     )
     additional.add_argument(
@@ -503,6 +506,7 @@ def main() -> None:
         or args.bot_settings_write
         or args.realm_settings_write
         or args.channel_icon_upload
+        or args.realm_emoji_upload
         or args.avatar_upload
         or args.avatar_reset
         or args.thumbnail_status
@@ -759,6 +763,13 @@ def main() -> None:
         from check_user_name_write import name_environment as cache_environment
 
         flag, routes_map, check = CONFIG, USER_NAME_WRITE_MAP, exercise_user_name_writes
+    elif args.realm_emoji_upload:
+        from check_realm_emoji_upload import CONFIG
+        from check_realm_emoji_upload import MAP as REALM_EMOJI_UPLOAD_MAP
+        from check_realm_emoji_upload import exercise as exercise_realm_emoji_upload
+        from check_realm_emoji_upload import upload_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, REALM_EMOJI_UPLOAD_MAP, exercise_realm_emoji_upload
     elif args.channel_icon_upload:
         from check_channel_icon_upload import CONFIG
         from check_channel_icon_upload import MAP as CHANNEL_ICON_UPLOAD_MAP
@@ -987,6 +998,7 @@ def main() -> None:
                 or args.attachment_delete
                 or args.attachment_upload
                 or args.channel_icon_upload
+                or args.realm_emoji_upload
                 or args.avatar_upload
                 else None,
             ) as proxy,

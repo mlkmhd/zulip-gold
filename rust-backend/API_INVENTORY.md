@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۴۸ از ۱۷۱ عملیات OpenAPI (۸۶٫۵٪) و ۱۶۰ از ۱۹۰ عملیات صریح
-وب (۸۴٫۲٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۴۹ از ۱۷۱ عملیات OpenAPI (۸۷٫۱٪) و ۱۶۱ از ۱۹۰ عملیات صریح
+وب (۸۴٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -42,6 +42,7 @@
 | `PATCH` و `DELETE /api/v1/users/me/profile_data` و alias وب                                                          | اعتبارسنجی سطح دسترسی، نوشتن و حذف گروهی مقادیر و اعلان به بینندگان پروفایل                            | Rust و nginx آزمایشی با واگذاری Markdown و ورودی پشتیبانی‌نشده به Django             | Django               |
 | `POST /api/v1/typing` و `POST /api/v1/messages/{message_id}/typing` و aliasهای وب                                     | اعلان تایپ پیام تازه و ویرایش، دسترسی و مهلت ویرایش، تنظیم دریافت و سقف اعضای کانال                      | Rust و nginx آزمایشی با واگذاری ورودی پشتیبانی‌نشده به Django                        | Django               |
 | `DELETE /api/v1/realm/emoji/{emoji_name}` و alias وب                                                                  | غیرفعال‌کردن با مجوز نویسنده یا مدیر، ممیزی، پاک‌سازی کش و رویداد سازمان                               | Rust و nginx آزمایشی با واگذاری خطاهای اعتبارسنجی به Django                          | Django               |
+| `POST /api/v1/realm/emoji/{emoji_name}` و alias وب | افزودن ایموجی PNG برای مدیر مجاز، پردازش تصویر، ممیزی، پاک‌سازی کش و رویداد سازمان | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/subscriptions/properties` و `PATCH /api/v1/users/me/subscriptions/{stream_id}` و aliasهای وب      | تنظیم اشتراک فعال، ثبت مقدار قدیم و جدید و اعلان خصوصی پس از هر commit                                | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
 | `DELETE /api/v1/invites/{invite_id}` و `DELETE /api/v1/invites/multiuse/{invite_id}` و aliasهای وب                        | لغو دعوت‌نامه، حذف یادآوری ایمیلی، ممیزی و اعلان به دعوت‌کننده و مدیران                                | Rust و nginx آزمایشی با واگذاری درخواست‌های پشتیبانی‌نشده به Django                  | Django               |
 | `POST /api/v1/invites/{invite_id}/resend` و alias وب | ارسال مجدد دعوت‌نامه در استقرار با ساخت سازمان بسته، شمارنده روزانه، زمان‌بندی یادآوری و صف ایمیل | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -822,7 +823,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/realm/domains/{domain}`                        | `patch-realm-domain`                   | `zerver.views.realm_domains.patch_realm_domain`                                | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/realm/emoji`                                   | `get-custom-emoji`                     | `zerver.views.realm_emoji.list_emoji`                                          | Rust اختیاری                   |
 | `DELETE` | `/api/v1/realm/emoji/{emoji_name}`                      | `deactivate-custom-emoji`              | `zerver.views.realm_emoji.delete_emoji`                                        | Rust آزمایشی با واگذاری به Django |
-| `POST`   | `/api/v1/realm/emoji/{emoji_name}`                      | `upload-custom-emoji`                  | `zerver.views.realm_emoji.upload_emoji`                                        | Django                         |
+| `POST`   | `/api/v1/realm/emoji/{emoji_name}`                      | `upload-custom-emoji`                  | `zerver.views.realm_emoji.upload_emoji`                                        | Rust آزمایشی با واگذاری                         |
 | `POST`   | `/api/v1/realm/filters`                                 | `add-linkifier`                        | `zerver.views.realm_linkifiers.create_linkifier`                               | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/realm/filters/{filter_id}`                     | `remove-linkifier`                     | `zerver.views.realm_linkifiers.delete_linkifier`                               | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/realm/filters/{filter_id}`                     | `update-linkifier`                     | `zerver.views.realm_linkifiers.update_linkifier`                               | Rust آزمایشی با واگذاری       |
@@ -1033,7 +1034,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/domains`                                 | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Rust آزمایشی با واگذاری      |
 | `/json/realm/domains/{domain}`                        | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/emoji`                                   | `GET`                    | Rust اختیاری                                                    |
-| `/json/realm/emoji/{emoji_name}`                      | `DELETE`, `POST`         | DELETE در Rust آزمایشی با واگذاری، POST در Django |
+| `/json/realm/emoji/{emoji_name}`                      | `DELETE`, `POST`         | DELETE و POST در Rust آزمایشی با واگذاری |
 | `/json/realm/filters`                                 | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/filters/{filter_id}`                     | `DELETE`, `PATCH`        | Rust اختیاری، ویرایش با واگذاری                                 |
 | `/json/realm/icon`                                    | `DELETE`, `GET`, `POST`  | `GET` و `DELETE` در Rust اختیاری، `POST` در Django              |

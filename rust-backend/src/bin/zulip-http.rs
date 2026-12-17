@@ -609,6 +609,9 @@ async fn user_read_router(
             database,
             alert_word_cache_manifest,
             linkifier_cache_manifest: linkifier_cache_manifest.as_deref(),
+            realm_emoji_upload: env::var_os("ZULIP_RUST_REALM_EMOJI_UPLOAD_CONFIG")
+                .map(|path| _zulip_backend::http::local_images::Config::from_file(Path::new(&path)))
+                .transpose()?,
             realm_emoji_cache_manifest: realm_emoji_cache_manifest.as_deref(),
             user_settings_cache_manifest: user_settings_cache_manifest.as_deref(),
             api_key_cache_manifest: api_key_cache_manifest.as_deref(),

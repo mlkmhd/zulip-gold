@@ -215,7 +215,7 @@ class PrivateReadProxy:
             return False
 
         wait_until(matching_log, timeout=3)
-        _, logged_method, _, *peers, status = row
+        _, logged_method, *peers, status = row
         assert (logged_method, int(status)) == (method, result[0]), (method, path)
         self.requests += 1
         return result, " ".join(peers)
@@ -376,7 +376,7 @@ error_log {nginx_log};
 events {{ worker_connections 128; }}
 http {{
 {temp_directives}
-    log_format pilot '$http_x_pilot_case $request_method $uri $upstream_addr $status';
+    log_format pilot '$http_x_pilot_case $request_method $upstream_addr $status';
     access_log {access_log} pilot;
     upstream django {{ server unix:{socket_path}; }}
 {maps}
