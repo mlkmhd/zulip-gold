@@ -190,6 +190,18 @@ fn reply(html: &mut String, link: &markdown_links::Link) -> Option<()> {
     Some(())
 }
 
+fn channel_topic_caption(link: &markdown_links::Link) -> bool {
+    link.title.is_none()
+        && link.text.starts_with('#')
+        && link.text.contains(" > ")
+        && link.href.starts_with("#narrow/channel/")
+        && link.href.contains("/topic/")
+        && link
+            .href
+            .rsplit_once("/with/")
+            .is_some_and(|(_, id)| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 pub(super) fn named<'a>(
     html: &mut String,
     uploads: &mut BTreeSet<String>,
@@ -209,6 +221,7 @@ pub(super) fn named<'a>(
         link = markdown_links::prepare(token, 0, None, &policy).ok()??;
     }
     let consumed = &token[..link.end];
+    let topic_caption = channel_topic_caption(&link);
     // Keep the stricter upload grammar in document(). Escapes and nested
     // markup can depend on earlier inline processors.
     let literal = |s: &str| {
@@ -219,7 +232,8 @@ pub(super) fn named<'a>(
     // Leave those ambiguous destinations to the full renderer.
     if consumed.split_once("](")?.1.trim_start().starts_with("//")
         || consumed.contains("user_uploads/")
-        || consumed.contains(['\\', '<', '>', '\x60'])
+        || consumed.contains(['\\', '<', '\x60'])
+        || (!topic_caption && consumed.contains('>'))
         || ["***", "@*", "@_*", "#*", "#_*"]
             .iter()
             .any(|&marker| consumed.contains(marker))
@@ -228,6 +242,14 @@ pub(super) fn named<'a>(
     }
     if link.reply {
         reply(html, &link)?;
+        return Some(&token[link.end..]);
+    }
+    if topic_caption {
+        html.push_str("<a ");
+        html.push_str(&super::attribute("href", &link.href));
+        html.push('>');
+        super::plain(html, &link.text)?;
+        html.push_str("</a>");
         return Some(&token[link.end..]);
     }
     if !literal(&link.text)

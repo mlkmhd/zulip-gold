@@ -43,6 +43,7 @@ pub mod group_listing_request;
 pub mod invitation_reads;
 mod linkifiers;
 mod locale;
+mod message_access;
 mod navigation_views;
 #[doc(hidden)]
 pub mod own_profile;

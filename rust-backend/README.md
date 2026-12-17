@@ -1828,7 +1828,7 @@ the existing reminder read include and reloading the private nginx
 restores Django while Rust stays stopped. This does not exercise delivery
 or deletion, browser login, or an actual staging or production deployment.
 
-## Create direct-message reminders through Rust
+## Create message reminders through Rust
 
 Set `ZULIP_RUST_REMINDER_NOTE_LIMIT` to Django's `MAX_REMINDER_NOTE_LENGTH`
 along with the [scheduled-write settings](#schedule-direct-messages-through-rust-http).
@@ -1838,13 +1838,13 @@ when the listener has signed sessions and `ZULIP_RUST_WEB_POST_SCHEME` configure
 The listener also needs read access to `zulip.zerver_message` and
 `zulip.zerver_usermessage`.
 
-The pilot handles English reminders for notes to self, one-on-one direct
-messages, and group direct messages in the authenticated organization. The
-target needs a UserMessage row. The saved job retains the original note
-and target ID and sends the private `reminders/add` event after commit.
-Channel messages, cross-organization recipients, other languages, and
-Markdown that the scheduled writer delegates go to Django before quota
-or activity is recorded.
+The pilot handles English reminders for channel messages and direct
+messages in the authenticated organization. It checks access to the target
+using the same channel history, subscription, group, and UserMessage rules
+as read receipts. The saved job retains the original note and target ID and
+sends the private `reminders/add` event after commit. Cross-organization
+recipients, other languages, and Markdown that the scheduled writer
+delegates go to Django before quota or activity is recorded.
 
 In staging, use `reminders-write-map.conf` in place of the read map and
 include `reminders-routes.conf` in `app.d/`. Scope the map to the staging

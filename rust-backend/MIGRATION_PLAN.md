@@ -8,7 +8,7 @@ the corresponding behavior and side effects have been verified.
 | ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Pending                                                                  |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. HTTP pilots for DM pins and simple scheduled writes         |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. HTTP pilots for scheduled writes, reminders and topic visibility |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
@@ -33,8 +33,8 @@ The [scheduled-message rescheduling pilot](README.md#reschedule-scheduled-messag
 handles timestamp-only edits. The [scheduled DM pilot](README.md#schedule-direct-messages-through-rust-http)
 and [channel extension](README.md#schedule-channel-messages-through-rust-http)
 also create messages and change text, topics, document links and recipients.
-The [reminder creation pilot](README.md#create-direct-message-reminders-through-rust)
-reuses the scheduled writer for supported direct messages.
+The [reminder creation pilot](README.md#create-message-reminders-through-rust)
+reuses the scheduled writer for supported channel and direct messages.
 Successful writes report ignored query and form parameters on both aliases.
 The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.

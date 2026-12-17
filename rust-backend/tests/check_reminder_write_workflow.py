@@ -62,7 +62,9 @@ def exercise(
     iago = UserProfile.objects.get(realm=participant.realm, delivery_email="iago@zulip.com")
     pair = get_or_create_direct_message_group([owner.id, othello.id])
     conversation = get_or_create_direct_message_group([owner.id, othello.id, cordelia.id, iago.id])
-    stream = Stream.objects.get(realm=participant.realm, name="Denmark")
+    stream = Stream.objects.get(realm=participant.realm, name="Rome")
+    private = Stream.objects.get(realm=participant.realm, name="core team")
+    shared_history = private.history_public_to_subscribers
     timestamp = int(time()) + 86400
     messages = Message.objects.bulk_create(
         [
@@ -91,6 +93,14 @@ def exercise(
                     Message.DM_TOPIC,
                 ),
                 ("Synthetic group text", participant, conversation.recipient_id, Message.DM_TOPIC),
+                ("A message on a protected topic", participant, private.recipient_id, "A [topic]"),
+                (
+                    "A protected message without a receipt",
+                    participant,
+                    private.recipient_id,
+                    "Hidden",
+                ),
+                ("/poll Synthetic channel poll", othello, stream.recipient_id, ""),
             )
         ]
     )
@@ -189,10 +199,12 @@ def exercise(
             create(WEB, targets[0], "\n**Synthetic یادداشت**  ", upstream)[0],
             create(API, targets[2], "Poll", upstream)[0],
             create(API, targets[1], "Nested fence", fallback)[0],
-            create(WEB, targets[4], "Channel", fallback)[0],
+            create(WEB, targets[4], "Channel", upstream)[0],
             create(WEB, targets[5], "One-on-one", upstream)[0],
             create(API, targets[6], "", upstream)[0],
             create(WEB, targets[7], "", upstream)[0],
+            create(API, targets[8], "", upstream)[0],
+            create(WEB, targets[10], "Empty topic", upstream)[0],
         ]
         replies.extend(
             request(
@@ -203,6 +215,7 @@ def exercise(
             )[0]
             for path, target, note, delivery, expected_upstream in (
                 (API, targets[3], "", timestamp, fallback),
+                (WEB, targets[9], "", timestamp, fallback),
                 (
                     WEB,
                     targets[0],
@@ -219,10 +232,12 @@ def exercise(
         return replies, median(samples[2:])
 
     try:
+        private.history_public_to_subscribers = False
+        private.save(update_fields=["history_public_to_subscribers"])
         UserMessage.objects.bulk_create(
             [
                 UserMessage(user_profile=participant, message=message)
-                for message in messages[:3] + messages[5:]
+                for message in messages[:3] + messages[5:9]
             ]
         )
         wait_until(lambda: proxy.request("POST", owner.host, {}, API)[0] == 401, timeout=30)
@@ -268,8 +283,8 @@ def exercise(
             == expected[1]
         )
         activity.assert_empty()
-        counter.verify_total(35)
-        assert events.count == 29
+        counter.verify_total(41)
+        assert events.count == 33
         print(
             f"{proxy.requests} reminder TLS requests, {activity.count} quota charges and activities, "
             f"{events.count} ordered owner events"
@@ -278,6 +293,8 @@ def exercise(
             f"Median reminder POST over four warmed samples: Django {django_ms:.2f} ms, Rust {rust_ms:.2f} ms"
         )
     finally:
+        private.history_public_to_subscribers = shared_history
+        private.save(update_fields=["history_public_to_subscribers"])
         jobs.delete()
         Message.objects.filter(id__in=targets).delete()
 

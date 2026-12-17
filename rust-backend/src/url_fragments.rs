@@ -14,7 +14,7 @@ pub(crate) fn encode_hash_component(value: &str) -> String {
     encoded
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub(crate) fn encode_channel(channel_id: i64, channel_name: &str, with_operator: bool) -> String {
     let encoded_name = encode_hash_component(&channel_name.replace(' ', "-"));
     let operator = if with_operator { "channel/" } else { "" };
