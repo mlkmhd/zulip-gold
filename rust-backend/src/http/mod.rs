@@ -27,6 +27,7 @@ mod channel_create_write;
 pub mod channel_details;
 mod channel_email;
 mod channel_mutation_write;
+pub mod dev_user_list;
 mod device_write;
 mod push_registration_write;
 mod push_token_write;
@@ -110,6 +111,7 @@ pub mod onboarding_write;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
+pub mod push_test;
 mod rate_limit;
 mod read_message;
 mod read_receipts;
@@ -225,6 +227,7 @@ pub struct UserReadConfig<'a> {
     pub realm_user_default_writes: bool,
     pub device_writes: bool,
     pub local_push_token_writes: bool,
+    pub push_test_policy: Option<push_test::Policy>,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
     pub group_subgroups_writes: bool,
@@ -549,6 +552,7 @@ pub async fn router_with_user_reads(
     let realm_user_default_writes = config.realm_user_default_writes;
     let device_writes = config.device_writes;
     let local_push_token_writes = config.local_push_token_writes;
+    let push_tests = config.push_test_policy.is_some();
     let push_registration_writes = config.push_registration_mobile_shards.is_some();
     let group_metadata_writes = config.group_metadata_writes;
     let group_subgroups_writes = config.group_subgroups_writes;
@@ -663,6 +667,7 @@ pub async fn router_with_user_reads(
                 || realm_user_default_writes
                 || device_writes
                 || local_push_token_writes
+                || push_tests
                 || push_registration_writes
                 || group_metadata_writes
                 || api_key_writes
@@ -1062,6 +1067,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(push_registration_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(push_registration_write::SESSION_PATH, write);
+        }
+    }
+    if push_tests {
+        let route =
+            post(user_reads::send_test_push).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(push_test::PATH, route.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(push_test::SESSION_PATH, route);
         }
     }
     if local_push_token_writes {

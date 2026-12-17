@@ -8,7 +8,7 @@ import json
 import os
 import socket
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
@@ -339,6 +339,8 @@ def main() -> None:
     additional.add_argument("--invite-create", action="store_true")
     additional.add_argument("--video-call-create", action="store_true")
     additional.add_argument("--oauth-video-call", action="store_true")
+    additional.add_argument("--dev-user-list", action="store_true")
+    additional.add_argument("--push-test", action="store_true")
     additional.add_argument("--event-register", action="store_true")
     additional.add_argument("--realm-deactivate", action="store_true")
     additional.add_argument(
@@ -518,6 +520,8 @@ def main() -> None:
         or args.bigbluebutton_link
         or args.video_call_create
         or args.oauth_video_call
+        or args.dev_user_list
+        or args.push_test
         or args.event_register
         or args.user_deactivate
         or args.user_reactivate
@@ -849,6 +853,19 @@ def main() -> None:
         from check_event_register import exercise as exercise_event_register
 
         flag, routes_map, check = REGISTER_CONFIG, REGISTER_MAP, exercise_event_register
+    elif args.push_test:
+        from check_push_test import CONFIG as PUSH_TEST_CONFIG
+        from check_push_test import MAP as PUSH_TEST_MAP
+        from check_push_test import exercise as exercise_push_test
+
+        flag, routes_map, check = PUSH_TEST_CONFIG, PUSH_TEST_MAP, exercise_push_test
+    elif args.dev_user_list:
+        from check_dev_user_list import CONFIG as DEV_USER_LIST_CONFIG
+        from check_dev_user_list import MAP as DEV_USER_LIST_MAP
+        from check_dev_user_list import directory_environment as cache_environment
+        from check_dev_user_list import exercise as exercise_dev_user_list
+
+        flag, routes_map, check = DEV_USER_LIST_CONFIG, DEV_USER_LIST_MAP, exercise_dev_user_list
     elif args.oauth_video_call:
         from check_oauth_video_call import CONFIG as OAUTH_VIDEO_CONFIG
         from check_oauth_video_call import MAP as OAUTH_VIDEO_MAP
@@ -1048,7 +1065,7 @@ def main() -> None:
         secret = stage / "signing-key"
         secret.touch(mode=0o600)
         secret.write_text(settings.SECRET_KEY)
-        video_settings = None
+        loopback_settings: Mapping[str, str | bool | None] | None = None
         event_register_worker = None
         if args.event_register:
             from check_event_register import tornado_worker
@@ -1062,17 +1079,22 @@ def main() -> None:
 
             cache_environment = register_environment
             check = partial(check, tornado)
-        if args.video_call_create or args.oauth_video_call:
+        if args.video_call_create or args.oauth_video_call or args.push_test:
             from check_video_call_create import mock_provider
 
             provider = stack.enter_context(mock_provider())
-            if args.oauth_video_call:
+            if args.push_test:
+                from check_push_test import push_environment, settings_for
+
+                loopback_settings = settings_for(provider)
+                cache_environment = partial(push_environment, provider)
+            elif args.oauth_video_call:
                 from check_oauth_video_call import oauth_environment, settings_for
 
-                video_settings = settings_for(provider)
+                loopback_settings = settings_for(provider)
                 cache_environment = partial(oauth_environment, provider)
             else:
-                video_settings = provider.settings()
+                loopback_settings = provider.settings()
                 cache_environment = provider.environment
             check = partial(check, provider)
         with (
@@ -1096,7 +1118,7 @@ def main() -> None:
                 closed_realm_creation=args.invite_resend or args.invite_create,
                 disable_billing=args.invite_create or args.realm_deactivate,
                 enqueue_email=args.realm_deactivate,
-                video_call_settings=video_settings,
+                loopback_service_settings=loopback_settings,
                 event_register_worker=event_register_worker,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,

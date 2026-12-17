@@ -9,7 +9,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
@@ -328,7 +328,7 @@ def private_read_proxy(
     closed_realm_creation: bool = False,
     disable_billing: bool = False,
     enqueue_email: bool = False,
-    video_call_settings: dict[str, str | None] | None = None,
+    loopback_service_settings: Mapping[str, str | bool | None] | None = None,
     event_register_worker: tuple[int, str] | None = None,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
@@ -465,16 +465,19 @@ http {{
         if django_json_server_errors
         else ""
     )
-    call_settings = ""
-    if video_call_settings is not None:
+    outbound_settings = ""
+    if loopback_service_settings is not None:
         assert settings.TEST_SUITE and not settings.PRODUCTION
         origins = [
             value
-            for key, value in video_call_settings.items()
+            for key, value in loopback_service_settings.items()
             if value is not None and key.endswith(("_URL", "_SERVER"))
         ]
-        assert origins and all(urlsplit(origin).hostname == "127.0.0.1" for origin in origins)
-        call_settings = (
+        assert origins and all(
+            isinstance(origin, str) and urlsplit(origin).hostname == "127.0.0.1"
+            for origin in origins
+        )
+        outbound_settings = (
             "from django.conf import settings\n"
             "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
             "settings.DEVELOPMENT = True\n"
@@ -482,7 +485,7 @@ http {{
             "os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'\n"
             + "".join(
                 f"setattr(settings, {key!r}, {value!r})\n"
-                for key, value in video_call_settings.items()
+                for key, value in loopback_service_settings.items()
             )
         )
     tornado_settings = ""
@@ -509,7 +512,7 @@ http {{
             if enqueue_email
             else ""
         )
-        + call_settings
+        + outbound_settings
         + tornado_settings
         + (
             "from django.conf import settings\n"

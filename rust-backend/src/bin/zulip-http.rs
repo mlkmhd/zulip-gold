@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let subdomain_policy = env::var_os("ZULIP_RUST_REALM_SUBDOMAIN_POLICY").map(PathBuf::from);
     let public_settings_policy =
         env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").map(PathBuf::from);
+    let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -58,6 +59,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 navigation_view_writes,
             )
             .await?;
+            let app = if let Some(path) = dev_user_list {
+                app.merge(
+                    _zulip_backend::http::dev_user_list::router(
+                        &database,
+                        Path::new(&path),
+                        &locale_dir,
+                    )
+                    .await?,
+                )
+            } else {
+                app
+            };
             let app = match subdomain_policy {
                 None => app,
                 Some(policy) => {
@@ -122,6 +135,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Err(env::VarError::NotPresent) => {
+            if dev_user_list.is_some() {
+                return Err("Development user listing requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if public_settings_policy.is_some() {
                 return Err("Public server settings pilot requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -764,6 +780,9 @@ async fn user_read_router(
             realm_user_default_writes: enabled("ZULIP_RUST_REALM_USER_DEFAULT_WRITES")?,
             device_writes: enabled("ZULIP_RUST_DEVICE_WRITES")?,
             local_push_token_writes: enabled("ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES")?,
+            push_test_policy: env::var_os("ZULIP_RUST_PUSH_TEST_CONFIG")
+                .map(|path| _zulip_backend::http::push_test::Policy::from_file(Path::new(&path)))
+                .transpose()?,
             push_registration_mobile_shards: optional_env(
                 "ZULIP_RUST_PUSH_REGISTRATION_MOBILE_SHARDS",
             )?

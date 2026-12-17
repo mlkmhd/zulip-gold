@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۵۷ از ۱۷۱ عملیات OpenAPI (۹۱٫۸٪) و ۱۷۵ از ۱۹۰ عملیات صریح
-وب (۹۲٫۱٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۵۹ از ۱۷۱ عملیات OpenAPI (۹۳٫۰٪) و ۱۷۶ از ۱۹۰ عملیات صریح
+وب (۹۲٫۶٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -125,6 +125,8 @@
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
 | `POST /api/v1/register` و alias وب | تخصیص صف واقعی Tornado، وضعیت اولیهٔ انتخاب‌شدهٔ پیام، واژهٔ هشدار، متن ذخیره‌شده، ارسال زمان‌بندی‌شده و یادآور | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/users/me/onboarding_steps` و alias وب | ثبت مرحلهٔ آشنایی، رویداد خصوصی و پیام زمان‌بندی‌شدهٔ ربات برای یادآور ویدیو | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/mobile_push/test_notification` و alias وب | اعلان آزمایشی APNs و FCM برای دستگاه‌های کاربر و تطبیق پاسخ پراکسی | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `GET /api/v1/dev_list_users` با `HEAD` متناظر | فهرست حساب‌های فعال مخصوص توسعه بر اساس نقش، نشانی سازمان و سقف حساب‌های اضافی | Rust در استقرار توسعه با واگذاری به Django | Django |
 | ثبت و حذف دستگاه مشتری در API و وب | احراز هویت Basic یا نشست، CSRF، بررسی مالکیت دستگاه و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/deactivate` و alias وب | غیرفعال‌سازی سازمان عادی به درخواست مالک، ممیزی، پاک‌سازی نشست و کار ایمیل مالک | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/test_welcome_bot_custom_message` و alias وب | پیام خصوصی آزمایشی مدیر با ربات خوش‌آمدگویی، ثبت رسید و رویداد بدون اعلان بیرونی | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -779,7 +781,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/default_streams`                               | `remove-default-stream`                | `zerver.views.streams.remove_default_stream`                                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/default_streams`                               | `add-default-stream`                   | `zerver.views.streams.add_default_stream`                                      | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/dev_fetch_api_key`                             | `dev-fetch-api-key`                    | `zerver.views.development.dev_login.api_dev_fetch_api_key`                     | Django (توسعه)                 |
-| `GET`    | `/api/v1/dev_list_users`                                | `dev-list-users`                       | `zerver.views.development.dev_login.api_dev_list_users`                        | Django (توسعه)                 |
+| `GET`    | `/api/v1/dev_list_users`                                | `dev-list-users`                       | `zerver.views.development.dev_login.api_dev_list_users`                        | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/drafts`                                        | `get-drafts`                           | `zerver.views.drafts.fetch_drafts`                                             | Rust اختیاری                   |
 | `POST`   | `/api/v1/drafts`                                        | `create-drafts`                        | `zerver.views.drafts.create_drafts`                                            | Rust اختیاری                   |
 | `DELETE` | `/api/v1/drafts/{draft_id}`                             | `delete-draft`                         | `zerver.views.drafts.delete_draft`                                             | Rust اختیاری                   |
@@ -819,7 +821,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/messages/{message_id}/typing`                  | `set-typing-status-for-message-edit`   | `zerver.views.typing.send_message_edit_notification_backend`                   | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/mobile_push/e2ee/test_notification`            | `e2ee-test-notify`                     | `zerver.views.push_notifications.send_e2ee_test_push_notification_api`         | Django                         |
 | `POST`   | `/api/v1/mobile_push/register`                          | `register-push-device`                 | `zerver.views.push_notifications.register_push_device`                         | Rust آزمایشی با واگذاری       |
-| `POST`   | `/api/v1/mobile_push/test_notification`                 | `test-notify`                          | `zerver.views.push_notifications.send_test_push_notification_api`              | Django                         |
+| `POST`   | `/api/v1/mobile_push/test_notification`                 | `test-notify`                          | `zerver.views.push_notifications.send_test_push_notification_api`              | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/navigation_views`                              | `get-navigation-views`                 | `zerver.views.navigation_views.get_navigation_views`                           | Rust اختیاری                   |
 | `POST`   | `/api/v1/navigation_views`                              | `add-navigation-view`                  | `zerver.views.navigation_views.add_navigation_view`                            | Rust اختیاری                   |
 | `DELETE` | `/api/v1/navigation_views/{fragment}`                   | `remove-navigation-view`               | `zerver.views.navigation_views.remove_navigation_view`                         | Rust اختیاری                   |
@@ -1035,7 +1037,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/{message_id}/typing`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/mobile_push/e2ee/test_notification`            | `POST`                   | Django                                                          |
 | `/json/mobile_push/register`                          | `POST`                   | Rust آزمایشی با واگذاری                                        |
-| `/json/mobile_push/test_notification`                 | `POST`                   | Django                                                          |
+| `/json/mobile_push/test_notification`                 | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/navigation_views`                              | `GET`, `POST`            | Rust اختیاری                                                    |
 | `/json/navigation_views/{fragment}`                   | `DELETE`, `PATCH`        | Rust اختیاری                                                    |
 | `/json/realm`                                         | `PATCH`                  | Rust آزمایشی با واگذاری                                                          |

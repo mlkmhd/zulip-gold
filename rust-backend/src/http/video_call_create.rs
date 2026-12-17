@@ -275,37 +275,48 @@ impl Request {
             &self.url,
             &self.payload,
             &self.authorization,
-            self.proxy.as_deref(),
-            nextcloud,
-            if nextcloud { 10 } else { 5 },
+            PostOptions {
+                proxy: self.proxy.as_deref().map(|proxy| (proxy, "video_calls")),
+                user_agent: None,
+                nextcloud_headers: nextcloud,
+                timeout_secs: if nextcloud { 10 } else { 5 },
+            },
         )
     }
+}
+
+pub(super) struct PostOptions<'a> {
+    pub proxy: Option<(&'a str, &'a str)>,
+    pub user_agent: Option<&'a str>,
+    pub nextcloud_headers: bool,
+    pub timeout_secs: u64,
 }
 
 pub(super) fn post_json(
     url: &str,
     payload: &Value,
     authorization: &str,
-    proxy: Option<&str>,
-    nextcloud: bool,
-    timeout_secs: u64,
+    options: PostOptions<'_>,
 ) -> Result<(u32, Vec<u8>), curl::Error> {
     let mut client = Easy::new();
     client.url(url)?;
-    client.proxy(proxy.unwrap_or(""))?;
-    if proxy.is_some() {
+    client.proxy(options.proxy.map_or("", |(proxy, _)| proxy))?;
+    if let Some((_, role)) = options.proxy {
         client.noproxy("")?;
         let mut headers = List::new();
-        headers.append("X-Smokescreen-Role: video_calls")?;
+        headers.append(&format!("X-Smokescreen-Role: {role}"))?;
         client.proxy_headers(headers)?;
     }
-    client.timeout(Duration::from_secs(timeout_secs))?;
+    if let Some(agent) = options.user_agent {
+        client.useragent(agent)?;
+    }
+    client.timeout(Duration::from_secs(options.timeout_secs))?;
     client.follow_location(false)?;
     client.max_filesize(MAX_RESPONSE_BYTES as u64)?;
     let mut headers = List::new();
     headers.append("Content-Type: application/json")?;
     headers.append(&format!("Authorization: {authorization}"))?;
-    if nextcloud {
+    if options.nextcloud_headers {
         headers.append("OCS-APIRequest: true")?;
         headers.append("Accept: application/json")?;
     }

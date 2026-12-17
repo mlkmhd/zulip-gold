@@ -325,7 +325,17 @@ impl Authorized {
 
 async fn post(url: String, payload: Value, header: String) -> Result<(u32, Vec<u8>), Failure> {
     tokio::task::spawn_blocking(move || {
-        super::video_call_create::post_json(&url, &payload, &header, None, false, 10)
+        super::video_call_create::post_json(
+            &url,
+            &payload,
+            &header,
+            super::video_call_create::PostOptions {
+                proxy: None,
+                user_agent: None,
+                nextcloud_headers: false,
+                timeout_secs: 10,
+            },
+        )
     })
     .await
     .map_err(|_| Failure::Create)?

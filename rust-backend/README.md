@@ -2743,6 +2743,33 @@ one map for the shared location. Run `tests/check_realm_domain_writes.py
 --message-edits` in the isolated staging fixture to compare history,
 receipts, cache invalidation, events and rollback.
 
+## Send test notifications through the remote push bouncer
+
+Set `ZULIP_RUST_PUSH_TEST_CONFIG` on installations using the remote push
+authorization service. The private policy file contains `services_url`,
+`organization_id`, `organization_key`, `server_version`, `external_host`,
+`realm_urls` and an optional `proxy` URL. Rust serves the API and web aliases,
+selects only the authenticated user's APNs and FCM devices, and forwards the
+legacy test notification to the bouncer. Installations delivering directly
+to devices use Django.
+
+Enable `push-test-map.conf` with `push-test-routes.conf`. The private
+`check_realm_domain_writes.py --push-test` replay checks the actual HTTP
+payload, local and remote token errors, and routing rollback against a
+loopback bouncer.
+
+## List development login users through Rust
+
+Set `ZULIP_RUST_DEV_USER_LIST_CONFIG` only in development. The policy uses
+the effective `development`, `production` and `dev_auth_backend` switches
+and `realm_urls` keyed by realm ID. Rust lists active human accounts and
+limits `extrauser` records to ten, in the reference query order. The
+listener serves GET and HEAD. No session is created by the directory.
+
+Use `dev-user-list-map.conf` and `dev-user-list-routes.conf` in the
+private development proxy. Run `check_realm_domain_writes.py --dev-user-list`
+to compare directory contents, headers and rollback in an isolated fixture.
+
 ## Register encrypted mobile push notifications through Rust
 
 On installations with the encrypted push service enabled, set
