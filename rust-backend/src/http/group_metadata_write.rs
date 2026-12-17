@@ -5,12 +5,15 @@ use axum::{
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
-use crate::send_permissions::RECURSIVE_GROUP_IDS_SQL;
+use crate::{
+    group_listing::load_user_group_for_reactivation, send_permissions::RECURSIVE_GROUP_IDS_SQL,
+};
 
 use super::{database::postgres_sql, form::Form};
 
 pub(super) const PATH: &str = "/api/v1/user_groups/{id}";
 pub(super) const SESSION_PATH: &str = "/json/user_groups/{id}";
+pub(super) const FIELDS: &[&str] = &["client", "name", "description", "deactivated"];
 const PERMISSION_SETTINGS: &[&str] = &[
     "can_add_members_group",
     "can_join_group",
@@ -18,13 +21,13 @@ const PERMISSION_SETTINGS: &[&str] = &[
     "can_manage_group",
     "can_mention_group",
     "can_remove_members_group",
-    "deactivated",
 ];
 
 pub(super) struct Change {
     id: i64,
     name: Option<String>,
     description: Option<String>,
+    reactivate: bool,
 }
 
 pub(super) struct Prepared<'a> {
@@ -55,7 +58,8 @@ impl Change {
         }
         let name = form.value("name");
         let description = form.value("description");
-        if name.is_none() && description.is_none() {
+        let deactivated = form.json_bool("deactivated").ok()?;
+        if name.is_none() && description.is_none() && deactivated.is_none() {
             return None;
         }
         if name.is_some_and(|name| !supported_name(name))
@@ -67,6 +71,7 @@ impl Change {
             id,
             name: name.map(str::to_owned),
             description: description.map(str::to_owned),
+            reactivate: deactivated == Some(false),
         })
     }
 
@@ -75,7 +80,7 @@ impl Change {
         transaction: Transaction<'a>,
         actor: i32,
         realm: i32,
-    ) -> Result<Option<Prepared<'a>>, Error> {
+    ) -> Result<Option<Prepared<'a>>, Box<dyn std::error::Error + Send + Sync>> {
         let Some(row) = transaction.query_opt(
             "SELECT g.name, g.description, g.deactivated, g.can_manage_group_id, r.can_manage_all_groups_id
              FROM zulip.zerver_namedusergroup AS g
@@ -107,6 +112,7 @@ impl Change {
         }
         let old_name: String = row.try_get("name")?;
         let old_description: String = row.try_get("description")?;
+        let deactivated: bool = row.try_get("deactivated")?;
         let mut events = Vec::new();
         if let Some(name) = self.name.as_ref().filter(|name| *name != &old_name) {
             match transaction
@@ -118,11 +124,10 @@ impl Change {
             {
                 Ok(_) => {}
                 Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => return Ok(None),
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             }
             self.audit(&transaction, realm, actor, 720, &old_name, name)
                 .await?;
-            let deactivated: bool = row.try_get("deactivated")?;
             events.push(json!({"type":"user_group", "op":"update", "group_id":self.id, "data":{"name":name}, "deactivated":deactivated}));
         }
         if let Some(description) = self
@@ -144,6 +149,27 @@ impl Change {
             )
             .await?;
             events.push(json!({"type":"user_group", "op":"update", "group_id":self.id, "data":{"description":description}}));
+        }
+        if self.reactivate && deactivated {
+            transaction.execute(
+                "UPDATE zulip.zerver_namedusergroup SET deactivated = false WHERE usergroup_ptr_id = $1",
+                &[&self.id],
+            ).await?;
+            let Some(group) =
+                load_user_group_for_reactivation(&transaction, realm, self.id).await?
+            else {
+                return Ok(None);
+            };
+            transaction.execute(
+                "INSERT INTO zulip.zerver_realmauditlog
+                   (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled, modified_user_group_id)
+                 VALUES ($1, $2, 724, clock_timestamp(), '{}'::jsonb, false, $3)",
+                &[&realm, &actor, &self.id],
+            ).await?;
+            events.push(json!({"type":"user_group", "op":"update", "group_id":self.id, "data":{"deactivated":false}}));
+            events.push(
+                json!({"type":"user_group", "op":"add", "group":group, "for_reactivation":true}),
+            );
         }
         let recipients = if events.is_empty() {
             Vec::new()

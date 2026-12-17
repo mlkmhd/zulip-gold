@@ -2505,7 +2505,9 @@ existing signed-session and CSRF settings. Both need PostgreSQL and RabbitMQ.
 The writer checks recursive membership in the group's or the organization's
 management group. It saves the changes with each field's audit entry and
 publishes the name and description events in order to active realm users.
-Permission-setting changes, reactivation and unsupported requests go to Django.
+It also reactivates groups with `deactivated=false`, publishing the update
+followed by the restored group with its direct memberships and permission
+settings. Permission-setting changes and unsupported requests go to Django.
 
 Use the private nginx `group-metadata-write-map.conf` and
 `group-metadata-write-routes.conf` includes together. Run

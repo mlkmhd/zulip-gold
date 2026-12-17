@@ -1,5 +1,5 @@
 # ruff: noqa: INP001
-"""Compare names, descriptions, group permissions and ordered events over private TLS."""
+"""Compare group metadata updates, reactivation and ordered events over private TLS."""
 
 from __future__ import annotations
 
@@ -39,7 +39,14 @@ def exercise(
 ) -> None:
     from zerver.actions.user_groups import create_user_group_in_database
     from zerver.lib.user_groups import get_system_user_group_by_name
-    from zerver.models import GroupGroupMembership, NamedUserGroup, RealmAuditLog, UserProfile
+    from zerver.models import (
+        GroupGroupMembership,
+        NamedUserGroup,
+        RealmAuditLog,
+        UserGroup,
+        UserGroupMembership,
+        UserProfile,
+    )
     from zerver.models.clients import get_client
     from zerver.models.groups import SystemGroups
     from zerver.models.realm_audit_logs import AuditLogEventType
@@ -55,6 +62,7 @@ def exercise(
     original_management = realm.can_manage_all_groups_id
     groups: list[NamedUserGroup] = []
     responses: list[dict[str, object]] = []
+    reactivation_payloads: list[dict[str, object]] = []
     counts = dict.fromkeys(counters, 0)
 
     def set_management(group: NamedUserGroup) -> None:
@@ -78,7 +86,20 @@ def exercise(
     sub = group("Stage three delegates", [member.user])
     manager = group("Stage three managers", [])
     GroupGroupMembership.objects.create(supergroup=manager, subgroup=sub)
-    target = group("Stage three metadata", [], manager)
+    target = group("Stage three metadata", [member.user, admin.user], manager)
+    GroupGroupMembership.objects.create(supergroup=target, subgroup=sub)
+    mention = UserGroup.objects.create(realm=realm)
+    UserGroupMembership.objects.create(user_group=mention, user_profile=member.user)
+    GroupGroupMembership.objects.create(supergroup=mention, subgroup=sub)
+    target.can_mention_group = mention
+    target.save(update_fields=["can_mention_group"])
+    inactive = UserProfile.objects.filter(realm=realm, is_active=False).first()
+    if inactive is not None:
+        UserGroupMembership.objects.create(user_group=target, user_profile=inactive)
+        UserGroupMembership.objects.create(user_group=mention, user_profile=inactive)
+    reactivations = RealmAuditLog.objects.filter(
+        modified_user_group=target, event_type=AuditLogEventType.USER_GROUP_REACTIVATED
+    )
     audit = RealmAuditLog.objects.filter(
         modified_user_group=target,
         event_type__in=[
@@ -154,6 +175,48 @@ def exercise(
             events.count += 1
         events.assert_empty()
 
+    def expect_reactivation(who: Actor, name: str, description: str, previous: int) -> None:
+        target.refresh_from_db()
+        assert not target.deactivated
+        audit_row = reactivations.filter(id__gt=previous).get()
+        assert audit_row.acting_user_id == who.id
+        assert audit_row.extra_data == {}
+        update = events.next()
+        assert set(update["users"]) == recipients
+        assert update["event"] == {
+            "type": "user_group",
+            "op": "update",
+            "group_id": target.id,
+            "data": {"deactivated": False},
+        }
+        add = events.next()
+        assert set(add["users"]) == recipients
+        event = add["event"]
+        payload = event.pop("group")
+        assert event == {"type": "user_group", "op": "add", "for_reactivation": True}
+        member_ids = [member.id, admin.id]
+        if inactive is not None:
+            member_ids.append(inactive.id)
+        assert sorted(payload["members"]) == sorted(member_ids)
+        payload["members"] = sorted(payload["members"])
+        assert payload["direct_subgroup_ids"] == [sub.id]
+        assert payload["id"] == target.id
+        assert payload["name"] == name
+        assert payload["description"] == description
+        assert payload["can_manage_group"] == manager.id
+        assert payload["can_mention_group"] == {
+            "direct_members": [member.id],
+            "direct_subgroups": [sub.id],
+        }
+        assert payload["deactivated"] is False
+        assert payload["is_system_group"] is False
+        assert payload["creator_id"] == member.id
+        assert target.date_created is not None
+        assert payload["date_created"] == int(target.date_created.timestamp())
+        reactivation_payloads.append(payload)
+        events.count += 2
+        events.assert_empty()
+
     def ready() -> None:
         consecutive = 0
 
@@ -198,6 +261,23 @@ def exercise(
         NamedUserGroup.objects.filter(id=target.id).update(deactivated=True)
         request(WEB, upstream, {"name": "Deactivated name"})
         expect(("name", new_name, "Deactivated name"), deactivated=True)
+        before_reactivation = reactivations.values_list("id", flat=True).last() or 0
+        request(WEB, upstream, {"deactivated": "true"})
+        target.refresh_from_db()
+        assert target.deactivated
+        events.assert_empty()
+        assert not reactivations.filter(id__gt=before_reactivation).exists()
+        request(API, upstream, {"deactivated": "false"}, who=admin)
+        expect_reactivation(admin, "Deactivated name", "Admin update", before_reactivation)
+        before_reactivation = reactivations.values_list("id", flat=True).last()
+        request(WEB, upstream, {"deactivated": "false"})
+        events.assert_empty()
+        assert not reactivations.filter(id__gt=before_reactivation).exists()
+        NamedUserGroup.objects.filter(id=target.id).update(deactivated=True)
+        request(WEB, upstream, {"deactivated": "false"})
+        expect_reactivation(member, "Deactivated name", "Admin update", before_reactivation)
+        request(WEB, fallback, {"deactivated": "123"}, status=400)
+        events.assert_empty()
         timings: list[float] = []
         old = "Admin update"
         for index in range(6):
@@ -211,12 +291,14 @@ def exercise(
         ready()
         django_ms = replay(proxy.django_address, proxy.django_address)
         reference, responses = responses, []
+        reference_payloads, reactivation_payloads = reactivation_payloads, []
         with rust_http_service(environment) as port:
             upstream = f"127.0.0.1:{port}"
             proxy.enable_routes((ROUTES,), port, upstreams_per_route=2)
             ready()
             rust_ms = replay(upstream, f"{upstream} : {proxy.django_address}")
             assert responses == reference
+            assert reactivation_payloads == reference_payloads
         before = counters[member.id].sample()
         headers = {**member.basic, **FORM}
         assert (
@@ -244,3 +326,4 @@ def exercise(
         RealmAuditLog.objects.filter(modified_user_group__in=groups).delete()
         for row in reversed(groups):
             row.delete()
+        mention.delete()

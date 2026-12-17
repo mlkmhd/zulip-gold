@@ -5078,7 +5078,7 @@ async fn respond_with_target(
                 }
             } else if let Some(WriteOperation::WriteGroupMetadata(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await.map_err(ApiError::database_unavailable)?;
                 if prepared_group_metadata.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -5344,7 +5344,7 @@ async fn respond_with_target(
                 }
             } else if let Some(WriteOperation::WriteGroupMetadata(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                prepared_group_metadata = change.prepare(writer.transaction().await?, user.id, user.realm_id).await.map_err(ApiError::database_unavailable)?;
                 if prepared_group_metadata.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -5709,7 +5709,7 @@ async fn respond_with_target(
                         })?;
                     }
                 }
-                let extra = ignored_parameters(&form, &["client", "name", "description"]);
+                let extra = ignored_parameters(&form, group_metadata_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if let Some(prepared) = prepared_push_registration {
