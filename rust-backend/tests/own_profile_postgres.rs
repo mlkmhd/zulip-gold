@@ -767,6 +767,7 @@ async fn verify_private_http(
         realm_asset_policy: None,
         invitation_policy: None,
         invitation_writes: false,
+        multiuse_invite_default_minutes: None,
         channel_topics_lowercase_file: None,
         rate_limit: rate_limit_url.as_deref().map(|url| RateLimitConfig {
             url,

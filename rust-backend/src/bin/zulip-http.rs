@@ -184,6 +184,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_GROUP_METADATA_WRITES")? {
                 return Err("User group metadata writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_MULTIUSE_INVITE_DEFAULT_MINUTES").is_some() {
+                return Err("Multiuse invitation writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_DEVICE_WRITES")? {
                 return Err("Device writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -697,6 +700,11 @@ async fn user_read_router(
                 .transpose()?,
             invitation_policy,
             invitation_writes: enabled("ZULIP_RUST_INVITATION_WRITES")?,
+            multiuse_invite_default_minutes: optional_env(
+                "ZULIP_RUST_MULTIUSE_INVITE_DEFAULT_MINUTES",
+            )?
+            .map(|value| value.parse::<i32>())
+            .transpose()?,
             channel_topics_lowercase_file: channel_topics_lowercase_file.as_deref(),
             emoji_url_base: emoji_url_base.as_deref(),
             rate_limit: redis_url.as_deref().map(|url| RateLimitConfig {

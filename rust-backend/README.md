@@ -2408,6 +2408,24 @@ and add `realm-playgrounds-write-routes.conf` to `app.d/`. Run
 fixture arguments as [the topic visibility replay](#update-topic-visibility-through-rust).
 Remove the route include, validate nginx and reload to roll back.
 
+## Create reusable invitation links through Rust
+
+Set `ZULIP_RUST_MULTIUSE_INVITE_DEFAULT_MINUTES` to Django's configured
+invitation lifetime in minutes. Set `ZULIP_RUST_INVITATION_READ_POLICY` to the
+existing private settings export for the canonical organization URL. The
+private listener enables `POST /api/v1/invites/multiuse` and the corresponding
+`/json/` route with signed sessions and CSRF configured. It checks the
+organization invitation group, role and welcome-message permissions before
+creating the invite and its confirmation in PostgreSQL. It sends the
+`invites_changed` event to administrators and the inviter after commit.
+
+The pilot handles invitations without explicit channel or group lists.
+Requests with lists of channels or groups use Django. Enable the private
+nginx `multiuse-invite-write-map.conf` and `multiuse-invite-write-routes.conf`
+includes together. Run `tests/check_realm_domain_writes.py --multiuse-invites`
+in the isolated staging fixture to check permissions, expiry, confirmation
+rows, accounting, recipients and rollback.
+
 ## Change a user group's name and description through Rust
 
 Set `ZULIP_RUST_GROUP_METADATA_WRITES=1` to enable `PATCH` on

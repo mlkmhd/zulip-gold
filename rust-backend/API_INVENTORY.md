@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۰۸ از ۱۷۱ عملیات OpenAPI (۶۳٫۲٪)
-و ۱۱۶ از ۱۹۰ عملیات صریح وب (۶۱٫۱٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۰۹ از ۱۷۱ عملیات OpenAPI (۶۳٫۷٪)
+و ۱۱۷ از ۱۹۰ عملیات صریح وب (۶۱٫۶٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -773,7 +773,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/get_stream_id`                                 | `get-stream-id`                        | `zerver.views.streams.json_get_stream_id`                                      | Rust اختیاری                   |
 | `GET`    | `/api/v1/invites`                                       | `get-invites`                          | `zerver.views.invite.get_user_invites`                                         | Rust اختیاری                   |
 | `POST`   | `/api/v1/invites`                                       | `send-invites`                         | `zerver.views.invite.invite_users_backend`                                     | Django                         |
-| `POST`   | `/api/v1/invites/multiuse`                              | `create-invite-link`                   | `zerver.views.invite.generate_multiuse_invite_backend`                         | Django                         |
+| `POST`   | `/api/v1/invites/multiuse`                              | `create-invite-link`                   | `zerver.views.invite.generate_multiuse_invite_backend`                         | Rust آزمایشی با واگذاری       |
 | `DELETE` | `/api/v1/invites/multiuse/{invite_id}`                  | `revoke-invite-link`                   | `zerver.views.invite.revoke_multiuse_invite`                                   | Rust آزمایشی با واگذاری به Django |
 | `DELETE` | `/api/v1/invites/{invite_id}`                           | `revoke-email-invite`                  | `zerver.views.invite.revoke_user_invite`                                       | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/invites/{invite_id}/resend`                    | `resend-email-invite`                  | `zerver.views.invite.resend_user_invite_email`                                 | Django                         |
@@ -993,7 +993,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/fetch_api_key`                                 | `POST`                   | Django (مخصوص وب)                                               |
 | `/json/get_stream_id`                                 | `GET`                    | Rust اختیاری                                                    |
 | `/json/invites`                                       | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` در Django                         |
-| `/json/invites/multiuse`                              | `POST`                   | Django                                                          |
+| `/json/invites/multiuse`                              | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/invites/multiuse/{invite_id}`                  | `DELETE`                 | Rust آزمایشی با واگذاری به Django |
 | `/json/invites/{invite_id}`                           | `DELETE`                 | Rust آزمایشی با واگذاری به Django |
 | `/json/invites/{invite_id}/resend`                    | `POST`                   | Django                                                          |

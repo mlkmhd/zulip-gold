@@ -345,6 +345,9 @@ def main() -> None:
     additional.add_argument(
         "--group-metadata", action="store_true", help="replay user group metadata writes"
     )
+    additional.add_argument(
+        "--multiuse-invites", action="store_true", help="replay reusable invitation link creation"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -388,6 +391,7 @@ def main() -> None:
         or args.realm_user_defaults
         or args.devices
         or args.group_metadata
+        or args.multiuse_invites
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -536,6 +540,13 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.multiuse_invites:
+        from check_multiuse_invite_write import CONFIG
+        from check_multiuse_invite_write import MAP as MULTIUSE_INVITE_MAP
+        from check_multiuse_invite_write import exercise as exercise_multiuse_invite
+        from check_multiuse_invite_write import policy_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, MULTIUSE_INVITE_MAP, exercise_multiuse_invite
     elif args.group_metadata:
         from check_group_metadata import CONFIG
         from check_group_metadata import MAP as GROUP_METADATA_MAP

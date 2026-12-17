@@ -169,21 +169,29 @@ impl<'a> Removal<'a> {
                 Some(self.write.actor),
             )
             .await?;
-        let audience = transaction
-            .query(
-                "SELECT id FROM zulip.zerver_userprofile
-             WHERE id = $2 OR (realm_id = $1 AND is_active AND role IN (100, 200))
-             ORDER BY is_active AND role IN (100, 200) DESC, id",
-                &[&self.write.realm, &self.referrer],
-            )
-            .await?
-            .iter()
-            .map(|row| row.try_get(0))
-            .collect::<Result<Vec<i32>, _>>()?;
+        let audience = audience(transaction, self.write.realm, self.referrer).await?;
         Ok((json!({"type": "invites_changed"}), audience))
     }
 
     pub async fn commit(self) -> Result<(), Error> {
         self.write.transaction.commit().await
     }
+}
+
+pub(super) async fn audience(
+    transaction: &Transaction<'_>,
+    realm: i32,
+    referrer: i32,
+) -> Result<Vec<i32>, Error> {
+    transaction
+        .query(
+            "SELECT id FROM zulip.zerver_userprofile
+             WHERE id = $2 OR (realm_id = $1 AND is_active AND role IN (100, 200))
+             ORDER BY is_active AND role IN (100, 200) DESC, id",
+            &[&realm, &referrer],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect()
 }

@@ -184,6 +184,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         realm_asset_policy: None,
         invitation_policy: None,
         invitation_writes: false,
+        multiuse_invite_default_minutes: None,
         channel_topics_lowercase_file: None,
         rate_limit: None,
         activity: None,

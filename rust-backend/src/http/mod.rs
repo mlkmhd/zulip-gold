@@ -63,6 +63,7 @@ mod message_read_all;
 mod message_read_write;
 mod message_render;
 mod message_send;
+mod multiuse_invite_write;
 pub use message_send::MessageSendCache;
 mod message_unread_details;
 mod muted_user_write;
@@ -184,6 +185,7 @@ pub struct UserReadConfig<'a> {
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub invitation_writes: bool,
+    pub multiuse_invite_default_minutes: Option<i32>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
     pub rate_limit: Option<RateLimitConfig<'a>>,
     pub activity: Option<ActivityConfig<'a>>,
@@ -325,6 +327,7 @@ pub async fn router_with_user_reads(
     let subscription_status_read_pilot = config.subscription_status_read_pilot;
     let subscription_writes = config.subscription_writes;
     let invitation_writes = config.invitation_writes;
+    let multiuse_invite_writes = config.multiuse_invite_default_minutes.is_some();
     let message_flag_writes = config.message_flag_writes;
     let message_read_writes = config.message_read_mobile_shards.is_some();
     let muted_user_writes = config.muted_user_cache_manifest.is_some();
@@ -453,6 +456,7 @@ pub async fn router_with_user_reads(
                 || user_settings_writes
                 || subscription_writes
                 || invitation_writes
+                || multiuse_invite_writes
                 || message_flag_writes
                 || message_read_writes
                 || muted_user_writes
@@ -694,6 +698,14 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(subscription_write::SESSION_PATH, bulk)
                 .route(subscription_write::SESSION_DETAIL_PATH, detail);
+        }
+    }
+    if multiuse_invite_writes {
+        let write = post(user_reads::create_multiuse_invite)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(multiuse_invite_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(multiuse_invite_write::SESSION_PATH, write);
         }
     }
     if invitation_writes {
