@@ -13,6 +13,7 @@ use crate::{
     markdown_horizontal_rules::parse_horizontal_rule,
     markdown_lists::separator_positions,
     markdown_tables::{check_table, plan_table},
+    markdown_timestamp::{self, Rendered},
     markdown_upload::local_upload_path,
     markdown_whitespace::{normalize_joined_whitespace, normalized_lines},
 };
@@ -92,10 +93,30 @@ fn emphasis<'a>(emoji: &Emoji<'_>, html: &mut String, input: &'a str) -> Option<
     Some(span.after)
 }
 
+fn timestamp<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
+    let (value, rest) = input.strip_prefix("<time:")?.split_once('>')?;
+    // fromisoformat accepts arbitrary single-character separators.
+    // Only copy unambiguous ISO tokens verbatim into the HTML body.
+    if !value
+        .bytes()
+        .all(|c| c.is_ascii_digit() || b"-+.,: TWZt".contains(&c))
+    {
+        return None;
+    }
+    match markdown_timestamp::render(value)? {
+        Rendered::Valid(utc) => {
+            html.push_str(&format!(r#"<time datetime="{utc}">{value}</time>"#));
+        }
+        Rendered::Invalid => html.push_str(&format!("&lt;time:{value}&gt;")),
+    }
+    Some(rest)
+}
+
 fn inline(
     emoji: &Emoji<'_>,
     html: &mut String,
     uploads: &mut BTreeSet<String>,
+    markers: &mut Markers,
     mut line: &str,
     realm_url: Option<&str>,
 ) -> Option<()> {
@@ -116,8 +137,13 @@ fn inline(
         return None;
     }
     let mut at_start = true;
-    while let Some(start) = line.find(|c| matches!(c, '~' | '`' | '[') || (!keycap && c == '*')) {
+    while let Some((start, _)) = line.char_indices().find(|&(i, c)| {
+        matches!(c, '~' | '`' | '[')
+            || (!keycap && c == '*')
+            || (c == '<' && line[i..].starts_with("<time:"))
+    }) {
         let (before, token) = line.split_at(start);
+        markers.record(before);
         let explicit = token.starts_with('[') && before.ends_with('!');
         let before = if explicit {
             &before[..before.len() - 1]
@@ -126,6 +152,11 @@ fn inline(
         };
         autolinks::text(emoji, html, uploads, before, realm_url, at_start, false)?;
         at_start = false;
+        if token.starts_with("<time:") {
+            // Timestamps are stashed before linkifiers see the text.
+            line = timestamp(html, token)?;
+            continue;
+        }
         if let Some(rest) = token.strip_prefix('`') {
             let (code, after) = rest.split_once('`')?;
             if code.is_empty() || code.chars().any(char::is_control) || after.starts_with('`') {
@@ -158,7 +189,9 @@ fn inline(
                 line = emphasis(emoji, html, token)?;
             }
         }
+        markers.record(&token[..token.len() - line.len()]);
     }
+    markers.record(line);
     autolinks::text(emoji, html, uploads, line, realm_url, at_start, true)
 }
 
@@ -495,8 +528,7 @@ fn table(
                 html.push_str(&format!(" style=\"text-align: {alignment};\""));
             }
             html.push('>');
-            markers.record(cell);
-            inline(emoji, html, uploads, cell, realm_url)?;
+            inline(emoji, html, uploads, markers, cell, realm_url)?;
             html.push_str(&format!("</{tag}>\n"));
         }
         html.push_str("</tr>\n");
@@ -679,8 +711,14 @@ impl Body {
                 if let Some(heading) = heading {
                     let level = heading.level;
                     html.push_str(&format!("<h{level}>"));
-                    markers.record(heading.text);
-                    inline(emoji, &mut html, &mut uploads, heading.text, realm_url)?;
+                    inline(
+                        emoji,
+                        &mut html,
+                        &mut uploads,
+                        &mut markers,
+                        heading.text,
+                        realm_url,
+                    )?;
                     html.push_str(&format!("</h{level}>"));
                 } else {
                     html.push_str("<hr>");
@@ -743,8 +781,14 @@ impl Body {
             }
             html.push_str(if paragraph { "<br>\n" } else { "<p>" });
             paragraph = true;
-            markers.record(line);
-            inline(emoji, &mut html, &mut uploads, line, realm_url)?;
+            inline(
+                emoji,
+                &mut html,
+                &mut uploads,
+                &mut markers,
+                line,
+                realm_url,
+            )?;
         }
         if paragraph {
             html.push_str("</p>");
@@ -1130,6 +1174,39 @@ mod tests {
             )
         );
         assert!(body.uploads.is_empty());
+    }
+
+    #[test]
+    fn timestamps_keep_source_text_and_convert_to_utc() {
+        let body = Body::parse(
+            "At <time:2024-03-01T01:15+03:30> or <time:2020-W53-7>.",
+            500,
+        )
+        .unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                r#"<p>At <time datetime="2024-02-29T21:45:00Z">2024-03-01T01:15+03:30</time> "#,
+                r#"or <time datetime="2021-01-03T00:00:00Z">2020-W53-7</time>.</p>"#,
+            )
+        );
+        assert!(body.unaffected_by("zulip-(?P<id>[0-9]+)"));
+    }
+
+    #[test]
+    fn invalid_timestamps_are_escaped_and_code_is_literal() {
+        assert_eq!(
+            render("<time:2023-02-29> `<time:2024-02-29>`").as_deref(),
+            Some("<p>&lt;time:2023-02-29&gt; <code>&lt;time:2024-02-29&gt;</code></p>")
+        );
+        for text in [
+            "<time:2024-02-29<12:30>",
+            "<time:2024-02-29&12:30>",
+            "<time:2024-02-29",
+            "<time::rocket:>",
+        ] {
+            assert!(render(text).is_none());
+        }
     }
 
     #[test]

@@ -121,8 +121,7 @@ impl List {
                 if index > 0 {
                     html.push_str("<br>\n");
                 }
-                markers.record(row);
-                inline(emoji, html, uploads, row, realm_url)?;
+                inline(emoji, html, uploads, markers, row, realm_url)?;
             }
             if wrap {
                 html.push_str("</p>\n");

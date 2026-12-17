@@ -14303,3 +14303,27 @@ a titled link took 17.29 ms in Rust and 27.59 ms in Django. Session
 edits with named web and email links took 17.69 ms and 33.74 ms
 respectively. The benchmark checked the selected upstream, persisted
 content, HTML, ignored parameters and owner events.
+
+### Inline timestamps in scheduled messages
+
+The scheduled writer now runs the native ISO parser on timestamp
+spans before automatic links or emoji. It preserves display text
+and converts calendar, compact and ISO week dates to UTC. Invalid
+dates and UTC overflow are escaped. Unsupported separators, incomplete
+values and nested markup still need Django.
+
+Across both emoticon settings, 21,656 of 22,168 generated examples
+rendered in Rust with matching HTML and attachment paths. The other
+512 delegated. The HTTPS replay verified API creation and session
+edits with valid and invalid dates, Persian text, a local attachment,
+rollback and private events. It counted 567 requests and 172 events.
+The accounting replay counted 57 authenticated requests with one
+charge and activity each and 24 successful owner events.
+
+Both Clippy configurations, focused type and lint checks, 391 Rust
+tests (17 ignored) and 311 serial Django tests passed. Across 24 warmed
+requests per implementation the median API create took 14.36 ms in
+Rust and 24.82 ms in Django. Session edits with an invalid date and
+an ISO week date took 14.00 ms and 28.79 ms respectively. The
+benchmark verified the upstream, stored HTML, original content,
+ignored parameters and owner events.
