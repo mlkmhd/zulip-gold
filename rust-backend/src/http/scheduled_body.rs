@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use self::list::{List, list_kind};
-use super::scheduled_emoji::Emoji;
+use super::{scheduled_emoji::Emoji, scheduled_mentions::Mentions};
 use crate::{
     draft_text::MESSAGE_TRUNCATION_SUFFIX,
     markdown_blockquotes::{split_quote, strip_quote_marker},
@@ -112,8 +112,13 @@ fn timestamp<'a>(html: &mut String, input: &'a str) -> Option<&'a str> {
     Some(rest)
 }
 
+struct Inline<'a> {
+    emoji: &'a Emoji<'a>,
+    mentions: &'a Mentions,
+}
+
 fn inline(
-    emoji: &Emoji<'_>,
+    context: &Inline<'_>,
     html: &mut String,
     uploads: &mut BTreeSet<String>,
     markers: &mut Markers,
@@ -141,6 +146,7 @@ fn inline(
         matches!(c, '~' | '`' | '[')
             || (!keycap && c == '*')
             || (c == '<' && line[i..].starts_with("<time:"))
+            || (c == '@' && (line[i..].starts_with("@**") || line[i..].starts_with("@_**")))
     }) {
         let (before, token) = line.split_at(start);
         markers.record(before);
@@ -150,7 +156,23 @@ fn inline(
         } else {
             before
         };
-        autolinks::text(emoji, html, uploads, before, realm_url, at_start, false)?;
+        autolinks::text(
+            context.emoji,
+            html,
+            uploads,
+            before,
+            realm_url,
+            at_start,
+            false,
+        )?;
+        if token.starts_with('@') {
+            if !((at_start && before.is_empty()) || before.ends_with([' ', '(', '\'', '"'])) {
+                return None;
+            }
+            line = context.mentions.render(html, token)?;
+            at_start = false;
+            continue;
+        }
         at_start = false;
         if token.starts_with("<time:") {
             // Timestamps are stashed before linkifiers see the text.
@@ -186,13 +208,21 @@ fn inline(
                     return None;
                 }
             } else {
-                line = emphasis(emoji, html, token)?;
+                line = emphasis(context.emoji, html, token)?;
             }
         }
         markers.record(&token[..token.len() - line.len()]);
     }
     markers.record(line);
-    autolinks::text(emoji, html, uploads, line, realm_url, at_start, true)
+    autolinks::text(
+        context.emoji,
+        html,
+        uploads,
+        line,
+        realm_url,
+        at_start,
+        true,
+    )
 }
 
 // Preserve encoded spaces and UTF-8 bytes literally. Django uses the
@@ -498,7 +528,7 @@ fn fenced_code<'a>(
 // renderer. Only the cells retained by the block parser can claim files.
 fn table(
     block: &str,
-    emoji: &Emoji<'_>,
+    context: &Inline<'_>,
     html: &mut String,
     uploads: &mut BTreeSet<String>,
     markers: &mut Markers,
@@ -531,7 +561,7 @@ fn table(
                 html.push_str(&format!(" style=\"text-align: {alignment};\""));
             }
             html.push('>');
-            inline(emoji, html, uploads, markers, cell, realm_url)?;
+            inline(context, html, uploads, markers, cell, realm_url)?;
             html.push_str(&format!("</{tag}>\n"));
         }
         html.push_str("</tr>\n");
@@ -582,14 +612,26 @@ impl Body {
         Self::render_with_language(content, realm_url, emoji, "")
     }
 
+    #[cfg(test)]
     pub fn render_with_language(
         content: String,
         realm_url: Option<&str>,
         emoji: &Emoji<'_>,
         language: &str,
     ) -> Option<Self> {
+        Self::render_message(content, realm_url, emoji, language, &Mentions::default())
+    }
+
+    pub fn render_message(
+        content: String,
+        realm_url: Option<&str>,
+        emoji: &Emoji<'_>,
+        language: &str,
+        mentions: &Mentions,
+    ) -> Option<Self> {
+        let context = Inline { emoji, mentions };
         let (mut html, uploads, markers) =
-            Self::render_blocks(&content, realm_url, emoji, language)?;
+            Self::render_blocks(&content, realm_url, &context, language)?;
         let ends_in_indented_code = html.ends_with('\n');
         if ends_in_indented_code {
             html.pop();
@@ -606,7 +648,7 @@ impl Body {
     fn render_blocks(
         content: &str,
         realm_url: Option<&str>,
-        emoji: &Emoji<'_>,
+        context: &Inline<'_>,
         language: &str,
     ) -> Option<(String, BTreeSet<String>, Markers)> {
         // Match ZulipNormalizeWhitespace without changing the saved source.
@@ -620,13 +662,13 @@ impl Body {
         };
         let lines = normalized_lines(source)
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"));
-        Self::render_lines(omit_empty_fences(lines), realm_url, emoji, language, 0)
+        Self::render_lines(omit_empty_fences(lines), realm_url, context, language, 0)
     }
 
     fn render_lines<'a>(
         lines: impl Iterator<Item = &'a str>,
         realm_url: Option<&str>,
-        emoji: &Emoji<'_>,
+        context: &Inline<'_>,
         language: &str,
         depth: usize,
     ) -> Option<(String, BTreeSet<String>, Markers)> {
@@ -682,7 +724,7 @@ impl Body {
                 }
                 table(
                     &block,
-                    emoji,
+                    context,
                     &mut html,
                     &mut uploads,
                     &mut markers,
@@ -719,7 +761,7 @@ impl Body {
                     let level = heading.level;
                     html.push_str(&format!("<h{level}>"));
                     inline(
-                        emoji,
+                        context,
                         &mut html,
                         &mut uploads,
                         &mut markers,
@@ -740,7 +782,7 @@ impl Body {
                     html.push('\n');
                 }
                 List::read(line, ordered, depth, &mut lines)?.render(
-                    emoji,
+                    context,
                     &mut html,
                     &mut uploads,
                     &mut markers,
@@ -754,17 +796,34 @@ impl Body {
                 }
                 // A quote absorbs unmarked continuations until the next
                 // block. Headings and rules split the outer block first.
-                let mut quoted = vec![strip_quote_marker(line)];
-                while let Some(row) = lines.next_if(|row| continues_block(row)) {
-                    quoted.push(strip_quote_marker(row));
-                }
+                // Django silences mentions before stripping each quote
+                // marker, even inside code spans and indented code blocks.
+                let quoted: Vec<_> = std::iter::once(line)
+                    .chain(std::iter::from_fn(|| {
+                        lines.next_if(|row| continues_block(row))
+                    }))
+                    .map(|row| {
+                        if row.contains("@*") {
+                            std::borrow::Cow::Owned(
+                                crate::markdown_mentions::silence_quoted_mentions(row),
+                            )
+                        } else {
+                            std::borrow::Cow::Borrowed(row)
+                        }
+                    })
+                    .collect();
+                let quoted: Vec<_> = quoted.iter().map(|row| strip_quote_marker(row)).collect();
                 // A final empty marker can leave a trailing hard break.
-                // Django silences mentions even inside indented code.
-                if quoted.last() == Some(&"") || quoted.iter().any(|row| row.contains("@*")) {
+                if quoted.last() == Some(&"") {
                     return None;
                 }
-                let (inner, files, used) =
-                    Self::render_lines(quoted.into_iter(), realm_url, emoji, language, depth + 1)?;
+                let (inner, files, used) = Self::render_lines(
+                    quoted.into_iter(),
+                    realm_url,
+                    context,
+                    language,
+                    depth + 1,
+                )?;
                 if paragraph {
                     html.push_str("</p>");
                     paragraph = false;
@@ -789,7 +848,7 @@ impl Body {
             html.push_str(if paragraph { "<br>\n" } else { "<p>" });
             paragraph = true;
             inline(
-                emoji,
+                context,
                 &mut html,
                 &mut uploads,
                 &mut markers,
@@ -825,7 +884,7 @@ mod tests {
             )
         );
         assert!(body.unaffected_by("#(?P<id>[0-9]+)"));
-        assert!(render(">     @**all**").is_none());
+        assert!(render(">     @**all**").unwrap().contains("@_**all**"));
         assert!(render("> text\n>").is_none());
         assert!(render(&format!("{} text", ">".repeat(16))).is_some());
         assert!(render(&format!("{} text", ">".repeat(17))).is_none());

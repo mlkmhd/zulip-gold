@@ -903,8 +903,19 @@ such as spoilers still go to Django.
 Blockquotes accept up to 16 nested levels. A line without a quote
 marker can continue the previous quote. Blank lines between quotes
 start new blocks. Document links in a quote can claim attachments,
-while code in the quote preserves the link as text. Quoted mentions,
-ambiguous empty markers and deeper nesting still go to Django.
+while code in the quote preserves the link as text. Ambiguous empty
+markers and deeper nesting still go to Django.
+
+The writer resolves user mentions by name, numeric ID or exact name
+and ID. Name-only lookup requires `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`
+to include the same candidates as Django. Quoted mentions and inactive
+users are silent. Guests can mention visible users. If a candidate
+is inaccessible the entire request goes to Django. Direct messages
+support channel and topic wildcards. Active channel wildcards,
+group mentions, ambiguous names, non-ASCII IDs, unsupported display
+characters and lookups above 64 candidates or rows still require
+Django. Only the owner receives the scheduling event.
+
 Ordered lists preserve the initial number, including Persian digits
 and leading zeros. Unordered lists can mix `*`, `+` and `-` markers.
 Rust handles continuation lines, blank lines between items and nested

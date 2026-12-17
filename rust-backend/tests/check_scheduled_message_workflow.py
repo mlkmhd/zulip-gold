@@ -733,7 +733,7 @@ def guest_edits(
                 is_realm_public=True,
             )
             try:
-                link = f"[public](/user_uploads/{attachment.path_id})"
+                link = f"@**|{owner.id}** [public](/user_uploads/{attachment.path_id})"
                 detail = f"{WEB}/{id}"
                 document = request(
                     proxy, guest, "PATCH", detail, upstream, body=urlencode({"content": link})
@@ -744,6 +744,7 @@ def guest_edits(
                     and not row.has_attachment
                     and not row.attachment_set.exists()
                 )
+                assert f'data-user-id="{owner.id}"' in row.rendered_content
                 announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
                 public = Stream.objects.get(realm=realm, name="Denmark")
                 not_subscribed = request(
@@ -779,11 +780,28 @@ def guest_edits(
                 row.refresh_from_db()
                 assert row.stream_id == subscribed.id and row.content == EDITED
                 announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
+                fallback = (
+                    upstream
+                    if upstream == proxy.django_address
+                    else f"{upstream} : {proxy.django_address}"
+                )
+                hidden_mention = request(
+                    proxy,
+                    guest,
+                    "PATCH",
+                    detail,
+                    fallback,
+                    body=urlencode({"content": f"@**|{hidden.id}**"}),
+                )
+                row.refresh_from_db()
+                assert hidden.full_name not in row.rendered_content
+                assert "data-user-id" not in row.rendered_content
+                announce(notices, {"op": "update", "scheduled_message": row.to_dict()})
             finally:
                 attachment.delete()
                 cancel(proxy, guest, notices, id)
             events.count += notices.count
-            return [denied, inactive_denied, document, not_subscribed, moved]
+            return [denied, inactive_denied, document, not_subscribed, moved, hidden_mention]
     finally:
         realm.can_access_all_users_group_id = original
         realm.save(update_fields=["can_access_all_users_group"])
@@ -2320,6 +2338,10 @@ def exercise(
             caption += "\nSee example.com/help or email help@example.org."
             caption += '\n[راهنما](https://example.org/help?lang=fa&v=1 "نسخهٔ جدید")'
             caption += "\nجلسه <time:2024-03-01T01:15+03:30>"
+            name = peer.user.full_name
+            caption += f"\n@**{name}|{peer.id}**"
+            mentioned = f'<span class="user-mention" data-user-id="{peer.id}">@{name}</span>'
+            silent = f'<span class="user-mention silent" data-user-id="{peer.id}">{name}</span>'
             # URL embeds are queued at delivery, not when scheduling.
             assert (
                 events.channel.queue_declare("embed_links", durable=True).method.message_count == 0
@@ -2360,7 +2382,8 @@ def exercise(
                 'See <a href="http://example.com/help">example.com/help</a> or email '
                 '<a href="mailto:help@example.org">help@example.org</a>.<br>\n'
                 '<a href="https://example.org/help?lang=fa&amp;v=1" title="نسخهٔ جدید">راهنما</a><br>\n'
-                'جلسه <time datetime="2024-02-29T21:45:00Z">2024-03-01T01:15+03:30</time></p>'
+                'جلسه <time datetime="2024-02-29T21:45:00Z">2024-03-01T01:15+03:30</time><br>\n'
+                f"{mentioned}</p>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits: list[ReadResult] = []
@@ -2405,6 +2428,19 @@ def exercise(
                 False,
                 "<time:2021-02-29> <time:2020-W53-7>",
                 '<p>&lt;time:2021-02-29&gt; <time datetime="2021-01-03T00:00:00Z">2020-W53-7</time></p>',
+            )
+            check_document(
+                WEB,
+                False,
+                f"Hi @**{name.lower()}** @_**|{peer.id}**\n> @**|{peer.id}**",
+                f"<p>Hi {mentioned} {silent}</p>\n<blockquote>\n<p>{silent}</p>\n</blockquote>",
+            )
+            check_document(
+                API,
+                False,
+                f"@**all** @**topic** `@**|{peer.id}**`",
+                '<p><span class="user-mention channel-wildcard-mention" data-user-id="*">@all</span> '
+                f'<span class="topic-mention">@topic</span> <code>@**|{peer.id}**</code></p>',
             )
             assert (
                 events.channel.queue_declare("embed_links", passive=True).method.message_count == 0
@@ -2655,7 +2691,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (178 if channel_writes else 118 if direct_writes else 16)
+    assert events.count == (184 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -155,7 +155,7 @@ mod markdown_list_layout;
 #[cfg(any(feature = "python", feature = "http"))]
 mod markdown_lists;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "python", feature = "http", test))]
 mod markdown_mentions;
 
 #[cfg(any(feature = "native-markdown", test))]

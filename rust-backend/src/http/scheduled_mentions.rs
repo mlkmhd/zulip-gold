@@ -1,0 +1,249 @@
+//! User mentions for scheduled writes. Collect candidates from the
+//! original Markdown, then resolve only syntactic spans during rendering.
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use tokio_postgres::{Error, Transaction};
+
+use crate::{
+    markdown_code::escape_code,
+    markdown_inline_mentions::{
+        MentionNotification, MentionUser, UserPolicy, UserReference, prepare_user,
+    },
+    markdown_mention_syntax::{Kind, find},
+    markdown_mentions::possible_user_mentions,
+};
+
+static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| UserPolicy {
+    unicode_decimal: HashMap::new(),
+    max_id_digits: 4300,
+});
+
+struct User {
+    name: String,
+    active: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Mentions {
+    users: HashMap<i32, User>,
+    names: HashMap<String, Option<i32>>,
+    direct: bool,
+}
+
+impl Mentions {
+    fn insert(&mut self, id: i32, name: String, active: bool) {
+        // Django relies on database iteration order for duplicate names.
+        // Leave ambiguous name-only mentions to its resolver.
+        self.names
+            .entry(name.to_lowercase())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(id));
+        self.users.insert(id, User { name, active });
+    }
+
+    pub(super) async fn load(
+        tx: &Transaction<'_>,
+        realm: i32,
+        sender: i32,
+        content: &str,
+        bots: Option<&HashSet<String>>,
+        direct: bool,
+    ) -> Result<Option<Self>, Error> {
+        let mut result = Self {
+            direct,
+            ..Self::default()
+        };
+        if !content.contains("@**") && !content.contains("@_**") {
+            return Ok(Some(result));
+        }
+        if content.contains(['\x02', '\x03']) {
+            return Ok(None);
+        }
+        let (candidates, _, _) = possible_user_mentions(content);
+        if candidates.is_empty() {
+            return Ok(Some(result));
+        }
+        if candidates.len() > 64 {
+            return Ok(None);
+        }
+        let mut ids = Vec::new();
+        let mut expected = Vec::new();
+        let mut names = Vec::new();
+        for name in &candidates {
+            if let Some((prefix, digits)) = name.rsplit_once('|') {
+                if digits.is_empty()
+                    || digits.len() > POLICY.max_id_digits
+                    || !digits.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Ok(None);
+                }
+                if let Ok(id) = digits.parse::<i32>() {
+                    ids.push(id);
+                    expected.push(prefix);
+                }
+            } else {
+                // A foreign bot can share a local user's display name.
+                if bots.is_none() {
+                    return Ok(None);
+                }
+                names.push(name.as_str());
+            }
+        }
+        let emails: Vec<_> = bots.into_iter().flatten().map(String::as_str).collect();
+        // Match UserFilter.Q before building either lookup. Even a
+        // mention inside code can contribute candidates to the snapshot.
+        let rows = tx
+            .query(
+                "SELECT u.id, u.full_name, u.is_active, sender.role, r.can_access_all_users_group_id
+             FROM zulip.zerver_userprofile u
+             JOIN zulip.zerver_userprofile sender ON sender.id = $1 AND sender.realm_id = $2
+             JOIN zulip.zerver_realm r ON r.id = sender.realm_id
+             WHERE (u.realm_id = $2 OR u.email = ANY($3::text[]))
+               AND (EXISTS (SELECT 1 FROM unnest($4::integer[], $5::text[]) AS refs(id, name)
+                            WHERE u.id = refs.id AND (refs.name = '' OR upper(u.full_name) = upper(refs.name)))
+                    OR upper(u.full_name) IN
+                    (SELECT upper(name) FROM unnest($6::text[]) AS names(name)))
+             LIMIT 65",
+                &[&sender, &realm, &emails, &ids, &expected, &names],
+            )
+            .await?;
+        if rows.len() > 64 {
+            return Ok(None);
+        }
+        if let Some(first) = rows.first()
+            && first.try_get::<_, i16>("role")? == 600
+        {
+            let users = rows
+                .iter()
+                .map(|row| row.try_get("id"))
+                .collect::<Result<Vec<i32>, _>>()?;
+            if !super::scheduled_permissions::guest_can_access(
+                tx,
+                sender,
+                first.try_get("can_access_all_users_group_id")?,
+                &users,
+            )
+            .await?
+            {
+                return Ok(None);
+            }
+        }
+        for row in rows {
+            result.insert(row.try_get(0)?, row.try_get(1)?, row.try_get(2)?);
+        }
+        Ok(Some(result))
+    }
+
+    pub(super) fn render<'a>(&self, html: &mut String, token: &'a str) -> Option<&'a str> {
+        let candidate = find(token, 0, Kind::User).ok()??;
+        if candidate.range.start != 0 || token[candidate.range.end..].starts_with('*') {
+            return None;
+        }
+        let name = &token[candidate.name];
+        if name.contains(['<', '>', '`', '[', ']', '\\']) || name.chars().any(char::is_control) {
+            return None;
+        }
+        let mut span = prepare_user(name, candidate.silent, &POLICY, |reference| {
+            let id = match reference {
+                UserReference::Id(id) => id,
+                UserReference::Name(name) => (*self.names.get(&name.to_lowercase())?)?,
+            };
+            let user = self.users.get(&id)?;
+            Some(MentionUser {
+                id,
+                full_name: &user.name,
+                is_active: user.active,
+            })
+        })
+        .ok()??;
+        if !self.direct
+            && matches!(
+                span.notification,
+                Some(MentionNotification::Channel | MentionNotification::Topic)
+            )
+        {
+            return None;
+        }
+        if span.text.contains(['&', '<', '>']) || span.text.chars().any(char::is_control) {
+            return None;
+        }
+        // Scheduled messages notify only the owner. The delivery worker
+        // resolves the mentions and sends notifications at delivery time.
+        span.attributes.sort_unstable_by_key(|&(key, _)| key);
+        html.push_str("<span");
+        for (key, value) in span.attributes {
+            html.push(' ');
+            html.push_str(&super::scheduled_body::attribute(key, &value));
+        }
+        html.push('>');
+        html.push_str(&escape_code(&span.text));
+        html.push_str("</span>");
+        Some(&token[candidate.range.end..])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{scheduled_body::Body, scheduled_emoji::Emoji};
+
+    fn render(mentions: &Mentions, text: &str) -> Option<String> {
+        Body::render_message(text.into(), None, &Emoji::default(), "", mentions)
+            .map(|body| body.html)
+    }
+
+    #[test]
+    fn names_are_case_insensitive_but_id_prefixes_are_exact() {
+        let mut mentions = Mentions::default();
+        mentions.insert(8, "Alice".to_owned(), true);
+        let html = r#"<p><span class="user-mention" data-user-id="8">@Alice</span></p>"#;
+        for text in ["@**Alice**", "@**alice**", "@**|8**", "@**Alice|8**"] {
+            assert_eq!(render(&mentions, text).as_deref(), Some(html));
+        }
+        for text in ["@**Bob|8**", "@**alice|8**", "@**|9**", "x@**Alice**"] {
+            assert!(render(&mentions, text).is_none());
+        }
+        mentions.insert(9, "ALICE".to_owned(), true);
+        assert!(render(&mentions, "@**alice**").is_none());
+        assert_eq!(render(&mentions, "@**Alice|8**").as_deref(), Some(html));
+    }
+
+    #[test]
+    fn quoted_and_inactive_mentions_are_silent() {
+        let mut mentions = Mentions::default();
+        mentions.insert(7, "سارا".to_owned(), true);
+        let silent = r#"<span class="user-mention silent" data-user-id="7">سارا</span>"#;
+        let quote = render(&mentions, "> @**سارا**").unwrap();
+        assert_eq!(
+            quote,
+            format!("<blockquote>\n<p>{silent}</p>\n</blockquote>")
+        );
+        let explicit = render(&mentions, "@_**|7**").unwrap();
+        assert_eq!(explicit, format!("<p>{silent}</p>"));
+        mentions.insert(8, "Bob".to_owned(), false);
+        assert_eq!(
+            render(&mentions, "@**|8**").unwrap(),
+            r#"<p><span class="user-mention silent" data-user-id="8">Bob</span></p>"#
+        );
+    }
+
+    #[test]
+    fn channel_wildcards_require_permission_checks() {
+        let mut mentions = Mentions::default();
+        for text in ["@**topic**", "@**all**", "@**channel**"] {
+            assert!(render(&mentions, text).is_none());
+        }
+        assert!(
+            render(&mentions, "@_**topic**")
+                .unwrap()
+                .contains("topic-mention silent")
+        );
+        mentions.direct = true;
+        assert!(
+            render(&mentions, "@**all**")
+                .unwrap()
+                .contains("channel-wildcard-mention")
+        );
+    }
+}

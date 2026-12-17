@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, iter::Peekable};
 
-use super::{Emoji, MAX_NESTING, Markers, continues_block, inline};
+use super::{Inline, MAX_NESTING, Markers, continues_block, inline};
 use crate::markdown_list_blocks::{split_items, starts_list};
 
 pub(super) fn list_kind(line: &str) -> Option<bool> {
@@ -103,7 +103,7 @@ impl List {
 
     pub(super) fn render(
         self,
-        emoji: &Emoji<'_>,
+        context: &Inline<'_>,
         html: &mut String,
         uploads: &mut BTreeSet<String>,
         markers: &mut Markers,
@@ -121,13 +121,13 @@ impl List {
                 if index > 0 {
                     html.push_str("<br>\n");
                 }
-                inline(emoji, html, uploads, markers, row, realm_url)?;
+                inline(context, html, uploads, markers, row, realm_url)?;
             }
             if wrap {
                 html.push_str("</p>\n");
             }
             if let Some(children) = nested {
-                children.render(emoji, html, uploads, markers, realm_url)?;
+                children.render(context, html, uploads, markers, realm_url)?;
                 html.push('\n');
             }
             html.push_str("</li>\n");

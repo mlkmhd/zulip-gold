@@ -92,6 +92,34 @@ impl DirectPolicy {
     }
 }
 
+// Mention lookup and DM addressing use the same visibility rules.
+// Check all candidates together before exposing names or identifiers.
+pub(super) async fn guest_can_access(
+    tx: &Transaction<'_>,
+    sender: i32,
+    visibility: i64,
+    users: &[i32],
+) -> Result<bool, Error> {
+    let unrestricted: bool = tx
+        .query_one(
+            &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
+            &[&visibility, &&[sender][..]],
+        )
+        .await?
+        .try_get(0)?;
+    if unrestricted {
+        return Ok(true);
+    }
+    let inaccessible: bool = tx
+        .query_one(
+            &postgres_sql(HAS_INACCESSIBLE_RECIPIENTS_SQL),
+            &[&users, &sender, &3i16, &2i16],
+        )
+        .await?
+        .try_get(0)?;
+    Ok(!inaccessible)
+}
+
 pub(super) enum DirectError {
     Inaccessible,
     CrossRealm,
@@ -152,32 +180,16 @@ pub(super) async fn check(
     // Otherwise an attempted send could itself create shared subscriptions.
     if sender_row.try_get::<_, i16>("role")? == 600 {
         let visibility: i64 = sender_row.try_get("visibility_id")?;
-        let unrestricted: bool = tx
-            .query_one(
-                &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
-                &[&visibility, &&[sender][..]],
-            )
-            .await?
-            .try_get(0)?;
-        if !unrestricted {
-            // Django checks the requested recipients. The sender added
-            // for the group hash need not have an existing subscription.
-            let explicit_sender = requested.is_some_and(|ids| ids.contains(&sender));
-            let recipients: Vec<_> = members
-                .iter()
-                .copied()
-                .filter(|&id| explicit_sender || id != sender)
-                .collect();
-            let inaccessible: bool = tx
-                .query_one(
-                    &postgres_sql(HAS_INACCESSIBLE_RECIPIENTS_SQL),
-                    &[&recipients, &sender, &3i16, &2i16],
-                )
-                .await?
-                .try_get(0)?;
-            if inaccessible {
-                return Ok(Decision::Denied(DirectError::Inaccessible));
-            }
+        // Django checks the requested recipients. The sender added
+        // for the group hash need not have an existing subscription.
+        let explicit_sender = requested.is_some_and(|ids| ids.contains(&sender));
+        let recipients: Vec<_> = members
+            .iter()
+            .copied()
+            .filter(|&id| explicit_sender || id != sender)
+            .collect();
+        if !guest_can_access(tx, sender, visibility, &recipients).await? {
+            return Ok(Decision::Denied(DirectError::Inaccessible));
         }
     }
     // Validate activity only after guest visibility. The error includes

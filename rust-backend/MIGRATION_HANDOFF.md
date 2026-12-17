@@ -14352,3 +14352,30 @@ heading took 17.66 ms in Rust and 30.53 ms in Django. Session edits
 with nested lists took 16.55 ms and 33.91 ms respectively. The
 benchmark checked the upstream, preview placement, attachment links,
 owner events and empty thumbnail queue for ready images.
+
+### User mentions in scheduled messages
+
+Rust collects candidates before Markdown processing and checks
+guest visibility using the same membership and subscription rules
+as DM addressing. Quoted and inactive mentions are silent. Direct
+messages also support channel and topic wildcards. Active channel
+wildcards, user groups, hidden users and ambiguous names still
+require Django. The writer delegates lookups above 64 candidates
+or rows and name-only lookups without the cross-realm bot list.
+
+Of 6,006 generated Markdown cases using a known user snapshot,
+3,506 rendered natively with matching HTML and attachment paths.
+The other 2,500 delegated. The HTTPS replay checked actual database
+lookups by name and ID, exact name and ID pairs, guest access and
+fallback without exposing a hidden name. It verified 579 requests,
+184 private owner events, attachment claims and rollback. Accounting
+checked 57 charges and activities on 57 authenticated requests with
+24 successful owner events. Both Clippy configurations, focused type
+and lint checks, 397 Rust tests (17 ignored) and 311 serial Django
+tests passed.
+
+With 24 warmed samples per implementation, median API creation
+with a name and ID took 15.62 ms in Rust and 28.19 ms in Django.
+Session edits with a quoted lowercase name took 16.43 ms and
+33.14 ms respectively. The benchmark checked the selected upstream,
+saved HTML, original content, ignored parameters and owner events.

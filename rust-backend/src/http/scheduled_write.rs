@@ -8,6 +8,7 @@ use super::{
     form::Form,
     scheduled_attachments,
     scheduled_body::Body,
+    scheduled_mentions::Mentions,
     scheduled_messages,
     scheduled_permissions::{self, ChannelError, Decision, DirectError, DirectPolicy},
     scheduled_previews::{self, Thumbnail},
@@ -329,13 +330,26 @@ impl ScheduledWrite {
         } else {
             String::new()
         };
+        let Some(mentions) = Mentions::load(
+            &transaction,
+            realm,
+            sender,
+            &content,
+            bots,
+            matches!(target, Target::Direct(_)),
+        )
+        .await?
+        else {
+            return Ok(Preparation::Delegate);
+        };
         // Absolute upload links use the authenticated realm's canonical
         // origin. The proxy host and its TLS scheme may be different.
-        let Some(mut body) = Body::render_with_language(
+        let Some(mut body) = Body::render_message(
             content,
             self.config.realm_urls.get(&realm).map(String::as_str),
             &emoji,
             &language,
+            &mentions,
         ) else {
             return Ok(Preparation::Delegate);
         };
