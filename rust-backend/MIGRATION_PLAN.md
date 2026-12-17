@@ -8,7 +8,7 @@ the corresponding behavior and side effects have been verified.
 | ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Pending                                                                  |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. HTTP pilots for scheduled writes, reminders and topic visibility |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | In progress. Verified scheduled writes and optional operations in the API inventory |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |

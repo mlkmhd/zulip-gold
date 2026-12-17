@@ -49,7 +49,9 @@ use super::{
     linkifiers,
     locale::Locales,
     message_flag_write::{self, Change as MessageFlagChange},
-    message_history, message_read_all,
+    message_history,
+    message_interaction_write::{self, Change as MessageInteraction, Target as InteractionTarget},
+    message_read_all,
     message_read_write::{
         self, ChannelSelection as ChannelReadSelection, Outcome as MarkReadOutcome,
     },
@@ -151,6 +153,7 @@ enum Endpoint {
     UserTopics,
     MutedUsers,
     DefaultChannels,
+    MessageInteraction,
     GroupDetail(DetailKind, Option<i64>),
     GroupMembership(Option<i64>, Option<i32>),
     ScheduledMessages,
@@ -167,6 +170,7 @@ enum WriteOperation<'a> {
     UpdateMutedTopic,
     WriteMutedUser(MutedUserChange),
     WriteDefaultChannels(&'a DefaultChannelChange),
+    WriteMessageInteraction(&'a MessageInteraction),
     RealmDomain(&'a RealmDomainChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -212,6 +216,9 @@ enum WriteOperation<'a> {
 
 impl WriteOperation<'_> {
     fn is_post(self) -> bool {
+        if let Self::WriteMessageInteraction(change) = self {
+            return change.is_post();
+        }
         matches!(
             self,
             Self::ScheduleMessage(ScheduledWrite { id: None, .. })
@@ -310,6 +317,9 @@ impl Endpoint {
             Self::UserGroups => "get_user_groups",
             Self::UserTopics => "update_user_topic",
             Self::MutedUsers => unreachable!("mute requests select their activity name"),
+            Self::MessageInteraction => {
+                unreachable!("message interactions select their activity name")
+            }
             Self::DefaultChannels => {
                 unreachable!("default channel requests select their activity name")
             }
@@ -501,6 +511,7 @@ impl Endpoint {
             | Self::UserSettings
             | Self::PresencePing
             | Self::Typing
+            | Self::MessageInteraction
             | Self::DefaultChannels
             | Self::MutedUsers
             | Self::MessageHistory(..)
@@ -871,6 +882,7 @@ pub(super) struct UserReads {
     realm_emoji_cache_manifest: Option<Arc<FsPath>>,
     user_settings_cache_manifest: Option<Arc<FsPath>>,
     muted_user_cache_manifest: Option<Arc<FsPath>>,
+    message_interaction_cache_manifest: Option<Arc<FsPath>>,
     alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     channel_topics_lowercase: Option<Arc<UnicodeLowercase>>,
     sessions: Option<Arc<Sessions>>,
@@ -976,6 +988,7 @@ impl UserReads {
                         || settings.realm_emoji_cache_manifest.is_some()
                         || settings.user_settings_cache_manifest.is_some()
                         || settings.default_channels_writes
+                        || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
                         || settings.typing_channel_limit.is_some()
@@ -1037,6 +1050,9 @@ impl UserReads {
             }
             None if settings.realm_emoji_cache_manifest.is_some() => {
                 return Err("Realm emoji writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.message_interaction_cache_manifest.is_some() => {
+                return Err("Reaction and submessage writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.default_channels_writes => {
                 return Err("Default channel writes require ZULIP_RUST_AMQP_URL".into());
@@ -1107,6 +1123,9 @@ impl UserReads {
             realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
             user_settings_cache_manifest: settings.user_settings_cache_manifest.map(Arc::from),
             muted_user_cache_manifest: settings.muted_user_cache_manifest.map(Arc::from),
+            message_interaction_cache_manifest: settings
+                .message_interaction_cache_manifest
+                .map(Arc::from),
             alert_word_lowercase,
             channel_topics_lowercase,
             sessions,
@@ -2108,6 +2127,7 @@ enum ApiError {
     RealmEmojiCacheUnavailable,
     UserSettingsCacheUnavailable,
     MutedUserCacheUnavailable,
+    MessageCacheUnavailable,
     CannotMuteSelf,
     UserAlreadyMuted,
     UserNotMuted,
@@ -3593,6 +3613,60 @@ async fn subscription_write_from_request(
     .await
 }
 
+pub(super) async fn write_message_reaction(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(message) = id.parse().ok().filter(|_| numeric_group_path(&id)) else {
+        return message_interaction_write::django_fallback(
+            request.uri().path().starts_with("/json/"),
+        );
+    };
+    let add = request.method() == axum::http::Method::POST;
+    write_interaction_response(
+        state,
+        peer,
+        request,
+        InteractionTarget::Reaction { message, add },
+    )
+    .await
+}
+
+pub(super) async fn write_submessage(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    write_interaction_response(state, peer, request, InteractionTarget::Submessage).await
+}
+
+async fn write_interaction_response(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    target: InteractionTarget,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return message_interaction_write::django_fallback(browser);
+    };
+    let Some(change) = MessageInteraction::from_form(&form, target) else {
+        return message_interaction_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteMessageInteraction(&change), Ok(form))),
+        Some(Endpoint::MessageInteraction),
+    )
+    .await
+}
+
 pub(super) async fn write_default_channels(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4162,6 +4236,7 @@ async fn respond_with_target(
             Some(WriteOperation::UpdateMutedTopic) => "update_muted_topic",
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
+            Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::RealmDomain(change)) => match change {
                 RealmDomainChange::Add(..) => "create_realm_domain",
                 RealmDomainChange::Update(..) => "patch_realm_domain",
@@ -4238,6 +4313,8 @@ async fn respond_with_target(
         let mut prepared_invitation = None;
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
+        let mut interaction_writer = None;
+        let mut prepared_interaction = None;
         let mut exports = None;
         let mut message_preview = None;
         let mut typing_notice = None;
@@ -4291,6 +4368,17 @@ async fn respond_with_target(
                     .expect("web write route configured")
                     .validate(&headers, sessions.csrf_cookie(&headers), form_token)
                     .map_err(ApiError::Csrf)?;
+            }
+            if let Some(WriteOperation::WriteMessageInteraction(change)) = write {
+                let writer = interaction_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_interaction = change.prepare(
+                    writer.transaction().await?, user.id, user.realm_id,
+                    state.user_status_emoji.as_deref(), state.message_read_mobile_shards.is_some(),
+                ).await?;
+                if prepared_interaction.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if let Some(WriteOperation::WriteDefaultChannels(change)) = write {
                 let writer = default_channel_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
@@ -4431,6 +4519,17 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
+            if let Some(WriteOperation::WriteMessageInteraction(change)) = write {
+                let writer = interaction_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_interaction = change.prepare(
+                    writer.transaction().await?, user.id, user.realm_id,
+                    state.user_status_emoji.as_deref(), state.message_read_mobile_shards.is_some(),
+                ).await?;
+                if prepared_interaction.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(WriteOperation::WriteDefaultChannels(change)) = write {
                 let writer = default_channel_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_defaults = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
@@ -4613,6 +4712,52 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let (WriteOperation::WriteMessageInteraction(change), Some(prepared)) = (write, prepared_interaction) {
+                let effects = prepared.apply().await?;
+                let publisher = state.activity.as_ref().expect("message interaction activity configured");
+                let queues = publisher.notification_queues(realm_id, &effects.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                let notifying_sender = if let Some(sender) = effects.notifying_sender {
+                    Some((sender, publisher.notification_queue(realm_id, sender)
+                        .await.ok_or(ApiError::NotificationUnavailable)?))
+                } else {
+                    None
+                };
+                let manifest = state.message_interaction_cache_manifest.as_ref().expect("message cache configured");
+                let invalidate_error = |error| {
+                    eprintln!("Could not invalidate cache for message {}: {error}", change.message);
+                    ApiError::MessageCacheUnavailable
+                };
+                realm_cache::invalidate(manifest, Entries::MessageDictionary, change.message)
+                    .await.map_err(invalidate_error)?;
+                prepared.commit().await?;
+                let invalidation = realm_cache::invalidate(manifest, Entries::MessageDictionary, change.message)
+                    .await.map_err(invalidate_error);
+                let notify_error = |error| {
+                    eprintln!("Could not confirm message interaction event for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                };
+                if let Some((sender, queue)) = notifying_sender {
+                    let mut notice = effects.event.clone();
+                    notice["notify"] = serde_json::json!(true);
+                    publisher.notify_user(queue, sender, notice).await.map_err(notify_error)?;
+                }
+                if effects.recipients.is_empty() {
+                    publisher.notify_event(realm_id, &[], effects.event).await.map_err(notify_error)?;
+                } else {
+                    publisher.notify_queues(queues, effects.event).await.map_err(notify_error)?;
+                }
+                if let Some((sender, reaction)) = effects.push {
+                    let shards = state.message_read_mobile_shards.expect("mobile notifications configured");
+                    let queue = message_read_write::mobile_queue_name(sender as u32 % shards, shards);
+                    publisher.publish(&queue, serde_json::json!({
+                        "type": "reaction", "user_profile_id": sender, "reaction_id": reaction,
+                    })).await.map_err(notify_error)?;
+                }
+                invalidation?;
+                let extra = ignored_parameters(&form, change.fields());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let (WriteOperation::WriteDefaultChannels(change), Some(prepared)) = (write, prepared_defaults) {
                 let (events, recipients) = prepared.apply().await?;
                 if events.is_empty() {
@@ -4704,7 +4849,7 @@ async fn respond_with_target(
             if let WriteOperation::WriteTyping(typing) = write {
                 if let Some((event, audience)) = typing_notice {
                     state.activity.as_ref().expect("typing activity configured")
-                        .notify_typing(realm_id, &audience, event).await.map_err(|error| {
+                        .notify_event(realm_id, &audience, event).await.map_err(|error| {
                             eprintln!("Could not confirm typing notification for realm {realm_id}: {error}");
                             ApiError::NotificationUnavailable
                         })?;
@@ -5237,6 +5382,7 @@ async fn respond_with_target(
                 | WriteOperation::UpdateMutedTopic
                 | WriteOperation::WriteMutedUser(_)
                 | WriteOperation::WriteDefaultChannels(_)
+                | WriteOperation::WriteMessageInteraction(_)
                 | WriteOperation::RealmDomain(_)
                 | WriteOperation::RealmPlayground(_)
                 | WriteOperation::RealmLinkifier(_)
@@ -5340,6 +5486,7 @@ async fn respond_with_target(
             Endpoint::RealmEmoji => realm_emoji_write::django_fallback(browser),
             Endpoint::MutedUsers => muted_user_write::django_fallback(browser),
             Endpoint::DefaultChannels => default_channels_write::django_fallback(browser),
+            Endpoint::MessageInteraction => message_interaction_write::django_fallback(browser),
             Endpoint::InvitationList => invitation_write::django_fallback(browser),
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
@@ -5692,6 +5839,7 @@ fn error_response(
             | Endpoint::ChannelDetails(_)
             | Endpoint::ChannelList
             | Endpoint::ReadReceipts(_)
+            | Endpoint::MessageInteraction
             | Endpoint::DefaultChannels
             | Endpoint::MutedUsers
             | Endpoint::MessageHistory(..)
@@ -5759,6 +5907,11 @@ fn error_response(
             (StatusCode::BAD_REQUEST, "BAD_REQUEST", "User already muted")
         }
         ApiError::UserNotMuted => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "User is not muted"),
+        ApiError::MessageCacheUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "BAD_REQUEST",
+            "Message cache unavailable",
+        ),
         ApiError::MutedUserCacheUnavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
             "BAD_REQUEST",

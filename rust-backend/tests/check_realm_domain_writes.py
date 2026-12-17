@@ -321,6 +321,9 @@ def main() -> None:
     additional.add_argument(
         "--default-channels", action="store_true", help="replay default channel writes"
     )
+    additional.add_argument(
+        "--message-interactions", action="store_true", help="replay reactions and submessages"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -355,6 +358,7 @@ def main() -> None:
         or args.user_settings
         or args.muted_users
         or args.default_channels
+        or args.message_interactions
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -501,6 +505,12 @@ def main() -> None:
             MESSAGE_READ_ALL_MAP,
             exercise_message_read_all,
         )
+    elif args.message_interactions:
+        from check_message_interaction_writes import CACHE_FLAG, cache_environment
+        from check_message_interaction_writes import MAP as MESSAGE_INTERACTION_MAP
+        from check_message_interaction_writes import exercise as exercise_message_interactions
+
+        flag, routes_map, check = CACHE_FLAG, MESSAGE_INTERACTION_MAP, exercise_message_interactions
     elif args.default_channels:
         from check_default_channel_writes import MAP as DEFAULT_CHANNEL_MAP
         from check_default_channel_writes import exercise as exercise_default_channels
@@ -565,7 +575,11 @@ def main() -> None:
                 {
                     **(
                         cache_environment(stage)
-                        if args.linkifiers or args.emoji or args.user_settings or args.muted_users
+                        if args.linkifiers
+                        or args.emoji
+                        or args.user_settings
+                        or args.muted_users
+                        or args.message_interactions
                         else {flag: "1"}
                     ),
                     "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),

@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۹۷ از ۱۷۱ عملیات OpenAPI (۵۶٫۷٪)
-و ۱۰۶ از ۱۹۰ عملیات صریح وب (۵۵٫۸٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۹۹ از ۱۷۱ عملیات OpenAPI (۵۷٫۹٪)
+و ۱۰۹ از ۱۹۰ عملیات صریح وب (۵۷٫۴٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -45,6 +45,7 @@
 | `DELETE /api/v1/invites/{invite_id}` و `DELETE /api/v1/invites/multiuse/{invite_id}` و aliasهای وب                        | لغو دعوت‌نامه، حذف یادآوری ایمیلی، ممیزی و اعلان به دعوت‌کننده و مدیران                                | Rust و nginx آزمایشی با واگذاری درخواست‌های پشتیبانی‌نشده به Django                  | Django               |
 | `POST` و `DELETE /api/v1/default_streams` و عملیات گروه کانال‌های پیش‌فرض با aliasهای وب                             | مجوز مدیر، ایجاد و تغییر کانال‌ها و گروه‌ها، ترتیب فهرست و رویداد اعضای فعال                         | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `POST` و `DELETE /api/v1/users/me/muted_users/{muted_user_id}` و alias وب                                            | بی‌صداکردن کاربر، ثبت خواندن، ممیزی، پاک‌سازی کش و رویداد خصوصی                                     | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
+| واکنش پیام در `POST` و `DELETE` و ساخت زیرپیام در `POST /api/v1/submessage` با aliasهای وب                             | قفل پیام مجاز، انتخاب ایموجی، پاک‌سازی کش و رویداد مخاطبان و اعلان نویسنده                           | Rust و nginx آزمایشی با واگذاری حالت‌های پشتیبانی‌نشده به Django                   | Django               |
 | `POST /api/v1/messages/flags` و alias وب                                                                             | پرچم‌های نمایش و خواندن، ایجاد رسید تاریخی با مجوز، ثبت شمارنده و حذف اعلان موبایل        | Rust و nginx آزمایشی با واگذاری پرچم‌های پشتیبانی‌نشده به Django                     | Django               |
 | `POST /api/v1/mark_stream_as_read` و `POST /api/v1/mark_topic_as_read` و alias وب                                       | ثبت خواندن با کنترل دسترسی، به‌روزرسانی شمارنده‌های ساعتی و حذف اعلان موبایل                           | Rust و nginx آزمایشی با واگذاری ورودی پشتیبانی‌نشده به Django                        | Django               |
 | `POST /api/v1/mark_all_as_read` و alias وب                                                                            | ثبت خواندن گروهی در بسته‌های ۲۰۰۰تایی، شمارنده‌های ساعتی و حذف اعلان موبایل                            | Rust و nginx آزمایشی با واگذاری فرم‌های پشتیبانی‌نشده به Django                      | Django               |
@@ -786,8 +787,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/messages/{message_id}`                         | `get-message`                          | `zerver.views.message_edit.json_fetch_raw_message`                             | Rust آزمایشی با واگذاری به Django |
 | `PATCH`  | `/api/v1/messages/{message_id}`                         | `update-message`                       | `zerver.views.message_edit.update_message_backend`                             | Django                         |
 | `GET`    | `/api/v1/messages/{message_id}/history`                 | `get-message-history`                  | `zerver.views.message_edit.get_message_edit_history`                           | Rust اختیاری با واگذاری به Django                         |
-| `DELETE` | `/api/v1/messages/{message_id}/reactions`               | `remove-reaction`                      | `zerver.views.reactions.remove_reaction`                                       | Django                         |
-| `POST`   | `/api/v1/messages/{message_id}/reactions`               | `add-reaction`                         | `zerver.views.reactions.add_reaction`                                          | Django                         |
+| `DELETE` | `/api/v1/messages/{message_id}/reactions`               | `remove-reaction`                      | `zerver.views.reactions.remove_reaction`                                       | Rust آزمایشی با واگذاری به Django |
+| `POST`   | `/api/v1/messages/{message_id}/reactions`               | `add-reaction`                         | `zerver.views.reactions.add_reaction`                                          | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/messages/{message_id}/read_receipts`           | `get-read-receipts`                    | `zerver.views.read_receipts.read_receipts`                                     | Rust اختیاری                   |
 | `POST`   | `/api/v1/messages/{message_id}/report`                  | `report-message`                       | `zerver.views.message_report.report_message_backend`                           | Django                         |
 | `POST`   | `/api/v1/messages/{message_id}/typing`                  | `set-typing-status-for-message-edit`   | `zerver.views.typing.send_message_edit_notification_backend`                   | Rust آزمایشی با واگذاری به Django |
@@ -946,7 +947,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/settings/notifications`                   | `zerver.views.user_settings.json_change_settings`                                     | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `PATCH`  | `/api/v1/settings/web_display_preferences`         | `zerver.views.user_settings.update_web_display_preferences`                           | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
-| `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Django                     | —                            |
+| `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Rust آزمایشی با واگذاری به Django | —                            |
 | `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Django                     | `intentionally_undocumented` |
 | `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Django                     | —                            |
 | `POST`   | `/api/v1/zulip-services/verify/{access_token}/`    | `zerver.views.push_notifications.self_hosting_registration_transfer_challenge_verify` | Django                     | —                            |
@@ -1003,7 +1004,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/summary`                              | `GET`                    | Django                                                          |
 | `/json/messages/{message_id}`                         | `DELETE`, `GET`, `PATCH` | `GET` Rust آزمایشی با واگذاری به Django، `DELETE` و `PATCH` در Django |
 | `/json/messages/{message_id}/history`                 | `GET`                    | Rust اختیاری با واگذاری به Django                                                          |
-| `/json/messages/{message_id}/reactions`               | `DELETE`, `POST`         | Django                                                          |
+| `/json/messages/{message_id}/reactions`               | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/{message_id}/read_receipts`           | `GET`                    | Rust اختیاری                                                    |
 | `/json/messages/{message_id}/report`                  | `POST`                   | Django                                                          |
 | `/json/messages/{message_id}/typing`                  | `POST`                   | Rust آزمایشی با واگذاری به Django |
@@ -1053,7 +1054,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/streams/{stream_id}/email_address`             | `GET`                    | Django                                                          |
 | `/json/streams/{stream_id}/icon`                      | `DELETE`, `GET`, `POST`  | Django                                                          |
 | `/json/streams/{stream_id}/members`                   | `GET`                    | Rust اختیاری                                                    |
-| `/json/submessage`                                    | `POST`                   | Django                                                          |
+| `/json/submessage`                                    | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Django                                                          |
 | `/json/typing`                                        | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/user_groups`                                   | `GET`                    | Rust اختیاری                                                    |

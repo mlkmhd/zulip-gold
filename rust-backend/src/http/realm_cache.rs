@@ -10,6 +10,7 @@ pub(super) enum Entries {
     Linkifiers,
     Emoji,
     MutedUsers,
+    MessageDictionary,
 }
 
 impl Entries {
@@ -19,6 +20,7 @@ impl Entries {
             Self::Linkifiers => &["all_linkifiers_for_realm"],
             Self::Emoji => &["realm_emoji"],
             Self::MutedUsers => &["muting_users_list"],
+            Self::MessageDictionary => &["message_dict"],
         }
     }
 }

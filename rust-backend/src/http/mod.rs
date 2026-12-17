@@ -51,6 +51,7 @@ mod locale;
 mod message_access;
 mod message_flag_write;
 mod message_history;
+mod message_interaction_write;
 mod message_read_all;
 mod message_read_write;
 mod message_render;
@@ -174,6 +175,7 @@ pub struct UserReadConfig<'a> {
     pub user_settings_cache_manifest: Option<&'a Path>,
     pub muted_user_cache_manifest: Option<&'a Path>,
     pub default_channels_writes: bool,
+    pub message_interaction_cache_manifest: Option<&'a Path>,
     pub alert_word_lowercase_file: Option<&'a Path>,
     pub alert_word_posts: bool,
     pub draft_deletes: bool,
@@ -307,6 +309,7 @@ pub async fn router_with_user_reads(
     let message_read_writes = config.message_read_mobile_shards.is_some();
     let muted_user_writes = config.muted_user_cache_manifest.is_some();
     let default_channels_writes = config.default_channels_writes;
+    let message_interaction_writes = config.message_interaction_cache_manifest.is_some();
     if muted_user_writes && !message_read_writes {
         return Err("Muting users requires ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS".into());
     }
@@ -423,6 +426,7 @@ pub async fn router_with_user_reads(
                 || message_read_writes
                 || muted_user_writes
                 || default_channels_writes
+                || message_interaction_writes
                 || user_status_writes
                 || presence_writes
                 || channel_folder_writes
@@ -582,6 +586,27 @@ pub async fn router_with_user_reads(
             routes = routes
                 .route(typing_write::SESSION_PATH, compose)
                 .route(typing_write::SESSION_EDIT_PATH, edit);
+        }
+    }
+    if message_interaction_writes {
+        let reactions = post(user_reads::write_message_reaction)
+            .delete(user_reads::write_message_reaction)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let submessages =
+            post(user_reads::write_submessage).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(message_interaction_write::REACTION_PATH, reactions.clone())
+            .route(
+                message_interaction_write::SUBMESSAGE_PATH,
+                submessages.clone(),
+            );
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(message_interaction_write::SESSION_REACTION_PATH, reactions)
+                .route(
+                    message_interaction_write::SESSION_SUBMESSAGE_PATH,
+                    submessages,
+                );
         }
     }
     if default_channels_writes {

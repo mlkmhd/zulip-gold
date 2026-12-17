@@ -1930,6 +1930,31 @@ Redis, RabbitMQ and signed sessions. Run `check_realm_domain_writes.py
 the [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Write reactions and submessages through Rust
+
+Set `ZULIP_RUST_MESSAGE_INTERACTION_CACHE_MANIFEST` to a JSON file with
+a Memcached `address` and the wire `key_prefixes` that precede
+`message_dict:<id>`. Set `ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE` to
+the deployment's emoji catalog for new reactions and lookup by name.
+Use `ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS` when authors can be notified
+via mobile push.
+
+The pilot adds and removes reactions on `/api/v1/messages/{id}/reactions`
+and creates submessages on `/api/v1/submessage` and their web aliases.
+It locks the target message before changing its state. Reaction votes
+reuse the first stored emoji name, and a reaction on accessible history
+creates the caller's historical receipt. Mutations clear the message
+cache and publish to the message's viewers after commit. A separate
+notification reaches the author when enabled.
+
+Cross-organization mutations, automatic topic preference changes and
+poll or to-do edits use Django. Enable the staging
+`message-interactions-write-map.conf` and
+`message-interactions-write-routes.conf` for the verified host.
+Run `check_realm_domain_writes.py --message-interactions` with the
+[private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Manage default channels through Rust
 
 Set `ZULIP_RUST_DEFAULT_CHANNEL_WRITES=1` to add or remove default channels

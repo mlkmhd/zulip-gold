@@ -43,13 +43,31 @@ impl EmojiRequest<'_> {
         realm: i32,
         catalog: &ScheduledEmoji,
     ) -> Result<Result<(String, &'static str), InvalidEmoji>, Error> {
-        let name = self.name;
         if let (Some(code), Some(reaction_type)) = (self.code, self.reaction_type) {
             return self
                 .validate(transaction, realm, catalog, code, reaction_type)
                 .await;
         }
 
+        let (default_code, default_kind) =
+            match Self::defaults(transaction, realm, catalog, self.name).await? {
+                Ok(defaults) => defaults,
+                Err(error) => return Ok(Err(error)),
+            };
+        let code = self.code.unwrap_or(&default_code);
+        let kind = self.reaction_type.unwrap_or(default_kind);
+        if default_kind == REALM && self.code.is_none() && self.reaction_type.is_none() {
+            return Ok(Ok((default_code, default_kind)));
+        }
+        self.validate(transaction, realm, catalog, code, kind).await
+    }
+
+    pub async fn defaults(
+        transaction: &Transaction<'_>,
+        realm: i32,
+        catalog: &ScheduledEmoji,
+        name: &str,
+    ) -> Result<Result<(String, &'static str), InvalidEmoji>, Error> {
         let custom = transaction
             .query_opt(
                 "SELECT id FROM zulip.zerver_realmemoji
@@ -57,7 +75,7 @@ impl EmojiRequest<'_> {
                 &[&realm, &name],
             )
             .await?;
-        let (default_code, default_kind) = if let Some(row) = custom {
+        let resolved = if let Some(row) = custom {
             (row.try_get::<_, i64>(0)?.to_string(), REALM)
         } else if name == "zulip" {
             (name.to_owned(), EXTRA)
@@ -66,12 +84,7 @@ impl EmojiRequest<'_> {
         } else {
             return Ok(Err(InvalidEmoji::Unknown(name.to_owned())));
         };
-        let code = self.code.unwrap_or(&default_code);
-        let kind = self.reaction_type.unwrap_or(default_kind);
-        if default_kind == REALM && self.code.is_none() && self.reaction_type.is_none() {
-            return Ok(Ok((default_code, default_kind)));
-        }
-        self.validate(transaction, realm, catalog, code, kind).await
+        Ok(Ok(resolved))
     }
 
     async fn validate(

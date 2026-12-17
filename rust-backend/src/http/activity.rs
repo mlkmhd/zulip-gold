@@ -210,7 +210,7 @@ impl ActivityPublisher {
         Ok(())
     }
 
-    pub(super) async fn notify_typing(
+    pub(super) async fn notify_event(
         &self,
         realm: i32,
         recipients: &[i32],
@@ -223,7 +223,7 @@ impl ActivityPublisher {
                 Some(routing) => match routing.queues_for_realm(realm) {
                     Some([only]) => only,
                     Some(_) => return Ok(()),
-                    None => return Err("Missing Tornado routing for typing event".into()),
+                    None => return Err("Missing Tornado routing for event".into()),
                 },
             };
             return self
@@ -233,7 +233,7 @@ impl ActivityPublisher {
         let queues = self
             .notification_queues(realm, recipients)
             .await
-            .ok_or("Missing Tornado routing for typing event")?;
+            .ok_or("Missing Tornado routing for event")?;
         self.notify_queues(queues, event).await
     }
 
