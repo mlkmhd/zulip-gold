@@ -835,6 +835,10 @@ short rows, drops cells past the header width and ignores pipes inside
 inline code. Only visible cells contribute attachment links. To bound
 padding and output size, tables whose column count times input line
 count exceeds 4096 go to Django.
+Four leading spaces or a tab at the start of a block can introduce
+plain code. Rust inserts list separators before expanding tabs and
+escapes the code without expanding emoji or claiming document links.
+Language headers, shebangs and fenced code still go to Django.
 For each custom linkifier, Rust checks for a mandatory `#` or `-`
 in the literal prefix of its pattern. Heading delimiters, horizontal
 rules and table separators are removed before this check. If a linkifier

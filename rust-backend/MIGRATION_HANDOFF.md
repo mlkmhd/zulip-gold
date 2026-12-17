@@ -13894,3 +13894,32 @@ private events over 24 warmed samples per route. Median API creation
 took 15.14 ms in Rust and 30.50 ms in Django for a table with an
 absolute CSV link, emoji and code. Browser edits with two rows and a
 repeated link took 14.82 ms and 33.98 ms respectively.
+
+### Indented code in scheduled messages
+
+A tab or four leading spaces can open a code block. The writer
+uses the existing Rust code planner and applies list separation
+before whitespace normalization. It escapes code once, preserves
+literal emoji and Markdown and excludes the block from attachment
+and linkifier checks. Language headers and shebangs still delegate.
+
+With emoticon translation enabled, 4183 of 4624 mixed code cases
+and 2551 of 4289 edge cases ran natively. All matched Django after
+correcting the order of tab expansion, the handling of trailing
+nonbreaking spaces and the number of blank lines between blocks.
+The rest delegated. The existing table indentation comparison also
+matched all 454 supported cases out of 1472 per preference.
+
+The isolated rehearsal passed 420 TLS requests and 130 owner events,
+including code on creation, rollback and edits retaining the literal
+upload link in code while the visible link disappeared and returned.
+The separate accounting check recorded 45 Redis charges, 45 activity
+messages and 24 owner events for 45 requests. Both Clippy runs, 357
+Rust tests (17 ignored), focused lint and type checks and 311 serial
+Django tests passed.
+
+With a table, emoji and an indented block duplicating a document link
+as code, local medians over 24 warmed samples per route were 15.95 ms
+for Rust and 32.52 ms for Django on creation. Browser edits measured
+15.32 ms and 36.33 ms respectively. The benchmark checked upstream
+selection, HTML, the document claim and the private event.

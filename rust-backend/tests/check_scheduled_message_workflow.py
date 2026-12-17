@@ -1326,7 +1326,7 @@ def check_accounting(
         )
         try:
             assert not owner.user.translate_emoticons
-            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)\n\nA | B\n--|--\nx|y"
+            link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)\n\nA | B\n--|--\nx|y\n\n    :rocket:"
             write("PATCH", detail, upstream, update, content=link)
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
@@ -1336,6 +1336,7 @@ def check_accounting(
                 '<span aria-label="rocket" class="emoji emoji-1f680" role="img" title="rocket">:rocket:</span> :)</p>'
                 "\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n"
                 "<tbody>\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</tbody>\n</table>"
+                '\n<div class="codehilite"><pre><span></span><code>:rocket:\n</code></pre></div>'
             )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
@@ -1677,6 +1678,7 @@ def exercise(
             attachment.save(update_fields=["owner"])
             assert not owner.user.translate_emoticons
             caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___\n🚀 :rocket: `:rocket:` <3 (:"
+            caption += "\n\n\t<h1> & :rocket:\n    **literal**"
             created = request(
                 proxy,
                 owner,
@@ -1702,6 +1704,8 @@ def exercise(
                 "<h2><strong><em>گزارش</em></strong> "
                 f'<a href="/user_uploads/{attachment.path_id}">فایل</a> و <code>x</code>.</h2>\n<hr>\n'
                 f"<p>{rocket} {rocket} <code>:rocket:</code> &lt;3 (:</p>"
+                '\n<div class="codehilite"><pre><span></span><code>&lt;h1&gt; &amp; :rocket:\n'
+                "**literal**\n</code></pre></div>"
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits = []
@@ -1710,6 +1714,7 @@ def exercise(
             for path, visible in ((WEB, False), (API, True)):
                 last = document if visible else f"none | {document}"
                 table = f"| Item | File |\n| :-- | --: |\n| `a|b` | {last} |"
+                table += f"\n\n    {document}\n    :rocket: & <x>"
                 response = request(
                     proxy,
                     owner,
@@ -1730,6 +1735,8 @@ def exercise(
                     '<th style="text-align: right;">File</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n'
                     '<td style="text-align: left;"><code>a|b</code></td>\n'
                     f'<td style="text-align: right;">{cell}</td>\n</tr>\n</tbody>\n</table>'
+                    f'\n<div class="codehilite"><pre><span></span><code>{document}\n'
+                    ":rocket: &amp; &lt;x&gt;\n</code></pre></div>"
                 )
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             realm_id = owner.user.realm_id

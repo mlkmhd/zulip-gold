@@ -65,7 +65,7 @@ pub mod markdown_channel_syntax;
 #[cfg(feature = "native-markdown")]
 mod markdown_code;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_code_blocks;
 
 #[cfg(feature = "native-markdown")]
@@ -77,7 +77,7 @@ mod markdown_emoji_data;
 #[cfg(feature = "native-markdown")]
 pub mod markdown_unicode_emoji;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_fences;
 
 #[cfg(any(feature = "python", feature = "http"))]
@@ -152,7 +152,7 @@ mod markdown_list_indent_layout;
 #[cfg(feature = "python")]
 mod markdown_list_layout;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_lists;
 
 #[cfg(any(feature = "python", test))]

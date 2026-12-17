@@ -29,6 +29,7 @@ pub(crate) fn plan_code_block(
     (text, remainder)
 }
 
+#[cfg(any(feature = "python", test))]
 pub(crate) fn plan_empty_block<'a>(
     block: &'a str,
     continuing: bool,

@@ -4,9 +4,11 @@ use super::scheduled_emoji::Emoji;
 use crate::{
     draft_text::MESSAGE_TRUNCATION_SUFFIX,
     markdown_code::escape_code,
+    markdown_code_blocks::plan_code_block,
     markdown_emphasis::find_emphasis,
     markdown_headings::parse_heading,
     markdown_horizontal_rules::parse_horizontal_rule,
+    markdown_lists::separator_positions,
     markdown_tables::{check_table, plan_table},
     markdown_upload::local_upload_path,
     markdown_whitespace::{normalize_joined_whitespace, normalized_lines},
@@ -213,6 +215,67 @@ fn excludes_linkifier(pattern: &str, markers: &Markers) -> bool {
     (required.contains('#') && !markers.hash) || (required.contains('-') && !markers.dash)
 }
 
+// Django separates hanging lists before expanding tabs and normalizing CRLF.
+fn separate_lists(content: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if !content.contains('\n') || !content.contains(['*', '-', '+', '.']) {
+        return Some(content.into());
+    }
+    let lines: Vec<_> = content.split('\n').collect();
+    let positions = separator_positions(&lines)?;
+    if positions.is_empty() {
+        return Some(content.into());
+    }
+    let mut breaks = positions.into_iter().peekable();
+    let mut result = String::with_capacity(content.len() + breaks.len());
+    for (i, line) in lines.into_iter().enumerate() {
+        if i > 0 {
+            result.push('\n');
+        }
+        if breaks.next_if_eq(&i).is_some() {
+            result.push('\n');
+        }
+        result.push_str(line);
+    }
+    Some(result.into())
+}
+
+// Python-Markdown trims trailing whitespace separately on each block
+// and joins consecutive indented blocks before syntax highlighting.
+fn indented_code(html: &mut String, lines: &[&str]) -> Option<()> {
+    let first = &lines[0][4..];
+    if first.trim().is_empty()
+        || first.starts_with('\u{feff}')
+        || first.starts_with("::")
+        || first.starts_with("#!")
+    {
+        return None;
+    }
+    let block = lines.join("\n");
+    if !html.is_empty() {
+        html.push('\n');
+    }
+    html.push_str("<div class=\"codehilite\"><pre><span></span><code>");
+    for (i, part) in block.trim_end_matches('\n').split("\n\n").enumerate() {
+        if i > 0 {
+            html.push('\n');
+        }
+        let part = if let Some(rest) = part.strip_prefix('\n') {
+            html.push('\n');
+            rest
+        } else {
+            part
+        };
+        let (code, rest) = plan_code_block(part, 4, false, None);
+        if !rest.is_empty() {
+            return None;
+        }
+        html.push_str(&code);
+    }
+    html.truncate(html.trim_end_matches('\n').len());
+    html.push_str("\n</code></pre></div>");
+    Some(())
+}
+
 // A table's separator controls alignment and never reaches the inline
 // renderer. Only the cells retained by the block parser can claim files.
 fn table(
@@ -309,6 +372,7 @@ impl Body {
         let mut paragraph = false;
         let mut markers = Markers::default();
         // Match ZulipNormalizeWhitespace without changing the saved source.
+        let content = separate_lists(content)?;
         let normalized;
         let source = if content.contains(['\r', '\t', '\x02', '\x03']) {
             normalized = normalize_joined_whitespace(content.as_bytes(), 4);
@@ -320,6 +384,18 @@ impl Body {
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"))
             .peekable();
         while let Some(line) = lines.next() {
+            if !paragraph && line.starts_with("    ") {
+                let mut code = vec![line];
+                while let Some(row) = lines.next_if(|row| row.is_empty() || row.starts_with("    "))
+                {
+                    code.push(row);
+                }
+                indented_code(&mut html, &code)?;
+                if lines.peek().is_some() {
+                    html.push('\n');
+                }
+                continue;
+            }
             // Headings split blocks before tables. Even two lines
             // containing only :| can form a table rather than emoji.
             if line.contains('|')
@@ -328,8 +404,7 @@ impl Body {
                     !next.is_empty() && next.bytes().all(|b| matches!(b, b'|' | b':' | b'-' | b' '))
                 })
             {
-                // Four leading spaces open an indented code block.
-                if paragraph || line.starts_with("    ") {
+                if paragraph {
                     return None;
                 }
                 let mut block = line.to_owned();
@@ -410,6 +485,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preserves_literal_code_and_excludes_its_links_and_markers() {
+        let body = Body::parse(
+            "Intro\n\n\tA|B\n\t--|--\n\tx|y\n\n    [doc](/user_uploads/1/a.txt)\n    <a> & #123 :smile:  \n\n# End",
+            10000
+        ).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<p>Intro</p>\n<div class=\"codehilite\"><pre><span></span><code>",
+                "A|B\n--|--\nx|y\n\n[doc](/user_uploads/1/a.txt)\n",
+                "&lt;a&gt; &amp; #123 :smile:\n</code></pre></div>\n\n<h1>End</h1>"
+            )
+        );
+        assert!(body.uploads.is_empty());
+        assert!(body.unaffected_by("BUG-[0-9]+"));
+        assert!(body.unaffected_by("#[0-9]+"));
+        assert!(Body::parse("    :::python\n    print(1)", 10000).is_none());
+        assert!(Body::parse("    #!/bin/bash\n    ls", 10000).is_none());
+    }
+
+    #[test]
+    fn separates_lists_before_expanding_tabs_in_code() {
+        let body =
+            Body::parse("    a\n    * b\n    c\n\t* d\n\n    \u{a0}\n\nNext", 10000).unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<div class=\"codehilite\"><pre><span></span><code>",
+                "a\n\n* b\nc\n* d\n</code></pre></div>\n\n<p>Next</p>"
+            )
+        );
+    }
+
+    #[test]
     fn aligns_table_cells_and_only_claims_visible_uploads() {
         let body = Body::parse(
             "## Files\n| Caption | File |\n| :- | -: |\n| **text** | [doc](/user_uploads/1/a.txt) | [hidden](/user_uploads/1/b.txt) |\n| `a|b` |\n\nEnd", 10000
@@ -433,7 +542,6 @@ mod tests {
 
     #[test]
     fn pads_header_only_tables_and_limits_expansion() {
-        assert!(Body::parse("\tA|B\n\t--|--\n\tx|y", 10000).is_none());
         let body = Body::parse(":|\n:|", 10000).unwrap();
         assert_eq!(
             body.html,
