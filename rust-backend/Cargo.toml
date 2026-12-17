@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 native-markdown = ["dep:libc", "dep:regex"]
 python = ["dep:aho-corasick", "dep:base64", "dep:jiter", "dep:pyo3", "dep:serde", "dep:serde_json", "native-markdown"]
 http = [
-    "dep:aho-corasick", "dep:axum", "dep:base64", "dep:ctutils", "dep:curl", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
+    "dep:aho-corasick", "dep:axum", "dep:base64", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
     "dep:httpdate", "dep:jiter", "dep:lapin", "dep:md-5", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
     "dep:sha2", "dep:tokio", "dep:tokio-postgres",
 ]
@@ -76,6 +76,7 @@ required-features = ["native-markdown"]
 aho-corasick = { version = "1.1", optional = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "multipart", "tokio"], optional = true }
 base64 = { version = "0.22", optional = true }
+crypto_secretbox = { version = "0.1.1", default-features = false, features = ["alloc", "salsa20"], optional = true }
 ctutils = { version = "0.4", optional = true }
 curl = { version = "0.4.51", optional = true }
 flate2 = { version = "1", optional = true }

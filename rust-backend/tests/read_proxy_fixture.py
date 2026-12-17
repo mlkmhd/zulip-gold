@@ -330,6 +330,7 @@ def private_read_proxy(
     enqueue_email: bool = False,
     loopback_service_settings: Mapping[str, str | bool | None] | None = None,
     event_register_worker: tuple[int, str] | None = None,
+    jwt_keys: Mapping[str, object] | None = None,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -513,6 +514,14 @@ http {{
             else ""
         )
         + outbound_settings
+        + (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            f"settings.JWT_AUTH_KEYS = {jwt_keys!r}\n"
+            "settings.SEND_LOGIN_EMAILS = False\n"
+            if jwt_keys is not None
+            else ""
+        )
         + tornado_settings
         + (
             "from django.conf import settings\n"

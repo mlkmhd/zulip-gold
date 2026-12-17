@@ -16,6 +16,8 @@ pub use rate_limit::ClientIpSource;
 
 mod activity;
 pub mod alert_words;
+pub mod api_jwt;
+mod api_jwt_token;
 mod api_key_write;
 mod attachment_delete;
 pub mod attachment_upload;
@@ -111,6 +113,8 @@ pub mod onboarding_write;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
+pub mod push_e2ee_test;
+mod push_secret_box;
 pub mod push_test;
 mod rate_limit;
 mod read_message;
@@ -228,6 +232,8 @@ pub struct UserReadConfig<'a> {
     pub device_writes: bool,
     pub local_push_token_writes: bool,
     pub push_test_policy: Option<push_test::Policy>,
+    pub push_e2ee_test_policy: Option<push_e2ee_test::Policy>,
+    pub api_jwt_policy: Option<api_jwt::Policy>,
     pub push_registration_mobile_shards: Option<NonZeroU32>,
     pub group_metadata_writes: bool,
     pub group_subgroups_writes: bool,
@@ -553,6 +559,11 @@ pub async fn router_with_user_reads(
     let device_writes = config.device_writes;
     let local_push_token_writes = config.local_push_token_writes;
     let push_tests = config.push_test_policy.is_some();
+    let encrypted_push_tests = config.push_e2ee_test_policy.is_some();
+    if encrypted_push_tests && !push_tests {
+        return Err("Encrypted push tests require the remote push bouncer settings".into());
+    }
+    let api_jwt = config.api_jwt_policy.is_some();
     let push_registration_writes = config.push_registration_mobile_shards.is_some();
     let group_metadata_writes = config.group_metadata_writes;
     let group_subgroups_writes = config.group_subgroups_writes;
@@ -1067,6 +1078,20 @@ pub async fn router_with_user_reads(
         routes = routes.route(push_registration_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(push_registration_write::SESSION_PATH, write);
+        }
+    }
+    if api_jwt {
+        routes = routes.route(
+            api_jwt::PATH,
+            post(user_reads::fetch_jwt_key).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT)),
+        );
+    }
+    if encrypted_push_tests {
+        let route = post(user_reads::send_e2ee_test_push)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(push_e2ee_test::PATH, route.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(push_e2ee_test::SESSION_PATH, route);
         }
     }
     if push_tests {

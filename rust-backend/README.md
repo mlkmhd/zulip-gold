@@ -2758,6 +2758,38 @@ Enable `push-test-map.conf` with `push-test-routes.conf`. The private
 payload, local and remote token errors, and routing rollback against a
 loopback bouncer.
 
+## Send encrypted test notifications through Rust
+
+The API and browser aliases of `mobile_push/e2ee/test_notification` use
+the remote bouncer. Rust encrypts test payloads for the authenticated
+user's devices and processes bouncer acknowledgments. That includes
+removing revoked tokens, updating the push statistic and organization
+status, and setting the recently working marker in Redis.
+
+Use the remote policy from `ZULIP_RUST_PUSH_TEST_CONFIG` and set
+`ZULIP_RUST_E2EE_PUSH_TEST_CONFIG` to a private JSON file containing
+`redis_url`, `redis_prefix`, and `profile_cache_manifest`. Enable
+`push-e2ee-test-map.conf` and `push-e2ee-test-routes.conf` for the staged
+host. The `check_realm_domain_writes.py --push-e2ee-test` replay decrypts
+the captured APNs and FCM payloads and checks the resulting state and
+events with a loopback bouncer.
+
+## Exchange a realm JWT for an API key through Rust
+
+`POST /api/v1/jwt/fetch_api_key` supports a realm configured for HS256
+using the default Django dummy authentication backend without a custom
+wrapper. A valid token for an active human account returns the same
+email and API key and records activity. Requests requiring a login email,
+full profile output, or an unsupported authentication policy use Django.
+
+Set `ZULIP_RUST_API_JWT_CONFIG` to a private JSON file with
+`dummy_backend_enabled`, `custom_authentication_wrapper`,
+`send_login_emails`, and `keys` keyed by subdomain. Source all values
+from the effective Django settings. Use `api-jwt-map.conf` and
+`api-jwt-routes.conf` only for the staged host. Run
+`check_realm_domain_writes.py --api-jwt` with synthetic keys to compare
+authentication, selective routing, activity, headers, and rollback.
+
 ## List development login users through Rust
 
 Set `ZULIP_RUST_DEV_USER_LIST_CONFIG` only in development. The policy uses

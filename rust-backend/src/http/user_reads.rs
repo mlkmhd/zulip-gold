@@ -137,7 +137,7 @@ use super::{
     welcome_message,
 };
 
-use super::{onboarding_write, push_test};
+use super::{api_jwt, onboarding_write, push_e2ee_test, push_test};
 
 use crate::draft_input::{self, ParseError};
 
@@ -167,6 +167,7 @@ enum Endpoint {
     ApiKeyWrite(ApiKeyTarget),
     PushTokenWrite,
     PushTest,
+    E2eePushTest,
     PushRegistrationWrite,
     GroupMetadataWrite,
     GroupSubgroupsWrite,
@@ -278,6 +279,7 @@ enum WriteOperation<'a> {
     WriteApiKey(ApiKeyTarget),
     WritePushToken(&'a PushTokenChange),
     TestPush(&'a push_test::Input),
+    E2eeTestPush(&'a push_e2ee_test::Input),
     WritePushRegistration(&'a PushRegistrationChange),
     WriteGroupMetadata(&'a GroupMetadataChange),
     WriteGroupSubgroups(&'a GroupSubgroupsChange),
@@ -393,6 +395,7 @@ impl WriteOperation<'_> {
                 | Self::DeactivateRealm(_)
                 | Self::OnboardingWrite(_)
                 | Self::TestPush(_)
+                | Self::E2eeTestPush(_)
                 | Self::WriteMessageFlags(_)
                 | Self::WriteTopicDelete(_)
                 | Self::WriteGroupSubgroups(_)
@@ -494,6 +497,7 @@ impl Endpoint {
             Self::RealmDeactivate => "deactivate_realm",
             Self::OnboardingWrite => "mark_onboarding_step_as_read",
             Self::PushTest => "send_test_push_notification_api",
+            Self::E2eePushTest => "send_e2ee_test_push_notification_api",
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -770,6 +774,7 @@ impl Endpoint {
             | Self::RealmDeactivate
             | Self::OnboardingWrite
             | Self::PushTest
+            | Self::E2eePushTest
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
@@ -1196,6 +1201,8 @@ pub(super) struct UserReads {
     realm_deactivate_policy: Option<Arc<realm_deactivate::Policy>>,
     onboarding_write_policy: Option<Arc<onboarding_write::Policy>>,
     push_test_policy: Option<Arc<push_test::Policy>>,
+    push_e2ee_test_policy: Option<Arc<push_e2ee_test::Policy>>,
+    api_jwt_policy: Option<Arc<api_jwt::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1450,6 +1457,9 @@ impl UserReads {
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.api_jwt_policy.is_some() => {
+                return Err("JWT API-key exchange requires ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.push_test_policy.is_some() => {
                 return Err("Push test notifications require ZULIP_RUST_AMQP_URL".into());
             }
@@ -1670,6 +1680,8 @@ impl UserReads {
             realm_deactivate_policy: settings.realm_deactivate_policy.map(Arc::new),
             onboarding_write_policy: settings.onboarding_write_policy.map(Arc::new),
             push_test_policy: settings.push_test_policy.map(Arc::new),
+            push_e2ee_test_policy: settings.push_e2ee_test_policy.map(Arc::new),
+            api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -2712,6 +2724,7 @@ enum ApiError {
     VideoCall(video_call_create::Provider, video_call_create::Failure),
     OAuthVideoCall(oauth_video_call::Provider, oauth_video_call::Failure),
     PushTest(push_test::Failure),
+    E2eePushTest(push_e2ee_test::Failure),
     MissingAuthentication,
     Csrf(String),
     Unauthorized(&'static str),
@@ -3066,6 +3079,79 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn fetch_jwt_key(State(state): State<UserReads>, request: Request) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let Ok(form) = Form::parse(request).await else {
+        return api_jwt::django_fallback();
+    };
+    let Some(token) = api_jwt::token(&form) else {
+        return api_jwt::django_fallback();
+    };
+    let Some(realm) = subdomain(&headers, &state.external_host) else {
+        return api_jwt::django_fallback();
+    };
+    let Ok(db) = state.database.client().await else {
+        return api_jwt::django_fallback();
+    };
+    let policy = state
+        .api_jwt_policy
+        .as_ref()
+        .expect("JWT API-key exchange configured");
+    let Ok(Some(account)) = policy.authenticate(&db, &realm, token).await else {
+        return api_jwt::django_fallback();
+    };
+    let name = client_name(form.value("client"), uri.query(), &headers);
+    let activity = state
+        .activity
+        .as_ref()
+        .expect("JWT API-key exchange requires RabbitMQ");
+    let language = Locales::for_request(&headers);
+    if activity
+        .record(&db, account.id, api_jwt::PATH, &name)
+        .await
+        .is_err()
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE,"application/json"), (header::CONTENT_LANGUAGE,language)],
+            "{\"result\":\"error\",\"msg\":\"Service unavailable\",\"code\":\"SERVICE_UNAVAILABLE\"}\n",
+        ).into_response();
+    }
+    let extra = ignored_parameters(&form, api_jwt::FIELDS);
+    let api_key = serde_json::to_string(&account.api_key).expect("API key serializes");
+    let email = serde_json::to_string(&account.email).expect("email serializes");
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE,"application/json"), (header::CONTENT_LANGUAGE,language),
+            (header::VARY,"Accept-Language, Cookie")],
+        format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{api_key},\"email\":{email}{extra}}}\n"),
+    ).into_response()
+}
+
+pub(super) async fn send_e2ee_test_push(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return push_e2ee_test::django_fallback(browser);
+    };
+    let Some(input) = push_e2ee_test::Input::from_form(&form) else {
+        return push_e2ee_test::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::E2eeTestPush(&input), Ok(form))),
+        Some(Endpoint::E2eePushTest),
+    )
+    .await
 }
 
 pub(super) async fn send_test_push(
@@ -6273,7 +6359,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_) | WriteOperation::DeactivateRealm(_) | WriteOperation::OAuthVideoCall(_)) => endpoint.activity_name(),
-            Some(WriteOperation::OnboardingWrite(_) | WriteOperation::TestPush(_)) => endpoint.activity_name(),
+            Some(WriteOperation::OnboardingWrite(_) | WriteOperation::TestPush(_) | WriteOperation::E2eeTestPush(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
@@ -6378,6 +6464,7 @@ async fn respond_with_target(
         let mut onboarding_writer = None;
         let mut onboarding_reminder = None;
         let mut prepared_push = None;
+        let mut prepared_e2ee_push = None;
         let mut prepared_multiuse_invite = None;
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
@@ -6928,6 +7015,14 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
+            if let Some(WriteOperation::E2eeTestPush(input)) = write {
+                let bouncer = state.push_test_policy.as_ref().expect("push bouncer configured");
+                prepared_e2ee_push = push_e2ee_test::prepare(&database, bouncer, input, user.id, user.realm_id).await?;
+                if prepared_e2ee_push.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
             if let Some(WriteOperation::TestPush(input)) = write {
                 let policy = state.push_test_policy.as_ref().expect("push bouncer configured");
                 prepared_push = policy.prepare(&database, (user.id, user.realm_id), input).await?;
@@ -7447,6 +7542,14 @@ async fn respond_with_target(
                 prepared_oauth = policy.prepare(&database, user.id, user.realm_id, input.provider)
                     .await.map_err(ApiError::database_unavailable)?;
                 if prepared_oauth.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::E2eeTestPush(input)) = write {
+                let bouncer = state.push_test_policy.as_ref().expect("push bouncer configured");
+                prepared_e2ee_push = push_e2ee_test::prepare(&database, bouncer, input, user.id, user.realm_id).await?;
+                if prepared_e2ee_push.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -8295,6 +8398,56 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":{ignored}{extra}}}\n"));
             }
+            if let (WriteOperation::E2eeTestPush(_), Some(prepared)) = (write, prepared_e2ee_push) {
+                let activity = state.activity.as_ref().expect("E2EE push tests require RabbitMQ");
+                let bouncer = state.push_test_policy.as_ref().expect("push bouncer configured");
+                let policy = state.push_e2ee_test_policy.as_ref().expect("E2EE push test configured");
+                let effects = match push_e2ee_test::request(bouncer, prepared).await {
+                    push_e2ee_test::ResultKind::Error(error) => return Err(ApiError::E2eePushTest(error)),
+                    push_e2ee_test::ResultKind::RealmDisabled => None,
+                    push_e2ee_test::ResultKind::Success(effects) => Some(effects),
+                };
+                let failure = match &effects {
+                    None => Some(push_e2ee_test::Failure::AdminAction),
+                    Some(effects) if effects.all_deleted => Some(push_e2ee_test::Failure::NoActive),
+                    Some(_) => None,
+                };
+                let mut client = state.database.writer().await.map_err(ApiError::database_unavailable)?;
+                let writes = push_e2ee_test::write(client.transaction().await?, &policy.cache, user_id, realm_id, effects).await?;
+                let own = if writes.cleared.is_empty() { None } else {
+                    Some(activity.notification_queues(realm_id, &[user_id]).await.ok_or(ApiError::NotificationUnavailable)?)
+                };
+                let realm = if let Some((cache, viewers)) = &writes.cache {
+                    let queues = activity.notification_queues(realm_id, viewers).await.ok_or(ApiError::NotificationUnavailable)?;
+                    policy.cache.invalidate(cache).await.map_err(ApiError::database_unavailable)?;
+                    Some(queues)
+                } else {
+                    None
+                };
+                writes.transaction.commit().await?;
+                if let Some((cache, _)) = writes.cache {
+                    policy.cache.invalidate(&cache).await.map_err(ApiError::database_unavailable)?;
+                }
+                if let Some(queues) = own {
+                    for id in writes.cleared {
+                        let event = serde_json::json!({"type":"device","op":"update","device_id":id,"push_token_id":null});
+                        activity.notify_queues(queues.clone(), event).await.map_err(|_| ApiError::NotificationUnavailable)?;
+                    }
+                }
+                if let Some(queues) = realm {
+                    for event in writes.realm_updates {
+                        activity.notify_queues(queues.clone(), event).await.map_err(|_| ApiError::NotificationUnavailable)?;
+                    }
+                }
+                if writes.recent {
+                    policy.record_recent().await.map_err(ApiError::database_unavailable)?;
+                }
+                if let Some(error) = failure {
+                    return Err(ApiError::E2eePushTest(error));
+                }
+                let extra = ignored_parameters(&form, push_e2ee_test::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let (WriteOperation::TestPush(_), Some(prepared)) = (write, prepared_push) {
                 let policy = state.push_test_policy.as_ref().expect("push bouncer configured");
                 policy.send(prepared).await.map_err(ApiError::PushTest)?;
@@ -9042,6 +9195,7 @@ async fn respond_with_target(
                 | WriteOperation::DeactivateRealm(_)
                 | WriteOperation::OnboardingWrite(_)
                 | WriteOperation::TestPush(_)
+                | WriteOperation::E2eeTestPush(_)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
@@ -9152,6 +9306,7 @@ async fn respond_with_target(
             Endpoint::RealmDeactivate => realm_deactivate::django_fallback(browser),
             Endpoint::OnboardingWrite => onboarding_write::django_fallback(browser),
             Endpoint::PushTest => push_test::django_fallback(browser),
+            Endpoint::E2eePushTest => push_e2ee_test::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
@@ -9602,6 +9757,7 @@ fn error_response(
             | Endpoint::RealmDeactivate
             | Endpoint::OnboardingWrite
             | Endpoint::PushTest
+            | Endpoint::E2eePushTest
             | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
@@ -9678,6 +9834,7 @@ fn error_response(
     let (status, code, message) = match error {
         ApiError::VideoCall(_, ref why) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", why.message()),
         ApiError::PushTest(ref why) => (why.status(), why.code(), why.message()),
+        ApiError::E2eePushTest(ref why) => why.details(),
         ApiError::OAuthVideoCall(_, ref why) => {
             (StatusCode::BAD_REQUEST, why.code(), why.message())
         }
@@ -10067,6 +10224,7 @@ fn error_response(
     let message = match &error {
         ApiError::VideoCall(provider, why) => why.render(translated, *provider),
         ApiError::PushTest(why) => why.render(translated),
+        ApiError::E2eePushTest(push_e2ee_test::Failure::Client(message)) => message.clone(),
         ApiError::OAuthVideoCall(provider, _) => {
             translated.replace("{provider_name}", provider.name())
         }
@@ -10193,6 +10351,7 @@ fn error_response(
         | ApiError::VideoCall(..)
         | ApiError::OAuthVideoCall(..)
         | ApiError::PushTest(_)
+        | ApiError::E2eePushTest(_)
             if browser =>
         {
             (String::new(), "Accept-Language, Cookie")
@@ -10200,6 +10359,7 @@ fn error_response(
         ApiError::VideoCall(..)
         | ApiError::OAuthVideoCall(..)
         | ApiError::PushTest(_)
+        | ApiError::E2eePushTest(_)
         | ApiError::Form(_)
         | ApiError::InvalidStatusEmoji(_)
         | ApiError::SnippetNotFound

@@ -114,31 +114,10 @@ impl Policy {
         if requests.is_empty() {
             return Ok(());
         }
-        let origin = bouncer_origin(&self.services_url).expect("validated bouncer URL");
-        let url = format!("{origin}/api/v1/remotes/push/test_notification");
-        let authorization = format!(
-            "Basic {}",
-            STANDARD.encode(format!(
-                "{}:{}",
-                self.organization_id, self.organization_key
-            ))
-        );
-        let user_agent = format!("ZulipServer/{}", self.server_version);
-        let proxy = self.proxy.clone();
+        let transport = self.transport("push/test_notification");
         tokio::task::spawn_blocking(move || {
             for request in requests {
-                let (status, bytes) = super::video_call_create::post_json(
-                    &url,
-                    &request,
-                    &authorization,
-                    super::video_call_create::PostOptions {
-                        proxy: proxy.as_deref().map(|address| (address, "push_bouncer")),
-                        user_agent: Some(&user_agent),
-                        nextcloud_headers: false,
-                        timeout_secs: 15,
-                    },
-                )
-                .map_err(Failure::Transport)?;
+                let (status, bytes) = transport.post(&request)?;
                 if status >= 500 {
                     return Err(Failure::Server(status));
                 }
@@ -164,6 +143,64 @@ impl Policy {
         })
         .await
         .map_err(|_| Failure::Remote)?
+    }
+
+    pub(super) fn realm_url(&self, realm: i32) -> Option<&str> {
+        self.realm_urls.get(&realm).map(String::as_str)
+    }
+
+    pub(super) async fn post(
+        &self,
+        endpoint: &str,
+        payload: Value,
+    ) -> Result<(u32, Vec<u8>), Failure> {
+        let transport = self.transport(endpoint);
+        tokio::task::spawn_blocking(move || transport.post(&payload))
+            .await
+            .map_err(|_| Failure::Remote)?
+    }
+
+    fn transport(&self, endpoint: &str) -> Transport {
+        let origin = bouncer_origin(&self.services_url).expect("validated bouncer URL");
+        Transport {
+            url: format!("{origin}/api/v1/remotes/{endpoint}"),
+            authorization: format!(
+                "Basic {}",
+                STANDARD.encode(format!(
+                    "{}:{}",
+                    self.organization_id, self.organization_key
+                ))
+            ),
+            user_agent: format!("ZulipServer/{}", self.server_version),
+            proxy: self.proxy.clone(),
+        }
+    }
+}
+
+struct Transport {
+    url: String,
+    authorization: String,
+    user_agent: String,
+    proxy: Option<String>,
+}
+
+impl Transport {
+    fn post(&self, data: &Value) -> Result<(u32, Vec<u8>), Failure> {
+        super::video_call_create::post_json(
+            &self.url,
+            data,
+            &self.authorization,
+            super::video_call_create::PostOptions {
+                proxy: self
+                    .proxy
+                    .as_deref()
+                    .map(|address| (address, "push_bouncer")),
+                user_agent: Some(&self.user_agent),
+                nextcloud_headers: false,
+                timeout_secs: 15,
+            },
+        )
+        .map_err(Failure::Transport)
     }
 }
 

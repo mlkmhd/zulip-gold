@@ -220,6 +220,8 @@ async fn verify_tcp(root: &Path) {
         device_writes: false,
         local_push_token_writes: false,
         push_test_policy: None,
+        push_e2ee_test_policy: None,
+        api_jwt_policy: None,
         push_registration_mobile_shards: None,
         group_metadata_writes: false,
         group_subgroups_writes: false,
