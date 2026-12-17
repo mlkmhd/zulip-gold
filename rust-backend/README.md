@@ -911,10 +911,17 @@ and ID. Name-only lookup requires `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`
 to include the same candidates as Django. Quoted mentions and inactive
 users are silent. Guests can mention visible users. If a candidate
 is inaccessible the entire request goes to Django. Direct messages
-support channel and topic wildcards. Group mentions,
+support channel and topic wildcards. System group labels,
 ambiguous names, non-ASCII IDs, unsupported display
 characters and lookups above 64 candidates or rows still require
 Django. Only the owner receives the scheduling event.
+
+For custom user groups the writer checks the group's mention policy
+and recursive membership. It uses the configured cross-realm bot list
+for restricted policies. Quoted, silent and deactivated groups do not
+require mention permission. A change to the recipient rechecks the
+original content. Messages with more than 16 candidate group names
+or multiple distinct group permission errors go to Django.
 
 Ordered lists preserve the initial number, including Persian digits
 and leading zeros. Unordered lists can mix `*`, `+` and `-` markers.
@@ -1027,7 +1034,9 @@ between one and 15 active subscribers. The fixture temporarily changes
 the realm's wildcard permission, adds test users, subscriptions,
 a message and reactions, then restores the setting and removes the
 synthetic data. It requires the Persian Django catalog
-for localized invalid-topic errors. During the guest cases the fixture
+for localized invalid-topic errors. It temporarily changes and restores
+the hamletcharacters group's mention policy and deactivation status.
+During the guest cases the fixture
 limits access to the full user directory to members, then restores
 the original permission. Polonius must subscribe to Verona, be absent
 from Denmark and have no existing conversation with Imported User.

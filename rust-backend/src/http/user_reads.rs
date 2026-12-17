@@ -1178,6 +1178,7 @@ enum ApiError {
     ScheduledParameter(ParameterError),
     ScheduledInvalidUser(i32),
     ScheduledDeactivatedUser(String),
+    ScheduledGroupMentionDenied(String),
     ScheduledChannel(ChannelError),
     ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
@@ -1724,6 +1725,11 @@ async fn write_scheduled_message(
     respond(state, peer, uri, headers, Some((write, Ok(form))), None).await
 }
 
+fn thumbnail_error(error: impl std::fmt::Display) -> ApiError {
+    eprintln!("Could not confirm scheduled message thumbnail: {error}");
+    ApiError::NotificationUnavailable
+}
+
 async fn require_scheduled_write<'a>(
     prepared: Preparation<'a>,
     activity: &ActivityPublisher,
@@ -1736,10 +1742,10 @@ async fn require_scheduled_write<'a>(
         Preparation::DeactivatedUser(email) => Err(ApiError::ScheduledDeactivatedUser(email)),
         Preparation::ChannelError(error) => Err(ApiError::ScheduledChannel(error)),
         Preparation::RejectedAfterRender(error, jobs) => {
-            activity.enqueue_thumbnails(&jobs).await.map_err(|error| {
-                eprintln!("Could not confirm scheduled message thumbnail: {error}");
-                ApiError::NotificationUnavailable
-            })?;
+            activity
+                .enqueue_thumbnails(&jobs)
+                .await
+                .map_err(thumbnail_error)?;
             Err(ApiError::ScheduledChannel(error))
         }
         Preparation::NeedsTime => Err(ApiError::ScheduledDeliveryTimeNotInFuture),
@@ -2221,6 +2227,10 @@ async fn respond_with_target(
                 let mut prepared = match require_scheduled_write(prepared, activity).await?.resolve(input.id.is_none()).await? {
                     Resolution::Ready(write) => write,
                     Resolution::Denied(reason) => return Err(ApiError::ScheduledBadRequest(reason)),
+                    Resolution::GroupMentionDenied(name, jobs) => {
+                        activity.enqueue_thumbnails(&jobs).await.map_err(thumbnail_error)?;
+                        return Err(ApiError::ScheduledGroupMentionDenied(name));
+                    }
                     Resolution::MissingRecipient => return Err(ApiError::DatabaseUnavailable),
                 };
                 let queue = activity.notification_queue(realm_id, user_id).await
@@ -2228,10 +2238,6 @@ async fn respond_with_target(
                 // Creation renders before entering the save transaction.
                 // Edits render inside it and enqueue thumbnails on commit.
                 let thumbnails = std::mem::take(&mut prepared.thumbnails);
-                let thumbnail_error = |error| {
-                    eprintln!("Could not confirm scheduled message thumbnail: {error}");
-                    ApiError::NotificationUnavailable
-                };
                 if input.id.is_none() {
                     activity.enqueue_thumbnails(&thumbnails).await.map_err(thumbnail_error)?;
                 }
@@ -3098,6 +3104,11 @@ fn error_response(
             "BAD_REQUEST",
             "Invalid user ID {user_id}",
         ),
+        ApiError::ScheduledGroupMentionDenied(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "You are not allowed to mention user group '{user_group_name}'.",
+        ),
         ApiError::ScheduledDeactivatedUser(_) => (
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
@@ -3135,6 +3146,9 @@ fn error_response(
         ApiError::Csrf(reason) => translated.replace("{reason}", reason),
         ApiError::ScheduledInvalidUser(id) => translated.replace("{user_id}", &id.to_string()),
         ApiError::ScheduledDeactivatedUser(email) => translated.replace("{email}", email),
+        ApiError::ScheduledGroupMentionDenied(name) => {
+            translated.replace("{user_group_name}", name)
+        }
         ApiError::InvalidChannelName(name)
         | ApiError::ScheduledChannel(ChannelError::Inaccessible(name)) => {
             translated.replace("{channel_name}", name)
@@ -3260,6 +3274,7 @@ fn error_response(
         | ApiError::ScheduledParameter(_)
         | ApiError::ScheduledInvalidUser(_)
         | ApiError::ScheduledDeactivatedUser(_)
+        | ApiError::ScheduledGroupMentionDenied(_)
         | ApiError::ScheduledMessageAlreadySent
         | ApiError::ScheduledDeliveryTimeNotInFuture
         | ApiError::ScheduledJobNotFound(_) => (String::new(), "Accept-Language"),

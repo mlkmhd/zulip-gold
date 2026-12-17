@@ -1,23 +1,34 @@
-//! User mentions for scheduled writes. Collect candidates from the
+//! User and group mentions for scheduled writes. Collect candidates from the
 //! original Markdown, then resolve only syntactic spans during rendering.
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use tokio_postgres::{Error, Transaction};
 
+use super::database::postgres_sql;
 use crate::{
+    draft_recipients::is_cross_realm_bot,
     markdown_code::escape_code,
     markdown_inline_mentions::{
-        MentionNotification, MentionUser, UserPolicy, UserReference, prepare_user,
+        MentionNotification, MentionUser, UserPolicy, UserReference, group_mention_span,
+        prepare_user,
     },
     markdown_mention_syntax::{Kind, find},
-    markdown_mentions::possible_user_mentions,
+    markdown_mentions::{possible_group_mentions, possible_user_mentions},
+    send_permissions::HAS_ACTIVE_MEMBER_SQL,
 };
 
 static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| UserPolicy {
     unicode_decimal: HashMap::new(),
     max_id_digits: 4300,
 });
+
+struct Group {
+    id: i32,
+    name: String,
+    deactivated: bool,
+    allowed: bool,
+}
 
 struct User {
     name: String,
@@ -26,6 +37,7 @@ struct User {
 
 #[derive(Default)]
 pub(super) struct Mentions {
+    groups: HashMap<String, Group>,
     users: HashMap<i32, User>,
     names: HashMap<String, Option<i32>>,
     possible_topic: bool,
@@ -48,6 +60,83 @@ impl Mentions {
         self.users.insert(id, User { name, active });
     }
 
+    async fn load_groups(
+        &mut self,
+        tx: &Transaction<'_>,
+        realm: i32,
+        sender: i32,
+        content: &str,
+        bots: Option<&HashSet<String>>,
+    ) -> Result<bool, Error> {
+        let candidates = possible_group_mentions(content);
+        if candidates.is_empty() {
+            return Ok(true);
+        }
+        // Bound group lookups and permission checks for a single render.
+        if candidates.len() > 16 {
+            return Ok(false);
+        }
+        let names: Vec<_> = candidates.keys().collect();
+        let rows = tx
+            .query(
+                "SELECT g.usergroup_ptr_id, g.name, g.deactivated, g.is_system_group,
+                    g.can_mention_group_id, policy.name AS policy, sender.delivery_email
+             FROM zulip.zerver_namedusergroup g
+             JOIN zulip.zerver_userprofile sender ON sender.id = $1 AND sender.realm_id = g.realm_id
+             LEFT JOIN zulip.zerver_namedusergroup policy
+               ON policy.usergroup_ptr_id = g.can_mention_group_id
+             WHERE g.realm_id = $2 AND g.name = ANY($3::text[])",
+                &[&sender, &realm, &names],
+            )
+            .await?;
+        for row in rows {
+            // System groups use request-localized labels.
+            if row.try_get::<_, bool>("is_system_group")? {
+                return Ok(false);
+            }
+            let name: String = row.try_get("name")?;
+            let Some(id) = i32::try_from(row.try_get::<_, i64>("usergroup_ptr_id")?).ok() else {
+                return Ok(false);
+            };
+            let deactivated: bool = row.try_get("deactivated")?;
+            let allowed = if deactivated
+                || row.try_get::<_, Option<&str>>("policy")? == Some("role:everyone")
+            {
+                true
+            } else {
+                let Some(bots) = bots else {
+                    return Ok(false);
+                };
+                let group: i64 = row.try_get("can_mention_group_id")?;
+                !is_cross_realm_bot(row.try_get("delivery_email")?, bots)
+                    && tx
+                        .query_one(
+                            &postgres_sql(HAS_ACTIVE_MEMBER_SQL),
+                            &[&group, &&[sender][..]],
+                        )
+                        .await?
+                        .try_get(0)?
+            };
+            let key = name.to_lowercase();
+            if self
+                .groups
+                .insert(
+                    key,
+                    Group {
+                        id,
+                        name,
+                        deactivated,
+                        allowed,
+                    },
+                )
+                .is_some()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) async fn load(
         tx: &Transaction<'_>,
         realm: i32,
@@ -56,10 +145,13 @@ impl Mentions {
         bots: Option<&HashSet<String>>,
     ) -> Result<Option<Self>, Error> {
         let mut result = Self::default();
-        if !content.contains("@**") && !content.contains("@_**") {
+        if !content.contains("@*") && !content.contains("@_*") {
             return Ok(Some(result));
         }
         if content.contains(['\x02', '\x03']) {
+            return Ok(None);
+        }
+        if !result.load_groups(tx, realm, sender, content, bots).await? {
             return Ok(None);
         }
         let (candidates, topic, _) = possible_user_mentions(content);
@@ -143,8 +235,14 @@ impl Mentions {
         html: &mut String,
         token: &'a str,
         wildcards: &mut Wildcards,
+        denied: &mut Option<String>,
     ) -> Option<&'a str> {
-        let candidate = find(token, 0, Kind::User).ok()??;
+        let kind = if token.starts_with("@**") || token.starts_with("@_**") {
+            Kind::User
+        } else {
+            Kind::Group
+        };
+        let candidate = find(token, 0, kind).ok()??;
         if candidate.range.start != 0 || token[candidate.range.end..].starts_with('*') {
             return None;
         }
@@ -152,19 +250,35 @@ impl Mentions {
         if name.contains(['<', '>', '`', '[', ']', '\\']) || name.chars().any(char::is_control) {
             return None;
         }
-        let mut span = prepare_user(name, candidate.silent, &POLICY, |reference| {
-            let id = match reference {
-                UserReference::Id(id) => id,
-                UserReference::Name(name) => (*self.names.get(&name.to_lowercase())?)?,
-            };
-            let user = self.users.get(&id)?;
-            Some(MentionUser {
-                id,
-                full_name: &user.name,
-                is_active: user.active,
+        let mut span = match kind {
+            Kind::Group => {
+                let group = self.groups.get(&name.to_lowercase())?;
+                let span =
+                    group_mention_span(group.id, &group.name, candidate.silent, group.deactivated);
+                if span.notification.is_some() && !group.allowed {
+                    // The order of multiple group permission failures depends
+                    // on database iteration order in the reference backend.
+                    if denied.as_ref().is_some_and(|other| other != &group.name) {
+                        return None;
+                    }
+                    *denied = Some(group.name.clone());
+                }
+                span
+            }
+            Kind::User => prepare_user(name, candidate.silent, &POLICY, |reference| {
+                let id = match reference {
+                    UserReference::Id(id) => id,
+                    UserReference::Name(name) => (*self.names.get(&name.to_lowercase())?)?,
+                };
+                let user = self.users.get(&id)?;
+                Some(MentionUser {
+                    id,
+                    full_name: &user.name,
+                    is_active: user.active,
+                })
             })
-        })
-        .ok()??;
+            .ok()??,
+        };
         match span.notification {
             Some(MentionNotification::Channel) => wildcards.channel = true,
             // Django collects participants only if its raw candidate
@@ -233,6 +347,35 @@ mod tests {
             render(&mentions, "@**|8**").unwrap(),
             r#"<p><span class="user-mention silent" data-user-id="8">Bob</span></p>"#
         );
+    }
+
+    #[test]
+    fn denied_group_mentions_ignore_silent_and_literal_references() {
+        let mut mentions = Mentions::default();
+        for (id, name) in [(1, "Team"), (2, "Old"), (3, "Others")] {
+            mentions.groups.insert(
+                name.to_lowercase(),
+                Group {
+                    id,
+                    name: name.to_owned(),
+                    deactivated: id == 2,
+                    allowed: false,
+                },
+            );
+        }
+        let parse =
+            |text: &str| Body::render_message(text.into(), None, &Emoji::default(), "", &mentions);
+        let active = parse("@*Team* @*Team*").unwrap();
+        assert_eq!(active.denied_group(), Some("Team"));
+        assert!(parse("@*Team* @*Others*").is_none());
+        for raw in ["@_*Team*", "> @*Team*", "@*Old*"] {
+            let body = parse(raw).unwrap();
+            assert!(body.denied_group().is_none());
+            assert!(body.html.contains("user-group-mention silent"));
+        }
+        let code = parse("`@*Team*`").unwrap();
+        assert_eq!(code.html, "<p><code>@*Team*</code></p>");
+        assert!(code.denied_group().is_none());
     }
 
     #[test]

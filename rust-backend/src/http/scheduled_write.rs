@@ -474,7 +474,9 @@ impl ScheduledWrite {
         };
         Ok(Preparation::Ready(Prepared {
             transaction,
-            body: self.content.is_some().then_some(body),
+            // A recipient-only edit can revalidate a now-restricted
+            // group. Retain the denial until addressing is complete.
+            body: (self.content.is_some() || body.denied_group().is_some()).then_some(body),
             thumbnails,
             destination,
             sender,
@@ -518,6 +520,7 @@ pub(super) struct Resolved {
 pub(super) enum Resolution<'a> {
     Ready(Prepared<'a, Resolved>),
     Denied(&'static str),
+    GroupMentionDenied(String, Vec<Thumbnail>),
     MissingRecipient,
 }
 
@@ -551,6 +554,20 @@ impl<'a> Prepared<'a> {
             }
             Destination::Resolved(destination) => destination,
         };
+        // The group permission check follows addressing, including DM
+        // group creation. Only a POST can retain the group and any
+        // thumbnail work after the mention is rejected.
+        if let Some(name) = self.body.as_ref().and_then(Body::denied_group) {
+            if create {
+                tx.commit().await?;
+                return Ok(Resolution::GroupMentionDenied(
+                    name.to_owned(),
+                    self.thumbnails,
+                ));
+            }
+            tx.rollback().await?;
+            return Ok(Resolution::GroupMentionDenied(name.to_owned(), Vec::new()));
+        }
         Ok(Resolution::Ready(Prepared {
             transaction: tx,
             destination,

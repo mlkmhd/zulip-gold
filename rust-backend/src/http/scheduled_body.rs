@@ -146,7 +146,7 @@ fn inline(
         matches!(c, '~' | '`' | '[')
             || (!keycap && c == '*')
             || (c == '<' && line[i..].starts_with("<time:"))
-            || (c == '@' && (line[i..].starts_with("@**") || line[i..].starts_with("@_**")))
+            || (c == '@' && (line[i..].starts_with("@*") || line[i..].starts_with("@_*")))
     }) {
         let (before, token) = line.split_at(start);
         markers.record(before);
@@ -169,9 +169,12 @@ fn inline(
             if !((at_start && before.is_empty()) || before.ends_with([' ', '(', '\'', '"'])) {
                 return None;
             }
-            line = context
-                .mentions
-                .render(html, token, &mut markers.wildcards)?;
+            line = context.mentions.render(
+                html,
+                token,
+                &mut markers.wildcards,
+                &mut markers.denied_group,
+            )?;
             at_start = false;
             continue;
         }
@@ -361,6 +364,7 @@ pub(super) struct Body {
 
 #[derive(Default)]
 struct Markers {
+    denied_group: Option<String>,
     wildcards: super::scheduled_mentions::Wildcards,
     hash: bool,
     dash: bool,
@@ -593,6 +597,10 @@ fn continues_block(row: &str) -> bool {
 }
 
 impl Body {
+    pub fn denied_group(&self) -> Option<&str> {
+        self.markers.denied_group.as_deref()
+    }
+
     pub fn wildcards(&self) -> super::scheduled_mentions::Wildcards {
         self.markers.wildcards
     }
@@ -843,6 +851,9 @@ impl Body {
                 html.push_str("\n</blockquote>");
                 uploads.extend(files);
                 if uploads.len() > MAX_UPLOADS {
+                    return None;
+                }
+                if used.denied_group.is_some() {
                     return None;
                 }
                 markers.hash |= used.hash;

@@ -14405,3 +14405,28 @@ Session edits with a topic wildcard took 12.99 ms and 52.43 ms
 respectively. The benchmark checked routing, saved text and HTML,
 ignored parameters and owner events. It reran the full rehearsal
 with the shared thumbnail assertion helper.
+
+### Custom group mentions in scheduled messages
+
+Rust resolves up to 16 distinct group names in the sender's realm.
+Restricted groups use the cross-realm bot list and recursive
+membership. Silent, quoted and deactivated mentions need no grant.
+Recipient edits recheck the original body. Multiple distinct denied
+groups still require Django to determine which error comes first.
+
+Of 1,890 Markdown examples, 554 rendered directly and matched Django
+on HTML and attachment paths. The other 1,336 went to the fallback.
+The isolated workflow compared both aliases, a recursive grant, a
+revoked permission with unchanged content, rejected creates and
+edits, silent mentions and deactivation. It checked the saved rows,
+rollback and 196 private owner events across 605 HTTPS requests.
+Accounting verified 57 charges and activities on 57 requests, with
+24 successful owner events. Both Clippy configurations, focused type
+and lint checks, 398 Rust tests (17 ignored) and 311 serial Django
+tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with a group mention took 11.27 ms in Rust and 31.63 ms in Django.
+A session edit to a silent mention took 11.12 ms and 32.18 ms
+respectively. Each sample checked routing, saved text and HTML,
+ignored parameters and owner events.

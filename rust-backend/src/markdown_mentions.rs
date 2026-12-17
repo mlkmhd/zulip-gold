@@ -1,7 +1,5 @@
 use std::borrow::Cow;
-#[cfg(any(feature = "python", test))]
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::markdown_mention_syntax::{Kind, find};
@@ -55,7 +53,6 @@ fn ordered_scan_keeps_first_encounter_and_duplicate_events() {
     );
 }
 
-#[cfg(any(feature = "python", test))]
 pub(crate) fn possible_group_mentions(content: &str) -> HashMap<String, &'static str> {
     let mut names = HashMap::new();
     visit_mentions(content, "*", |_range, name, silent| {

@@ -1241,6 +1241,69 @@ def channel_edits(
         events.assert_empty()
         responses.append(response)
 
+    def group_mentions(groups: dict[str, int]) -> None:
+        group = NamedUserGroup.objects.get(id=groups["hamletcharacters"])
+        original_permission = group.can_mention_group_id
+        assert not group.deactivated
+        raw = f"@*{group.name}*"
+        active = (
+            f'<span class="user-group-mention" data-user-group-id="{group.id}">@{group.name}</span>'
+        )
+        silent = f'<span class="user-group-mention silent" data-user-group-id="{group.id}">{group.name}</span>'
+        try:
+            group.can_mention_group_id = group.id
+            group.save(update_fields=["can_mention_group"])
+            job = update(WEB, content=raw)
+            assert job.rendered_content == f"<p>{active}</p>"
+            group.can_mention_group_id = groups[SystemGroups.NOBODY]
+            group.save(update_fields=["can_mention_group"])
+            before = list(ScheduledMessage.objects.filter(sender=owner.user).values())
+            denials: list[tuple[str, str, dict[str, str | int]]] = [
+                (
+                    "POST",
+                    API,
+                    {
+                        "type": "direct",
+                        "to": json.dumps([peer.id]),
+                        "scheduled_delivery_timestamp": when,
+                        "content": "Hello " + raw,
+                    },
+                ),
+                ("PATCH", f"{WEB}/{id}", {"content": "Hello " + raw}),
+                ("PATCH", f"{API}/{id}", {"type": "direct", "to": json.dumps([peer.id])}),
+            ]
+            for method, route, params in denials:
+                reply = request(
+                    proxy,
+                    owner,
+                    method,
+                    route,
+                    upstream,
+                    body=urlencode(params),
+                    status=400,
+                )
+                assert json.loads(reply[1]) == {
+                    "result": "error",
+                    "code": "BAD_REQUEST",
+                    "msg": f"You are not allowed to mention user group '{group.name}'.",
+                }
+                assert list(ScheduledMessage.objects.filter(sender=owner.user).values()) == before
+                responses.append(reply)
+                events.assert_empty()
+            job = update(API, content=f"@_*{group.name}*\n> {raw}")
+            assert (
+                job.rendered_content
+                == f"<p>{silent}</p>\n<blockquote>\n<p>{silent}</p>\n</blockquote>"
+            )
+            group.deactivated = True
+            group.save(update_fields=["deactivated"])
+            job = update(WEB, content=raw)
+            assert job.rendered_content == f"<p>{silent}</p>"
+        finally:
+            group.deactivated = False
+            group.can_mention_group_id = original_permission
+            group.save(update_fields=["deactivated", "can_mention_group"])
+
     def wildcard_edits(groups: dict[str, int]) -> None:
         # The threshold includes the sender for topic mentions, and
         # counts distinct participants including people who only reacted.
@@ -1454,6 +1517,7 @@ def channel_edits(
                 events.assert_empty()
                 responses.append(reply)
         wildcard_edits(groups)
+        group_mentions(groups)
         attachment = Attachment.objects.create(
             realm=owner.user.realm,
             owner=owner.user,
@@ -2852,7 +2916,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (190 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (196 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."
