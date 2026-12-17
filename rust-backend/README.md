@@ -923,8 +923,11 @@ users are silent. Guest visibility filters the lookup before rendering.
 Unresolved references, including hidden users, can render as ordinary
 emphasis using only the supplied text. Addressing a DM to a hidden
 recipient still fails. Direct messages support channel and topic
-wildcards. Ambiguous names, non-ASCII IDs, unsupported display characters
-and excessive duplicate database matches still require Django.
+wildcards. The candidate query and renderer share the same ID parser.
+It accepts decimal digits from Unicode 13, including Persian digits,
+mixed scripts and leading zeroes. Ambiguous names, newer decimal
+digits, unsupported display characters and excessive duplicate
+database matches still require Django.
 Only the owner receives the scheduling event.
 
 For custom and system groups the writer checks all mention policies

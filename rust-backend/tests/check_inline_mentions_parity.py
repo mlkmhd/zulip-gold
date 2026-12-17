@@ -83,6 +83,8 @@ def handlers(source: Path, mention_source: Path) -> dict[str, Handler]:
             "markdown": SimpleNamespace(util=SimpleNamespace(AtomicString=AtomicString)),
             "FullNameInfo": User,
             "_rust_markdown_inline_mentions": None,
+            "_rust_prepared_user_mention_fields": None,
+            "_rust_prepared_group_mention_fields": None,
             "get_user_group_mention_display_name": lambda group: group.display_name,
         }
     )

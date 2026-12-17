@@ -3028,6 +3028,13 @@ def exercise(
                 f"Hi @**{name.lower()}** @_**|{peer.id}**\n> @**|{peer.id}**",
                 f"<p>Hi {mentioned} {silent}</p>\n<blockquote>\n<p>{silent}</p>\n</blockquote>",
             )
+            persian_id = str(peer.id).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+            check_document(
+                API,
+                False,
+                f"@**{name}|{persian_id}** @_**|٠{persian_id}**",
+                f"<p>{mentioned} {silent}</p>",
+            )
             check_document(
                 API,
                 False,
@@ -3284,7 +3291,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (242 if channel_writes else 128 if direct_writes else 16)
+    assert events.count == (244 if channel_writes else 130 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -156,6 +156,26 @@ pub fn prepare_user<'a>(
     policy: &UserPolicy,
     lookup: impl FnOnce(UserReference<'_>) -> Option<MentionUser<'a>>,
 ) -> Result<Option<MentionSpan>, Unsupported> {
+    let Some((reference, full_name)) = user_reference(name, policy)? else {
+        return Ok(None);
+    };
+    let user = lookup(reference);
+    if let (Some(expected), Some(user)) = (full_name, user.as_ref())
+        && expected != user.full_name
+    {
+        return Ok(None);
+    }
+    Ok(user_mention_span(name, silent, user))
+}
+
+type ParsedUserReference<'a> = (UserReference<'a>, Option<&'a str>);
+
+// Use the same ID conversion for database candidates and rendered spans.
+// The optional name is the exact prefix required for a name|id reference.
+pub(crate) fn user_reference<'a>(
+    name: &'a str,
+    policy: &UserPolicy,
+) -> Result<Option<ParsedUserReference<'a>>, Unsupported> {
     let mut full_name = None;
     let mut reference = UserReference::Name(name);
     if let Some((prefix, suffix)) = name.rsplit_once('|')
@@ -193,13 +213,7 @@ pub fn prepare_user<'a>(
             reference = UserReference::Id(id);
         }
     }
-    let user = lookup(reference);
-    if let (Some(expected), Some(user)) = (full_name, user.as_ref())
-        && expected != user.full_name
-    {
-        return Ok(None);
-    }
-    Ok(user_mention_span(name, silent, user))
+    Ok(Some((reference, full_name)))
 }
 
 #[cfg(test)]

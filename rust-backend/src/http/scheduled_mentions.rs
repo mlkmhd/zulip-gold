@@ -12,16 +12,35 @@ use crate::{
     markdown_code::escape_code,
     markdown_inline_mentions::{
         MentionNotification, MentionUser, UserPolicy, UserReference, group_mention_span,
-        prepare_user,
+        prepare_user, user_reference,
     },
     markdown_mention_syntax::{Kind, find},
     markdown_mentions::{possible_group_mentions, possible_user_mentions},
     send_permissions::RECURSIVE_GROUP_IDS_SQL,
 };
 
-static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| UserPolicy {
-    unicode_decimal: HashMap::new(),
-    max_id_digits: 4300,
+static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| {
+    // Non-ASCII decimal zeroes in Unicode 13, the Python 3.10 baseline.
+    // Each decimal set contains ten consecutive characters in value order.
+    let zeroes = [
+        0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6,
+        0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+        0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0,
+        0xff10, 0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0,
+        0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x16a60, 0x16b50,
+        0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e950, 0x1fbf0,
+    ];
+    let mut unicode_decimal = HashMap::new();
+    for zero in zeroes {
+        for value in 0..10u8 {
+            let digit = char::from_u32(zero + u32::from(value)).expect("decimal digit");
+            unicode_decimal.insert(digit, value);
+        }
+    }
+    UserPolicy {
+        unicode_decimal,
+        max_id_digits: 4300,
+    }
 });
 
 struct Group {
@@ -182,23 +201,20 @@ impl Mentions {
         let mut expected = Vec::new();
         let mut names = Vec::new();
         for name in &candidates {
-            if let Some((prefix, digits)) = name.rsplit_once('|') {
-                if digits.is_empty()
-                    || digits.len() > POLICY.max_id_digits
-                    || !digits.bytes().all(|b| b.is_ascii_digit())
-                {
-                    return Ok(None);
-                }
-                if let Ok(id) = digits.parse::<i32>() {
+            match user_reference(name, &POLICY) {
+                Ok(Some((UserReference::Id(id), prefix))) => {
                     ids.push(id);
-                    expected.push(prefix);
+                    expected.push(prefix.unwrap_or_default());
                 }
-            } else {
                 // A foreign bot can share a local user's display name.
-                if bots.is_none() {
-                    return Ok(None);
+                // An unrecognized suffix may use a newer Unicode version.
+                Ok(Some((UserReference::Name(name), _)))
+                    if bots.is_some() && !name.contains('|') =>
+                {
+                    names.push(name);
                 }
-                names.push(name.as_str());
+                Ok(None) => continue,
+                _ => return Ok(None),
             }
         }
         let emails: Vec<_> = bots.into_iter().flatten().map(String::as_str).collect();
@@ -364,11 +380,36 @@ mod tests {
     }
 
     #[test]
+    fn decimal_sets_match_the_unicode_baseline() {
+        let decimal = regex::Regex::new(r"^\d$").unwrap();
+        let mut count = 0;
+        for ch in ('\u{80}'..=char::MAX).filter(|&ch| {
+            decimal.is_match(ch.encode_utf8(&mut [0; 4]))
+                && !crate::markdown_lists::is_decimal_digit_after_unicode_13(ch)
+        }) {
+            assert_eq!(
+                POLICY.unicode_decimal.get(&ch),
+                Some(&((count % 10) as u8)),
+                "{ch:?}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, POLICY.unicode_decimal.len());
+    }
+
+    #[test]
     fn names_are_case_insensitive_but_id_prefixes_are_exact() {
         let mut mentions = Mentions::default();
         mentions.insert(8, "Alice".to_owned(), true);
         let html = r#"<p><span class="user-mention" data-user-id="8">@Alice</span></p>"#;
-        for text in ["@**Alice**", "@**alice**", "@**|8**", "@**Alice|8**"] {
+        for text in [
+            "@**Alice**",
+            "@**alice**",
+            "@**|8**",
+            "@**Alice|8**",
+            "@**|۰٨**",
+            "@**Alice|०８**",
+        ] {
             assert_eq!(render(&mentions, text).as_deref(), Some(html));
         }
         for text in ["@**Bob|8**", "@**alice|8**", "@**|9**", "x@**Alice**"] {

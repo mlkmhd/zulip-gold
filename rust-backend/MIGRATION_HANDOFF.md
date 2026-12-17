@@ -14712,3 +14712,28 @@ visible and hidden references took 20.42 ms in Rust and 34.91 ms in
 Django. Session edits took 20.24 ms and 42.02 ms respectively. The
 benchmark checked HTML, saved content, client, ignored parameters and
 recipients. A separate read-only rendering comparison ran concurrently.
+
+### Decimal user IDs in scheduled mentions
+
+The Markdown candidate query and the renderer now use one ID parser.
+All 13,585 comparisons of rendered HTML and attachment candidates
+matched Django, including all 65 sets of Unicode 13 decimal digits,
+mixed scripts, leading zeroes, overflow and incorrect name prefixes.
+The unit test checks the digit table against the supported Unicode
+categories. The reference handler harness now disables both prepared
+mention adapters. It checked 101,214 cases with zero mismatches,
+including 846 delegations.
+
+The HTTPS rehearsal tested active and silent mentions with Persian
+and Arabic digits, saved source, HTML and owner notifications. The DM
+run checked 402 requests and 130 events. The channel run checked
+659 requests, 244 events and rollback. Accounting checked 57 requests
+with one charge and activity each and 24 owner events. Both Clippy runs,
+focused type and lint checks, 414 Rust tests (17 ignored) and 333 serial
+Django tests passed. The isolated HTTP executable had no dynamic
+dependency on libpython.
+
+Over 24 warmed samples per backend, channel creation took a median
+13.88 ms in Rust and 24.60 ms in Django. Editing via a browser session
+took 14.76 ms and 29.35 ms respectively. The benchmark checked the exact
+markup and recipients on every successful write.
