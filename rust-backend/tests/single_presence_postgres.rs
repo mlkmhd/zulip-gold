@@ -211,6 +211,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         device_writes: false,
         local_push_token_writes: false,
         group_metadata_writes: false,
+        group_membership_writes: false,
         realm_playground_writes: false,
         channel_folder_writes: false,
         profile_field_writes: false,

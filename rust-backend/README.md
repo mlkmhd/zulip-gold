@@ -2426,6 +2426,24 @@ includes together. Run `tests/check_realm_domain_writes.py --multiuse-invites`
 in the isolated staging fixture to check permissions, expiry, confirmation
 rows, accounting, recipients and rollback.
 
+## Update supported user group memberships through Rust
+
+Set `ZULIP_RUST_GROUP_MEMBERSHIP_WRITES=1` to enable `POST` on
+`/api/v1/user_groups/{id}/members` and its `/json/` alias. The listener
+requires PostgreSQL and RabbitMQ. Browser requests use signed sessions and
+CSRF. The pilot supports joining or leaving a group and authorized changes
+for bot accounts. It checks recursive role and group permissions, saves
+membership rows with their audit entries, and sends the update to active
+realm users after commit.
+
+Django handles changes to other human accounts, combined add and remove
+requests, subgroups, and groups that affect channel metadata or workplace
+billing. Use the private nginx `group-membership-write-map.conf` and
+`group-membership-write-routes.conf` includes together. Run
+`tests/check_realm_domain_writes.py --group-membership` in the isolated
+staging fixture to check permissions, audits, events and routing after
+rollback.
+
 ## Change a user group's name and description through Rust
 
 Set `ZULIP_RUST_GROUP_METADATA_WRITES=1` to enable `PATCH` on

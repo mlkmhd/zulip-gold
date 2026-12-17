@@ -90,6 +90,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_DEVICE_WRITES", None)
     env.pop("ZULIP_RUST_LOCAL_PUSH_TOKEN_WRITES", None)
     env.pop("ZULIP_RUST_GROUP_METADATA_WRITES", None)
+    env.pop("ZULIP_RUST_GROUP_MEMBERSHIP_WRITES", None)
     env.pop("ZULIP_RUST_REALM_PLAYGROUND_WRITES", None)
     env.pop("ZULIP_RUST_USER_GROUP_READ_PILOT", None)
     env.pop("ZULIP_RUST_USER_GROUP_DETAIL_READ_PILOT", None)

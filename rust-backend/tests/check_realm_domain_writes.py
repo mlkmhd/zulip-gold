@@ -351,6 +351,9 @@ def main() -> None:
     additional.add_argument(
         "--push-tokens", action="store_true", help="replay local mobile push token writes"
     )
+    additional.add_argument(
+        "--group-membership", action="store_true", help="replay user group membership writes"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -396,6 +399,7 @@ def main() -> None:
         or args.group_metadata
         or args.multiuse_invites
         or args.push_tokens
+        or args.group_membership
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -557,6 +561,12 @@ def main() -> None:
         from check_multiuse_invite_write import policy_environment as cache_environment
 
         flag, routes_map, check = CONFIG, MULTIUSE_INVITE_MAP, exercise_multiuse_invite
+    elif args.group_membership:
+        from check_group_membership import CONFIG
+        from check_group_membership import MAP as GROUP_MEMBERSHIP_MAP
+        from check_group_membership import exercise as exercise_group_membership
+
+        flag, routes_map, check = CONFIG, GROUP_MEMBERSHIP_MAP, exercise_group_membership
     elif args.group_metadata:
         from check_group_metadata import CONFIG
         from check_group_metadata import MAP as GROUP_METADATA_MAP

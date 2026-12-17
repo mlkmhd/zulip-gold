@@ -48,6 +48,7 @@ mod form;
 pub mod group_detail_request;
 #[doc(hidden)]
 pub mod group_listing_request;
+mod group_membership_write;
 mod group_metadata_write;
 #[doc(hidden)]
 pub mod invitation_reads;
@@ -179,6 +180,7 @@ pub struct UserReadConfig<'a> {
     pub device_writes: bool,
     pub local_push_token_writes: bool,
     pub group_metadata_writes: bool,
+    pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
     pub profile_field_writes: bool,
@@ -379,6 +381,7 @@ pub async fn router_with_user_reads(
     let device_writes = config.device_writes;
     let local_push_token_writes = config.local_push_token_writes;
     let group_metadata_writes = config.group_metadata_writes;
+    let group_membership_writes = config.group_membership_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
     let realm_emoji_writes = config.realm_emoji_cache_manifest.is_some();
@@ -454,6 +457,7 @@ pub async fn router_with_user_reads(
                 || realm_user_default_writes
                 || local_push_token_writes
                 || group_metadata_writes
+                || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
                 || realm_emoji_writes
@@ -756,6 +760,14 @@ pub async fn router_with_user_reads(
                 .route(message_read_all::SESSION_PATH, all)
                 .route(message_read_write::CHANNEL_SESSION_PATH, channel)
                 .route(message_read_write::TOPIC_SESSION_PATH, topic);
+        }
+    }
+    if group_membership_writes {
+        let write = post(user_reads::write_group_membership)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(group_membership_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(group_membership_write::SESSION_PATH, write);
         }
     }
     if group_metadata_writes {
