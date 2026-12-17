@@ -22,7 +22,8 @@ use tokio_postgres::Client;
 use super::realm_assets::{self, Asset};
 use super::user_topics::{self, TopicUpdate};
 use super::{
-    DraftWriteConfig, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig, WebPostScheme,
+    DraftWriteConfig, PresenceWritePolicy, ScheduledEmoji, ScheduledWriteConfig, UserReadConfig,
+    WebPostScheme,
     activity::{ActivityPublisher, client_name},
     alert_words, attachments, bot_reads, bot_storage, channel_details,
     channel_folder_write::{self, Change as ChannelFolderChange},
@@ -46,6 +47,7 @@ use super::{
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
+    presence_write::{self, Update as PresenceUpdate},
     profile_field_write::{self, Change as ProfileFieldChange},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
@@ -68,6 +70,7 @@ use super::{
     user_directory::{self, DirectorySelection, UserIdsError},
     user_status_read::{self, ReadOutcome as StatusReadOutcome},
     user_status_write::{self, StatusWrite, Target as StatusTarget},
+    visible_target::event_viewers,
 };
 
 use crate::draft_input::{self, ParseError};
@@ -107,6 +110,7 @@ enum Endpoint {
     RealmLogo,
     SinglePresence,
     RealmPresence,
+    PresencePing,
     OwnSubscriptions,
     SubscriptionStatus(Option<i32>, Option<i64>),
     SubscribedChannels(Option<i32>),
@@ -141,6 +145,7 @@ enum WriteOperation<'a> {
     ProfileField(&'a ProfileFieldChange),
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
+    UpdatePresence(PresenceUpdate),
     CreateNavigationView,
     EditNavigationView(&'a str),
     DeleteNavigationView(&'a str),
@@ -176,6 +181,7 @@ impl WriteOperation<'_> {
                 | Self::ProfileField(ProfileFieldChange::Add(..))
                 | Self::WriteStatus(_)
                 | Self::RenderMessage(_)
+                | Self::UpdatePresence(_)
                 | Self::CreateNavigationView
                 | Self::AddAlertWords
         )
@@ -223,6 +229,7 @@ impl Endpoint {
             Self::RealmLogo => "get_logo_backend",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
+            Self::PresencePing => "update_active_status_backend",
             Self::OwnSubscriptions => "list_subscriptions_backend",
             Self::SubscriptionStatus(..) => "get_subscription_backend",
             Self::SubscribedChannels(_) => "get_subscribed_channels_backend",
@@ -417,6 +424,7 @@ impl Endpoint {
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
             Self::RealmPlaygrounds
             | Self::MessageRender
+            | Self::PresencePing
             | Self::MessageHistory(..)
             | Self::Bots
             | Self::BotKey(_) => {
@@ -773,6 +781,7 @@ pub(super) struct UserReads {
     external_host: Arc<str>,
     emoji_url_base: Option<Arc<str>>,
     user_status_emoji: Option<Arc<ScheduledEmoji>>,
+    presence_writes: Option<PresenceWritePolicy>,
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
@@ -837,6 +846,9 @@ impl UserReads {
                 }
             }
         }
+        if let Some(policy) = &settings.presence_writes {
+            policy.validate()?;
+        }
         let alert_word_lowercase = settings
             .alert_word_lowercase_file
             .map(UnicodeLowercase::load)
@@ -874,6 +886,7 @@ impl UserReads {
                         || settings.profile_field_writes
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.user_status_writes
+                        || settings.presence_writes.is_some()
                         || settings.reminder_deletes
                         || settings.scheduled_message_deletes
                         || settings.scheduled_message_reschedules
@@ -888,6 +901,7 @@ impl UserReads {
                         .scheduled_writes
                         .as_ref()
                         .is_some_and(|s| s.inline_image_preview.is_some()),
+                    settings.presence_writes.is_some(),
                 )
                 .await?,
             ),
@@ -924,6 +938,9 @@ impl UserReads {
             None if settings.user_status_writes => {
                 return Err("User status writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.presence_writes.is_some() => {
+                return Err("Presence writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.draft_deletes => {
                 return Err("Draft DELETE requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -955,6 +972,7 @@ impl UserReads {
             external_host: Arc::from(settings.external_host.to_ascii_lowercase()),
             emoji_url_base: settings.emoji_url_base.map(Arc::from),
             user_status_emoji: settings.user_status_emoji,
+            presence_writes: settings.presence_writes,
             locales,
             rate_limiter,
             activity,
@@ -1086,6 +1104,148 @@ impl UserReads {
             .await
             .map_err(|error| {
                 eprintln!("Could not confirm user status notification for realm {realm}: {error}");
+                ApiError::NotificationUnavailable
+            })
+    }
+
+    async fn record_presence(
+        &self,
+        update: PresenceUpdate,
+        user: i32,
+        realm: i32,
+        client: &str,
+    ) -> Result<Option<super::realm_presence::Payload>, ApiError> {
+        let policy = self
+            .presence_writes
+            .as_ref()
+            .expect("presence writes configured");
+        let micros = SystemTime::UNIX_EPOCH
+            .elapsed()
+            .ok()
+            .and_then(|duration| u64::try_from(duration.as_micros()).ok())
+            .ok_or(ApiError::DatabaseUnavailable)?;
+        let now = SystemTime::UNIX_EPOCH + Duration::from_micros(micros);
+        let outcome = {
+            let mut writer = self
+                .database
+                .writer()
+                .await
+                .map_err(ApiError::database_unavailable)?;
+            let tx = writer.transaction().await?;
+            let outcome = update
+                .apply(&tx, policy, user, realm, now, client == "ZulipDesktop")
+                .await?;
+            tx.commit().await?;
+            outcome
+        };
+        let notice = match outcome {
+            presence_write::Outcome::MissingActor => return Err(ApiError::MissingAuthentication),
+            presence_write::Outcome::Bot => return Err(ApiError::InvitationBot),
+            presence_write::Outcome::Accepted(notice) => notice,
+        };
+        let publisher = self
+            .activity
+            .as_ref()
+            .expect("presence activity configured");
+        if let Some(notice) = notice {
+            self.send_presence_notice(notice, user, realm, policy, publisher)
+                .await?;
+        }
+        if update.new_user_input {
+            publisher
+                .publish(
+                    "user_activity_interval",
+                    serde_json::json!({
+                        "user_profile_id": user,
+                        "time": micros / 1_000_000,
+                    }),
+                )
+                .await
+                .map_err(|error| {
+                    eprintln!("Could not confirm presence activity interval: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+        }
+        let Some(selection) = update.selection else {
+            return Ok(None);
+        };
+        let database = self
+            .database
+            .client()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let sampled = SystemTime::UNIX_EPOCH
+            .elapsed()
+            .map_err(|_| ApiError::DatabaseUnavailable)?;
+        let timing = super::realm_presence::Timing {
+            sampled_at_us: i64::try_from(sampled.as_micros())
+                .map_err(|_| ApiError::DatabaseUnavailable)?,
+            server_timestamp: sampled.as_secs_f64(),
+            offset_seconds: policy.legacy_offset_seconds,
+        };
+        match super::realm_presence::poll(
+            database.as_ref(),
+            user,
+            realm,
+            policy.visibility_limits,
+            &timing,
+            selection,
+        )
+        .await?
+        {
+            super::realm_presence::ReadOutcome::Present(payload) => Ok(Some(payload)),
+            super::realm_presence::ReadOutcome::UnknownViewer => {
+                Err(ApiError::MissingAuthentication)
+            }
+            super::realm_presence::ReadOutcome::Unsupported => Err(ApiError::DatabaseUnavailable),
+        }
+    }
+
+    async fn send_presence_notice(
+        &self,
+        notice: presence_write::Notice,
+        user: i32,
+        realm: i32,
+        policy: &PresenceWritePolicy,
+        publisher: &ActivityPublisher,
+    ) -> Result<(), ApiError> {
+        let database = self
+            .database
+            .client()
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let public = if policy.visibility_limits {
+            let row = database.query_one(
+                "SELECT u.is_bot OR EXISTS (
+                    SELECT 1 FROM zulip.zerver_namedusergroup AS policy
+                    WHERE policy.usergroup_ptr_id = r.can_access_all_users_group_id
+                      AND policy.realm_id = r.id AND policy.is_system_group
+                      AND policy.name = 'role:everyone'
+                 )
+                 FROM zulip.zerver_userprofile AS u JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
+                 WHERE u.id = $1 AND r.id = $2",
+                &[&user, &realm],
+            ).await?;
+            row.try_get(0)?
+        } else {
+            true
+        };
+        let recipients = event_viewers(database.as_ref(), realm, user, public).await?;
+        if recipients.len() > policy.event_limit {
+            return Ok(());
+        }
+        let queues = publisher
+            .notification_queues(realm, &recipients)
+            .await
+            .ok_or(ApiError::NotificationUnavailable)?;
+        let event = notice
+            .event(user, policy)
+            .ok_or(ApiError::NotificationUnavailable)?;
+        publisher
+            .notify_queues(queues, event)
+            .await
+            .map_err(|error| {
+                eprintln!("Could not confirm presence notification for realm {realm}: {error}");
                 ApiError::NotificationUnavailable
             })
     }
@@ -2646,6 +2806,30 @@ pub(super) async fn delete_scheduled_job(
     .await
 }
 
+pub(super) async fn update_presence(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Some(form) = presence_write::form(request).await else {
+        return presence_write::django_fallback(browser);
+    };
+    let Some(update) = PresenceUpdate::from_form(&form) else {
+        return presence_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::UpdatePresence(update), Ok(form))),
+        Some(Endpoint::PresencePing),
+    )
+    .await
+}
+
 pub(super) async fn render_message_preview(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3046,6 +3230,7 @@ async fn respond_with_target(
             Some(WriteOperation::DeleteBotStorage) => "remove_storage",
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
+            Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
             None => endpoint.activity_name(),
         };
         let form_client = if requested_write.is_some_and(WriteOperation::is_post) {
@@ -3175,9 +3360,14 @@ async fn respond_with_target(
             } else {
                 "website"
             };
-            let client_id = state
-                .record_activity(&database, user.id, activity_name, client)
-                .await?;
+            let client_id = if matches!(write, Some(WriteOperation::UpdatePresence(_))) {
+                // Django's JSON presence endpoint records input intervals separately.
+                Some(super::activity::resolve_client(&database, client).await?)
+            } else {
+                state
+                    .record_activity(&database, user.id, activity_name, client)
+                    .await?
+            };
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
@@ -3292,6 +3482,15 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::UpdatePresence(update) = write {
+                let payload = state.record_presence(update, user_id, realm_id, &request_client).await?;
+                let fields = payload.map_or_else(String::new, |payload| {
+                    let rendered = serde_json::to_string(&payload).expect("presence response serializes");
+                    format!(",{}", &rendered[1..rendered.len() - 1])
+                });
+                let extra = ignored_parameters(&form, presence_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{fields}{extra}}}\n"));
+            }
             if let Some(preview) = message_preview {
                 state.activity.as_ref().expect("preview activity configured")
                     .enqueue_thumbnails(&preview.thumbnails).await.map_err(thumbnail_error)?;
@@ -3796,6 +3995,7 @@ async fn respond_with_target(
                 | WriteOperation::ProfileField(_)
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
+                | WriteOperation::UpdatePresence(_)
                 | WriteOperation::DeleteDraft(_)
                 | WriteOperation::DeleteScheduledJob(..)
                 | WriteOperation::ScheduleMessage(_)
@@ -4212,6 +4412,7 @@ fn error_response(
             | Endpoint::RealmLogo
             | Endpoint::SinglePresence
             | Endpoint::RealmPresence
+            | Endpoint::PresencePing
             | Endpoint::OwnSubscriptions
             | Endpoint::SubscriptionStatus(..)
             | Endpoint::SubscribedChannels(_)

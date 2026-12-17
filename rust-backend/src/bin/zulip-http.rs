@@ -196,6 +196,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_PROFILE_FIELD_WRITES")? {
                 return Err("Profile field writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_PRESENCE_WRITE_CONFIG").is_some() {
+                return Err("Presence writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")? {
                 return Err(
                     "Subscription status read pilot requires ZULIP_RUST_DATABASE_URL".into(),
@@ -574,6 +577,9 @@ async fn user_read_router(
                 .map(|path| ScheduledEmoji::load(Path::new(&path), None))
                 .transpose()?
                 .map(Arc::new),
+            presence_writes: optional_env("ZULIP_RUST_PRESENCE_WRITE_CONFIG")?
+                .map(|value| serde_json::from_str(&value))
+                .transpose()?,
             subscription_status_read_pilot: enabled("ZULIP_RUST_SUBSCRIPTION_STATUS_READ_PILOT")?,
             subscribed_channels_read_pilot: enabled("ZULIP_RUST_SUBSCRIBED_CHANNELS_READ_PILOT")?,
             channel_members_read_pilot: enabled("ZULIP_RUST_CHANNEL_MEMBERS_READ_PILOT")?,

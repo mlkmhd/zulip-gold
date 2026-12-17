@@ -35,6 +35,9 @@ and [channel extension](README.md#schedule-channel-messages-through-rust-http)
 also create messages and change text, topics, document links and recipients.
 The [reminder creation pilot](README.md#create-message-reminders-through-rust)
 reuses the scheduled writer for supported channel and direct messages.
+The [presence update pilot](README.md#update-and-poll-presence-through-rust)
+commits the user's presence and realm cursor together and serves legacy
+and incremental polling on both aliases.
 Successful writes report ignored query and form parameters on both aliases.
 The pilots check required fields, JSON syntax and types, recipient type
 names and conflicting topic aliases before validating delivery time.

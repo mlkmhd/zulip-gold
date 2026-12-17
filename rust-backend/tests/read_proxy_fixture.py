@@ -319,6 +319,7 @@ def private_read_proxy(
     browser_login: bool = False,
     django_json_server_errors: bool = False,
     shared_test_cache: bool = False,
+    presence_visibility_limits: bool = False,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -459,6 +460,13 @@ http {{
         + cache_settings
         + quota_settings
         + activity_settings
+        + (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE = True\n"
+            if presence_visibility_limits
+            else ""
+        )
         + "application = get_wsgi_application()\n"
         + json_server_errors
     )

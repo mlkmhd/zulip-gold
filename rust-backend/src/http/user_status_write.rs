@@ -203,24 +203,8 @@ impl StatusWrite {
             &[&user, &client, &self.text, &emoji_name, &code, &reaction_type],
         ).await?;
         let public: bool = row.try_get::<_, bool>("public_profiles")? || row.try_get("is_bot")?;
-        let recipients = transaction
-            .query(
-                "SELECT id FROM zulip.zerver_userprofile
-             WHERE realm_id = $1 AND is_active AND ($3 OR role <> 600 OR id = $2)
-             UNION
-             SELECT audience.user_profile_id
-             FROM zulip.zerver_subscription AS own
-             JOIN zulip.zerver_recipient AS recipient ON recipient.id = own.recipient_id
-             JOIN zulip.zerver_subscription AS audience ON audience.recipient_id = own.recipient_id
-             WHERE NOT $3 AND own.user_profile_id = $2 AND own.active
-               AND recipient.type IN (2, 3) AND audience.active AND audience.is_user_active
-             ORDER BY 1",
-                &[&realm, &user, &public],
-            )
-            .await?
-            .iter()
-            .map(|row| row.try_get(0))
-            .collect::<Result<_, Error>>()?;
+        let recipients =
+            super::visible_target::event_viewers(transaction, realm, user, public).await?;
         let mut event = json!({"type": "user_status", "user_id": user});
         if let Some(text) = &self.text {
             event["status_text"] = json!(text);

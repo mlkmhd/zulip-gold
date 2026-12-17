@@ -1,4 +1,6 @@
-//! Shared Django-style user visibility for authenticated read endpoints.
+//! Shared Django-style user visibility for authenticated endpoints.
+
+use tokio_postgres::{Error, GenericClient};
 
 // The caller supplies only compile-time fragments to match the route's
 // bot-target and group requirements. No request text is inserted here.
@@ -46,3 +48,29 @@ macro_rules! visible_target_ctes {
 }
 
 pub(super) use visible_target_ctes;
+
+pub(super) async fn event_viewers(
+    database: &impl GenericClient,
+    realm: i32,
+    user: i32,
+    public: bool,
+) -> Result<Vec<i32>, Error> {
+    database
+        .query(
+            "SELECT id FROM zulip.zerver_userprofile
+             WHERE realm_id = $1 AND is_active AND ($3 OR role <> 600 OR id = $2)
+             UNION
+             SELECT audience.user_profile_id
+             FROM zulip.zerver_subscription AS own
+             JOIN zulip.zerver_recipient AS recipient ON recipient.id = own.recipient_id
+             JOIN zulip.zerver_subscription AS audience ON audience.recipient_id = own.recipient_id
+             WHERE NOT $3 AND own.user_profile_id = $2 AND own.active
+               AND recipient.type IN (2, 3) AND audience.active AND audience.is_user_active
+             ORDER BY 1",
+            &[&realm, &user, &public],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect()
+}

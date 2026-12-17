@@ -80,6 +80,7 @@ impl ActivityPublisher {
         settings: super::ActivityConfig<'_>,
         publishes_events: bool,
         publishes_thumbnails: bool,
+        publishes_activity_intervals: bool,
     ) -> Result<Self, Box<dyn Error>> {
         if settings.shards == 0 {
             return Err("ZULIP_RUST_USER_ACTIVITY_SHARDS must be positive".into());
@@ -100,6 +101,9 @@ impl ActivityPublisher {
         }
         if publishes_thumbnails {
             queues.insert("thumbnail".to_owned());
+        }
+        if publishes_activity_intervals {
+            queues.insert("user_activity_interval".to_owned());
         }
         let connection = timeout(
             BROKER_TIMEOUT,

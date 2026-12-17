@@ -1886,6 +1886,33 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update and poll presence through Rust
+
+Set `ZULIP_RUST_PRESENCE_WRITE_CONFIG` to a JSON object to enable
+`POST /api/v1/users/me/presence` and `POST /json/users/me/presence`.
+Copy the values from the Django deployment:
+
+| Key | Django value |
+| --- | --- |
+| `min_update_seconds` | `PRESENCE_UPDATE_MIN_FREQ_SECONDS` |
+| `online_after_seconds` | `OFFLINE_THRESHOLD_SECS - PRESENCE_PING_INTERVAL_SECS - 10` |
+| `legacy_offset_seconds` | `PRESENCE_LEGACY_EVENT_OFFSET_FOR_ACTIVITY_SECONDS` |
+| `event_limit` | `USER_LIMIT_FOR_SENDING_PRESENCE_UPDATE_EVENTS` |
+| `visibility_limits` | `CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE` |
+
+The listener handles pings, legacy and slim presence responses, incremental
+cursors, and user input. A presence write and its cursor advance commit
+together before the online event. The web alias records user-input
+intervals when requested and skips the standard HTTP activity event.
+Configure PostgreSQL, Redis and RabbitMQ. Use signed Django sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the web path.
+
+Malformed input and out-of-range history filters go to Django before
+accounting. Use `presence-write-map.conf` and `presence-write-routes.conf`
+for the verified staging host. Run `check_realm_domain_writes.py --presence`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Manage custom profile field definitions through Rust
 
 Set `ZULIP_RUST_PROFILE_FIELD_WRITES=1` for creation and ordering at

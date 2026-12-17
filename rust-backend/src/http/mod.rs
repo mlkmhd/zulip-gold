@@ -54,6 +54,8 @@ pub mod own_profile;
 #[doc(hidden)]
 pub mod own_profile_presentation;
 pub mod peer_profile_card;
+mod presence_write;
+pub use presence_write::PresenceWritePolicy;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
@@ -117,6 +119,7 @@ pub struct UserReadConfig<'a> {
     pub user_status_read_pilot: bool,
     pub user_status_writes: bool,
     pub user_status_emoji: Option<Arc<ScheduledEmoji>>,
+    pub presence_writes: Option<PresenceWritePolicy>,
     pub own_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_profile_rehearsal: Option<own_profile::ProfileReadRehearsal>,
     pub peer_email_rehearsal: Option<peer_profile_card::EmailRehearsal>,
@@ -264,6 +267,7 @@ pub async fn router_with_user_reads(
     }
     let user_status_read_pilot = config.user_status_read_pilot;
     let user_status_writes = config.user_status_writes;
+    let presence_writes = config.presence_writes.is_some();
     let channel_folder_writes = config.channel_folder_writes;
     let profile_field_writes = config.profile_field_writes;
     if user_status_read_pilot && !browser_enabled {
@@ -373,6 +377,7 @@ pub async fn router_with_user_reads(
                 || realm_playground_writes
                 || linkifier_writes
                 || user_status_writes
+                || presence_writes
                 || channel_folder_writes
                 || profile_field_writes
                 || reminder_deletes
@@ -520,6 +525,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_history::PATH, history.clone());
         if browser_enabled {
             routes = routes.route(message_history::SESSION_PATH, history);
+        }
+    }
+    if presence_writes {
+        let ping =
+            post(user_reads::update_presence).layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(presence_write::PATH, ping.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(presence_write::SESSION_PATH, ping);
         }
     }
     if bot_read_pilot {
