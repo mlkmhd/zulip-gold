@@ -131,6 +131,7 @@ mod scheduled_body;
 mod scheduled_channels;
 mod scheduled_emoji;
 mod user_name_write;
+mod user_reactivate;
 pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_bot_alert;
 mod scheduled_mentions;
@@ -227,6 +228,7 @@ pub struct UserReadConfig<'a> {
     pub profile_data_writes: bool,
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
+    pub user_reactivation_cache_manifest: Option<&'a Path>,
     pub bot_settings_cache_manifest: Option<&'a Path>,
     pub realm_settings_cache_manifest: Option<&'a Path>,
     pub realm_asset_cache_manifest: Option<&'a Path>,
@@ -321,6 +323,7 @@ pub async fn router_with_user_reads(
     if bot_settings_writes && config.own_profile_rehearsal.is_none() {
         return Err("Bot settings writes require ZULIP_RUST_OWN_PROFILE_PILOT_DIR".into());
     }
+    let user_reactivations = config.user_reactivation_cache_manifest.is_some();
     let invite_resends = config.invite_resend_policy.is_some();
     let realm_settings_writes = config.realm_settings_cache_manifest.is_some();
     let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
@@ -556,6 +559,7 @@ pub async fn router_with_user_reads(
                 || realm_export_writes
                 || realm_export_deletes
                 || bot_settings_writes
+                || user_reactivations
                 || invite_resends
                 || realm_settings_writes
                 || realm_asset_writes
@@ -1367,6 +1371,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if user_reactivations {
+        let write = axum::routing::post(user_reads::reactivate_user)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(user_reactivate::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(user_reactivate::SESSION_PATH, write);
         }
     }
     if invite_resends {

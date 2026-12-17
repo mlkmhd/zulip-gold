@@ -783,6 +783,11 @@ async fn user_read_router(
                 .as_deref()
                 .map(Path::new),
             avatar_changes_disabled: enabled("ZULIP_RUST_AVATAR_CHANGES_DISABLED")?,
+            user_reactivation_cache_manifest: env::var_os(
+                "ZULIP_RUST_USER_REACTIVATE_CACHE_MANIFEST",
+            )
+            .as_deref()
+            .map(Path::new),
             bot_settings_cache_manifest: env::var_os("ZULIP_RUST_BOT_SETTINGS_CACHE_MANIFEST")
                 .as_deref()
                 .map(Path::new),

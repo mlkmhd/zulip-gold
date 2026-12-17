@@ -2925,6 +2925,22 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Reactivate human accounts through Rust
+
+Set `ZULIP_RUST_USER_REACTIVATE_CACHE_MANIFEST` to enable POST on
+`/api/v1/users/{id}/reactivate` and its browser alias for a self-hosted
+deployment with billing and the push notification bouncer disabled.
+An administrator can reactivate a human account, restore its active
+subscriptions and subscriber counts, and log the updated role counts.
+Rust refreshes the user caches and sends profile, export consent,
+subscription and named group events to the corresponding audiences.
+Django handles bots, active private channel subscriptions and anonymous
+group memberships.
+
+Enable `user-reactivate-map.conf` and `user-reactivate-routes.conf` together.
+Run `check_realm_domain_writes.py --user-reactivate` in private staging to
+verify both aliases, cache refresh, audit, subscriptions and routing rollback.
+
 ## Resend email invitations through Rust
 
 For a deployment with closed realm creation and development email
