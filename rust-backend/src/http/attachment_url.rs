@@ -23,6 +23,10 @@ impl Selection {
         let path = path
             .strip_prefix("/api/v1/user_uploads/")
             .or_else(|| path.strip_prefix("/json/user_uploads/"))?;
+        Self::from_path_id(path)
+    }
+
+    pub fn from_path_id(path: &str) -> Option<Self> {
         let (realm_id, filename) = path.split_once('/')?;
         if realm_id.is_empty()
             || !realm_id.bytes().all(|byte| byte.is_ascii_digit())
@@ -38,6 +42,10 @@ impl Selection {
         }
         let path_id = format!("{realm_id}/{filename}");
         (path_id.len() <= 512).then_some(Self { path_id })
+    }
+
+    pub fn path_id(&self) -> &str {
+        &self.path_id
     }
 
     pub async fn check_access(

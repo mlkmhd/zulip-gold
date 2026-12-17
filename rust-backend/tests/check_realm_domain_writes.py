@@ -391,6 +391,9 @@ def main() -> None:
     additional.add_argument(
         "--realm-export-requests", action="store_true", help="replay requests for a realm export"
     )
+    additional.add_argument(
+        "--thumbnail-status", action="store_true", help="replay thumbnail readiness"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -449,6 +452,7 @@ def main() -> None:
         or args.channel_create
         or args.channel_mutations
         or args.attachment_urls
+        or args.thumbnail_status
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -681,6 +685,13 @@ def main() -> None:
         from check_realm_export_write import export_environment as cache_environment
 
         flag, routes_map, check = CONFIG, REALM_EXPORT_WRITE_MAP, exercise_realm_export
+    elif args.thumbnail_status:
+        from check_thumbnail_status_http import CONFIG
+        from check_thumbnail_status_http import MAP as THUMBNAIL_STATUS_MAP
+        from check_thumbnail_status_http import exercise as exercise_thumbnail_status
+        from check_thumbnail_status_http import thumbnail_environment as cache_environment
+
+        flag, routes_map, check = CONFIG, THUMBNAIL_STATUS_MAP, exercise_thumbnail_status
     elif args.attachment_urls:
         from check_attachment_url import CONFIG
         from check_attachment_url import MAP as ATTACHMENT_URL_MAP

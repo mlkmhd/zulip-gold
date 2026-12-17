@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۳۴ از ۱۷۱ عملیات OpenAPI (۷۸٫۴٪) و ۱۴۱ از ۱۹۰ عملیات صریح
-وب (۷۴٫۲٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۳۵ از ۱۷۱ عملیات OpenAPI (۷۸٫۹٪) و ۱۴۲ از ۱۹۰ عملیات صریح
+وب (۷۴٫۷٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -857,7 +857,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/streams/{stream_id}/icon`                      | `get-channel-picture`                  | `zerver.views.channel_icon.serve_channel_icon`                                 | Rust آزمایشی با واگذاری       |
 | `POST`   | `/api/v1/streams/{stream_id}/icon`                      | `upload-channel-picture`               | `zerver.views.channel_icon.upload_channel_icon`                                | Django                         |
 | `GET`    | `/api/v1/streams/{stream_id}/members`                   | `get-subscribers`                      | `zerver.views.streams.get_subscribers_backend`                                 | Rust اختیاری                   |
-| `GET`    | `/api/v1/thumbnail/status/{realm_id_str}/{filename}`    | `check-thumbnail-status`               | `zerver.views.thumbnail.check_thumbnail_status`                                | Django                         |
+| `GET`    | `/api/v1/thumbnail/status/{realm_id_str}/{filename}`    | `check-thumbnail-status`               | `zerver.views.thumbnail.check_thumbnail_status`                                | Rust آزمایشی با واگذاری به Django                         |
 | `POST`   | `/api/v1/typing`                                        | `set-typing-status`                    | `zerver.views.typing.send_notification_backend`                                | Rust آزمایشی با واگذاری به Django |
 | `GET`    | `/api/v1/user_groups`                                   | `get-user-groups`                      | `zerver.views.user_groups.get_user_groups`                                     | Rust اختیاری                   |
 | `POST`   | `/api/v1/user_groups/create`                            | `create-user-group`                    | `zerver.views.user_groups.add_user_group`                                      | Rust آزمایشی با واگذاری       |
@@ -1061,7 +1061,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/streams/{stream_id}/icon`                      | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری برای ذخیرهٔ محلی، `DELETE` در Rust اختیاری با واگذاری، `POST` در Django |
 | `/json/streams/{stream_id}/members`                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/submessage`                                    | `POST`                   | Rust آزمایشی با واگذاری به Django |
-| `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Django                                                          |
+| `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/typing`                                        | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/user_groups`                                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/user_groups/create`                            | `POST`                   | Rust آزمایشی با واگذاری                                        |

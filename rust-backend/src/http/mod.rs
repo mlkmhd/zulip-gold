@@ -28,6 +28,7 @@ mod channel_mutation_write;
 mod device_write;
 mod push_registration_write;
 mod push_token_write;
+mod thumbnail_read;
 pub use channel_email::ChannelEmailConfig;
 mod channel_folder_write;
 mod channel_folders;
@@ -205,6 +206,7 @@ pub struct UserReadConfig<'a> {
     pub channel_create_writes: bool,
     pub channel_mutation_writes: bool,
     pub attachment_urls: bool,
+    pub thumbnail_readiness: Option<crate::thumbnail_status::ThumbnailReadinessConfig>,
     pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
@@ -419,6 +421,7 @@ pub async fn router_with_user_reads(
     let channel_create_writes = config.channel_create_writes;
     let channel_mutation_writes = config.channel_mutation_writes;
     let attachment_urls = config.attachment_urls;
+    let thumbnail_status = config.thumbnail_readiness.is_some();
     if attachment_urls && !browser_enabled {
         return Err("Temporary attachment URLs require the Django signing secret".into());
     }
@@ -1104,6 +1107,13 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(single_presence::PATH, read.clone())
             .route(single_presence::SESSION_PATH, read);
+    }
+    if thumbnail_status {
+        let read = get(user_reads::get_thumbnail_status);
+        routes = routes.route(thumbnail_read::PATH, read.clone());
+        if browser_enabled {
+            routes = routes.route(thumbnail_read::SESSION_PATH, read);
+        }
     }
     if attachment_urls {
         let read = get(user_reads::get_attachment_url);

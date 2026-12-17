@@ -749,6 +749,14 @@ async fn user_read_router(
             channel_create_writes: enabled("ZULIP_RUST_CHANNEL_CREATE_WRITES")?,
             channel_mutation_writes: enabled("ZULIP_RUST_CHANNEL_MUTATION_WRITES")?,
             attachment_urls: enabled("ZULIP_RUST_ATTACHMENT_URLS")?,
+            thumbnail_readiness: env::var_os("ZULIP_RUST_THUMBNAIL_READINESS_CONFIG")
+                .map(|path| -> Result<_, Box<dyn Error>> {
+                    _zulip_backend::thumbnail_status::ThumbnailReadinessConfig::from_export(
+                        &std::fs::read(path)?,
+                    )
+                    .ok_or_else(|| "Invalid thumbnail readiness configuration".into())
+                })
+                .transpose()?,
             group_membership_writes: enabled("ZULIP_RUST_GROUP_MEMBERSHIP_WRITES")?,
             realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,
             channel_folder_writes: enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")?,

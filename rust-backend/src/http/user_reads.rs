@@ -104,6 +104,7 @@ use super::{
     subscribed_channels::{self, Outcome as SubscribedChannels},
     subscription_status::{self, Outcome as SubscriptionStatus},
     subscription_write::{self, Change as SubscriptionChange},
+    thumbnail_read,
     topic_delete_write::{self, Topic as TopicDelete},
     typing_write::{self, Outcome as TypingOutcome, Typing},
     unicode_lowercase::UnicodeLowercase,
@@ -131,6 +132,7 @@ enum Endpoint {
     Drafts,
     Attachments,
     AttachmentUrl,
+    ThumbnailStatus,
     BotStorage,
     Bots,
     BotKey(Option<i32>),
@@ -357,6 +359,7 @@ impl Endpoint {
             Self::Drafts => "fetch_drafts",
             Self::Attachments => "list_by_user",
             Self::AttachmentUrl => "serve_file_url_backend",
+            Self::ThumbnailStatus => "check_thumbnail_status",
             Self::BotStorage => "get_storage",
             Self::Bots => "get_bots_backend",
             Self::BotKey(_) => "get_bot_api_key",
@@ -616,7 +619,9 @@ impl Endpoint {
                 unreachable!("asset reads return a separate response")
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
-            Self::AttachmentUrl => unreachable!("attachment URLs are signed after checking access"),
+            Self::AttachmentUrl | Self::ThumbnailStatus => {
+                unreachable!("attachment reads return a prepared response")
+            }
             Self::RealmPlaygrounds
             | Self::ProfileData
             | Self::RealmUserDefaults
@@ -1042,6 +1047,7 @@ pub(super) struct UserReads {
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
     realm_export_queue: Option<&'static str>,
+    thumbnail_readiness: Option<Arc<crate::thumbnail_status::ThumbnailReadinessConfig>>,
     web_post_scheme: Option<WebPostScheme>,
     saved_snippet_max_content_length: Option<usize>,
     bot_storage_size_limit: Option<u64>,
@@ -1390,6 +1396,7 @@ impl UserReads {
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
             realm_export_queue: settings.realm_export_queue,
+            thumbnail_readiness: settings.thumbnail_readiness.map(Arc::new),
             web_post_scheme: settings.web_post_scheme,
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
@@ -3796,6 +3803,23 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn get_thumbnail_status(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::ThumbnailStatus),
+    )
+    .await
+}
+
 pub(super) async fn get_attachment_url(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5192,16 +5216,37 @@ async fn respond_with_target(
         "/api/v1/users" | "/json/users" => Endpoint::UserDirectory,
         _ => Endpoint::AlertWords,
     });
-    let attachment = if matches!(endpoint, Endpoint::AttachmentUrl) {
+    let attachment_url = matches!(endpoint, Endpoint::AttachmentUrl);
+    let thumbnail = if matches!(endpoint, Endpoint::ThumbnailStatus) {
+        Some(
+            state
+                .thumbnail_readiness
+                .as_deref()
+                .expect("thumbnail readiness policy is configured"),
+        )
+    } else {
+        None
+    };
+    let attachment = if attachment_url {
         let Some(selection) = attachment_url::Selection::from_uri_path(uri.path()) else {
             return attachment_url::django_fallback(uri.path().starts_with("/json/"));
+        };
+        Some(selection)
+    } else if thumbnail.is_some() {
+        let Some(selection) = uri
+            .path()
+            .strip_prefix("/api/v1/thumbnail/status/")
+            .or_else(|| uri.path().strip_prefix("/json/thumbnail/status/"))
+            .and_then(attachment_url::Selection::from_path_id)
+        else {
+            return thumbnail_read::django_fallback(uri.path().starts_with("/json/"));
         };
         Some(selection)
     } else {
         None
     };
     let browser_session = if uri.path().starts_with("/json/")
-        && !(attachment.is_some() && headers.contains_key(header::AUTHORIZATION))
+        && !(attachment_url && headers.contains_key(header::AUTHORIZATION))
     {
         state.sessions.as_deref()
     } else {
@@ -5343,6 +5388,7 @@ async fn respond_with_target(
         let mut flag_window = None;
         let mut attachment_writer = None;
         let mut prepared_attachment = None;
+        let mut thumbnail_ready = None;
         let mut email_writer = None;
         let mut channel_email = None;
         let mut group_writer = None;
@@ -5703,8 +5749,16 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+                if let Some(policy) = thumbnail {
+                    thumbnail_ready = thumbnail_read::ready(&tx, attachment.path_id(), policy).await?;
+                    if thumbnail_ready.is_none() {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
+                }
                 prepared_attachment = Some(tx);
-            } else {
+            }
+            if !attachment_url {
                 // The browser dispatcher checks the quota before account state and activity.
                 state.limit(user.id, &user.rate_limits, &mut rate_limit).await?;
             }
@@ -6033,6 +6087,13 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+                if let Some(policy) = thumbnail {
+                    thumbnail_ready = thumbnail_read::ready(&tx, attachment.path_id(), policy).await?;
+                    if thumbnail_ready.is_none() {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
+                }
                 prepared_attachment = Some(tx);
             }
             let client = &request_client;
@@ -6040,7 +6101,7 @@ async fn respond_with_target(
             let client_id = state
                 .record_activity(&database, user.id, activity_name, client)
                 .await?;
-            if attachment.is_none() && !state.rate_limiter.as_ref().is_some_and(|limiter| {
+            if !attachment_url && !state.rate_limiter.as_ref().is_some_and(|limiter| {
                 limiter.exempts_internal_client(
                     client,
                     peer.map(|Extension(ConnectInfo(address))| address.ip()),
@@ -6054,6 +6115,12 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         };
         if let (Some(attachment), Some(tx)) = (attachment, prepared_attachment) {
+            if let Some(ready) = thumbnail_ready {
+                let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+                let extra = ignored_parameters(&form, &["client"]);
+                tx.commit().await?;
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"has_thumbnail\":{ready}{extra}}}\n"));
+            }
             let sessions = state.sessions.as_deref().expect("upload signing is configured");
             let url = attachment.sign(sessions, SystemTime::now()).ok_or(ApiError::DatabaseUnavailable)?;
             tx.commit().await?;
@@ -7262,6 +7329,7 @@ async fn respond_with_target(
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
+            Endpoint::ThumbnailStatus => thumbnail_read::django_fallback(browser),
             Endpoint::AttachmentUrl => {
                 attachment_url::django_fallback(uri.path().starts_with("/json/"))
             }
@@ -7599,6 +7667,7 @@ fn error_response(
             Endpoint::Drafts
             | Endpoint::Attachments
             | Endpoint::AttachmentUrl
+            | Endpoint::ThumbnailStatus
             | Endpoint::BotStorage
             | Endpoint::Bots
             | Endpoint::BotKey(_)

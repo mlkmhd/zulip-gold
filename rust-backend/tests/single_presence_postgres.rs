@@ -222,6 +222,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         channel_create_writes: false,
         channel_mutation_writes: false,
         attachment_urls: false,
+        thumbnail_readiness: None,
         group_membership_writes: false,
         realm_playground_writes: false,
         channel_folder_writes: false,

@@ -2045,6 +2045,21 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Check thumbnail readiness through Rust
+
+Export the deployment policy with `manage.py export_rust_thumbnail_readiness`
+and pass the resulting file to `ZULIP_RUST_THUMBNAIL_READINESS_CONFIG`.
+GET and HEAD on `/api/v1/thumbnail/status/{realm_id}/{filename}` and the
+`/json/` alias check attachment access and refresh missing visibility data.
+The listener evaluates the stored thumbnail variants using the configured
+formats, animation and transcode requirements. It returns `has_thumbnail`
+without accessing the file or starting an image decoder.
+
+Use `thumbnail-status-read-map.conf` and `thumbnail-status-read-routes.conf`
+for staging. `check_realm_domain_writes.py --thumbnail-status` verifies both
+aliases, quota, activity, protected attachments, existing and pending variants,
+legacy metadata and rollback. Django handles errors and unsupported metadata.
+
 ## Issue temporary attachment URLs through Rust
 
 Enable `ZULIP_RUST_ATTACHMENT_URLS=1` with the Django signing secret for
