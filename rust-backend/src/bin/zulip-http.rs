@@ -801,6 +801,11 @@ async fn user_read_router(
                 .map(Path::new),
             avatar_changes_disabled: enabled("ZULIP_RUST_AVATAR_CHANGES_DISABLED")?,
             bigbluebutton_links: enabled("ZULIP_RUST_BIGBLUEBUTTON_LINKS")?,
+            video_call_policy: env::var_os("ZULIP_RUST_VIDEO_CALL_CONFIG")
+                .map(|path| {
+                    _zulip_backend::http::video_call_create::Policy::from_file(Path::new(&path))
+                })
+                .transpose()?,
             user_deactivation_cache_manifest: env::var_os(
                 "ZULIP_RUST_USER_DEACTIVATE_CACHE_MANIFEST",
             )

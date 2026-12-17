@@ -132,7 +132,7 @@ use super::{
     user_status_write::{self, StatusWrite, Target as StatusTarget},
     visible_target::event_viewers,
 };
-use super::{invite_create, welcome_message};
+use super::{invite_create, video_call_create, welcome_message};
 
 use crate::draft_input::{self, ParseError};
 
@@ -190,6 +190,7 @@ enum Endpoint {
     ChannelId,
     ChannelEmail(channel_email::Request),
     BigBlueButtonLink,
+    VideoCallCreate(video_call_create::Provider),
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
@@ -299,6 +300,7 @@ enum WriteOperation<'a> {
     RenderMessage(&'a str),
     SendMessage(&'a message_send::Input),
     SendWelcomeMessage(&'a str),
+    CreateVideoCall(video_call_create::Provider, &'a video_call_create::Input),
     WriteMessageContent(&'a MessageContentChange),
     WriteMessageDelete(i32),
     WriteTopicDelete(&'a TopicDelete),
@@ -370,6 +372,7 @@ impl WriteOperation<'_> {
                 | Self::RenderMessage(_)
                 | Self::SendMessage(_)
                 | Self::SendWelcomeMessage(_)
+                | Self::CreateVideoCall(..)
                 | Self::WriteMessageFlags(_)
                 | Self::WriteTopicDelete(_)
                 | Self::WriteGroupSubgroups(_)
@@ -465,6 +468,7 @@ impl Endpoint {
             Self::PushRegistrationWrite => "register_push_device",
             Self::ChannelId => "json_get_stream_id",
             Self::BigBlueButtonLink => "get_bigbluebutton_url",
+            Self::VideoCallCreate(provider) => provider.activity_name(),
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -735,6 +739,7 @@ impl Endpoint {
             | Self::PushRegistrationWrite
             | Self::SubscriptionSettings
             | Self::BigBlueButtonLink
+            | Self::VideoCallCreate(_)
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
@@ -1155,6 +1160,7 @@ pub(super) struct UserReads {
     own_subscription_threshold: Option<i64>,
     own_subscription_write_limit: Option<usize>,
     invite_resend_policy: Option<Arc<invite_resend::Policy>>,
+    video_call_policy: Option<Arc<video_call_create::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1409,6 +1415,9 @@ impl UserReads {
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.video_call_policy.is_some() => {
+                return Err("Video call creation requires ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.invite_resend_policy.is_some() => {
                 return Err("Invitation resends require ZULIP_RUST_AMQP_URL".into());
             }
@@ -1609,6 +1618,7 @@ impl UserReads {
             own_subscription_threshold: settings.own_subscription_threshold,
             own_subscription_write_limit: settings.own_subscription_write_limit,
             invite_resend_policy: settings.invite_resend_policy.map(Arc::new),
+            video_call_policy: settings.video_call_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -2648,6 +2658,7 @@ fn credentials(headers: &HeaderMap) -> Result<Credentials, ApiError> {
 }
 
 enum ApiError {
+    VideoCall(video_call_create::Provider, video_call_create::Failure),
     MissingAuthentication,
     Csrf(String),
     Unauthorized(&'static str),
@@ -3002,6 +3013,53 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn create_nextcloud_call(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    create_video_call(state, peer, request, video_call_create::Provider::Nextcloud).await
+}
+
+pub(super) async fn create_constructor_groups_call(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    create_video_call(
+        state,
+        peer,
+        request,
+        video_call_create::Provider::ConstructorGroups,
+    )
+    .await
+}
+
+async fn create_video_call(
+    state: UserReads,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+    provider: video_call_create::Provider,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return video_call_create::django_fallback(browser);
+    };
+    let Some(input) = video_call_create::Input::from_form(provider, &form) else {
+        return video_call_create::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::CreateVideoCall(provider, &input), Ok(form))),
+        Some(Endpoint::VideoCallCreate(provider)),
+    )
+    .await
 }
 
 pub(super) async fn get_bigbluebutton_link(
@@ -6026,6 +6084,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMutedUser(change)) => change.activity_name(),
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
+            Some(WriteOperation::CreateVideoCall(..)) => endpoint.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
@@ -7246,6 +7305,25 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let WriteOperation::CreateVideoCall(provider, input) = write {
+                let policy = state.video_call_policy.as_deref().expect("video call creation configured");
+                let profile: Option<(String, String)> = if matches!(provider, video_call_create::Provider::ConstructorGroups) {
+                    let row = database.query_one(
+                        "SELECT full_name, delivery_email FROM zulip.zerver_userprofile WHERE id=$1 AND realm_id=$2 AND is_active",
+                        &[&user_id, &realm_id],
+                    ).await?;
+                    Some((row.try_get(0)?, row.try_get(1)?))
+                } else {
+                    None
+                };
+                let profile = profile.as_ref().map(|(name, email)| (name.as_str(), email.as_str()));
+                let call = policy.call(input, (user_id, realm_id), profile, (&state.locales, language))
+                    .map_err(|why| ApiError::VideoCall(provider, why))?;
+                let url = call.run().await.map_err(|why| ApiError::VideoCall(provider, why))?;
+                let url = serde_json::to_string(&url).expect("video URL serializes");
+                let extra = ignored_parameters(&form, input.fields());
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"url\":{url}{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_user_name {
                 if let Some((cache, recipients, event)) = prepared.update {
                     let manifest = state.user_name_cache.as_ref().expect("user name cache is configured");
@@ -8560,6 +8638,7 @@ async fn respond_with_target(
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::SendMessage(_)
                 | WriteOperation::SendWelcomeMessage(_)
+                | WriteOperation::CreateVideoCall(..)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
@@ -8664,6 +8743,7 @@ async fn respond_with_target(
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::BigBlueButtonLink => bigbluebutton_link::django_fallback(browser),
+            Endpoint::VideoCallCreate(_) => video_call_create::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
@@ -9108,6 +9188,7 @@ fn error_response(
             | Endpoint::UserSettings
             | Endpoint::ChannelId
             | Endpoint::BigBlueButtonLink
+            | Endpoint::VideoCallCreate(_)
             | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)
@@ -9182,6 +9263,7 @@ fn error_response(
             .into_response();
     }
     let (status, code, message) = match error {
+        ApiError::VideoCall(_, ref why) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", why.message()),
         ApiError::Csrf(_) => (StatusCode::FORBIDDEN, "CSRF_FAILED", "CSRF error: {reason}"),
         ApiError::MissingAuthentication => (
             StatusCode::UNAUTHORIZED,
@@ -9566,6 +9648,7 @@ fn error_response(
     };
     let translated = locales.gettext(language, message);
     let message = match &error {
+        ApiError::VideoCall(provider, why) => why.render(translated, *provider),
         ApiError::MissingProfileField(id) => translated.replace("{id}", &id.to_string()),
         ApiError::SubscriptionRequired(id) => translated.replace("{channel_id}", &id.to_string()),
         ApiError::MissingReadTopic(topic) => translated.replace("{topic}", topic),
@@ -9685,10 +9768,11 @@ fn error_response(
         ApiError::RateLimited(seconds) => {
             (format!(",\"retry-after\":{seconds:?}"), "Accept-Language")
         }
-        ApiError::ChannelListMissingBotOwner if browser => {
+        ApiError::ChannelListMissingBotOwner | ApiError::VideoCall(..) if browser => {
             (String::new(), "Accept-Language, Cookie")
         }
-        ApiError::Form(_)
+        ApiError::VideoCall(..)
+        | ApiError::Form(_)
         | ApiError::InvalidStatusEmoji(_)
         | ApiError::SnippetNotFound
         | ApiError::InvalidNavigationView(_)

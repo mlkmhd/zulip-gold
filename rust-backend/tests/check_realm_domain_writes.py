@@ -9,6 +9,8 @@ import os
 import socket
 import tempfile
 from collections.abc import Callable
+from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter, time
@@ -334,6 +336,7 @@ def main() -> None:
     )
     additional.add_argument("--welcome-message", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
+    additional.add_argument("--video-call-create", action="store_true")
     additional.add_argument(
         "--message-sends", "--send-self", action="store_true", help="replay immediate message sends"
     )
@@ -508,6 +511,7 @@ def main() -> None:
         or args.realm_asset_writes
         or args.user_name_writes
         or args.bigbluebutton_link
+        or args.video_call_create
         or args.user_deactivate
         or args.user_reactivate
         or args.invite_resend
@@ -821,6 +825,11 @@ def main() -> None:
         from check_user_reactivate import reactivate_environment as cache_environment
 
         flag, routes_map, check = CONFIG, USER_REACTIVATE_MAP, exercise_user_reactivate
+    elif args.video_call_create:
+        from check_video_call_create import MAP as VIDEO_MAP
+        from check_video_call_create import exercise as exercise_video_call
+
+        flag, routes_map, check = "ZULIP_RUST_VIDEO_CALL_CONFIG", VIDEO_MAP, exercise_video_call
     elif args.invite_create:
         from check_invite_create import MAP as INVITE_CREATE_MAP
         from check_invite_create import exercise as exercise_invite_create
@@ -996,11 +1005,20 @@ def main() -> None:
         tempfile.TemporaryDirectory(prefix="settings-", dir=root) as temporary,
         actor(primary) as primary_actor,
         actor(secondary) as secondary_actor,
+        ExitStack() as stack,
     ):
         stage = Path(temporary)
         secret = stage / "signing-key"
         secret.touch(mode=0o600)
         secret.write_text(settings.SECRET_KEY)
+        video_settings = None
+        if args.video_call_create:
+            from check_video_call_create import mock_provider
+
+            provider = stack.enter_context(mock_provider())
+            video_settings = provider.settings()
+            cache_environment = provider.environment
+            check = partial(check, provider)
         with (
             shared_cache(stage, args.memcached),
             private_redis(stage, args.redis_server) as (redis, quota),
@@ -1021,6 +1039,7 @@ def main() -> None:
                 shared_test_cache=True,
                 closed_realm_creation=args.invite_resend or args.invite_create,
                 disable_billing=args.invite_create,
+                video_call_settings=video_settings,
                 presence_visibility_limits=args.presence,
                 typing_channel_limit=typing_channel_limit,
                 email_gateway_pattern=email_gateway_pattern,

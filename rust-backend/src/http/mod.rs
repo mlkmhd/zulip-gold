@@ -140,6 +140,7 @@ mod scheduled_emoji;
 mod user_deactivate;
 mod user_name_write;
 mod user_reactivate;
+pub mod video_call_create;
 pub use scheduled_emoji::ScheduledEmoji;
 mod scheduled_bot_alert;
 mod scheduled_mentions;
@@ -237,6 +238,7 @@ pub struct UserReadConfig<'a> {
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub bigbluebutton_links: bool,
+    pub video_call_policy: Option<video_call_create::Policy>,
     pub user_deactivation_cache_manifest: Option<&'a Path>,
     pub user_deactivation_session_cache_prefix: Option<&'a str>,
     pub user_reactivation_cache_manifest: Option<&'a Path>,
@@ -336,6 +338,7 @@ pub async fn router_with_user_reads(
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
     let bigbluebutton_links = config.bigbluebutton_links;
+    let video_call_writes = config.video_call_policy.is_some();
     if bigbluebutton_links && !browser_enabled {
         return Err("BigBlueButton links require the Django signing key".into());
     }
@@ -690,6 +693,7 @@ pub async fn router_with_user_reads(
                 || scheduled_message_reschedules
                 || message_render_pilot
                 || message_sends
+                || video_call_writes
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -1506,6 +1510,20 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if video_call_writes {
+        let nextcloud = post(user_reads::create_nextcloud_call)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let groups = post(user_reads::create_constructor_groups_call)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route("/api/v1/calls/nextcloud_talk/create", nextcloud.clone())
+            .route("/api/v1/calls/constructorgroups/create", groups.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route("/json/calls/nextcloud_talk/create", nextcloud)
+                .route("/json/calls/constructorgroups/create", groups);
         }
     }
     if bigbluebutton_links {

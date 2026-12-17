@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import TypeAlias, TypeVar
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import connection
@@ -326,6 +327,7 @@ def private_read_proxy(
     local_uploads: Path | None = None,
     closed_realm_creation: bool = False,
     disable_billing: bool = False,
+    video_call_settings: dict[str, str] | None = None,
 ) -> Iterator[PrivateReadProxy]:
     if not all(path.is_absolute() for path in (nginx_bin, uwsgi_bin, venv)):
         raise RuntimeError("supply absolute paths to the cached executables")
@@ -461,11 +463,28 @@ http {{
         if django_json_server_errors
         else ""
     )
+    call_settings = ""
+    if video_call_settings is not None:
+        assert settings.TEST_SUITE and not settings.PRODUCTION
+        origins = [
+            video_call_settings[key] for key in ("NEXTCLOUD_SERVER", "CONSTRUCTOR_GROUPS_URL")
+        ]
+        assert all(urlsplit(origin).hostname == "127.0.0.1" for origin in origins)
+        call_settings = (
+            "from django.conf import settings\n"
+            "assert settings.TEST_SUITE and not settings.PRODUCTION\n"
+            "settings.DEVELOPMENT = True\n"
+            + "".join(
+                f"setattr(settings, {key!r}, {value!r})\n"
+                for key, value in video_call_settings.items()
+            )
+        )
     wsgi.write_text(
         "from django.core.wsgi import get_wsgi_application\n"
         + cache_settings
         + quota_settings
         + activity_settings
+        + call_settings
         + (
             "from django.conf import settings\n"
             "assert settings.TEST_SUITE and not settings.PRODUCTION\n"

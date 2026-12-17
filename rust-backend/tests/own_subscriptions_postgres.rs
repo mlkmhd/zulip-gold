@@ -188,6 +188,7 @@ async fn verify_tcp(root: &Path) {
         default_channels_writes: false,
         realm_asset_policy: None,
         bigbluebutton_links: false,
+        video_call_policy: None,
         user_deactivation_cache_manifest: None,
         user_deactivation_session_cache_prefix: None,
         user_reactivation_cache_manifest: None,

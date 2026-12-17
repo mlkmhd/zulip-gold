@@ -2987,6 +2987,24 @@ Run `check_realm_domain_writes.py --user-name-write` or
 `--avatar-reset` in an isolated staging fixture. Both replays compare
 the API and web aliases, accounting, audits, events, caches and rollback.
 
+## Create Nextcloud Talk and Constructor Groups calls through Rust
+
+Set `ZULIP_RUST_VIDEO_CALL_CONFIG` to a private JSON file with each provider's
+effective Django deployment settings. Use `nextcloud` with `server`, `username`
+and `password`, and `constructor_groups` with `server`, `access_key` and
+`secret_key`. Set `proxy` to the same outgoing HTTP proxy URL used by Django
+on production installations that use Smokescreen. The listener uses libcurl
+and sends the `video_calls` proxy role on proxied requests.
+
+Rust creates rooms through the configured provider and returns the call URL.
+The HTTP response and invalid-payload errors use the same API format as Django.
+The Rust handler treats provider redirects as errors. The provider rehearsal
+uses a local service and compares the method, payload, authentication header,
+response, quota and activity for both API and web aliases.
+
+Enable `video-call-create-map.conf` and `video-call-create-routes.conf` together
+and run `check_realm_domain_writes.py --video-call-create` in the private fixture.
+
 ## Create BigBlueButton join links through Rust
 
 Set `ZULIP_RUST_BIGBLUEBUTTON_LINKS=1` and configure the Django signing key.
