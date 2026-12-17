@@ -196,6 +196,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_PROFILE_FIELD_WRITES")? {
                 return Err("Profile field writes require ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_PROFILE_DATA_WRITES")? {
+                return Err("Profile data writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_PRESENCE_WRITE_CONFIG").is_some() {
                 return Err("Presence writes require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -597,6 +600,7 @@ async fn user_read_router(
             realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,
             channel_folder_writes: enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")?,
             profile_field_writes: enabled("ZULIP_RUST_PROFILE_FIELD_WRITES")?,
+            profile_data_writes: enabled("ZULIP_RUST_PROFILE_DATA_WRITES")?,
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,

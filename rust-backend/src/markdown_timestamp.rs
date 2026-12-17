@@ -69,6 +69,23 @@ fn month_days(year: i32, month: i32) -> i32 {
     }
 }
 
+fn valid_calendar_date(year: i32, month: i32, day: i32) -> bool {
+    year != 0 && (1..=12).contains(&month) && (1..=month_days(year, month)).contains(&day)
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn iso_calendar_date(value: &str) -> bool {
+    value.len() == 10
+        && DATE.captures(value).is_some_and(|date| {
+            date.get(2).is_some()
+                && valid_calendar_date(
+                    date[1].parse().unwrap(),
+                    date[2].parse().unwrap(),
+                    date[3].parse().unwrap(),
+                )
+        })
+}
+
 fn week_date(mut year: i32, week: i32, day: i32) -> Option<(i32, i32, i32)> {
     if year == 0 || !(1..=53).contains(&week) || !(1..=7).contains(&day) {
         return None;
@@ -163,7 +180,7 @@ pub fn render(value: &str) -> Option<Rendered> {
                 .unwrap(),
         )
     };
-    if year == 0 || !(1..=12).contains(&month) || !(1..=month_days(year, month)).contains(&day) {
+    if !valid_calendar_date(year, month, day) {
         return Some(Rendered::Invalid);
     }
     let (hour, minute, second, microsecond) = time

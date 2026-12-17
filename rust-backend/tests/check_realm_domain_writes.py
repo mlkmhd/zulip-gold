@@ -279,7 +279,10 @@ def main() -> None:
     additional.add_argument(
         "--profile-fields", action="store_true", help="replay profile field writes"
     )
-    additional.add_argument("--presence", action="store_true", help="replay presence pings")
+    additional.add_argument("--presence", action="store_true", help="replay presence updates")
+    additional.add_argument(
+        "--profile-data", action="store_true", help="replay profile data writes"
+    )
     for tool in (
         "nginx",
         "uwsgi",
@@ -313,6 +316,7 @@ def main() -> None:
         or args.bots
         or args.profile_fields
         or args.presence
+        or args.profile_data
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -381,6 +385,15 @@ def main() -> None:
             "ZULIP_RUST_PRESENCE_WRITE_CONFIG",
             PRESENCE_MAP,
             exercise_presence,
+        )
+    elif args.profile_data:
+        from check_profile_data_writes import MAP as PROFILE_DATA_MAP
+        from check_profile_data_writes import exercise as exercise_profile_data
+
+        flag, routes_map, check = (
+            "ZULIP_RUST_PROFILE_DATA_WRITES",
+            PROFILE_DATA_MAP,
+            exercise_profile_data,
         )
     else:
         flag, routes_map, check = "ZULIP_RUST_REALM_DOMAIN_WRITES", MAP, exercise

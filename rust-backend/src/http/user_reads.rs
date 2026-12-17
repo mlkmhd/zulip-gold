@@ -48,6 +48,7 @@ use super::{
     own_profile::{self, ProfileReadRehearsal},
     peer_profile_card::{self, CardSelection},
     presence_write::{self, Update as PresenceUpdate},
+    profile_data_write::{self, Change as ProfileDataChange},
     profile_field_write::{self, Change as ProfileFieldChange},
     rate_limit::{RateLimit, RateLimiter},
     read_receipts::{self, Outcome as ReadReceipts},
@@ -95,6 +96,7 @@ enum Endpoint {
     RealmPlaygrounds,
     RealmEmoji,
     CustomProfileFields,
+    ProfileData,
     NavigationViews,
     ChannelFolders,
     MessageRender,
@@ -143,6 +145,7 @@ enum WriteOperation<'a> {
     RealmLinkifier(&'a RealmLinkifierChange),
     ChannelFolder(&'a ChannelFolderChange),
     ProfileField(&'a ProfileFieldChange),
+    ProfileData(&'a ProfileDataChange),
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     UpdatePresence(PresenceUpdate),
@@ -214,6 +217,7 @@ impl Endpoint {
             Self::RealmPlaygrounds => unreachable!("playground writes select the activity name"),
             Self::RealmEmoji => "list_emoji",
             Self::CustomProfileFields => "list_realm_custom_profile_fields",
+            Self::ProfileData => unreachable!("profile data writes select the activity name"),
             Self::NavigationViews => "get_navigation_views",
             Self::ChannelFolders => "get_channel_folders",
             Self::MessageRender => "render_message_backend",
@@ -423,6 +427,7 @@ impl Endpoint {
             }
             Self::UserTopics => unreachable!("user topics are a write-only endpoint"),
             Self::RealmPlaygrounds
+            | Self::ProfileData
             | Self::MessageRender
             | Self::PresencePing
             | Self::MessageHistory(..)
@@ -884,6 +889,7 @@ impl UserReads {
                         || settings.realm_playground_writes
                         || settings.channel_folder_writes
                         || settings.profile_field_writes
+                        || settings.profile_data_writes
                         || settings.linkifier_cache_manifest.is_some()
                         || settings.user_status_writes
                         || settings.presence_writes.is_some()
@@ -931,6 +937,9 @@ impl UserReads {
             }
             None if settings.profile_field_writes => {
                 return Err("Profile field writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.profile_data_writes => {
+                return Err("Profile data writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.linkifier_cache_manifest.is_some() => {
                 return Err("Realm linkifier writes require ZULIP_RUST_AMQP_URL".into());
@@ -2830,6 +2839,31 @@ pub(super) async fn update_presence(
     .await
 }
 
+pub(super) async fn write_profile_data(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let removing = request.method() == Method::DELETE;
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return profile_data_write::django_fallback(browser);
+    };
+    let Some(change) = ProfileDataChange::from_form(&form, removing) else {
+        return profile_data_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::ProfileData(&change), Ok(form))),
+        Some(Endpoint::ProfileData),
+    )
+    .await
+}
+
 pub(super) async fn render_message_preview(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -3231,6 +3265,7 @@ async fn respond_with_target(
             Some(WriteOperation::UpdateBotStorage) => "update_storage",
             Some(WriteOperation::RenderMessage(_)) => endpoint.activity_name(),
             Some(WriteOperation::UpdatePresence(_)) => endpoint.activity_name(),
+            Some(WriteOperation::ProfileData(change)) => change.activity_name(),
             None => endpoint.activity_name(),
         };
         let form_client = if requested_write.is_some_and(WriteOperation::is_post) {
@@ -3243,6 +3278,7 @@ async fn respond_with_target(
         let mut prepared = Preparation::Delegate;
         let mut realm_writer = None;
         let mut prepared_realm = None;
+        let mut prepared_profile = None;
         let mut exports = None;
         let mut message_preview = None;
         let mut history = None;
@@ -3319,7 +3355,14 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
-            if let Some(write) = write.filter(|write| write.is_realm_setting()) {
+            if let Some(WriteOperation::ProfileData(change)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_profile = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_profile.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_realm.is_none() {
@@ -3399,7 +3442,14 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
-            if let Some(write) = write.filter(|write| write.is_realm_setting()) {
+            if let Some(WriteOperation::ProfileData(change)) = write {
+                let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_profile = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_profile.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(write) = write.filter(|write| write.is_realm_setting()) {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_realm = prepare_realm_setting(write, writer.transaction().await?, user.id, user.realm_id).await?;
                 if prepared_realm.is_none() {
@@ -3482,6 +3532,23 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_profile {
+                let (recipients, events) = prepared.apply(user_id, realm_id).await?;
+                if !events.is_empty() {
+                    let publisher = state.activity.as_ref().expect("profile data activity configured");
+                    let queues = publisher.notification_queues(realm_id, &recipients)
+                        .await.ok_or(ApiError::NotificationUnavailable)?;
+                    for event in events {
+                        publisher.notify_queues(queues.clone(), event).await.map_err(|error| {
+                            eprintln!("Could not confirm profile data notification for user {user_id}: {error}");
+                            ApiError::NotificationUnavailable
+                        })?;
+                    }
+                }
+                let processed: &[_] = if form.has_query_client() { &["data", "client"] } else { &["data"] };
+                let extra = ignored_parameters(&form, processed);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let WriteOperation::UpdatePresence(update) = write {
                 let payload = state.record_presence(update, user_id, realm_id, &request_client).await?;
                 let fields = payload.map_or_else(String::new, |payload| {
@@ -3993,6 +4060,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
+                | WriteOperation::ProfileData(_)
                 | WriteOperation::WriteStatus(_)
                 | WriteOperation::RenderMessage(_)
                 | WriteOperation::UpdatePresence(_)
@@ -4077,6 +4145,7 @@ async fn respond_with_target(
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
             Endpoint::CustomProfileFields => profile_field_write::django_fallback(browser),
+            Endpoint::ProfileData => profile_data_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) => bot_reads::django_fallback(browser),
@@ -4398,6 +4467,7 @@ fn error_response(
             | Endpoint::RealmPlaygrounds
             | Endpoint::RealmEmoji
             | Endpoint::CustomProfileFields
+            | Endpoint::ProfileData
             | Endpoint::ChannelFolders
             | Endpoint::MessageRender
             | Endpoint::ChannelId

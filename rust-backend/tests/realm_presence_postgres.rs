@@ -163,6 +163,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         realm_playground_writes: false,
         channel_folder_writes: false,
         profile_field_writes: false,
+        profile_data_writes: false,
         linkifier_cache_manifest: None,
         realm_asset_policy: None,
         invitation_policy: None,

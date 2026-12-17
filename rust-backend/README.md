@@ -1886,6 +1886,26 @@ Match the allowlisted organization host and port to the staging deployment.
 To revert deletion while keeping reads in Rust, remove the relevant development
 flag or restore the read-only nginx map, validate the config and reload nginx.
 
+## Update own custom profile values through Rust
+
+Set `ZULIP_RUST_PROFILE_DATA_WRITES=1` for `PATCH` and `DELETE` on
+`/api/v1/users/me/profile_data` and `/json/users/me/profile_data`. The
+listener checks field ownership and editability, commits each request
+atomically, and then sends `realm_user/update` events to the users who
+can see the edited profile.
+
+The pilot accepts plain short text and paragraphs, dropdown choices, ISO
+calendar dates, simple HTTP links, local user IDs, external accounts and
+pronouns. Values requiring rich Markdown, other URL forms, and unsupported
+or invalid requests go to Django before accounting.
+
+Configure PostgreSQL, Redis and RabbitMQ, and signed sessions and
+`ZULIP_RUST_WEB_POST_SCHEME` for the web alias. Include
+`profile-data-write-map.conf` and `profile-data-write-routes.conf` for
+the verified staging host. Run `check_realm_domain_writes.py --profile-data`
+with the [private replay arguments](#update-topic-visibility-through-rust).
+Remove the route include and reload nginx to restore Django.
+
 ## Update and poll presence through Rust
 
 Set `ZULIP_RUST_PRESENCE_WRITE_CONFIG` to a JSON object to enable

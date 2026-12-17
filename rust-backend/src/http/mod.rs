@@ -55,6 +55,7 @@ pub mod own_profile;
 pub mod own_profile_presentation;
 pub mod peer_profile_card;
 mod presence_write;
+mod profile_data_write;
 pub use presence_write::PresenceWritePolicy;
 mod profile_field_write;
 #[doc(hidden)]
@@ -142,6 +143,7 @@ pub struct UserReadConfig<'a> {
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
     pub profile_field_writes: bool,
+    pub profile_data_writes: bool,
     pub realm_asset_policy: Option<realm_assets::Policy>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub channel_topics_lowercase_file: Option<&'a Path>,
@@ -270,6 +272,7 @@ pub async fn router_with_user_reads(
     let presence_writes = config.presence_writes.is_some();
     let channel_folder_writes = config.channel_folder_writes;
     let profile_field_writes = config.profile_field_writes;
+    let profile_data_writes = config.profile_data_writes;
     if user_status_read_pilot && !browser_enabled {
         return Err("User status read pilot requires signed Django sessions".into());
     }
@@ -380,6 +383,7 @@ pub async fn router_with_user_reads(
                 || presence_writes
                 || channel_folder_writes
                 || profile_field_writes
+                || profile_data_writes
                 || reminder_deletes
                 || scheduled_message_deletes
                 || scheduled_message_reschedules
@@ -510,6 +514,15 @@ pub async fn router_with_user_reads(
         routes = routes.route(profile_field_write::DETAIL_PATH, detail.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(profile_field_write::SESSION_DETAIL_PATH, detail);
+        }
+    }
+    if profile_data_writes {
+        let profile_data = patch(user_reads::write_profile_data)
+            .delete(user_reads::write_profile_data)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(profile_data_write::PATH, profile_data.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(profile_data_write::SESSION_PATH, profile_data);
         }
     }
     if message_render_pilot {
