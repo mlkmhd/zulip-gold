@@ -521,6 +521,80 @@ fn omit_empty_fences<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<
     })
 }
 
+// The whitespace normalizer strips STX from the input before expansion.
+// Only these internal markers can produce the three spoiler tags.
+const SPOILER_START: &str = "\x02start";
+const SPOILER_BODY: &str = "\x02body";
+const SPOILER_END: &str = "\x02end";
+
+enum FenceKind {
+    Code,
+    Quote,
+    Spoiler,
+}
+
+// Quote and spoiler contents still go through Markdown. Separate them
+// from surrounding paragraphs before parsing blocks. Leave code literal.
+fn expand_markdown_fences<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    default_language: &str,
+) -> Option<Vec<std::borrow::Cow<'a, str>>> {
+    use FenceKind::{Code, Quote, Spoiler};
+    use std::borrow::Cow::{self, Borrowed, Owned};
+
+    let mut output: Vec<Cow<'a, str>> = Vec::new();
+    let mut active = None;
+    for line in lines {
+        if let Some((fence, ref kind)) = active {
+            if line.trim_end_matches(crate::draft_text::is_python_whitespace) == fence {
+                match kind {
+                    Quote => output.push(Borrowed("")),
+                    Spoiler => output.extend([Borrowed(""), Borrowed(SPOILER_END), Borrowed("")]),
+                    Code => output.push(Borrowed(line)),
+                }
+                active = None;
+            } else if matches!(kind, Code) {
+                output.push(Borrowed(line));
+            } else if parse_fence_line(line).is_some() {
+                // Nested fences use a separate handler stack.
+                return None;
+            } else if matches!(kind, Quote) {
+                output.push(Owned(format!("> {line}")));
+            } else {
+                output.push(Borrowed(line));
+            }
+        } else if let Some(header) = parse_fence_line(line) {
+            let lang = header.language.unwrap_or(default_language);
+            let kind = if lang.eq_ignore_ascii_case("quote") || lang.eq_ignore_ascii_case("quoted")
+            {
+                output.push(Borrowed(""));
+                Quote
+            } else if lang.eq_ignore_ascii_case("spoiler") {
+                output.extend([Borrowed(""), Borrowed(SPOILER_START), Borrowed("")]);
+                if let Some(title) = header.header {
+                    output.extend([Borrowed(title), Borrowed("")]);
+                }
+                output.extend([Borrowed(SPOILER_BODY), Borrowed("")]);
+                Spoiler
+            } else {
+                output.push(Borrowed(line));
+                Code
+            };
+            active = Some((header.fence, kind));
+        } else {
+            output.push(Borrowed(line));
+        }
+    }
+    match active {
+        // A final opening marker with no content exposes the Markdown
+        // engine's two synthetic trailing blank lines as literal text.
+        Some((_, Quote)) if output.last().is_some_and(|line| line.is_empty()) => return None,
+        Some((_, Spoiler)) => output.extend([Borrowed(""), Borrowed(SPOILER_END)]),
+        _ => {}
+    }
+    Some(output)
+}
+
 fn fenced_code<'a>(
     html: &mut String,
     lines: &mut impl Iterator<Item = &'a str>,
@@ -734,7 +808,18 @@ impl Body {
         };
         let lines = normalized_lines(source)
             .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"));
-        Self::render_lines(omit_empty_fences(lines), realm_url, context, language, 0)
+        let lines = omit_empty_fences(lines);
+        if source.windows(3).any(|s| s == b"```" || s == b"~~~") {
+            let expanded = expand_markdown_fences(lines, language)?;
+            return Self::render_lines(
+                expanded.iter().map(|line| line.as_ref()),
+                realm_url,
+                context,
+                language,
+                0,
+            );
+        }
+        Self::render_lines(lines, realm_url, context, language, 0)
     }
 
     fn render_lines<'a>(
@@ -750,6 +835,21 @@ impl Body {
         let mut markers = Markers::default();
         let mut lines = lines.peekable();
         while let Some(line) = lines.next() {
+            if line.starts_with('\x02') {
+                if paragraph || depth != 0 {
+                    return None;
+                }
+                if !html.is_empty() {
+                    html.push('\n');
+                }
+                html.push_str(match line {
+                    SPOILER_START => r#"<div class="spoiler-block"><div class="spoiler-header">"#,
+                    SPOILER_BODY => r#"</div><div class="spoiler-content" aria-hidden="true">"#,
+                    SPOILER_END => "</div></div>",
+                    _ => return None,
+                });
+                continue;
+            }
             if line.starts_with(['`', '~'])
                 && let Some(header) = parse_fence_line(line)
             {
@@ -977,6 +1077,43 @@ mod tests {
         assert!(!body.unaffected_by("A-(?P<id>[0-9]+)"));
         assert_eq!(body.uploads, BTreeSet::from(["1/a-b.pdf".to_owned()]));
         assert!(body.html.ends_with("</code></pre></div>\n\n</blockquote>"));
+    }
+
+    #[test]
+    fn spoilers_render_the_header_and_body_as_independent_blocks() {
+        let body = Body::parse("~~~spoiler **See**\n@**all**\n~~~", 500).unwrap();
+        assert!(body.wildcards().channel);
+        assert!(body.html.contains("<p><strong>See</strong></p>"));
+        assert!(
+            body.html
+                .contains(r#"<div class="spoiler-content" aria-hidden="true">"#)
+        );
+        assert!(body.html.ends_with("</p>\n</div></div>"));
+        let literal = render("\x02start\n\x02body\n\x02end").unwrap();
+        assert_eq!(literal, "<p>start<br>\nbody<br>\nend</p>");
+    }
+
+    #[test]
+    fn fenced_quotes_use_blockquote_markup_and_isolate_the_next_line() {
+        let expected = render("Intro\n\n> **Body**\n>\n> @**all**\n\nNext").unwrap();
+        for header in ["quote", "QUOTED", "{.quote}"] {
+            let raw = format!("Intro\n~~~{header}\n**Body**\n\n@**all**\n~~~\nNext");
+            let body = Body::parse(&raw, 1000).unwrap();
+            assert_eq!(body.html, expected);
+            assert!(!body.wildcards().channel);
+            assert_eq!(body.content, raw);
+        }
+        let default_quote =
+            Body::render_with_language("~~~\n**Hi**\n~~~".into(), None, &Emoji::default(), "quote")
+                .unwrap();
+        assert_eq!(default_quote.html, render("> **Hi**").unwrap());
+        assert!(render("~~~quote").is_none());
+        assert!(render("~~~quote\n```text\nHi\n```\n~~~").is_none());
+        assert!(
+            render("```\n~~~quote\nHi\n~~~\n```")
+                .unwrap()
+                .contains("<code>~~~quote\nHi\n~~~\n</code>")
+        );
     }
 
     #[test]

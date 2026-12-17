@@ -1257,6 +1257,14 @@ def channel_edits(
             group.save(update_fields=["can_mention_group"])
             job = update(WEB, content=raw)
             assert job.rendered_content == f"<p>{active}</p>"
+            spoiler = f"~~~spoiler **Details**\nHello {raw}\n~~~"
+            job = update(API, content=spoiler)
+            assert job.rendered_content == (
+                '<div class="spoiler-block"><div class="spoiler-header">\n'
+                "<p><strong>Details</strong></p>\n"
+                '</div><div class="spoiler-content" aria-hidden="true">\n'
+                f"<p>Hello {active}</p>\n</div></div>"
+            )
             group.can_mention_group_id = groups[SystemGroups.NOBODY]
             group.save(update_fields=["can_mention_group"])
             before = list(ScheduledMessage.objects.filter(sender=owner.user).values())
@@ -1272,6 +1280,7 @@ def channel_edits(
                     },
                 ),
                 ("PATCH", f"{WEB}/{id}", {"content": "Hello " + raw}),
+                ("PATCH", f"{API}/{id}", {"content": spoiler}),
                 ("PATCH", f"{API}/{id}", {"type": "direct", "to": json.dumps([peer.id])}),
             ]
             for method, route, params in denials:
@@ -1473,6 +1482,12 @@ def channel_edits(
                 events.assert_empty()
             row = update(API, content="> " + both)
             assert row.rendered_content.count(" silent") == 2
+            row = update(WEB, content=f"Before\n~~~quoted\n{both}\n\n**متن**\n~~~\nAfter")
+            assert row.rendered_content.count(" silent") == 2
+            assert row.rendered_content.startswith("<p>Before</p>\n<blockquote>\n")
+            assert row.rendered_content.endswith(
+                "<p><strong>متن</strong></p>\n</blockquote>\n<p>After</p>"
+            )
             realm.can_mention_many_users_group_id = groups["hamletcharacters"]
             realm.save(update_fields=["can_mention_many_users_group"])
             row = update(WEB, content=both)
@@ -1636,6 +1651,11 @@ def channel_edits(
             attachment.refresh_from_db()
             assert row.has_attachment and row.attachment_set.get() == attachment
             assert attachment.is_realm_public is False
+            row = update(API, content=f"```quote\n[doc](/user_uploads/{attachment.path_id})\n```")
+            assert row.has_attachment and row.attachment_set.get() == attachment
+            assert row.rendered_content == (
+                f'<blockquote>\n<p><a href="/user_uploads/{attachment.path_id}">doc</a></p>\n</blockquote>'
+            )
             # Use a misleading extension. Only the stored MIME type
             # determines whether an explicit upload can play audio.
             attachment.content_type = "Audio/MPEG; charset=UTF-8"
@@ -3055,7 +3075,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (218 if channel_writes else 122 if direct_writes else 16)
+    assert events.count == (224 if channel_writes else 122 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

@@ -898,8 +898,11 @@ Backtick and tilde fences also support plain code. An untagged fence
 uses the authenticated realm's `default_code_block_language`. The
 writer reads it from `zerver_realm` when the source includes a possible
 fence. The empty language, `text`, `txt` and `plain` are supported.
-Other languages, shebangs, highlighting headers and special fences
-such as spoilers still go to Django.
+The `quote` and `quoted` fence tags produce separate blockquotes.
+The `spoiler` tag renders its optional title and content independently.
+Mentions in spoilers still require the usual permissions. Nested
+fences, empty unclosed quotes, other languages, shebangs and syntax
+highlighting still go to Django.
 Blockquotes accept up to 16 nested levels. A line without a quote
 marker can continue the previous quote. Blank lines between quotes
 start new blocks. Document links in a quote can claim attachments,

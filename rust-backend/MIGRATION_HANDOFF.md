@@ -14551,3 +14551,27 @@ with a date and a handle took 14.43 ms in Rust and 24.17 ms in Django.
 A session edit with arithmetic took 13.84 ms and 30.34 ms respectively.
 The benchmark checked routing, saved text and HTML, ignored parameters
 and owner events.
+
+### Fenced quotes and spoilers in scheduled messages
+
+Quote fences reuse blockquote processing, including silent mentions.
+Spoilers render the title and content independently with normal group
+permissions. Internal tags use control bytes stripped from user input.
+Nested fences and an empty unclosed quote still require Django.
+
+The initial quote comparison exposed the two synthetic trailing blank
+lines on an empty unclosed fence. After excluding that case, 12,144
+of 15,552 quote and spoiler examples matched on HTML and attachment
+paths. The other 3,408 were delegated. The HTTPS rehearsal exercised
+a quoted file claim, both quoted wildcards over the audience limit,
+a group mention in a spoiler, permission revocation and rollback. It
+verified 636 requests and 224 owner events. Accounting counted 57
+charges and activities on 57 requests, including 24 owner events.
+Both Clippy configurations, focused type and lint checks, 410 Rust
+tests (17 ignored) and 311 serial Django tests passed.
+
+With 24 warmed samples per implementation, median channel creation
+with a fenced quote took 16.33 ms in Rust and 36.88 ms in Django.
+A session edit to a spoiler took 17.00 ms and 43.43 ms respectively.
+The benchmark checked routing, saved text and HTML, ignored parameters
+and owner events.
