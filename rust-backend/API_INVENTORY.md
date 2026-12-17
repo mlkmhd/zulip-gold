@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-شمار فعلی Rust مستقل و اختیاری: ۱۱۵ از ۱۷۱ عملیات OpenAPI (۶۷٫۳٪)
-و ۱۲۳ از ۱۹۰ عملیات صریح وب (۶۴٫۷٪). فهرست‌ها هم‌پوشانی دارند؛
+شمار فعلی Rust مستقل و اختیاری: ۱۱۶ از ۱۷۱ عملیات OpenAPI (۶۷٫۸٪)
+و ۱۲۴ از ۱۹۰ عملیات صریح وب (۶۵٫۳٪). فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -789,7 +789,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/messages/render`                               | `render-message`                       | `zerver.views.message_send.render_message_backend`                             | Rust اختیاری با واگذاری به Django                         |
 | `DELETE` | `/api/v1/messages/{message_id}`                         | `delete-message`                       | `zerver.views.message_edit.delete_message_backend`                             | Django                         |
 | `GET`    | `/api/v1/messages/{message_id}`                         | `get-message`                          | `zerver.views.message_edit.json_fetch_raw_message`                             | Rust آزمایشی با واگذاری به Django |
-| `PATCH`  | `/api/v1/messages/{message_id}`                         | `update-message`                       | `zerver.views.message_edit.update_message_backend`                             | Django                         |
+| `PATCH`  | `/api/v1/messages/{message_id}`                         | `update-message`                       | `zerver.views.message_edit.update_message_backend`                             | Rust آزمایشی با واگذاری       |
 | `GET`    | `/api/v1/messages/{message_id}/history`                 | `get-message-history`                  | `zerver.views.message_edit.get_message_edit_history`                           | Rust اختیاری با واگذاری به Django                         |
 | `DELETE` | `/api/v1/messages/{message_id}/reactions`               | `remove-reaction`                      | `zerver.views.reactions.remove_reaction`                                       | Rust آزمایشی با واگذاری به Django |
 | `POST`   | `/api/v1/messages/{message_id}/reactions`               | `add-reaction`                         | `zerver.views.reactions.add_reaction`                                          | Rust آزمایشی با واگذاری به Django |
@@ -1006,7 +1006,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/matches_narrow`                       | `GET`                    | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/render`                               | `POST`                   | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/messages/summary`                              | `GET`                    | Django                                                          |
-| `/json/messages/{message_id}`                         | `DELETE`, `GET`, `PATCH` | `GET` Rust آزمایشی با واگذاری به Django، `DELETE` و `PATCH` در Django |
+| `/json/messages/{message_id}`                         | `DELETE`, `GET`, `PATCH` | `GET` Rust آزمایشی با واگذاری به Django، `PATCH` در Rust آزمایشی با واگذاری، `DELETE` در Django |
 | `/json/messages/{message_id}/history`                 | `GET`                    | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/messages/{message_id}/reactions`               | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/{message_id}/read_receipts`           | `GET`                    | Rust اختیاری                                                    |

@@ -357,6 +357,9 @@ def main() -> None:
     additional.add_argument(
         "--push-registration", action="store_true", help="replay encrypted push registration writes"
     )
+    additional.add_argument(
+        "--message-edits", action="store_true", help="replay direct message edits"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -404,6 +407,7 @@ def main() -> None:
         or args.push_tokens
         or args.group_membership
         or args.push_registration
+        or args.message_edits
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
         secondary = UserProfile.objects.get(realm=primary.realm, delivery_email="hamlet@zulip.com")
@@ -605,6 +609,12 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, CHANNEL_EMAIL_MAP, exercise_channel_email
         email_gateway_pattern = EMAIL_PATTERN
+    elif args.message_edits:
+        from check_message_content_write import CONFIG, cache_environment
+        from check_message_content_write import MAP as MESSAGE_CONTENT_MAP
+        from check_message_content_write import exercise as exercise_message_edits
+
+        flag, routes_map, check = CONFIG, MESSAGE_CONTENT_MAP, exercise_message_edits
     elif args.message_sends:
         from check_message_send import CACHE_FLAG, cache_environment
         from check_message_send import MAP as MESSAGE_SEND_MAP

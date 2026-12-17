@@ -2462,6 +2462,25 @@ Use the private nginx `group-metadata-write-map.conf` and
 fixture to check recursive permissions, writes, audit entries, events and
 rollback after removing the includes.
 
+## Edit direct-message content through Rust
+
+Set `ZULIP_RUST_MESSAGE_CONTENT_WRITES=1` alongside the existing message send
+rendering and cache settings. The listener serves `PATCH /api/v1/messages/{id}`
+and the corresponding `/json/` route with signed sessions and CSRF. It
+supports the sender's edits to direct messages between active people in the
+same organization for the supported Markdown cases. It checks the edit time
+limit and optional previous-content hash, records the previous content and
+rendering, updates alert word flags, and invalidates the message cache before
+publishing the Tornado update. Django handles attachments, links, mentions,
+channel edits and validation errors.
+
+Use the private nginx `message-content-write-map.conf` with the shared
+`message-read-one-routes.conf`. The PATCH map selects edits. A private map
+can match both reads and edits when both listener flags are enabled, using
+one map for the shared location. Run `tests/check_realm_domain_writes.py
+--message-edits` in the isolated staging fixture to compare history,
+receipts, cache invalidation, events and rollback.
+
 ## Register encrypted mobile push notifications through Rust
 
 On installations with the encrypted push service enabled, set

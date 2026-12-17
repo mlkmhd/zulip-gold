@@ -226,6 +226,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")? {
                 return Err("Message narrow matching requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_MESSAGE_CONTENT_WRITES")? {
+                return Err("Message content writes require ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_MESSAGE_READ_ONE")? {
                 return Err("Single message reads require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -685,6 +688,7 @@ async fn user_read_router(
                 .transpose()?,
             message_history_read_pilot: enabled("ZULIP_RUST_MESSAGE_HISTORY")?,
             message_read_one: enabled("ZULIP_RUST_MESSAGE_READ_ONE")?,
+            message_content_writes: enabled("ZULIP_RUST_MESSAGE_CONTENT_WRITES")?,
             message_narrow_matches: enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")?,
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,

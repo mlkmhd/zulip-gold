@@ -59,6 +59,12 @@ impl MessageSendCache {
         Ok(())
     }
 
+    pub(super) async fn invalidate(&self, id: i32) -> std::io::Result<()> {
+        let address = self.address;
+        let key = format!("{}message_dict:{id}", self.prefix);
+        tokio::task::spawn_blocking(move || memcached::delete_keys(address, &[key])).await?
+    }
+
     pub(super) async fn warm(&self, id: i32, bytes: Vec<u8>) {
         let address = self.address;
         let key = format!("{}message_dict:{id}", self.prefix);

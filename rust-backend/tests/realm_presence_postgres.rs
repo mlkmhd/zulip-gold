@@ -161,6 +161,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         message_read_mobile_shards: None,
         message_history_read_pilot: false,
         message_read_one: false,
+        message_content_writes: false,
         message_narrow_matches: false,
         message_fetch_read: false,
         bot_read_pilot: false,

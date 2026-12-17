@@ -52,6 +52,7 @@ use super::{
     invitation_write::{self, Kind as InviteKind},
     linkifiers,
     locale::Locales,
+    message_content_write::{self, Change as MessageContentChange},
     message_fetch_read,
     message_flag_write::{self, Change as MessageFlagChange},
     message_history,
@@ -136,6 +137,7 @@ enum Endpoint {
     ChannelFolders,
     MessageRender,
     SendMessage,
+    MessageContentWrite,
     MessageFlags,
     MessageFlagsNarrow,
     MarkChannelRead,
@@ -215,6 +217,7 @@ enum WriteOperation<'a> {
     WriteStatus(&'a StatusWrite),
     RenderMessage(&'a str),
     SendMessage(&'a message_send::Input),
+    WriteMessageContent(&'a MessageContentChange),
     WriteMessageFlags(&'a MessageFlagChange),
     WriteMessageNarrowFlags(&'a MessageFlagChange, &'a message_fetch_read::FlagSelection),
     MarkChannelRead(&'a ChannelReadSelection),
@@ -329,6 +332,7 @@ impl Endpoint {
             Self::ChannelFolders => "get_channel_folders",
             Self::MessageRender => "render_message_backend",
             Self::SendMessage => "send_message_backend",
+            Self::MessageContentWrite => "update_message_backend",
             Self::MessageFlags => "update_message_flags",
             Self::MessageFlagsNarrow => "update_message_flags_for_narrow",
             Self::MarkChannelRead => unreachable!("mark-read writes select the activity name"),
@@ -568,6 +572,7 @@ impl Endpoint {
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
+            | Self::MessageContentWrite
             | Self::MessageFlagsNarrow
             | Self::MessageFlags
             | Self::MarkChannelRead
@@ -1025,6 +1030,16 @@ impl UserReads {
             return Err(
                 "Multiuse invitation writes require ZULIP_RUST_INVITATION_READ_POLICY".into(),
             );
+        }
+        if settings.message_content_writes
+            && !settings.scheduled_writes.as_ref().is_some_and(|config| {
+                config
+                    .send_cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.offline_threshold_secs.is_some())
+            })
+        {
+            return Err("Message content writes require ZULIP_RUST_MESSAGE_SEND_CACHE with the offline threshold".into());
         }
         if let Some(config) = &settings.channel_email {
             config.validate()?;
@@ -4341,6 +4356,39 @@ async fn typing_from_request(
     .await
 }
 
+pub(super) async fn write_message_content(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    if !numeric_group_path(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (Ok(id), Ok(form)) = (id.parse(), Form::parse(request).await) else {
+        return read_message::django_fallback(browser);
+    };
+    let limit = state
+        .scheduled_writes
+        .as_ref()
+        .expect("message content writes configured")
+        .max_message_length;
+    let Some(change) = MessageContentChange::from_form(id, &form, limit) else {
+        return read_message::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteMessageContent(&change), Ok(form))),
+        Some(Endpoint::MessageContentWrite),
+    )
+    .await
+}
+
 pub(super) async fn send_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -4727,6 +4775,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
+            Some(WriteOperation::WriteMessageContent(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupMembership(_)) => endpoint.activity_name(),
             Some(WriteOperation::WritePushToken(change)) => change.activity_name(),
             Some(WriteOperation::WritePushRegistration(_)) => endpoint.activity_name(),
@@ -4824,6 +4873,8 @@ async fn respond_with_target(
         let mut channel_email = None;
         let mut group_writer = None;
         let mut prepared_group_metadata = None;
+        let mut message_content_writer = None;
+        let mut prepared_message_content = None;
         let mut registration_writer = None;
         let mut prepared_push_registration = None;
         let mut prepared_group_membership = None;
@@ -5003,6 +5054,15 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
                 history = Some(result);
+            }
+            if let Some(WriteOperation::WriteMessageContent(change)) = write {
+                let config = state.scheduled_writes.as_ref().expect("message content writes configured");
+                let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                if prepared_message_content.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if let Some(WriteOperation::SendMessage(input)) = write {
                 let config = state.scheduled_writes.as_ref().expect("message sends configured");
@@ -5239,6 +5299,15 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
                 history = Some(result);
+            }
+            if let Some(WriteOperation::WriteMessageContent(change)) = write {
+                let config = state.scheduled_writes.as_ref().expect("message content writes configured");
+                let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                if prepared_message_content.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
             }
             if let Some(WriteOperation::SendMessage(input)) = write {
                 let config = state.scheduled_writes.as_ref().expect("message sends configured");
@@ -5519,6 +5588,17 @@ async fn respond_with_target(
                 let fields: Vec<_> = change.processed().collect();
                 let extra = ignored_parameters(&form, &fields);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
+            if let Some(prepared) = prepared_message_content {
+                let cache = state.scheduled_writes.as_ref().and_then(|config| config.send_cache.as_ref())
+                    .expect("message content writes require Memcached");
+                let activity = state.activity.as_ref().expect("message content writes require RabbitMQ");
+                prepared.apply(cache, activity).await.map_err(|error| {
+                    eprintln!("Message content update failed for user {user_id}: {error}");
+                    ApiError::DatabaseUnavailable
+                })?;
+                let extra = ignored_parameters(&form, message_content_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"detached_uploads\":[]{extra}}}\n"));
             }
             if let (WriteOperation::SendMessage(input), Some(prepared)) = (write, prepared_send) {
                 let cache = state.scheduled_writes.as_ref().and_then(|config| config.send_cache.as_ref())
@@ -6243,6 +6323,7 @@ async fn respond_with_target(
                 | WriteOperation::RealmLinkifier(_)
                 | WriteOperation::RealmUserDefaults(_)
                 | WriteOperation::WriteDevice(_)
+                | WriteOperation::WriteMessageContent(_)
                 | WriteOperation::WritePushToken(_)
                 | WriteOperation::WritePushRegistration(_)
                 | WriteOperation::CreateMultiuseInvite(_)
@@ -6363,7 +6444,9 @@ async fn respond_with_target(
             Endpoint::UserSettings => user_settings_write::django_fallback(browser),
             Endpoint::MessageRender => message_render::django_fallback(browser),
             Endpoint::MessageHistory(..) => message_history::django_fallback(browser),
-            Endpoint::ReadMessage(_) => read_message::django_fallback(browser),
+            Endpoint::ReadMessage(_) | Endpoint::MessageContentWrite => {
+                read_message::django_fallback(browser)
+            }
             Endpoint::NarrowMatches => narrow_matches::django_fallback(browser),
             Endpoint::FetchMessages | Endpoint::SendMessage => {
                 message_fetch_read::django_fallback(browser)
@@ -6690,6 +6773,7 @@ fn error_response(
             | Endpoint::GroupMetadataWrite
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
+            | Endpoint::MessageContentWrite
             | Endpoint::PushTokenWrite
             | Endpoint::PushRegistrationWrite
             | Endpoint::RealmPlaygrounds

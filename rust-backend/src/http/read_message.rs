@@ -404,7 +404,7 @@ pub(super) fn topic_links(
     markdown_topic_links::select(candidates)
 }
 
-fn display_flags(bits: Option<i64>) -> Vec<&'static str> {
+pub(super) fn display_flags(bits: Option<i64>) -> Vec<&'static str> {
     let Some(bits) = bits else {
         return vec!["read", "historical"];
     };
