@@ -35,6 +35,9 @@ and [channel extension](README.md#schedule-channel-messages-through-rust-http)
 also create messages and change text, topics, document links and recipients.
 The [reminder creation pilot](README.md#create-message-reminders-through-rust)
 reuses the scheduled writer for supported channel and direct messages.
+The [onboarding step pilot](README.md#record-onboarding-steps-and-schedule-the-video-reminder-through-rust)
+schedules the welcome bot's navigation-tour reminder with the internal client.
+The writer preserves the linked video and its optional Camo preview URL.
 The [presence update pilot](README.md#update-and-poll-presence-through-rust)
 commits the user's presence and realm cursor together and serves legacy
 and incremental polling on both aliases.

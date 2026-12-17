@@ -137,6 +137,8 @@ use super::{
     welcome_message,
 };
 
+use super::onboarding_write;
+
 use crate::draft_input::{self, ParseError};
 
 pub(super) const ALERT_WORDS_PATH: &str = "/api/v1/users/me/alert_words";
@@ -197,6 +199,7 @@ enum Endpoint {
     OAuthVideoCall(oauth_video_call::Provider),
     EventRegister,
     RealmDeactivate,
+    OnboardingWrite,
     ChannelTopics(Option<i64>),
     UserStatus(Option<i32>),
     OwnProfile,
@@ -310,6 +313,7 @@ enum WriteOperation<'a> {
     OAuthVideoCall(&'a oauth_video_call::Input),
     RegisterEvents(&'a event_register::Input),
     DeactivateRealm(&'a realm_deactivate::Change),
+    OnboardingWrite(&'a onboarding_write::Input),
     WriteMessageContent(&'a MessageContentChange),
     WriteMessageDelete(i32),
     WriteTopicDelete(&'a TopicDelete),
@@ -385,6 +389,7 @@ impl WriteOperation<'_> {
                 | Self::OAuthVideoCall(_)
                 | Self::RegisterEvents(_)
                 | Self::DeactivateRealm(_)
+                | Self::OnboardingWrite(_)
                 | Self::WriteMessageFlags(_)
                 | Self::WriteTopicDelete(_)
                 | Self::WriteGroupSubgroups(_)
@@ -484,6 +489,7 @@ impl Endpoint {
             Self::OAuthVideoCall(provider) => provider.activity_name(),
             Self::EventRegister => "events_register_backend",
             Self::RealmDeactivate => "deactivate_realm",
+            Self::OnboardingWrite => "mark_onboarding_step_as_read",
             Self::ChannelEmail(_) => "get_stream_email_address",
             Self::ChannelTopics(_) => "get_topics_backend",
             Self::UserStatus(_) => "get_status_backend",
@@ -758,6 +764,7 @@ impl Endpoint {
             | Self::OAuthVideoCall(_)
             | Self::EventRegister
             | Self::RealmDeactivate
+            | Self::OnboardingWrite
             | Self::ChannelEmail(_)
             | Self::MessageRender
             | Self::SendMessage
@@ -1182,6 +1189,7 @@ pub(super) struct UserReads {
     oauth_video_call_policy: Option<Arc<oauth_video_call::Policy>>,
     event_register_policy: Option<Arc<event_register::Policy>>,
     realm_deactivate_policy: Option<Arc<realm_deactivate::Policy>>,
+    onboarding_write_policy: Option<Arc<onboarding_write::Policy>>,
     invitation_policy: Option<Arc<super::public_settings::BrandingPolicy>>,
     multiuse_invite_default_minutes: Option<i32>,
     local_export_origins: Arc<HashMap<i32, String>>,
@@ -1436,6 +1444,9 @@ impl UserReads {
             None if settings.bot_settings_cache_manifest.is_some() => {
                 return Err("Bot settings writes require ZULIP_RUST_AMQP_URL".into());
             }
+            None if settings.onboarding_write_policy.is_some() => {
+                return Err("Onboarding writes require ZULIP_RUST_AMQP_URL".into());
+            }
             None if settings.event_register_policy.is_some() => {
                 return Err("Event registration requires ZULIP_RUST_AMQP_URL".into());
             }
@@ -1648,6 +1659,7 @@ impl UserReads {
             oauth_video_call_policy: settings.oauth_video_call_policy.map(Arc::new),
             event_register_policy: settings.event_register_policy.map(Arc::new),
             realm_deactivate_policy: settings.realm_deactivate_policy.map(Arc::new),
+            onboarding_write_policy: settings.onboarding_write_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -3043,6 +3055,30 @@ pub(super) async fn get_subscribed_channels(
     }
     let endpoint = Endpoint::SubscribedChannels(id.parse().ok());
     respond(state, peer, uri, headers, None, Some(endpoint)).await
+}
+
+pub(super) async fn mark_onboarding_step(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return onboarding_write::django_fallback(browser);
+    };
+    let Some(input) = onboarding_write::Input::from_form(&form) else {
+        return onboarding_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::OnboardingWrite(&input), Ok(form))),
+        Some(Endpoint::OnboardingWrite),
+    )
+    .await
 }
 
 pub(super) async fn deactivate_realm(
@@ -6202,6 +6238,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteDefaultChannels(change)) => change.activity_name(),
             Some(WriteOperation::WriteMessageInteraction(change)) => change.activity_name(),
             Some(WriteOperation::CreateVideoCall(..) | WriteOperation::RegisterEvents(_) | WriteOperation::DeactivateRealm(_) | WriteOperation::OAuthVideoCall(_)) => endpoint.activity_name(),
+            Some(WriteOperation::OnboardingWrite(_)) => endpoint.activity_name(),
             Some(WriteOperation::RealmUserDefaults(_) | WriteOperation::WriteGroupMetadata(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
@@ -6303,6 +6340,8 @@ async fn respond_with_target(
         let mut prepared_invite_resend = None;
         let mut prepared_invite_create = None;
         let mut prepared_realm_deactivation = None;
+        let mut onboarding_writer = None;
+        let mut onboarding_reminder = None;
         let mut prepared_multiuse_invite = None;
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
@@ -6853,6 +6892,28 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
+            if let Some(WriteOperation::OnboardingWrite(input)) = write {
+                let policy = state.onboarding_write_policy.as_ref().expect("onboarding configured");
+                if user.is_bot || !policy.contains(&input.step) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                if let Some(delay) = input.delay {
+                    let Some(config) = state.scheduled_writes.as_ref() else {
+                        delegate = true;
+                        return Ok(String::new());
+                    };
+                    let writer = onboarding_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                    onboarding_reminder = onboarding_write::prepare_reminder(
+                        writer.transaction().await?, policy, config, (user.id, user.realm_id), delay,
+                        (&state.locales, language),
+                    ).await?;
+                    if onboarding_reminder.is_none() {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
+                }
+            }
             if let Some(WriteOperation::RegisterEvents(input)) = write
                 && !input.supported(&database, user.id, user.realm_id).await?
             {
@@ -7344,6 +7405,28 @@ async fn respond_with_target(
                 if prepared_oauth.is_none() {
                     delegate = true;
                     return Ok(String::new());
+                }
+            }
+            if let Some(WriteOperation::OnboardingWrite(input)) = write {
+                let policy = state.onboarding_write_policy.as_ref().expect("onboarding configured");
+                if user.is_bot || !policy.contains(&input.step) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                if let Some(delay) = input.delay {
+                    let Some(config) = state.scheduled_writes.as_ref() else {
+                        delegate = true;
+                        return Ok(String::new());
+                    };
+                    let writer = onboarding_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                    onboarding_reminder = onboarding_write::prepare_reminder(
+                        writer.transaction().await?, policy, config, (user.id, user.realm_id), delay,
+                        (&state.locales, language),
+                    ).await?;
+                    if onboarding_reminder.is_none() {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
                 }
             }
             if let Some(WriteOperation::RegisterEvents(input)) = write
@@ -8160,6 +8243,25 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, message_flag_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"messages\":{ids},\"ignored_because_not_subscribed_channels\":{ignored}{extra}}}\n"));
             }
+            if let WriteOperation::OnboardingWrite(input) = write {
+                let activity = state.activity.as_ref().expect("onboarding requires RabbitMQ");
+                let queues = activity.notification_queues(realm_id, &[user_id]).await.ok_or(ApiError::NotificationUnavailable)?;
+                if let Some(reminder) = onboarding_reminder.take() {
+                    reminder.job.save_message(&reminder.request, reminder.client, Some(reminder.delivery)).await?;
+                }
+                drop(onboarding_reminder);
+                let mut writer = match onboarding_writer {
+                    Some(writer) => writer,
+                    None => state.database.writer().await.map_err(ApiError::database_unavailable)?,
+                };
+                let tx = writer.transaction().await?;
+                let policy = state.onboarding_write_policy.as_ref().expect("onboarding configured");
+                let event = policy.mark(&tx, user_id, &input.step).await?;
+                tx.commit().await?;
+                activity.notify_queues(queues, event).await.map_err(|_| ApiError::NotificationUnavailable)?;
+                let extra = ignored_parameters(&form, onboarding_write::FIELDS);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_realm_deactivation {
                 let activity = state.activity.as_ref().expect("realm deactivation activity configured");
                 let manifest = state.user_deactivation_cache.as_deref().expect("deactivation cache configured");
@@ -8880,6 +8982,7 @@ async fn respond_with_target(
                 | WriteOperation::OAuthVideoCall(_)
                 | WriteOperation::RegisterEvents(_)
                 | WriteOperation::DeactivateRealm(_)
+                | WriteOperation::OnboardingWrite(_)
                 | WriteOperation::WriteMessageFlags(_)
                 | WriteOperation::WriteMessageNarrowFlags(..)
                 | WriteOperation::MarkChannelRead(_)
@@ -8988,6 +9091,7 @@ async fn respond_with_target(
             Endpoint::OAuthVideoCall(_) => oauth_video_call::django_fallback(browser),
             Endpoint::EventRegister => event_register::django_fallback(browser),
             Endpoint::RealmDeactivate => realm_deactivate::django_fallback(browser),
+            Endpoint::OnboardingWrite => onboarding_write::django_fallback(browser),
             Endpoint::ChannelEmail(_) => channel_email::django_fallback(browser),
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
@@ -9436,6 +9540,7 @@ fn error_response(
             | Endpoint::OAuthVideoCall(_)
             | Endpoint::EventRegister
             | Endpoint::RealmDeactivate
+            | Endpoint::OnboardingWrite
             | Endpoint::ChannelEmail(_)
             | Endpoint::ChannelTopics(_)
             | Endpoint::UserStatus(_)

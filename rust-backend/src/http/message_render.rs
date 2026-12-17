@@ -67,8 +67,7 @@ pub(super) async fn preview(
         return Ok(None);
     };
     let Some(thumbnails) =
-        scheduled_previews::prepare(transaction, realm, &mut body, config.inline_image_preview)
-            .await?
+        scheduled_previews::prepare(transaction, realm, &mut body, config).await?
     else {
         return Ok(None);
     };

@@ -2779,6 +2779,27 @@ Use the private nginx `push-token-write-map.conf` and
 fixture to verify cross-account isolation, APNs case and whitespace handling,
 idempotency, Redis and activity, and rollback.
 
+## Record onboarding steps and schedule the video reminder through Rust
+
+Set `ZULIP_RUST_ONBOARDING_WRITE_CONFIG` to a private JSON file containing
+`steps` in Django's `ALL_ONBOARDING_STEPS` order as `type` and `name` pairs,
+`navigation_tour_video_url` and `tutorial_enabled`. The listener serves both
+aliases and publishes the current onboarding steps to the signed-in user after
+committing the completed step. A retry keeps the original completion timestamp.
+
+Use the scheduled message and welcome bot settings for the video reminder.
+For external named video links, set `ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG`
+to a private JSON file with `static_url`, `external_uri_scheme`, optional
+`public_upload_root`, `camo_uri` and `camo_key` from Django. Set
+`ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW` to Django's effective setting.
+Rust keeps the video link, signs the preview URL and stores the reminder as
+an internal scheduled direct message from the welcome bot. The request publishes
+the private onboarding event.
+
+Enable `onboarding-write-map.conf` with `onboarding-write-routes.conf`. Run
+`check_realm_domain_writes.py --onboarding-write` to compare both aliases,
+the completed-step retry, private event, scheduled content and routing rollback.
+
 ## Register and remove client devices through Rust
 
 Set `ZULIP_RUST_DEVICE_WRITES=1` to enable Basic Auth `POST` requests on

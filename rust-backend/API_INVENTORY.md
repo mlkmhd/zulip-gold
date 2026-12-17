@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۵۷ از ۱۷۱ عملیات OpenAPI (۹۱٫۸٪) و ۱۷۴ از ۱۹۰ عملیات صریح
-وب (۹۱٫۶٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۵۷ از ۱۷۱ عملیات OpenAPI (۹۱٫۸٪) و ۱۷۵ از ۱۹۰ عملیات صریح
+وب (۹۲٫۱٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -124,6 +124,7 @@
 | `POST /api/v1/users/me/api_key/regenerate` و `POST /api/v1/bots/{id}/api_key/regenerate` با alias وب ربات               | تولید کلید، ثبت ممیزی، پاک‌سازی نشست دستگاه و کش اعتبارسنجی، پیام حذف توکن‌های push                  | Rust و nginx آزمایشی با واگذاری به Django                                           | Django               |
 | `POST /api/v1/messages` و alias وب                                                                                   | ارسال پیام مستقیم و کانالی، کنترل مجوز و ثبت پیام، رسید، کش و رویداد مخاطبان                         | Rust و nginx آزمایشی با واگذاری گیرندگان و حالت‌های پشتیبانی‌نشده به Django             | Django               |
 | `POST /api/v1/register` و alias وب | تخصیص صف واقعی Tornado، وضعیت اولیهٔ انتخاب‌شدهٔ پیام، واژهٔ هشدار، متن ذخیره‌شده، ارسال زمان‌بندی‌شده و یادآور | Rust و nginx آزمایشی با واگذاری به Django | Django |
+| `POST /api/v1/users/me/onboarding_steps` و alias وب | ثبت مرحلهٔ آشنایی، رویداد خصوصی و پیام زمان‌بندی‌شدهٔ ربات برای یادآور ویدیو | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | ثبت و حذف دستگاه مشتری در API و وب | احراز هویت Basic یا نشست، CSRF، بررسی مالکیت دستگاه و رویداد خصوصی | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/deactivate` و alias وب | غیرفعال‌سازی سازمان عادی به درخواست مالک، ممیزی، پاک‌سازی نشست و کار ایمیل مالک | Rust و nginx آزمایشی با واگذاری به Django | Django |
 | `POST /api/v1/realm/test_welcome_bot_custom_message` و alias وب | پیام خصوصی آزمایشی مدیر با ربات خوش‌آمدگویی، ثبت رسید و رویداد بدون اعلان بیرونی | Rust و nginx آزمایشی با واگذاری به Django | Django |
@@ -972,7 +973,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/settings/web_display_preferences`         | `zerver.views.user_settings.update_web_display_preferences`                           | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `PATCH`  | `/api/v1/settings/web_ui_version`                  | `zerver.views.user_settings.update_web_ui_version`                                    | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `POST`   | `/api/v1/submessage`                               | `zerver.views.submessage.process_submessage`                                          | Rust آزمایشی با واگذاری به Django | —                            |
-| `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Django                     | `intentionally_undocumented` |
+| `POST`   | `/api/v1/users/me/onboarding_steps`                | `zerver.views.onboarding_steps.mark_onboarding_step_as_read`                          | Rust آزمایشی با واگذاری به Django | `intentionally_undocumented` |
 | `POST`   | `/api/v1/zcommand`                                 | `zerver.views.message_send.zcommand_backend`                                          | Django                     | —                            |
 | `POST`   | `/api/v1/zulip-services/verify/{access_token}/`    | `zerver.views.push_notifications.self_hosting_registration_transfer_challenge_verify` | Django                     | —                            |
 
@@ -1099,7 +1100,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/users/me/avatar`                               | `DELETE`, `POST`         | DELETE و POST در Rust آزمایشی با واگذاری                                                          |
 | `/json/users/me/dm_conversations/pin`                 | `POST`                   | Rust اختیاری                                                    |
 | `/json/users/me/muted_users/{muted_user_id}`          | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
-| `/json/users/me/onboarding_steps`                     | `POST`                   | Django                                                          |
+| `/json/users/me/onboarding_steps`                     | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/presence`                             | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/profile_data`                         | `DELETE`, `PATCH`        | Rust آزمایشی با واگذاری به Django |
 | `/json/users/me/status`                               | `POST`                   | Rust آزمایشی با واگذاری                                        |

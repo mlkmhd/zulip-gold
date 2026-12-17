@@ -646,6 +646,14 @@ async fn user_read_router(
                     inline_image_preview: optional_switch(
                         "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW",
                     )?,
+                    video_preview_proxy: env::var_os("ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG")
+                        .map(|path| {
+                            _zulip_backend::markdown_media::VideoPreviewProxy::from_file(Path::new(
+                                &path,
+                            ))
+                        })
+                        .transpose()?
+                        .map(Into::into),
                     max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
                     reminder_note_limit: optional_env("ZULIP_RUST_REMINDER_NOTE_LIMIT")?
                         .map(|value| value.parse())
@@ -804,6 +812,11 @@ async fn user_read_router(
             oauth_video_call_policy: env::var_os("ZULIP_RUST_OAUTH_VIDEO_CALL_CONFIG")
                 .map(|path| {
                     _zulip_backend::http::oauth_video_call::Policy::from_file(Path::new(&path))
+                })
+                .transpose()?,
+            onboarding_write_policy: env::var_os("ZULIP_RUST_ONBOARDING_WRITE_CONFIG")
+                .map(|path| {
+                    _zulip_backend::http::onboarding_write::Policy::from_file(Path::new(&path))
                 })
                 .transpose()?,
             realm_deactivate_policy: env::var_os("ZULIP_RUST_REALM_DEACTIVATE_CONFIG")

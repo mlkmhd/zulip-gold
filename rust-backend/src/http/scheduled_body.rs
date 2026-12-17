@@ -319,6 +319,13 @@ pub(super) fn video_path(path: &str) -> bool {
     })
 }
 
+pub(super) fn external_video_link(href: &str) -> bool {
+    href.split_once("://")
+        .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
+        .and_then(|(_, host_and_path)| host_and_path.split_once('/'))
+        .is_some_and(|(host, path)| !host.is_empty() && video_path(path))
+}
+
 fn document<'a>(
     content: &'a str,
     realm_url: Option<&str>,

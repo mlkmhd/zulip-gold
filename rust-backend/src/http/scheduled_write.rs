@@ -51,6 +51,7 @@ pub(super) struct ScheduledWrite {
     read_by_sender: Option<bool>,
     content: Option<String>,
     config: ScheduledWriteConfig,
+    internal_sender: bool,
 }
 
 impl ScheduledWrite {
@@ -64,7 +65,18 @@ impl ScheduledWrite {
             read_by_sender: Some(false),
             content: Some(content),
             config,
+            internal_sender: false,
         }
+    }
+
+    pub(super) fn internal_direct(
+        recipient: i32,
+        content: String,
+        config: ScheduledWriteConfig,
+    ) -> Self {
+        let mut request = Self::reminder(recipient, content, config);
+        request.internal_sender = true;
+        request
     }
 
     pub fn from_form(form: &Form, id: Option<i64>, config: ScheduledWriteConfig) -> Option<Self> {
@@ -137,6 +149,7 @@ impl ScheduledWrite {
             read_by_sender,
             content,
             config,
+            internal_sender: false,
         })
     }
 
@@ -330,13 +343,8 @@ impl ScheduledWrite {
         let Some(mut body) = snapshot.render(content, origin, &rules) else {
             return Ok(Preparation::Delegate);
         };
-        let Some(thumbnails) = scheduled_previews::prepare(
-            &transaction,
-            realm,
-            &mut body,
-            self.config.inline_image_preview,
-        )
-        .await?
+        let Some(thumbnails) =
+            scheduled_previews::prepare(&transaction, realm, &mut body, &self.config).await?
         else {
             return Ok(Preparation::Delegate);
         };
@@ -357,6 +365,7 @@ impl ScheduledWrite {
                     &members,
                     requested,
                     bots,
+                    self.internal_sender,
                 )
                 .await?
                 {
@@ -730,6 +739,7 @@ mod tests {
             welcome_bot: None,
             bot_alerts: None,
             inline_image_preview: None,
+            video_preview_proxy: None,
             max_message_length: 10000,
             reminder_note_limit: None,
             channels,

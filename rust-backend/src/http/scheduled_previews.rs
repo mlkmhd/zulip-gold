@@ -4,8 +4,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 use tokio_postgres::{Error, Transaction};
 
-use super::scheduled_body::{Body, attribute, video_path};
-use crate::mime_types::bare_content_type;
+use super::{
+    ScheduledWriteConfig,
+    scheduled_body::{Body, attribute, external_video_link, video_path},
+};
+use crate::{markdown_media::VideoPreviewProxy, mime_types::bare_content_type};
 
 // manifest_and_get_user_upload_previews scans the Markdown source before
 // parsing blocks. Even an upload inside a code span can queue a thumbnail.
@@ -23,22 +26,26 @@ pub(super) async fn prepare(
     tx: &Transaction<'_>,
     realm: i32,
     body: &mut Body,
-    inline_images: Option<bool>,
+    config: &ScheduledWriteConfig,
 ) -> Result<Option<Vec<Thumbnail>>, Error> {
     let mut jobs = Vec::new();
     let explicit = body.html.contains("<zulip-media ");
-    if !body.content.contains("/user_uploads/") {
-        return Ok((!explicit).then_some(jobs));
-    }
+    let has_video = TOKEN.captures_iter(&body.html).any(|token| {
+        token
+            .get(2)
+            .is_some_and(|href| is_video_link(href.as_str()))
+    });
     let paths: Vec<_> = UPLOAD
         .captures_iter(&body.content)
         .map(|c| c.extract::<1>().1[0])
         .collect();
-    if paths.is_empty() {
+    if paths.is_empty() && !has_video {
         return Ok((!explicit).then_some(jobs));
     }
-    let rows = tx
-        .query(
+    let rows = if paths.is_empty() {
+        Vec::new()
+    } else {
+        tx.query(
             "SELECT a.id, a.path_id, a.content_type, a.original_width_px, a.original_height_px,
                 a.frames, a.thumbnail_metadata::text AS metadata, r.inline_image_preview
          FROM zulip.zerver_imageattachment a
@@ -47,13 +54,14 @@ pub(super) async fn prepare(
          ORDER BY a.id",
             &[&realm, &paths],
         )
-        .await?;
+        .await?
+    };
     // The preview limit applies only to generated HTML. Every distinct
     // pending image in the source still needs a job in database ID order.
     let mut images = HashMap::new();
     let mut automatic = false;
     for row in &rows {
-        let Some(enabled) = inline_images else {
+        let Some(enabled) = config.inline_image_preview else {
             return Ok(None);
         };
         let path: &str = row.try_get("path_id")?;
@@ -80,15 +88,8 @@ pub(super) async fn prepare(
     }
     // Django guesses video MIME types from the entire href, including
     // query and fragment. The attachment lookup uses the bare path.
-    if rows.is_empty()
-        && TOKEN.captures_iter(&body.html).any(|token| {
-            token
-                .get(2)
-                .and_then(|href| href.as_str().strip_prefix("/user_uploads/"))
-                .is_some_and(video_path)
-        })
-    {
-        let Some(enabled) = inline_images else {
+    if rows.is_empty() && has_video {
+        let Some(enabled) = config.inline_image_preview else {
             return Ok(None);
         };
         automatic = enabled
@@ -125,7 +126,16 @@ pub(super) async fn prepare(
             }
         }
     }
-    Ok(render_media(body, &images, &audio, automatic).map(|()| jobs))
+    let external_proxy = config
+        .video_preview_proxy
+        .as_deref()
+        .zip(config.realm_urls.get(&realm).map(String::as_str));
+    Ok(render_media(body, &images, &audio, automatic, external_proxy).map(|()| jobs))
+}
+
+fn is_video_link(href: &str) -> bool {
+    href.strip_prefix("/user_uploads/")
+        .map_or_else(|| external_video_link(href), video_path)
 }
 
 // StoredThumbnailFormat in zerver/lib/thumbnail.py. Display selection
@@ -233,6 +243,7 @@ fn render_media(
     images: &HashMap<&str, Image<'_>>,
     audio: &HashSet<String>,
     automatic: bool,
+    external_proxy: Option<(&VideoPreviewProxy, &str)>,
 ) -> Option<()> {
     let source = &body.html;
     if !automatic && !source.contains("<zulip-media ") {
@@ -330,22 +341,33 @@ fn render_media(
             slot, href, title, ..
         } in links
         {
-            if unquoted.remove(href)
-                && let Some(path) = href.strip_prefix("/user_uploads/")
-            {
+            if unquoted.remove(href) {
                 // Video detection precedes image metadata lookup.
-                let (class, element) = if video_path(path) {
+                let (class, element) = if is_video_link(href) {
+                    let video_source = if external_video_link(href) {
+                        let (proxy, realm) = external_proxy?;
+                        let source = proxy.source(&href.replace("&amp;", "&"), realm).ok()?;
+                        attribute("src", &source)
+                    } else {
+                        format!(r#"src="{href}""#)
+                    };
                     (
                         "message_inline_image message_inline_video",
-                        format!(r#"<video preload="metadata" src="{href}"></video>"#),
+                        format!(r#"<video preload="metadata" {video_source}></video>"#),
                     )
-                } else if let Some(data) = images.get(path) {
+                } else if let Some(path) = href.strip_prefix("/user_uploads/")
+                    && let Some(data) = images.get(path)
+                {
                     rewritten |= data.metadata != "[]";
                     ("message_inline_image", data.tag(path, None)?)
                 } else {
                     continue;
                 };
-                let title = attribute("title", title);
+                let title = if external_video_link(href) {
+                    attribute("title", &title.replace("&amp;", "&"))
+                } else {
+                    attribute("title", title)
+                };
                 let preview =
                     format!(r#"<div class="{class}"><a href="{href}" {title}>{element}</a></div>"#);
                 let at = slots[slot];
@@ -489,7 +511,13 @@ mod tests {
             frames,
             metadata,
         };
-        render_media(body, &HashMap::from([(path, image)]), &HashSet::new(), true)
+        render_media(
+            body,
+            &HashMap::from([(path, image)]),
+            &HashSet::new(),
+            true,
+            None,
+        )
     }
 
     fn body(text: &str) -> Body {
@@ -531,7 +559,7 @@ mod tests {
         let path = "1/voice.txt";
         let text = "[sound](/user_uploads/1/voice.txt) ![](/user_uploads/1/voice.txt)";
         let mut missing = body(text);
-        render_media(&mut missing, &HashMap::new(), &HashSet::new(), true).unwrap();
+        render_media(&mut missing, &HashMap::new(), &HashSet::new(), true, None).unwrap();
         assert_eq!(
             missing.html,
             r#"<p><a href="/user_uploads/1/voice.txt">sound</a> ![](/user_uploads/1/voice.txt)</p>"#
@@ -542,6 +570,7 @@ mod tests {
             &HashMap::new(),
             &HashSet::from([path.to_owned()]),
             false,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -592,7 +621,14 @@ mod tests {
             ),
         ] {
             let mut message = body(&text);
-            render_media(&mut message, &HashMap::new(), &HashSet::new(), enabled).unwrap();
+            render_media(
+                &mut message,
+                &HashMap::new(),
+                &HashSet::new(),
+                enabled,
+                None,
+            )
+            .unwrap();
             assert_eq!(message.html.matches("<video ").count(), count);
         }
     }
@@ -732,7 +768,7 @@ mod tests {
         let link = "[a](/user_uploads/1/pic.png)";
         let text = format!("Here !{link} {link} !{link}");
         let mut missing = body(&text);
-        render_media(&mut missing, &HashMap::new(), &HashSet::new(), true).unwrap();
+        render_media(&mut missing, &HashMap::new(), &HashSet::new(), true, None).unwrap();
         assert_eq!(missing.html.matches(&format!("!{link}")).count(), 2);
         let mut image = body(&text);
         let data = Image {
@@ -747,6 +783,7 @@ mod tests {
             &HashMap::from([(path, data)]),
             &HashSet::new(),
             false,
+            None,
         )
         .unwrap();
         assert_eq!(image.html.matches("<img ").count(), 2);
@@ -763,6 +800,7 @@ mod tests {
             &HashMap::new(),
             &HashSet::from(["1/voice.txt".to_owned()]),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -800,7 +838,7 @@ mod tests {
         };
         let images = HashMap::from([("1/a.png", data()), ("1/b.png", data())]);
         let mut image = body("Here [b](/user_uploads/1/b.png) [a](/user_uploads/1/a.png)");
-        render_media(&mut image, &images, &HashSet::new(), true).unwrap();
+        render_media(&mut image, &images, &HashSet::new(), true, None).unwrap();
         let previews = image.html.split_once("</p>\n").unwrap().1;
         assert!(previews.contains("</div><div"));
         assert!(previews.find("title=\"b\"").unwrap() < previews.find("title=\"a\"").unwrap());

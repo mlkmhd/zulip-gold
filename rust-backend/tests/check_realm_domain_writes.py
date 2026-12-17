@@ -335,6 +335,7 @@ def main() -> None:
         "--flag-narrow", action="store_true", help="replay flag updates in a message narrow"
     )
     additional.add_argument("--welcome-message", action="store_true")
+    additional.add_argument("--onboarding-write", action="store_true")
     additional.add_argument("--invite-create", action="store_true")
     additional.add_argument("--video-call-create", action="store_true")
     additional.add_argument("--oauth-video-call", action="store_true")
@@ -490,6 +491,7 @@ def main() -> None:
         or args.flag_narrow
         or args.message_sends
         or args.welcome_message
+        or args.onboarding_write
         or args.channel_email
         or args.realm_user_defaults
         or args.devices
@@ -960,6 +962,13 @@ def main() -> None:
         from check_message_content_write import exercise as exercise_message_edits
 
         flag, routes_map, check = CONFIG, MESSAGE_CONTENT_MAP, exercise_message_edits
+    elif args.onboarding_write:
+        from check_onboarding_write import CONFIG as ONBOARDING_CONFIG
+        from check_onboarding_write import MAP as ONBOARDING_MAP
+        from check_onboarding_write import exercise as exercise_onboarding
+        from check_onboarding_write import onboarding_environment as cache_environment
+
+        flag, routes_map, check = ONBOARDING_CONFIG, ONBOARDING_MAP, exercise_onboarding
     elif args.welcome_message:
         from check_welcome_message import CONFIG as WELCOME_CONFIG
         from check_welcome_message import MAP as WELCOME_MAP

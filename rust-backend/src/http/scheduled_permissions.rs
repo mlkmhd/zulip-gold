@@ -135,6 +135,7 @@ pub(super) async fn check(
     members: &[i32],
     requested: Option<&[i32]>,
     bots: Option<&HashSet<String>>,
+    internal_sender: bool,
 ) -> Result<Decision<DirectPolicy, DirectError>, Error> {
     let people = tx.query(
         "SELECT u.id, u.role, u.is_bot, u.realm_id, u.email,
@@ -155,9 +156,9 @@ pub(super) async fn check(
            ON initiator.usergroup_ptr_id = r.direct_message_initiator_group_id
           AND initiator.is_system_group AND initiator.realm_id = r.id
          WHERE r.id = $1 AND NOT r.deactivated
-           AND (u.id <> $3 OR (u.is_active AND u.realm_id = r.id))
+           AND (u.id <> $3 OR (u.is_active AND (u.realm_id = r.id OR ($4 AND u.is_bot))))
          ORDER BY u.id",
-        &[&realm, &members, &sender],
+        &[&realm, &members, &sender, &internal_sender],
     ).await?;
     if people.len() != members.len() {
         return Ok(Decision::Delegate);

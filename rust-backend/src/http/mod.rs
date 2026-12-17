@@ -106,6 +106,7 @@ pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
 pub mod oauth_video_call;
+pub mod onboarding_write;
 mod profile_field_write;
 #[doc(hidden)]
 pub mod public_settings;
@@ -245,6 +246,7 @@ pub struct UserReadConfig<'a> {
     pub oauth_video_call_policy: Option<oauth_video_call::Policy>,
     pub event_register_policy: Option<event_register::Policy>,
     pub realm_deactivate_policy: Option<realm_deactivate::Policy>,
+    pub onboarding_write_policy: Option<onboarding_write::Policy>,
     pub user_deactivation_cache_manifest: Option<&'a Path>,
     pub user_deactivation_session_cache_prefix: Option<&'a str>,
     pub user_reactivation_cache_manifest: Option<&'a Path>,
@@ -303,6 +305,7 @@ pub struct ScheduledWriteConfig {
     pub max_message_length: usize,
     pub reminder_note_limit: Option<usize>,
     pub inline_image_preview: Option<bool>,
+    pub video_preview_proxy: Option<Arc<crate::markdown_media::VideoPreviewProxy>>,
     pub channels: bool,
     pub cross_realm_bot_emails: Option<Arc<HashSet<String>>>,
     pub realm_urls: Arc<HashMap<i32, String>>,
@@ -348,6 +351,7 @@ pub async fn router_with_user_reads(
     let oauth_video_call_writes = config.oauth_video_call_policy.is_some();
     let event_register = config.event_register_policy.is_some();
     let realm_deactivates = config.realm_deactivate_policy.is_some();
+    let onboarding_writes = config.onboarding_write_policy.is_some();
     if realm_deactivates
         && (config.session.is_none() || config.user_deactivation_cache_manifest.is_none())
     {
@@ -714,6 +718,7 @@ pub async fn router_with_user_reads(
                 || oauth_video_call_writes
                 || event_register
                 || realm_deactivates
+                || onboarding_writes
                 || bot_storage_deletes
                 || bot_storage_updates
                 || navigation_view_posts
@@ -1535,6 +1540,14 @@ pub async fn router_with_user_reads(
         routes = routes.route(bot_settings_write::PATH, write.clone());
         if browser_enabled && web_writes_enabled {
             routes = routes.route(bot_settings_write::SESSION_PATH, write);
+        }
+    }
+    if onboarding_writes {
+        let write = post(user_reads::mark_onboarding_step)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes.route(onboarding_write::PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes.route(onboarding_write::SESSION_PATH, write);
         }
     }
     if realm_deactivates {

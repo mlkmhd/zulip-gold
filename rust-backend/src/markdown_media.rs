@@ -112,17 +112,33 @@ pub fn is_static_url(
     realm_host: Option<&str>,
     policy: &AudioPolicy,
 ) -> Result<bool, Unsupported> {
+    media_is_static(
+        url,
+        realm_host,
+        &policy.static_url,
+        &policy.external_uri_scheme,
+        policy.public_upload_root.as_deref(),
+    )
+}
+
+fn media_is_static(
+    url: &str,
+    realm_host: Option<&str>,
+    static_url: &str,
+    external_uri_scheme: &str,
+    public_upload_root: Option<&str>,
+) -> Result<bool, Unsupported> {
     let clean = |url: &str| {
         url.trim_start_matches(|c| c <= '\u{20}')
             .replace(['\t', '\r', '\n'], "")
     };
     let cleaned = clean(url);
     let parts = split(&cleaned)?;
-    let static_url = clean(&policy.static_url);
-    let static_parts = split(&static_url)?;
-    if (parts.netloc == static_parts.netloc && url.starts_with(&policy.static_url))
+    let cleaned_static_url = clean(static_url);
+    let static_parts = split(&cleaned_static_url)?;
+    if (parts.netloc == static_parts.netloc && url.starts_with(static_url))
         || (Some(parts.netloc) == realm_host
-            && format!("{}://", parts.scheme) == policy.external_uri_scheme)
+            && format!("{}://", parts.scheme) == external_uri_scheme)
     {
         return Ok(true);
     }
@@ -135,7 +151,7 @@ pub fn is_static_url(
     {
         return Ok(true);
     }
-    if let Some(root) = &policy.public_upload_root {
+    if let Some(root) = public_upload_root {
         if !root.ends_with('/') {
             return Err(Unsupported);
         }
@@ -147,10 +163,14 @@ pub fn is_static_url(
 /// Encode the original UTF-8 URL using the existing Camo HMAC-SHA1 protocol.
 /// Disabled Camo preserves the URL even when no key is configured.
 pub fn camo_url(url: &str, policy: &AudioPolicy) -> Result<String, Unsupported> {
-    if policy.camo_uri.is_empty() {
+    camo_source(url, &policy.camo_uri, policy.camo_key.as_deref())
+}
+
+fn camo_source(url: &str, proxy: &str, key: Option<&str>) -> Result<String, Unsupported> {
+    if proxy.is_empty() {
         return Ok(url.to_owned());
     }
-    let key = policy.camo_key.as_ref().ok_or(Unsupported)?.as_bytes();
+    let key = key.ok_or(Unsupported)?.as_bytes();
     let mut block = [0; 64];
     if key.len() > block.len() {
         block[..20].copy_from_slice(&Sha1::from(key).digest().bytes());
@@ -164,7 +184,54 @@ pub fn camo_url(url: &str, policy: &AudioPolicy) -> Result<String, Unsupported> 
     outer.update(&block.map(|byte| byte ^ 0x5c));
     outer.update(&inner.digest().bytes());
     let encoded: String = url.bytes().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!("{}{}/{encoded}", policy.camo_uri, outer.digest()))
+    Ok(format!("{proxy}{}/{encoded}", outer.digest()))
+}
+
+#[cfg(feature = "http")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoPreviewProxy {
+    static_url: String,
+    external_uri_scheme: String,
+    public_upload_root: Option<String>,
+    camo_uri: String,
+    camo_key: Option<String>,
+}
+
+#[cfg(feature = "http")]
+impl VideoPreviewProxy {
+    pub fn from_file(path: &std::path::Path) -> std::io::Result<Self> {
+        let settings: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        let proxy = settings.camo_uri.as_str();
+        if !proxy.is_empty()
+            && (!(proxy.starts_with("https://")
+                || proxy.starts_with("http://")
+                || (proxy.starts_with('/') && !proxy.starts_with("//")))
+                || proxy.chars().any(char::is_control)
+                || !proxy.ends_with('/')
+                || settings.camo_key.is_none())
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Video preview proxy requires a Camo base URL and key",
+            ));
+        }
+        Ok(settings)
+    }
+
+    pub(crate) fn source(&self, url: &str, realm: &str) -> Result<String, Unsupported> {
+        let realm_host = split(realm)?.netloc;
+        if media_is_static(
+            url,
+            Some(realm_host),
+            &self.static_url,
+            &self.external_uri_scheme,
+            self.public_upload_root.as_deref(),
+        )? {
+            return Ok(url.to_owned());
+        }
+        camo_source(url, &self.camo_uri, self.camo_key.as_deref())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
