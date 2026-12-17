@@ -102,6 +102,7 @@ pub mod public_settings;
 mod rate_limit;
 mod read_message;
 mod read_receipts;
+mod realm_asset_write;
 #[doc(hidden)]
 pub mod realm_assets;
 mod realm_cache;
@@ -221,6 +222,7 @@ pub struct UserReadConfig<'a> {
     pub profile_data_writes: bool,
     pub typing_channel_limit: Option<u32>,
     pub realm_asset_policy: Option<realm_assets::Policy>,
+    pub realm_asset_cache_manifest: Option<&'a Path>,
     pub invitation_policy: Option<public_settings::BrandingPolicy>,
     pub invitation_writes: bool,
     pub multiuse_invite_default_minutes: Option<i32>,
@@ -304,6 +306,10 @@ pub async fn router_with_user_reads(
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
     let realm_asset_reads = config.realm_asset_policy.is_some();
+    let realm_asset_writes = config.realm_asset_cache_manifest.is_some();
+    if realm_asset_writes && !realm_asset_reads {
+        return Err("Realm asset writes require the asset presentation policy".into());
+    }
     if realm_asset_reads && !browser_enabled {
         return Err("Realm asset reads require signed Django sessions".into());
     }
@@ -527,6 +533,7 @@ pub async fn router_with_user_reads(
                 || attachment_urls
                 || realm_export_writes
                 || realm_export_deletes
+                || realm_asset_writes
                 || attachment_deletes
                 || attachment_upload_limit.is_some()
                 || group_membership_writes
@@ -1310,6 +1317,18 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(realm_playgrounds::PATH, playgrounds_create.clone())
             .route(realm_playgrounds::DETAIL_PATH, playgrounds_delete.clone());
+    }
+    if realm_asset_writes {
+        let write = axum::routing::delete(user_reads::delete_realm_asset)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(realm_assets::ICON_PATH, write.clone())
+            .route(realm_assets::LOGO_PATH, write.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(realm_assets::ICON_SESSION_PATH, write.clone())
+                .route(realm_assets::LOGO_SESSION_PATH, write);
+        }
     }
     if realm_asset_reads {
         let read = get(user_reads::get_realm_asset);

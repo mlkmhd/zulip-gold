@@ -20,6 +20,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio_postgres::Client;
 
+use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::user_topics::{self, TopicUpdate};
 use super::{
@@ -180,6 +181,7 @@ enum Endpoint {
     UserDirectory,
     ChannelIcon(Option<i64>),
     RealmIcon,
+    RealmAssetWrite,
     RealmLogo,
     SinglePresence,
     RealmPresence,
@@ -228,6 +230,7 @@ enum WriteOperation<'a> {
     WriteMessageInteraction(&'a MessageInteraction),
     RealmDomain(&'a RealmDomainChange),
     RealmUserDefaults(&'a RealmUserDefaultsChange),
+    WriteRealmAsset(&'a RealmAssetChange),
     WriteDevice(DeviceChange),
     WriteApiKey(ApiKeyTarget),
     WritePushToken(&'a PushTokenChange),
@@ -419,6 +422,7 @@ impl Endpoint {
             Self::UserDirectory => "get_members_backend",
             Self::ChannelIcon(_) => "serve_channel_icon",
             Self::RealmIcon => "get_icon_backend",
+            Self::RealmAssetWrite => unreachable!("realm asset writes select the activity name"),
             Self::RealmLogo => "get_logo_backend",
             Self::SinglePresence => "get_presence_backend",
             Self::RealmPresence => "get_statuses_for_realm",
@@ -648,6 +652,7 @@ impl Endpoint {
             | Self::ChannelMutationWrite(_)
             | Self::RealmExportWrite
             | Self::RealmExportDelete
+            | Self::RealmAssetWrite
             | Self::AttachmentDelete
             | Self::AttachmentUpload
             | Self::GroupMembershipWrite
@@ -1055,6 +1060,7 @@ pub(super) struct UserReads {
     directory_rehearsal: Option<Arc<user_directory::Rehearsal>>,
     channel_icon_rehearsal: Option<Arc<channel_icon::Rehearsal>>,
     realm_asset_policy: Option<Arc<realm_assets::Policy>>,
+    realm_asset_cache: Option<Arc<api_key_write::CacheManifest>>,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
     own_subscription_threshold: Option<i64>,
@@ -1197,6 +1203,7 @@ impl UserReads {
                         || settings.channel_mutation_writes
                         || settings.realm_export_queue.is_some()
                         || settings.local_export_delete_root.is_some()
+                        || settings.realm_asset_cache_manifest.is_some()
                         || settings.attachment_delete_config.is_some()
                         || settings.attachment_upload.is_some()
                         || settings.group_membership_writes
@@ -1282,6 +1289,9 @@ impl UserReads {
                 || settings.attachment_upload.is_some() =>
             {
                 return Err("Attachment writes require ZULIP_RUST_AMQP_URL".into());
+            }
+            None if settings.realm_asset_cache_manifest.is_some() => {
+                return Err("Realm asset writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.channel_create_writes || settings.channel_mutation_writes => {
                 return Err("Channel writes require ZULIP_RUST_AMQP_URL".into());
@@ -1417,6 +1427,11 @@ impl UserReads {
             directory_rehearsal: settings.directory_rehearsal.map(Arc::new),
             channel_icon_rehearsal: settings.channel_icon_rehearsal.map(Arc::new),
             realm_asset_policy: settings.realm_asset_policy.map(Arc::new),
+            realm_asset_cache: settings
+                .realm_asset_cache_manifest
+                .map(api_key_write::CacheManifest::load)
+                .transpose()?
+                .map(Arc::new),
             presence_rehearsal: settings.presence_rehearsal.map(Arc::new),
             realm_presence_rehearsal: settings.realm_presence_rehearsal.map(Arc::new),
             own_subscription_threshold: settings.own_subscription_threshold,
@@ -3915,6 +3930,30 @@ pub(super) async fn write_channel_mutation(
     .await
 }
 
+pub(super) async fn delete_realm_asset(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let Ok(form) = Form::parse(request).await else {
+        return realm_asset_write::django_fallback(browser);
+    };
+    let Some(change) = RealmAssetChange::from_form(&form, uri.path().ends_with("/icon")) else {
+        return realm_asset_write::django_fallback(browser);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteRealmAsset(&change), Ok(form))),
+        Some(Endpoint::RealmAssetWrite),
+    )
+    .await
+}
+
 pub(super) async fn upload_attachment(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5405,6 +5444,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteChannelCreate(_) | WriteOperation::WriteRealmExport(_) | WriteOperation::DeleteRealmExport(_) | WriteOperation::DeleteAttachment(_) | WriteOperation::UploadAttachment(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteChannelMutation(change)) => change.activity_name(),
+            Some(WriteOperation::WriteRealmAsset(change)) => change.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_) | WriteOperation::WriteTopicDelete(_)
@@ -5520,6 +5560,7 @@ async fn respond_with_target(
         let mut prepared_export_delete = None;
         let mut prepared_attachment_delete = None;
         let mut prepared_attachment_upload = None;
+        let mut prepared_realm_asset = None;
         let mut message_content_writer = None;
         let mut prepared_message_delete = None;
         let mut prepared_message_content = None;
@@ -5603,6 +5644,15 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteRealmAsset(change)) = write {
+                let manifest = state.realm_asset_cache.as_ref().expect("realm asset cache is configured");
+                let policy = state.realm_asset_policy.as_deref().expect("realm asset policy is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm_asset = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, manifest).await?;
+                if prepared_realm_asset.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5968,6 +6018,15 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteRealmAsset(change)) = write {
+                let manifest = state.realm_asset_cache.as_ref().expect("realm asset cache is configured");
+                let policy = state.realm_asset_policy.as_deref().expect("realm asset policy is configured");
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_realm_asset = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, manifest).await?;
+                if prepared_realm_asset.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -6381,6 +6440,26 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_realm_asset {
+                let activity = state.activity.as_ref().expect("realm asset writes require RabbitMQ");
+                let manifest = state.realm_asset_cache.as_ref().expect("realm asset cache is configured");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                prepared.transaction.commit().await?;
+                manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
+                activity.notify_queues(queues, prepared.event).await.map_err(|error| {
+                    eprintln!("Could not confirm realm asset change for realm {realm_id}: {error}");
+                    ApiError::NotificationUnavailable
+                })?;
+                let extra = if let Some(url) = prepared.icon_url {
+                    let url = serde_json::to_string(&url).expect("icon URL serializes");
+                    format!(",\"icon_url\":{url}")
+                } else {
+                    ignored_parameters(&form, realm_asset_write::LOGO_FIELDS)
+                };
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_attachment_upload {
                 let WriteOperation::UploadAttachment(input) = write else {
                     unreachable!("prepared attachment upload requires a file");
@@ -7446,6 +7525,7 @@ async fn respond_with_target(
                 | WriteOperation::DeleteRealmExport(_)
                 | WriteOperation::DeleteAttachment(_)
                 | WriteOperation::UploadAttachment(_)
+                | WriteOperation::WriteRealmAsset(_)
                 | WriteOperation::WriteGroupMembership(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
@@ -7563,6 +7643,7 @@ async fn respond_with_target(
             Endpoint::RealmExportDelete => realm_export_delete::django_fallback(browser),
             Endpoint::AttachmentDelete => attachment_delete::django_fallback(browser),
             Endpoint::AttachmentUpload => attachment_upload::django_fallback(browser),
+            Endpoint::RealmAssetWrite => realm_asset_write::django_fallback(browser),
             Endpoint::ThumbnailStatus => thumbnail_read::django_fallback(browser),
             Endpoint::AttachmentUrl => {
                 attachment_url::django_fallback(uri.path().starts_with("/json/"))
@@ -7918,6 +7999,7 @@ fn error_response(
             | Endpoint::ChannelMutationWrite(_)
             | Endpoint::RealmExportWrite
             | Endpoint::RealmExportDelete
+            | Endpoint::RealmAssetWrite
             | Endpoint::AttachmentDelete
             | Endpoint::AttachmentUpload
             | Endpoint::GroupMembershipWrite

@@ -24,8 +24,8 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۳۸ از ۱۷۱ عملیات OpenAPI (۸۰٫۷٪) و ۱۴۵ از ۱۹۰ عملیات صریح
-وب (۷۶٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۳۸ از ۱۷۱ عملیات OpenAPI (۸۰٫۷٪) و ۱۴۷ از ۱۹۰ عملیات صریح
+وب (۷۷٫۴٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
@@ -929,10 +929,10 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `PATCH`  | `/api/v1/default_stream_groups/{group_id}/streams` | `zerver.views.streams.update_default_stream_group_streams`                            | Rust آزمایشی با واگذاری به Django | —                            |
 | `GET`    | `/api/v1/messages/summary`                         | `zerver.views.message_summary.get_messages_summary`                                   | Django                     | `intentionally_undocumented` |
 | `PATCH`  | `/api/v1/realm`                                    | `zerver.views.realm.update_realm`                                                     | Django                     | —                            |
-| `DELETE` | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.delete_icon_backend`                                         | Django                     | —                            |
+| `DELETE` | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.delete_icon_backend`                                         | Rust آزمایشی با واگذاری به Django                     | —                            |
 | `GET`    | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.get_icon_backend`                                            | Rust اختیاری               | —                            |
 | `POST`   | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.upload_icon`                                                 | Django                     | —                            |
-| `DELETE` | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.delete_logo_backend`                                         | Django                     | —                            |
+| `DELETE` | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.delete_logo_backend`                                         | Rust آزمایشی با واگذاری به Django                     | —                            |
 | `GET`    | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.get_logo_backend`                                            | Rust اختیاری               | —                            |
 | `POST`   | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.upload_logo`                                                 | Django                     | —                            |
 | `GET`    | `/api/v1/realm/subdomain/{subdomain}`              | `zerver.views.realm.check_subdomain_available`                                        | Django (آزمایش محدود Rust) | —                            |
@@ -1027,10 +1027,10 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/emoji/{emoji_name}`                      | `DELETE`, `POST`         | DELETE در Rust آزمایشی با واگذاری، POST در Django |
 | `/json/realm/filters`                                 | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/filters/{filter_id}`                     | `DELETE`, `PATCH`        | Rust اختیاری، ویرایش با واگذاری                                 |
-| `/json/realm/icon`                                    | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `DELETE` و `POST` در Django              |
+| `/json/realm/icon`                                    | `DELETE`, `GET`, `POST`  | `GET` و `DELETE` در Rust اختیاری، `POST` در Django              |
 | `/json/realm/import/status/{confirmation_key}`        | `GET`                    | Django (مخصوص وب)                                               |
 | `/json/realm/linkifiers`                              | `GET`, `PATCH`           | Rust اختیاری                                                   |
-| `/json/realm/logo`                                    | `DELETE`, `GET`, `POST`  | `GET` در Rust اختیاری، `DELETE` و `POST` در Django              |
+| `/json/realm/logo`                                    | `DELETE`, `GET`, `POST`  | `GET` و `DELETE` در Rust اختیاری، `POST` در Django              |
 | `/json/realm/playgrounds`                             | `POST`                   | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/playgrounds/{playground_id}`             | `DELETE`                 | Rust آزمایشی با واگذاری                                        |
 | `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |

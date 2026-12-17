@@ -44,10 +44,53 @@ impl CacheManifest {
         Ok(manifest)
     }
 
+    pub async fn realm_profiles(
+        &self,
+        transaction: &Transaction<'_>,
+        realm: i32,
+    ) -> Result<Option<(UserCache, Vec<i32>)>, Error> {
+        let rows = transaction
+            .query(
+                "SELECT id,email,delivery_email,api_key,is_bot FROM zulip.zerver_userprofile
+             WHERE realm_id=$1 AND is_active ORDER BY id",
+                &[&realm],
+            )
+            .await?;
+        let mut keys = Vec::with_capacity(rows.len() * 5);
+        let mut recipients = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: i32 = row.try_get("id")?;
+            let email: &str = row.try_get("email")?;
+            if row.try_get::<_, bool>("is_bot")?
+                && self
+                    .cross_realm_bot_emails
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(email))
+            {
+                return Ok(None);
+            }
+            keys.extend(UserCache::profile_keys(
+                id,
+                realm,
+                email,
+                row.try_get("delivery_email")?,
+                row.try_get("api_key")?,
+            ));
+            recipients.push(id);
+        }
+        Ok(Some((UserCache::from_keys(keys), recipients)))
+    }
+
     pub async fn invalidate(&self, cache: &UserCache) -> io::Result<()> {
         let address = self.address;
         let keys = cache.namespaced_keys(&self.key_prefixes);
-        tokio::task::spawn_blocking(move || memcached::delete_keys(address, &keys)).await?
+        tokio::task::spawn_blocking(move || {
+            for batch in keys.chunks(10000) {
+                memcached::delete_keys(address, batch)?;
+            }
+            Ok(())
+        })
+        .await?
     }
 }
 

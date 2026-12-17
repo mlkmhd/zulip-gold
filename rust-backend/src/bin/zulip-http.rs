@@ -776,6 +776,9 @@ async fn user_read_router(
             typing_channel_limit: optional_env("ZULIP_RUST_TYPING_CHANNEL_LIMIT")?
                 .map(|limit| limit.parse())
                 .transpose()?,
+            realm_asset_cache_manifest: env::var_os("ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST")
+                .as_deref()
+                .map(Path::new),
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,

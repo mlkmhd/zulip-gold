@@ -88,6 +88,7 @@ def rust_http_service(
     env.pop("ZULIP_RUST_DJANGO_SECRET_KEY_FILE", None)
     env.pop("ZULIP_RUST_EMOJI_URL_BASE", None)
     env.pop("ZULIP_RUST_REALM_ASSET_POLICY", None)
+    env.pop("ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST", None)
     env.pop("ZULIP_RUST_LOCAL_EXPORT_ORIGINS", None)
     env.pop("ZULIP_RUST_REALM_DOMAIN_WRITES", None)
     env.pop("ZULIP_RUST_REALM_USER_DEFAULT_WRITES", None)

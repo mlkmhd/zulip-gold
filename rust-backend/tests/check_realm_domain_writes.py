@@ -403,6 +403,9 @@ def main() -> None:
     additional.add_argument(
         "--attachment-upload", action="store_true", help="replay ordinary local uploads"
     )
+    additional.add_argument(
+        "--realm-asset-writes", action="store_true", help="replay realm icon and logo resets"
+    )
     args = parser.parse_args()
     root = args.fixture_root.resolve(strict=True)
     validate_local_root(root)
@@ -463,6 +466,7 @@ def main() -> None:
         or args.attachment_urls
         or args.attachment_delete
         or args.attachment_upload
+        or args.realm_asset_writes
         or args.thumbnail_status
     ):
         primary = UserProfile.objects.get(realm__string_id="zulip", delivery_email="iago@zulip.com")
@@ -710,6 +714,13 @@ def main() -> None:
         from check_thumbnail_status_http import thumbnail_environment as cache_environment
 
         flag, routes_map, check = CONFIG, THUMBNAIL_STATUS_MAP, exercise_thumbnail_status
+    elif args.realm_asset_writes:
+        from check_realm_asset_write import CONFIG
+        from check_realm_asset_write import MAP as REALM_ASSET_WRITE_MAP
+        from check_realm_asset_write import assets_environment as cache_environment
+        from check_realm_asset_write import exercise as exercise_realm_asset_writes
+
+        flag, routes_map, check = CONFIG, REALM_ASSET_WRITE_MAP, exercise_realm_asset_writes
     elif args.attachment_upload:
         from check_attachment_upload import CONFIG
         from check_attachment_upload import MAP as ATTACHMENT_UPLOAD_MAP

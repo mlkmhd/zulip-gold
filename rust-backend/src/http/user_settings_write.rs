@@ -301,7 +301,11 @@ impl UserCache {
         Ok(Some(Self { keys }))
     }
 
-    fn profile_keys(
+    pub fn from_keys(keys: Vec<String>) -> Self {
+        Self { keys }
+    }
+
+    pub fn profile_keys(
         user: i32,
         realm: i32,
         email: &str,

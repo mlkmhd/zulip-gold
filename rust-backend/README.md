@@ -2903,6 +2903,19 @@ includes to restore Django routing. Run `tests/check_realm_domain_writes.py
 --channel-email` in the isolated staging fixture to compare response bodies,
 accounting, token creation and reuse, and rollback.
 
+## Reset realm icons and logos through Rust
+
+Configure `ZULIP_RUST_REALM_ASSET_POLICY` and
+`ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST` to enable DELETE on the icon and logo
+endpoints and their `/json/` aliases. A realm administrator can reset the
+icon or a selected day or night logo. The listener updates its source and
+version, keeps the uploaded file available to clients with cached URLs,
+invalidates active profile caches and publishes the updated realm asset.
+
+Use `realm-asset-write-map.conf` with `realm-assets-routes.conf` for staging.
+`check_realm_domain_writes.py --realm-asset-writes` verifies the versions,
+audit records, events, accounting and rollback against Django.
+
 ## Read organization icon and logo redirects through Rust
 
 Set `ZULIP_RUST_REALM_ASSET_POLICY` to a JSON file on the Rust listener.

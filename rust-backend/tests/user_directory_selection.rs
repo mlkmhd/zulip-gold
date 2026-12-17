@@ -337,6 +337,7 @@ async fn verify_tcp(root: &Path) {
         message_interaction_cache_manifest: None,
         default_channels_writes: false,
         realm_asset_policy: None,
+        realm_asset_cache_manifest: None,
         invitation_policy: None,
         invitation_writes: false,
         multiuse_invite_default_minutes: None,

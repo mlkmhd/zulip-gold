@@ -21,6 +21,22 @@ pub struct Policy {
 }
 
 impl Policy {
+    pub(super) fn default_icon(&self, realm: i32, subdomain: &str) -> String {
+        icon_url(
+            realm,
+            subdomain,
+            "G",
+            0,
+            self.enable_gravatar,
+            &self.default_icon_url,
+            &self.public_upload_base,
+        )
+    }
+
+    pub(super) fn default_logo(&self) -> &str {
+        &self.default_logo_url
+    }
+
     pub fn from_file(path: &Path) -> io::Result<Self> {
         let policy: Self = serde_json::from_slice(&std::fs::read(path)?)?;
         if !valid_base(&policy.public_upload_base)
