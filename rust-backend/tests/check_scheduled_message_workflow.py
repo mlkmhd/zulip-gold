@@ -1327,6 +1327,7 @@ def check_accounting(
         try:
             assert not owner.user.translate_emoticons
             link = f"### [file]({owner.user.realm.url}/user_uploads/{file.path_id})\n---\nQuota :rocket: :)\n\nA | B\n--|--\nx|y\n\n    :rocket:"
+            link += "\n~~~text\n<file>\n~~~"
             write("PATCH", detail, upstream, update, content=link)
             row.refresh_from_db()
             assert row.content == link and row.attachment_set.get() == file
@@ -1337,6 +1338,7 @@ def check_accounting(
                 "\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n"
                 "<tbody>\n<tr>\n<td>x</td>\n<td>y</td>\n</tr>\n</tbody>\n</table>"
                 '\n<div class="codehilite"><pre><span></span><code>:rocket:\n</code></pre></div>'
+                '\n\n<div class="codehilite" data-code-language="Text only"><pre><span></span><code>&lt;file&gt;\n</code></pre></div>'
             )
             announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             write("PATCH", detail, upstream, update, to=json.dumps([bot.id]))
@@ -1679,6 +1681,7 @@ def exercise(
             assert not owner.user.translate_emoticons
             caption = f"## ***گزارش*** [فایل](/user_uploads/{attachment.path_id}) و `x`.\n___\n🚀 :rocket: `:rocket:` <3 (:"
             caption += "\n\n\t<h1> & :rocket:\n    **literal**"
+            caption += "\n```text\n:smile: & <x>  \n```"
             created = request(
                 proxy,
                 owner,
@@ -1706,6 +1709,7 @@ def exercise(
                 f"<p>{rocket} {rocket} <code>:rocket:</code> &lt;3 (:</p>"
                 '\n<div class="codehilite"><pre><span></span><code>&lt;h1&gt; &amp; :rocket:\n'
                 "**literal**\n</code></pre></div>"
+                '\n\n<div class="codehilite" data-code-language="Text only"><pre><span></span><code>:smile: &amp; &lt;x&gt;\n</code></pre></div>'
             )
             announce(events, {"op": "add", "scheduled_messages": [row.to_dict()]})
             rendered_edits = []
@@ -1741,6 +1745,37 @@ def exercise(
                 announce(events, {"op": "update", "scheduled_message": row.to_dict()})
             realm_id = owner.user.realm_id
             assert "rocket" not in get_name_keyed_dict_for_active_realm_emoji(realm_id)
+            realm = owner.user.realm
+            previous_language = realm.default_code_block_language
+            try:
+                for path, language in ((WEB, "text"), (API, "")):
+                    realm.default_code_block_language = language
+                    realm.save(update_fields=["default_code_block_language"])
+                    # The normalizer strips Markdown control bytes before
+                    # recognizing a fence and applying the realm's default.
+                    delimiter = "~~\x02~" if language else "~~~"
+                    fenced = f"intro\n{delimiter}\n{document}\n🚀"
+                    response = request(
+                        proxy,
+                        owner,
+                        "PATCH",
+                        f"{path}/{id}",
+                        upstream,
+                        body=urlencode({"content": fenced}),
+                    )
+                    rendered_edits.append(response)
+                    row = ScheduledMessage.objects.get(id=id, sender=owner.user)
+                    assert row.content == fenced and not row.has_attachment
+                    assert not row.attachment_set.exists()
+                    attribute = ' data-code-language="Text only"' if language else ""
+                    assert row.rendered_content == (
+                        f'<p>intro</p>\n<div class="codehilite"{attribute}><pre><span></span><code>{document}\n'
+                        "🚀\n</code></pre></div>"
+                    )
+                    announce(events, {"op": "update", "scheduled_message": row.to_dict()})
+            finally:
+                realm.default_code_block_language = previous_language
+                realm.save(update_fields=["default_code_block_language"])
             custom = RealmEmoji.objects.create(
                 realm=owner.user.realm,
                 author=owner.user,
@@ -1897,7 +1932,7 @@ def exercise(
     snapshot(proxy, owner, [latest], django_address)
     cancel(proxy, owner, events, kept_id)
     snapshot(proxy, owner, [], django_address)
-    assert events.count == (130 if channel_writes else 72 if direct_writes else 16)
+    assert events.count == (134 if channel_writes else 76 if direct_writes else 16)
     print(
         "Scheduled-message composition and rollback passed; "
         f"{events.count} real private owner events and {proxy.requests} TLS requests."

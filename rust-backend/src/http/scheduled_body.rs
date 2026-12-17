@@ -6,6 +6,7 @@ use crate::{
     markdown_code::escape_code,
     markdown_code_blocks::plan_code_block,
     markdown_emphasis::find_emphasis,
+    markdown_fences::{FenceHeader, parse_fence_line},
     markdown_headings::parse_heading,
     markdown_horizontal_rules::parse_horizontal_rule,
     markdown_lists::separator_positions,
@@ -276,6 +277,79 @@ fn indented_code(html: &mut String, lines: &[&str]) -> Option<()> {
     Some(())
 }
 
+// A pair of adjacent fences vanishes before block parsing, so text
+// on either side still belongs to the same table, paragraph or code.
+fn omit_empty_fences<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
+    let mut lines = lines.peekable();
+    let mut active = None;
+    std::iter::from_fn(move || {
+        loop {
+            let line = lines.next()?;
+            if let Some(fence) = active {
+                if line.trim_end_matches(crate::draft_text::is_python_whitespace) == fence {
+                    active = None;
+                }
+            } else if line.starts_with(['`', '~'])
+                && let Some(header) = parse_fence_line(line)
+            {
+                if lines
+                    .next_if(|next| {
+                        next.trim_end_matches(crate::draft_text::is_python_whitespace)
+                            == header.fence
+                    })
+                    .is_some()
+                {
+                    continue;
+                }
+                active = Some(header.fence);
+            }
+            return Some(line);
+        }
+    })
+}
+
+fn fenced_code<'a>(
+    html: &mut String,
+    lines: &mut impl Iterator<Item = &'a str>,
+    header: FenceHeader<'_>,
+    default_language: &str,
+    paragraph: &mut bool,
+) -> Option<()> {
+    let language = header.language.unwrap_or(default_language);
+    let open = match language {
+        "" => "<div class=\"codehilite\">",
+        "text" => "<div class=\"codehilite\" data-code-language=\"Text only\">",
+        "plain" => "<div class=\"codehilite\" data-code-language=\"plain\">",
+        "txt" => "<div class=\"codehilite\" data-code-language=\"txt\">",
+        _ => return None,
+    };
+    let mut code = Vec::new();
+    for row in lines {
+        let row = row.trim_end_matches(crate::draft_text::is_python_whitespace);
+        if row == header.fence {
+            break;
+        }
+        code.push(row);
+    }
+    let joined = code.join("\n");
+    let source = joined.trim_matches('\n');
+    if source.starts_with('\u{feff}') || source.starts_with("::") || source.starts_with("#!") {
+        return None;
+    }
+    if *paragraph {
+        html.push_str("</p>");
+        *paragraph = false;
+    }
+    if !html.is_empty() {
+        html.push('\n');
+    }
+    html.push_str(open);
+    html.push_str("<pre><span></span><code>");
+    html.push_str(&escape_code(source));
+    html.push_str("\n</code></pre></div>");
+    Some(())
+}
+
 // A table's separator controls alignment and never reaches the inline
 // renderer. Only the cells retained by the block parser can claim files.
 fn table(
@@ -352,8 +426,18 @@ impl Body {
         Self::render(content, realm_url, &Emoji::default())
     }
 
+    #[cfg(test)]
     pub fn render(content: String, realm_url: Option<&str>, emoji: &Emoji<'_>) -> Option<Self> {
-        let (html, uploads, markers) = Self::render_blocks(&content, realm_url, emoji)?;
+        Self::render_with_language(content, realm_url, emoji, "")
+    }
+
+    pub fn render_with_language(
+        content: String,
+        realm_url: Option<&str>,
+        emoji: &Emoji<'_>,
+        language: &str,
+    ) -> Option<Self> {
+        let (html, uploads, markers) = Self::render_blocks(&content, realm_url, emoji, language)?;
         Some(Self {
             content,
             html,
@@ -366,6 +450,7 @@ impl Body {
         content: &str,
         realm_url: Option<&str>,
         emoji: &Emoji<'_>,
+        language: &str,
     ) -> Option<(String, BTreeSet<String>, Markers)> {
         let mut html = String::new();
         let mut uploads = BTreeSet::new();
@@ -380,10 +465,16 @@ impl Body {
         } else {
             content.as_bytes()
         };
-        let mut lines = normalized_lines(source)
-            .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"))
-            .peekable();
+        let lines = normalized_lines(source)
+            .map(|line| std::str::from_utf8(line).expect("preserved UTF-8"));
+        let mut lines = omit_empty_fences(lines).peekable();
         while let Some(line) = lines.next() {
+            if line.starts_with(['`', '~'])
+                && let Some(header) = parse_fence_line(line)
+            {
+                fenced_code(&mut html, &mut lines, header, language, &mut paragraph)?;
+                continue;
+            }
             if !paragraph && line.starts_with("    ") {
                 let mut code = vec![line];
                 while let Some(row) = lines.next_if(|row| row.is_empty() || row.starts_with("    "))
@@ -408,8 +499,9 @@ impl Body {
                     return None;
                 }
                 let mut block = line.to_owned();
-                while let Some(row) = lines.next_if(|row| !row.is_empty() && !row.starts_with('#'))
-                {
+                while let Some(row) = lines.next_if(|row| {
+                    !row.is_empty() && !row.starts_with('#') && parse_fence_line(row).is_none()
+                }) {
                     block.push('\n');
                     block.push_str(row);
                 }
@@ -483,6 +575,44 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consumes_literal_fences_and_respects_the_realm_language() {
+        let source = "intro\n```\n\n[doc](/user_uploads/1/a.txt)  \n<x> & :smile: \n```\nEnd";
+        assert!(
+            Body::render_with_language(source.into(), None, &Emoji::default(), "python").is_none()
+        );
+        let body =
+            Body::render_with_language(source.into(), None, &Emoji::default(), "text").unwrap();
+        assert_eq!(
+            body.html,
+            concat!(
+                "<p>intro</p>\n<div class=\"codehilite\" data-code-language=\"Text only\"><pre><span></span><code>",
+                "[doc](/user_uploads/1/a.txt)\n&lt;x&gt; &amp; :smile:\n</code></pre></div>\n<p>End</p>"
+            )
+        );
+        assert!(body.uploads.is_empty());
+        assert_eq!(body.content, source);
+        assert!(Body::parse("```python\nprint(12)\n```", 10000).is_none());
+        assert!(Body::parse("```\n#!/bin/bash\n```", 10000).is_none());
+    }
+
+    #[test]
+    fn drops_empty_fences_before_blocks_and_closes_at_end_of_input() {
+        assert_eq!(
+            Body::parse("a\n~~~\n~~~\nb", 1000).unwrap().html,
+            "<p>a<br>\nb</p>"
+        );
+        let with_empty = Body::parse("a|b\n--|--\nx|y\n```\n```\nd|e", 1000).unwrap();
+        assert_eq!(
+            with_empty.html,
+            Body::parse("a|b\n--|--\nx|y\nd|e", 1000).unwrap().html
+        );
+        assert_eq!(
+            Body::parse("~~~~\n~~~\nhello", 1000).unwrap().html,
+            "<div class=\"codehilite\"><pre><span></span><code>~~~\nhello\n</code></pre></div>"
+        );
+    }
 
     #[test]
     fn preserves_literal_code_and_excludes_its_links_and_markers() {

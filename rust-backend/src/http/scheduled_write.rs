@@ -310,9 +310,9 @@ impl ScheduledWrite {
         };
         let emoji = match &self.config.emoji {
             Some(catalog) => {
-                // Removing Markdown control bytes may create new names
+                // Removing Markdown control bytes may create new names or emoticons
                 // that were absent when Django selected its DB snapshot.
-                if content.contains(':') && content.contains(['\x02', '\x03']) {
+                if content.contains([':', ';', '<']) && content.contains(['\x02', '\x03']) {
                     return Ok(Preparation::Delegate);
                 }
                 catalog
@@ -321,12 +321,28 @@ impl ScheduledWrite {
             }
             None => Default::default(),
         };
+        // Whitespace normalization can join a fence split by control bytes.
+        let language = if content.contains("```")
+            || content.contains("~~~")
+            || content.contains(['\x02', '\x03'])
+        {
+            transaction
+                .query_one(
+                    "SELECT default_code_block_language FROM zulip.zerver_realm WHERE id = $1",
+                    &[&realm],
+                )
+                .await?
+                .try_get::<_, String>(0)?
+        } else {
+            String::new()
+        };
         // Absolute upload links use the authenticated realm's canonical
         // origin. The proxy host and its TLS scheme may be different.
-        let Some(body) = Body::render(
+        let Some(body) = Body::render_with_language(
             content,
             self.config.realm_urls.get(&realm).map(String::as_str),
             &emoji,
+            &language,
         ) else {
             return Ok(Preparation::Delegate);
         };

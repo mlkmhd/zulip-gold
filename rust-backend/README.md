@@ -838,7 +838,12 @@ count exceeds 4096 go to Django.
 Four leading spaces or a tab at the start of a block can introduce
 plain code. Rust inserts list separators before expanding tabs and
 escapes the code without expanding emoji or claiming document links.
-Language headers, shebangs and fenced code still go to Django.
+Backtick and tilde fences also support plain code. An untagged fence
+uses the authenticated realm's `default_code_block_language`. The
+writer reads it from `zerver_realm` when the source includes a possible
+fence. The empty language, `text`, `txt` and `plain` are supported.
+Other languages, shebangs, highlighting headers and special fences
+such as spoilers still go to Django.
 For each custom linkifier, Rust checks for a mandatory `#` or `-`
 in the literal prefix of its pattern. Heading delimiters, horizontal
 rules and table separators are removed before this check. If a linkifier
@@ -881,8 +886,9 @@ nginx forwards unsupported shapes to Django. Checks that depend on the
 account or locked job run after authentication and before charging quota
 or publishing activity. Run the [private rehearsal](#rehearse-scheduled-message-writes-reads-and-rollback)
 with `--direct-writes` on an exclusive disposable database. It temporarily
-changes DM policies, toggles the sender's emoticon setting, and adds a
-ticket linkifier and a custom emoji in the synthetic realm. It restores
+changes DM policies and the default code block language, toggles the
+sender's emoticon setting, and adds a ticket linkifier and a custom
+emoji in the synthetic realm. It restores
 these settings on exit. Start with emoticon translation off for Hamlet.
 Use a realm with one active generic bot and no
 pending messages for the bot. The group rejection cases need an unused

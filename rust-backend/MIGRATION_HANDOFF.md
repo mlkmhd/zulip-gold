@@ -13923,3 +13923,35 @@ as code, local medians over 24 warmed samples per route were 15.95 ms
 for Rust and 32.52 ms for Django on creation. Browser edits measured
 15.32 ms and 36.33 ms respectively. The benchmark checked upstream
 selection, HTML, the document claim and the private event.
+
+### Plain fenced code in scheduled messages
+
+Backtick and tilde fences use the realm language when the opening line
+has no tag. The listener supports the empty language and explicit
+`text`, `txt` and `plain` tags. It reads the current setting even if
+the fence only becomes contiguous after whitespace normalization
+removes a Markdown control character. More languages and special
+fence handlers still require Django.
+
+A seeded comparison found 43 discrepancies involving adjacent empty
+fences. Removing those pairs before block parsing preserved the
+surrounding tables and indented code blocks. After that change, all
+4721 supported inputs of 5224 matched the reference renderer. A
+repeat of the indented code corpus matched 4183 of 4624 inputs. The
+rest delegated.
+
+In the final rehearsal, the browser edit tested a split delimiter
+with a text default. The API edit reset the default and retained an
+unclosed fence. Neither claimed the literal upload link inside the
+code. The fixture restored the original realm setting. The run covered
+424 TLS requests, 134 private events and rollback. The separate 45
+request replay recorded one Redis charge and one activity message for
+each request and 24 successful write events. Both Clippy runs, 359
+Rust tests (17 ignored), focused lint and type checks and 311 serial
+Django tests passed.
+
+The local benchmark checked upstream selection, rendered code and
+private notifications with an absolute upload link repeated inside
+a fence. Across 24 warmed samples per route, median creation times
+were 18.15 ms for Rust and 40.96 ms for Django. Browser edits took
+17.39 ms and 43.05 ms respectively.
