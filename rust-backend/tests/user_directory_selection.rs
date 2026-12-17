@@ -316,6 +316,7 @@ async fn verify_tcp(root: &Path) {
         group_deactivate_writes: false,
         group_create_writes: false,
         channel_create_writes: false,
+        channel_mutation_writes: false,
         group_membership_writes: false,
         realm_playground_writes: false,
         channel_folder_writes: false,

@@ -2045,6 +2045,26 @@ Use the staging `invitation-write-map.conf` and
 [private replay arguments](#update-topic-visibility-through-rust).
 Remove the route include and reload nginx to restore Django.
 
+## Update or archive channels through Rust
+
+Enable `ZULIP_RUST_CHANNEL_MUTATION_WRITES=1` for `PATCH` and `DELETE`
+on `/api/v1/streams/{id}` and for `DELETE /api/v1/streams/{id}/icon`,
+including the `/json/` aliases. The listener checks channel administration
+permissions. It updates a single folder, description, default push setting
+or topic policy, and can clear the icon. It archives channels without
+announcement or default-channel dependencies in realms with channel event
+messages disabled. Archiving deactivates the channel email addresses and
+refreshes cached attachment visibility on subsequent reads.
+
+The database commits before the listener publishes stream events. The
+archive update precedes the stream deletion event. Django handles other
+settings, image uploads and the archive cases that need additional actions.
+Use `channel-mutation-write-map.conf` with `channel-details-routes.conf`
+and `channel-icon-routes.conf` in staging. This map enables writes and can
+replace the two read maps for the mutation rehearsal.
+Run `check_realm_domain_writes.py --channel-mutations` to compare both
+aliases, database changes, rejected CSRF, events, accounting and rollback.
+
 ## Create channels through Rust
 
 Enable `ZULIP_RUST_CHANNEL_CREATE_WRITES=1` to handle
@@ -2056,7 +2076,7 @@ recipient, administering group and audit record in one PostgreSQL transaction.
 It then publishes the full creation event to users with channel metadata access.
 
 Django handles requests with subscribers, custom permission groups, web-public
-visibility, custom retention or descriptions that require realm linkifiers.
+visibility, custom retention or descriptions outside the simple ASCII Markdown subset.
 Use `channel-create-write-map.conf` and `channel-create-write-routes.conf` for the
 private staging realm. The `--channel-create` replay compares the two aliases,
 PostgreSQL rows, permission rejection, quota, activity, events and rollback

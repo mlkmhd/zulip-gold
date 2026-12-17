@@ -258,7 +258,10 @@ impl Change {
 }
 
 pub(super) fn render_description(raw: &str) -> Option<(String, String)> {
-    if raw.chars().count() > 1024 || raw.contains(['\0', '@', '#', '\r']) {
+    if raw.len() > 1024
+        || !raw.is_ascii()
+        || raw.contains(['\0', '@', '#', '\r', ':', '<', '>', '[', ']'])
+    {
         return None;
     }
     let description = raw.replace('\n', " ");

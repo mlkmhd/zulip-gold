@@ -23,6 +23,7 @@ mod bot_storage;
 mod channel_create_write;
 pub mod channel_details;
 mod channel_email;
+mod channel_mutation_write;
 mod device_write;
 mod push_registration_write;
 mod push_token_write;
@@ -199,6 +200,7 @@ pub struct UserReadConfig<'a> {
     pub group_deactivate_writes: bool,
     pub group_create_writes: bool,
     pub channel_create_writes: bool,
+    pub channel_mutation_writes: bool,
     pub group_membership_writes: bool,
     pub realm_playground_writes: bool,
     pub channel_folder_writes: bool,
@@ -407,6 +409,7 @@ pub async fn router_with_user_reads(
     let group_deactivate_writes = config.group_deactivate_writes;
     let group_create_writes = config.group_create_writes;
     let channel_create_writes = config.channel_create_writes;
+    let channel_mutation_writes = config.channel_mutation_writes;
     let group_membership_writes = config.group_membership_writes;
     let realm_playground_writes = config.realm_playground_writes;
     let linkifier_writes = config.linkifier_cache_manifest.is_some();
@@ -492,6 +495,7 @@ pub async fn router_with_user_reads(
                 || group_deactivate_writes
                 || group_create_writes
                 || channel_create_writes
+                || channel_mutation_writes
                 || group_membership_writes
                 || realm_playground_writes
                 || linkifier_writes
@@ -1086,6 +1090,21 @@ pub async fn router_with_user_reads(
         routes = routes
             .route(single_presence::PATH, read.clone())
             .route(single_presence::SESSION_PATH, read);
+    }
+    if channel_mutation_writes {
+        let details = axum::routing::patch(user_reads::write_channel_mutation)
+            .delete(user_reads::write_channel_mutation)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        let delete_icon = axum::routing::delete(user_reads::write_channel_mutation)
+            .layer(DefaultBodyLimit::max(form::FORM_BODY_LIMIT));
+        routes = routes
+            .route(channel_details::PATH, details.clone())
+            .route("/api/v1/streams/{id}/icon", delete_icon.clone());
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route(channel_details::SESSION_PATH, details)
+                .route("/json/streams/{id}/icon", delete_icon);
+        }
     }
     if channel_icon_rehearsal {
         let read = get(user_reads::get_channel_icon);

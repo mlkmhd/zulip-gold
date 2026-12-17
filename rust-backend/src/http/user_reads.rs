@@ -37,6 +37,7 @@ use super::{
     channel_icon::{self, Selection as IconSelection},
     channel_id,
     channel_members::{self, Outcome as ChannelMembers},
+    channel_mutation_write::{self, Change as ChannelMutationChange},
     channel_topics, custom_profile_fields,
     database::Database,
     default_channels_write::{
@@ -142,6 +143,7 @@ enum Endpoint {
     GroupDeactivateWrite,
     GroupCreateWrite,
     ChannelCreateWrite,
+    ChannelMutationWrite(bool),
     GroupMembershipWrite,
     RealmPlaygrounds,
     RealmEmoji,
@@ -223,6 +225,7 @@ enum WriteOperation<'a> {
     WriteGroupDeactivate(i64),
     WriteGroupCreate(&'a GroupCreateChange),
     WriteChannelCreate(&'a ChannelCreateChange),
+    WriteChannelMutation(&'a ChannelMutationChange),
     WriteGroupMembership(&'a GroupMembershipChange),
     RealmPlayground(&'a RealmPlaygroundChange),
     RealmLinkifier(&'a RealmLinkifierChange),
@@ -359,6 +362,9 @@ impl Endpoint {
             Self::GroupDeactivateWrite => "deactivate_user_group",
             Self::GroupCreateWrite => "add_user_group",
             Self::ChannelCreateWrite => "create_channel",
+            Self::ChannelMutationWrite(_) => {
+                unreachable!("channel mutation selects its activity name")
+            }
             Self::GroupMembershipWrite => "update_user_group_backend",
             Self::DeviceWrite | Self::PushTokenWrite => {
                 unreachable!("device writes select the activity name")
@@ -612,6 +618,7 @@ impl Endpoint {
             | Self::GroupDeactivateWrite
             | Self::GroupCreateWrite
             | Self::ChannelCreateWrite
+            | Self::ChannelMutationWrite(_)
             | Self::GroupMembershipWrite
             | Self::DeviceWrite
             | Self::PushTokenWrite
@@ -1151,6 +1158,7 @@ impl UserReads {
                         || settings.group_deactivate_writes
                         || settings.group_create_writes
                         || settings.channel_create_writes
+                        || settings.channel_mutation_writes
                         || settings.group_membership_writes
                         || settings.message_interaction_cache_manifest.is_some()
                         || settings.user_status_writes
@@ -1224,8 +1232,8 @@ impl UserReads {
             None if settings.group_membership_writes => {
                 return Err("User group membership writes require ZULIP_RUST_AMQP_URL".into());
             }
-            None if settings.channel_create_writes => {
-                return Err("Channel creation requires ZULIP_RUST_AMQP_URL".into());
+            None if settings.channel_create_writes || settings.channel_mutation_writes => {
+                return Err("Channel writes require ZULIP_RUST_AMQP_URL".into());
             }
             None if settings.group_create_writes => {
                 return Err("User group creation requires ZULIP_RUST_AMQP_URL".into());
@@ -3771,6 +3779,40 @@ pub(super) async fn write_typing(
     typing_from_request(state, peer, request, None).await
 }
 
+pub(super) async fn write_channel_mutation(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let deleting = request.method() == Method::DELETE;
+    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+    let browser = uri.path().starts_with("/json/");
+    let icon = uri.path().ends_with("/icon");
+    let Ok(form) = Form::parse(request).await else {
+        return channel_mutation_write::django_fallback(browser, icon);
+    };
+    let Some(change) = id
+        .parse()
+        .ok()
+        .and_then(|id| ChannelMutationChange::from_form(id, &form, deleting, icon))
+    else {
+        return channel_mutation_write::django_fallback(browser, icon);
+    };
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        Some((WriteOperation::WriteChannelMutation(&change), Ok(form))),
+        Some(Endpoint::ChannelMutationWrite(icon)),
+    )
+    .await
+}
+
 pub(super) async fn write_channel_create(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -5129,6 +5171,7 @@ async fn respond_with_target(
             Some(WriteOperation::WriteDevice(change)) => change.activity_name(),
             Some(WriteOperation::WriteApiKey(target)) => target.activity_name(),
             Some(WriteOperation::WriteChannelCreate(_)) => endpoint.activity_name(),
+            Some(WriteOperation::WriteChannelMutation(change)) => change.activity_name(),
             Some(WriteOperation::WriteGroupSubgroups(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteGroupDeactivate(_)) => endpoint.activity_name(),
             Some(WriteOperation::WriteMessageContent(_) | WriteOperation::WriteMessageDelete(_) | WriteOperation::WriteTopicDelete(_)
@@ -5236,6 +5279,7 @@ async fn respond_with_target(
         let mut prepared_group_deactivate = None;
         let mut prepared_group_create = None;
         let mut prepared_channel_create = None;
+        let mut prepared_channel_mutation = None;
         let mut message_content_writer = None;
         let mut prepared_message_delete = None;
         let mut prepared_message_content = None;
@@ -5319,6 +5363,13 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteChannelMutation(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_channel_mutation = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_channel_mutation.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5623,6 +5674,13 @@ async fn respond_with_target(
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_group_deactivate = group_deactivate_write::Prepared::prepare(writer.transaction().await?, user.id, user.realm_id, group).await?;
                 if prepared_group_deactivate.is_none() {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+            } else if let Some(WriteOperation::WriteChannelMutation(change)) = write {
+                let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
+                prepared_channel_mutation = change.prepare(writer.transaction().await?, user.id, user.realm_id).await?;
+                if prepared_channel_mutation.is_none() {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -5962,6 +6020,23 @@ async fn respond_with_target(
             return Err(ApiError::BotRequired);
         }
         if let (Some(write), Some(form)) = (write, form) {
+            if let Some(prepared) = prepared_channel_mutation {
+                let WriteOperation::WriteChannelMutation(change) = write else {
+                    unreachable!("prepared channel mutation requires a write");
+                };
+                let activity = state.activity.as_ref().expect("channel writes require RabbitMQ");
+                let queues = activity.notification_queues(realm_id, &prepared.recipients)
+                    .await.ok_or(ApiError::NotificationUnavailable)?;
+                prepared.transaction.commit().await?;
+                for event in prepared.events {
+                    activity.notify_queues(queues.clone(), event).await.map_err(|error| {
+                        eprintln!("Could not confirm channel mutation for realm {realm_id}: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
+                let extra = change.ignored_parameters(&form);
+                return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
+            }
             if let Some(prepared) = prepared_channel_create {
                 let activity = state.activity.as_ref().expect("channel creation requires RabbitMQ");
                 let queues = activity.notification_queues(realm_id, &prepared.recipients)
@@ -6932,6 +7007,7 @@ async fn respond_with_target(
                 | WriteOperation::WriteGroupDeactivate(_)
                 | WriteOperation::WriteGroupCreate(_)
                 | WriteOperation::WriteChannelCreate(_)
+                | WriteOperation::WriteChannelMutation(_)
                 | WriteOperation::WriteGroupMembership(_)
                 | WriteOperation::ChannelFolder(_)
                 | WriteOperation::ProfileField(_)
@@ -7037,6 +7113,9 @@ async fn respond_with_target(
             Endpoint::GroupDeactivateWrite => group_deactivate_write::django_fallback(browser),
             Endpoint::GroupCreateWrite => group_create_write::django_fallback(browser),
             Endpoint::ChannelCreateWrite => channel_create_write::django_fallback(browser),
+            Endpoint::ChannelMutationWrite(icon) => {
+                channel_mutation_write::django_fallback(browser, icon)
+            }
             Endpoint::GroupMembershipWrite => group_membership_write::django_fallback(browser),
             Endpoint::RealmPlaygrounds => realm_playgrounds::django_fallback(browser),
             Endpoint::ChannelFolders => channel_folder_write::django_fallback(browser),
@@ -7349,7 +7428,7 @@ async fn directory_fields(
     Ok(format!("\"members\":{body}{extra}"))
 }
 
-fn ignored_parameters(form: &Form, processed: &[&str]) -> String {
+pub(super) fn ignored_parameters(form: &Form, processed: &[&str]) -> String {
     let ignored = form.ignored_parameters(processed);
     if ignored.is_empty() {
         return String::new();
@@ -7387,6 +7466,7 @@ fn error_response(
             | Endpoint::GroupDeactivateWrite
             | Endpoint::GroupCreateWrite
             | Endpoint::ChannelCreateWrite
+            | Endpoint::ChannelMutationWrite(_)
             | Endpoint::GroupMembershipWrite
             | Endpoint::DeviceWrite
             | Endpoint::MessageContentWrite

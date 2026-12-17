@@ -741,6 +741,7 @@ async fn user_read_router(
             group_deactivate_writes: enabled("ZULIP_RUST_GROUP_DEACTIVATE_WRITES")?,
             group_create_writes: enabled("ZULIP_RUST_GROUP_CREATE_WRITES")?,
             channel_create_writes: enabled("ZULIP_RUST_CHANNEL_CREATE_WRITES")?,
+            channel_mutation_writes: enabled("ZULIP_RUST_CHANNEL_MUTATION_WRITES")?,
             group_membership_writes: enabled("ZULIP_RUST_GROUP_MEMBERSHIP_WRITES")?,
             realm_playground_writes: enabled("ZULIP_RUST_REALM_PLAYGROUND_WRITES")?,
             channel_folder_writes: enabled("ZULIP_RUST_CHANNEL_FOLDER_WRITES")?,
