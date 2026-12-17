@@ -269,7 +269,18 @@ def exercise(
         assert proxy.request("POST", admin.host, admin.basic, f"{API}/create")[0] == 502
         assert counters[admin.id].sample().arrival == before.arrival
         proxy.disable_route(ROUTES)
-        ready(proxy.django_address)
+        consecutive = 0
+
+        def restored() -> bool:
+            nonlocal consecutive
+            available = all(
+                proxy.request("POST", admin.host, {}, f"{path}/create")[0] in {401, 403}
+                for path in (API, WEB)
+            )
+            consecutive = consecutive + 1 if available else 0
+            return consecutive >= 3
+
+        wait_until(restored, timeout=30)
         add(API, proxy.django_address, "rollback")
         events.assert_empty()
         activity.assert_empty()
