@@ -4,7 +4,7 @@
 
 A fork of [Zulip](https://github.com/zulip/zulip) with a redesigned web interface, more control over regional display settings, and new options for channel pictures and reaction notifications.
 
-**Rust backend migration is in progress.** Standalone Rust HTTP is verified for **29.8% of the OpenAPI inventory** and **25.8% of the explicit web operation inventory**. Django remains the default. [See how we measure progress](https://github.com/mlkmhd/zulip-gold/blob/main/README.md#backend-migration-python-and-rust).
+**Rust backend migration is in progress.** Standalone Rust HTTP is verified for **97.1% of the OpenAPI inventory** and **96.3% of the explicit web operation inventory**. Django remains the default. [See how we measure progress](https://github.com/mlkmhd/zulip-gold/blob/main/README.md#backend-migration-python-and-rust).
 
 [![The modern Zulip web interface in dark mode, with a custom channel picture, incoming and outgoing message bubbles, and emoji reactions](https://raw.githubusercontent.com/mlkmhd/zulip-gold/main/docs/_static/zulip-fork-dark.png)](https://github.com/mlkmhd/zulip-gold/blob/main/docs/_static/zulip-fork-dark.png)
 
@@ -25,12 +25,12 @@ _The Modern interface in dark mode, showing a sample launch-planning conversatio
 
 Zulip Gold is migrating its backend from Python/Django to Rust in stages. Django remains the default and the reference for compatibility. Django can call Rust through a Python extension for selected tasks while still handling those requests. An opt-in Rust HTTP service can handle some operations directly.
 
-These figures reflect isolated verification for [Zulip Gold 13.2.3](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.3). The previous release, [13.2.2](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.2), recorded 42 OpenAPI and 41 web operations. Deployment still requires explicit routing.
+These figures reflect isolated verification for [Zulip Gold 13.2.4](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.4). The previous release, [13.2.3](https://github.com/mlkmhd/zulip-gold/releases/tag/13.2.3), recorded 51 OpenAPI and 49 web operations. Deployment still requires explicit routing.
 
-| Verified standalone Rust HTTP coverage |        Operations |
-| -------------------------------------- | ----------------: |
-| OpenAPI inventory                      | 51 of 171 (29.8%) |
-| Explicit web operation inventory       | 49 of 190 (25.8%) |
+| Verified standalone Rust HTTP coverage |         Operations |
+| -------------------------------------- | -----------------: |
+| OpenAPI inventory                      | 166 of 171 (97.1%) |
+| Explicit web operation inventory       | 183 of 190 (96.3%) |
 
 These inventories overlap, so the counts should not be added. They exclude Rust code called from Django and do not measure how much of the whole backend has migrated.
 
