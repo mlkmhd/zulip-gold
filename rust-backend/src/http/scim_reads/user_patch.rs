@@ -6,7 +6,7 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio_postgres::{Error, Row, Transaction};
 
@@ -15,6 +15,7 @@ use super::{
     group_write::{PatchOperation, lock_realm},
     read_user, respond,
 };
+use crate::draft_text::is_python_whitespace;
 use crate::http::{
     password_api_key::standard_email,
     user_deactivate,
@@ -26,14 +27,30 @@ const MAX_BODY_BYTES: usize = 4096;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct PutActive {
+struct Put {
     schemas: [String; 1],
     id: Option<Value>,
     user_name: String,
-    active: bool,
+    active: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_name")]
+    name: Option<PutName>,
 }
 
-impl PutActive {
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct PutName {
+    formatted: String,
+    given_name: String,
+    family_name: String,
+}
+
+fn deserialize_name<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PutName>, D::Error> {
+    PutName::deserialize(deserializer).map(Some)
+}
+
+impl Put {
     fn parse(body: &[u8], id: i32) -> Option<Self> {
         let document: Self = serde_json::from_slice(body).ok()?;
         if document.schemas[0] != USER_SCHEMA
@@ -48,25 +65,42 @@ impl PutActive {
         }
         Some(document)
     }
+
+    fn change(&self, name_formatted: bool) -> Option<(Change, bool)> {
+        match (&self.name, self.active) {
+            (None, Some(active)) => Some((Change::Active(active), false)),
+            (Some(name), active @ (None | Some(false))) => {
+                let change = if name_formatted {
+                    Change::name(&name.formatted)?
+                } else {
+                    let full = format!("{} {}", name.given_name, name.family_name);
+                    Change::name(full.trim_matches(is_python_whitespace))?
+                };
+                Some((change, active.is_some()))
+            }
+            _ => None,
+        }
+    }
 }
 
-enum Change<'a> {
-    Name(&'a str),
+enum Change {
+    Name(String),
     Active(bool),
 }
 
-impl<'a> Change<'a> {
-    fn parse(operation: &'a PatchOperation) -> Option<Self> {
+impl Change {
+    fn name(raw: &str) -> Option<Self> {
+        let name = supported_name(raw)?;
+        (raw.is_empty() || !name.is_empty()).then(|| Self::Name(name.to_owned()))
+    }
+
+    fn parse(operation: &PatchOperation) -> Option<Self> {
         if !operation.op.eq_ignore_ascii_case("replace") {
             return None;
         }
         let value = operation.value.as_ref()?;
         match operation.path.as_str() {
-            "name.formatted" => {
-                let raw_name = value.as_str()?;
-                let name = supported_name(raw_name)?;
-                (raw_name.is_empty() || !name.is_empty()).then_some(Self::Name(name))
-            }
+            "name.formatted" => Self::name(value.as_str()?),
             "active" => Some(Self::Active(value.as_bool()?)),
             _ => None,
         }
@@ -101,21 +135,22 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let operation;
-    let (change, existing_email) = if parts.method == Method::PUT {
-        let Some(document) = PutActive::parse(&body, id) else {
+    let (change, existing_email, require_inactive) = if parts.method == Method::PUT {
+        let Some(document) = Put::parse(&body, id) else {
             return fallback();
         };
-        (Change::Active(document.active), Some(document.user_name))
+        let Some((change, require_inactive)) = document.change(policy.name_formatted) else {
+            return fallback();
+        };
+        (change, Some(document.user_name), require_inactive)
     } else {
         let Some(patch) = PatchOperation::parse(&body) else {
             return fallback();
         };
-        operation = patch;
-        let Some(change) = Change::parse(&operation) else {
+        let Some(change) = Change::parse(&patch) else {
             return fallback();
         };
-        (change, None)
+        (change, None, false)
     };
     let deactivation = state
         .users
@@ -154,6 +189,9 @@ pub(super) async fn update(
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
         return unavailable();
     };
+    if active && require_inactive {
+        return rollback(tx).await;
+    }
     let deactivating = active && matches!(change, Change::Active(false));
     let update = match change {
         Change::Name(name) => {
@@ -174,7 +212,7 @@ pub(super) async fn update(
                     return rollback(tx).await;
                 }
                 let Ok((keys, recipients, event)) =
-                    write_name(&tx, &profile, policy.realm_id, None, name).await
+                    write_name(&tx, &profile, policy.realm_id, None, &name).await
                 else {
                     return unavailable();
                 };
@@ -297,4 +335,30 @@ async fn lock_profile(
         &[&policy.realm_id, &id],
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn put_name_uses_the_configured_scim_name_fields() {
+        let body = br#"{
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "test@example.test", "active": false,
+            "name": {"formatted": "Display Name", "givenName": "First", "familyName": "Last"}
+        }"#;
+        let document = Put::parse(body, 19).unwrap();
+        assert!(
+            matches!(document.change(true), Some((Change::Name(name), true)) if name == "Display Name")
+        );
+        assert!(
+            matches!(document.change(false), Some((Change::Name(name), true)) if name == "First Last")
+        );
+        let invalid = br#"{
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "test@example.test", "active": false, "name": null
+        }"#;
+        assert!(Put::parse(invalid, 19).is_none());
+    }
 }

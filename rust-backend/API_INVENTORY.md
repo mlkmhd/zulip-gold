@@ -71,6 +71,7 @@
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM](README.md#stage-explicit-scim-501-responses)،
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
+[تغییر نام نمایشی کاربران SCIM با PUT](README.md#stage-scim-profile-names-through-put)،
 [فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
 [غیرفعال‌سازی حساب SCIM](README.md#stage-scim-user-deactivation)،
 [تغییر وضعیت حساب SCIM با PUT](README.md#stage-scim-active-updates-with-put)،

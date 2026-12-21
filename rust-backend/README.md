@@ -9918,6 +9918,15 @@ viewers as Django. Changes to active accounts that send a private message,
 unique-name policies and other profile mutations use Django. Remove both
 nginx includes and unset the switch to roll back.
 
+### Stage SCIM profile names through PUT
+
+Use the same profile-name manifest and nginx includes for ordinary
+`PUT /scim/v2/Users/{id}` requests with the current `userName`.
+Rust applies the configured formatted or separate-name fields to an
+inactive account. A document can omit `active` or retain `active: false`.
+Django handles combined name and lifecycle changes that change account
+status, and name changes that require a private notification.
+
 ### Stage SCIM user reactivation
 
 Export the staging policy with `export_rust_scim_reads --user-reactivation`
