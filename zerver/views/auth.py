@@ -65,6 +65,7 @@ from zerver.lib.realm_icon import realm_icon_url
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
 from zerver.lib.rust_jwt import try_verify_jwt_email
+from zerver.lib.rust_password_reset import password_reset_token_generator
 from zerver.lib.sessions import set_expirable_session_var
 from zerver.lib.subdomains import (
     get_subdomain,
@@ -1348,11 +1349,17 @@ def password_reset(request: HttpRequest) -> HttpResponse:
         redirect_url = reverse("realm_redirect", query={"next": reverse("password_reset")})
         return HttpResponseRedirect(redirect_url)
 
+    options = (
+        {"token_generator": password_reset_token_generator}
+        if password_reset_token_generator is not None
+        else {}
+    )
     try:
         response = DjangoPasswordResetView.as_view(
             template_name="zerver/reset.html",
             form_class=ZulipPasswordResetForm,
             success_url="/accounts/password/reset/done/",
+            **options,
         )(request)
     except RateLimitedError as e:
         assert e.secs_to_freedom is not None

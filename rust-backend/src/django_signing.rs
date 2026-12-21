@@ -46,6 +46,28 @@ pub(crate) fn sign_session_payload(
 }
 
 #[cfg(feature = "python")]
+pub(crate) fn sign_password_reset_payload(
+    salt: &[u8],
+    secret: &str,
+    timestamp: &str,
+    payload: &[u8],
+) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let key = derive_key(salt, secret);
+    let digest = mac(&key, payload).finalize().into_bytes();
+    let mut token = String::with_capacity(timestamp.len() + 1 + digest.len());
+    token.push_str(timestamp);
+    token.push('-');
+    // Django retains one hex digit per digest byte for password reset links.
+    token.extend(
+        digest
+            .iter()
+            .map(|byte| char::from(HEX[usize::from(byte >> 4)])),
+    );
+    token
+}
+
+#[cfg(feature = "python")]
 pub(crate) fn encode_session(
     value: &[u8],
     secret: &str,

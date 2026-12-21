@@ -509,6 +509,16 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn sign_password_reset_payload(
+        salt: &[u8],
+        secret: &str,
+        timestamp: &str,
+        payload: &[u8],
+    ) -> String {
+        crate::django_signing::sign_password_reset_payload(salt, secret, timestamp, payload)
+    }
+
+    #[pyfunction]
     fn verify_django_hs256_email(
         token: &Bound<'_, PyString>,
         key: &[u8],
@@ -707,6 +717,7 @@ mod _zulip_backend {
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
+        module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
