@@ -9787,3 +9787,24 @@ in an isolated nginx vhost, matching the Django-allowed root host in the map.
 Unknown IDs use Django's HTML 404 page. Cookie-bearing requests, other HTTP
 methods, and normalized paths follow Django routing. Remove the two nginx
 includes to roll back.
+
+### Stage public channel discovery
+
+Export policy with `./manage.py export_rust_public_settings PATH` and set
+`ZULIP_RUST_PUBLIC_SETTINGS_POLICY=PATH` on `zulip-http`. Include
+`llms-txt-map.conf` and `llms-txt-routes.conf` in an isolated nginx vhost
+with the canonical realm host in the map. Rust serves anonymous GET and HEAD
+on `/llms.txt`. It reads the named realm and web-public channel list from one
+PostgreSQL statement. The two backends share the discovery text template.
+
+Session-bearing requests, custom host mappings, and missing or deactivated
+realms go to Django. A realm without eligible channels returns an empty 404.
+Remove the two nginx includes to roll back. Refresh the policy export and
+restart the listener when the server's web-public settings change.
+
+Run the PostgreSQL fixture from `rust-backend` with
+`ZULIP_LLMS_TEST_DATABASE_URL` set to an empty local database.
+
+```sh
+cargo test --locked --features http only_channels_in_the_selected_realm_with_web_public_history_are_listed -- --ignored
+```
