@@ -3,12 +3,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use rand::distr::{Alphanumeric, SampleString};
-use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fs, io, net::SocketAddr, path::Path};
+use std::io;
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
-use crate::memcached;
+pub(super) use crate::user_profile_cache::Manifest as CacheManifest;
 
 use super::{realm_write::RealmWrite, user_settings_write::UserCache};
 
@@ -17,40 +16,8 @@ pub(super) const BOT_PATH: &str = "/api/v1/bots/{id}/api_key/regenerate";
 pub(super) const BOT_SESSION_PATH: &str = "/json/bots/{id}/api_key/regenerate";
 pub(super) const QUEUE: &str = "deferred_work";
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CacheManifest {
-    address: SocketAddr,
-    key_prefixes: Vec<String>,
-    cross_realm_bot_emails: Vec<String>,
-}
-
 impl CacheManifest {
-    pub fn load(path: &Path) -> io::Result<Self> {
-        let manifest: Self = serde_json::from_slice(&fs::read(path)?)?;
-        if manifest.key_prefixes.is_empty() || manifest.key_prefixes.iter().any(String::is_empty) {
-            return Err(io::Error::other("Missing key rotation cache prefixes"));
-        }
-        for prefix in &manifest.key_prefixes {
-            memcached::validate_key(&format!(
-                "{prefix}user_profile_by_delivery_email:{}:{}",
-                "0".repeat(40),
-                i32::MAX
-            ))?;
-        }
-        if !memcached::ping(manifest.address)? {
-            return Err(io::Error::other("Key rotation cache did not respond"));
-        }
-        Ok(manifest)
-    }
-
-    pub fn is_cross_realm_bot(&self, email: &str) -> bool {
-        self.cross_realm_bot_emails
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(email))
-    }
-
-    pub async fn realm_profiles(
+    pub(super) async fn realm_profiles(
         &self,
         transaction: &Transaction<'_>,
         realm: i32,
@@ -67,12 +34,7 @@ impl CacheManifest {
         for row in rows {
             let id: i32 = row.try_get("id")?;
             let email: &str = row.try_get("email")?;
-            if row.try_get::<_, bool>("is_bot")?
-                && self
-                    .cross_realm_bot_emails
-                    .iter()
-                    .any(|candidate| candidate.eq_ignore_ascii_case(email))
-            {
+            if row.try_get::<_, bool>("is_bot")? && self.is_cross_realm_bot(email) {
                 return Ok(None);
             }
             keys.extend(UserCache::profile_keys(
@@ -87,16 +49,8 @@ impl CacheManifest {
         Ok(Some((UserCache::from_keys(keys), recipients)))
     }
 
-    pub async fn invalidate(&self, cache: &UserCache) -> io::Result<()> {
-        let address = self.address;
-        let keys = cache.namespaced_keys(&self.key_prefixes);
-        tokio::task::spawn_blocking(move || {
-            for batch in keys.chunks(10000) {
-                memcached::delete_keys(address, batch)?;
-            }
-            Ok(())
-        })
-        .await?
+    pub(super) async fn invalidate(&self, cache: &UserCache) -> io::Result<()> {
+        self.invalidate_suffixes(&cache.keys).await
     }
 }
 
@@ -149,12 +103,7 @@ impl Target {
         let email: &str = row.try_get("email")?;
         let delivery: &str = row.try_get("delivery_email")?;
         let is_bot: bool = row.try_get("is_bot")?;
-        if is_bot
-            && cache_manifest
-                .cross_realm_bot_emails
-                .iter()
-                .any(|candidate| candidate.eq_ignore_ascii_case(email))
-        {
+        if is_bot && cache_manifest.is_cross_realm_bot(email) {
             return Ok(None);
         }
         let old_key: &str = row.try_get("api_key")?;

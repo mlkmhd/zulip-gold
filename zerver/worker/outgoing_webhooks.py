@@ -25,6 +25,6 @@ class OutgoingWebhookWorker(QueueProcessingWorker):
         for service in services:
             event["service_name"] = str(service.name)
             service_handler = get_outgoing_webhook_service_handler(service)
-            do_rest_call(service.base_url, event, service_handler)
+            do_rest_call(service.base_url, event, service_handler, publish_retry=self.publish_retry)
 
         do_flag_message_triggered_bots_messages_as_processed(bot_profile, [message["id"]])

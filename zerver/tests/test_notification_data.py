@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from zerver.actions.user_groups import check_add_user_group
 from zerver.actions.users import do_deactivate_user
-from zerver.lib import notification_data
+from zerver.lib import native_event_queue, notification_data
 from zerver.lib.mention import MentionBackend, MentionData
 from zerver.lib.notification_data import UserMessageNotificationsData, get_user_group_mentions_data
 from zerver.lib.test_classes import ZulipTestCase
@@ -15,6 +15,34 @@ class TestNotificationData(ZulipTestCase):
     Because the `UserMessageNotificationsData` does not do any database queries, all user IDs
     used in the following tests are arbitrary, and do not represent real users.
     """
+
+    def test_event_delivery_triggers_match_python(self) -> None:
+        if native_event_queue._plan_event_notification_triggers is None:
+            self.skipTest("Rust event notification planning is not enabled")
+        for overrides in (
+            {},
+            {"dm_push_notify": True, "dm_email_notify": True},
+            {
+                "online_push_enabled": True,
+                "mention_push_notify": True,
+                "topic_wildcard_mention_in_followed_topic_email_notify": True,
+                "stream_push_notify": True,
+            },
+            {"sender_is_muted": True, "dm_push_notify": True, "dm_email_notify": True},
+            {"disable_external_notifications": True, "mention_push_notify": True},
+        ):
+            data = self.create_user_notifications_data_object(user_id=2, **overrides)
+            for acting_user in (1, 2):
+                for idle in (False, True):
+                    with self.subTest(settings=overrides, sender=acting_user, idle=idle):
+                        with patch.object(
+                            notification_data, "_select_prepared_notification_trigger", None
+                        ):
+                            expected = (
+                                data.get_push_notification_trigger(acting_user, idle),
+                                data.get_email_notification_trigger(acting_user, idle),
+                            )
+                        self.assertEqual(data.delivery_triggers(acting_user, idle), expected)
 
     def test_group_display_input_matches_python_without_querying(self) -> None:
         if not hasattr(

@@ -184,7 +184,7 @@ pub(super) async fn prepare<'channel, 'direct>(
          <p>Original message at <a class=\"message-link\" href=\"/{needle}\">#{source} &gt; {subject} @ 💬</a></p>\n\
          </div><div class=\"spoiler-content\" aria-hidden=\"true\">\n<p>{content}</p>\n</div></div>"
     );
-    let Some(channel) = channel_send::Target::internal_report(moderation_id, topic)
+    let Some(channel) = channel_send::Target::for_stream_id(moderation_id, topic)
         .prepare_report(
             channel,
             config,
@@ -209,7 +209,7 @@ pub(super) async fn prepare<'channel, 'direct>(
             bot,
             realm,
             &[actor],
-            DirectMode::Report(body),
+            DirectMode::BotMessage(body),
         )
         .await?
     else {

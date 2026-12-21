@@ -5,6 +5,7 @@ from django.conf import settings
 from typing_extensions import override
 from urllib3.util import Retry
 
+from zerver.lib.native_outbound_http import send_proxied_request
 from zproject.config import get_config
 
 
@@ -47,6 +48,7 @@ class OutgoingSession(requests.Session):
             proxy = ""
             if proxy_host != "" and proxy_port != "":
                 proxy = f"http://{proxy_host}:{proxy_port}"
+                outgoing_adapter.smokescreen_proxy = proxy
                 self.proxies.update(
                     {
                         "http": proxy,
@@ -60,6 +62,7 @@ class OutgoingSession(requests.Session):
 class OutgoingHTTPAdapter(requests.adapters.HTTPAdapter):
     role: str
     timeout: float
+    smokescreen_proxy: str | None = None
 
     def __init__(self, role: str, timeout: float, max_retries: Retry | None) -> None:
         self.role = role
@@ -70,6 +73,11 @@ class OutgoingHTTPAdapter(requests.adapters.HTTPAdapter):
     def send(self, *args: Any, **kwargs: Any) -> requests.Response:
         if kwargs.get("timeout") is None:
             kwargs["timeout"] = self.timeout
+        if self.smokescreen_proxy is not None:
+            response = send_proxied_request(self.role, self.smokescreen_proxy, *args, **kwargs)
+            if response is not None:
+                request = args[0] if args else kwargs["request"]
+                return self.build_response(request, response)
         return super().send(*args, **kwargs)
 
     @override

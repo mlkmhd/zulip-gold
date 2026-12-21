@@ -76,7 +76,7 @@ class DeferredWorker(QueueProcessingWorker):
                         event["user_profile_id"],
                     )
 
-                retry_event(self.queue_name, event, failure_processor)
+                retry_event(self.queue_name, event, failure_processor, publish=self.publish_retry)
         elif event["type"] == "realm_export":
             handle_realm_export_event(event, threaded=self.threaded, logger=logger)
         elif event["type"] == "reupload_realm_emoji":

@@ -31,6 +31,7 @@ from zerver.lib.narrow_helpers import narrow_dataclasses_from_tuples
 from zerver.lib.narrow_predicate import build_narrow_predicate
 from zerver.lib.notification_data import UserMessageNotificationsData
 from zerver.lib.queue import (
+    RetryPublisher,
     mobile_notifications_queue_name,
     queue_json_publish_rollback_unsafe,
     retry_event,
@@ -40,6 +41,13 @@ from zerver.middleware import async_request_timer_restart
 from zerver.models import Message
 from zerver.models.custom_profile_fields import downgrade_pronouns_profile_field_types
 from zerver.tornado.descriptors import clear_descriptor_by_handler_id, set_descriptor_by_handler_id
+from zerver.tornado.event_storage_transport import (
+    RemoteEventStorage,
+    drop_remote_queues,
+    push_remote_event,
+    remote_storage_enabled,
+    restore_remote_storage,
+)
 from zerver.tornado.exceptions import BadEventQueueIdError
 from zerver.tornado.handlers import finish_handler, get_handler_by_id, handler_stats_string
 
@@ -84,7 +92,7 @@ class ClientDescriptor:
         *,
         user_profile_id: int,
         realm_id: int,
-        event_queue: "EventQueue",
+        event_queue: "EventQueue | RustStoredEventQueue",
         event_types: Sequence[str] | None,
         client_type_name: str,
         apply_markdown: bool,
@@ -106,7 +114,7 @@ class ClientDescriptor:
     ) -> None:
         # TODO: We eventually want to upstream this code to the caller, but
         # serialization concerns make it a bit difficult.
-        modern_narrow = narrow_dataclasses_from_tuples(narrow)
+        modern_narrow = tuple(narrow_dataclasses_from_tuples(narrow))
 
         # These objects are serialized on shutdown and restored on restart.
         # If fields are added or semantics are changed, temporary code must be
@@ -114,8 +122,7 @@ class ClientDescriptor:
         # Additionally, the to_dict and from_dict methods must be updated
         self.user_profile_id = user_profile_id
         self.realm_id = realm_id
-        self.current_handler_id: int | None = None
-        self.current_client_name: str | None = None
+        self._poll_connection = native_event_queue.new_poll_connection()
         self.event_queue = event_queue
         self.event_types = event_types
         self.last_connection_time = time.time()
@@ -183,6 +190,14 @@ class ClientDescriptor:
     def __repr__(self) -> str:
         return f"ClientDescriptor<{self.event_queue.id}>"
 
+    @property
+    def current_handler_id(self) -> int | None:
+        return self._poll_connection.handler_id
+
+    @property
+    def current_client_name(self) -> str | None:
+        return self._poll_connection.client_name
+
     @classmethod
     def from_dict(cls, d: MutableMapping[str, Any]) -> "ClientDescriptor":
         if "client_type" in d:
@@ -198,7 +213,7 @@ class ClientDescriptor:
         ret = cls(
             user_profile_id=d["user_profile_id"],
             realm_id=d["realm_id"],
-            event_queue=EventQueue.from_dict(d["event_queue"]),
+            event_queue=restore_event_queue(d["event_queue"]),
             event_types=d["event_types"],
             client_type_name=d["client_type_name"],
             apply_markdown=d["apply_markdown"],
@@ -222,15 +237,22 @@ class ClientDescriptor:
         ret.offline = d.get("offline", False)
         return ret
 
-    def add_event(self, event: Mapping[str, Any]) -> None:
+    def add_event(
+        self, event: Mapping[str, Any], *, prepared_message: object | None = None
+    ) -> None:
+        self._restart_request_timer()
+        if prepared_message is not None and isinstance(self.event_queue, RustStoredEventQueue):
+            self.event_queue.push(event, prepared_message)
+        else:
+            self.event_queue.push(event)
+        self.finish_current_handler()
+
+    def _restart_request_timer(self) -> None:
         if self.current_handler_id is not None:
             handler = get_handler_by_id(self.current_handler_id)
             if handler is not None:
                 assert handler._request is not None
                 async_request_timer_restart(handler._request)
-
-        self.event_queue.push(event)
-        self.finish_current_handler()
 
     def finish_current_handler(self) -> bool:
         if self.current_handler_id is None:
@@ -331,13 +353,14 @@ class ClientDescriptor:
         )
 
     def connect_handler(self, handler_id: int, client_name: str) -> None:
-        self.current_handler_id = handler_id
-        self.current_client_name = client_name
+        self._poll_connection.attach(handler_id, client_name)
         set_descriptor_by_handler_id(handler_id, self)
         self.last_connection_time = time.time()
         self.offline = False
 
         def timeout_callback() -> None:
+            if self.current_handler_id != handler_id:
+                return
             self._timeout_handle = None
             # All clients get heartbeat events
             heartbeat_event = create_heartbeat_event()
@@ -348,18 +371,21 @@ class ClientDescriptor:
         if self.client_type_name != "API: heartbeat test":
             self._timeout_handle = ioloop.call_later(interval, timeout_callback)
 
-    def disconnect_handler(self, client_closed: bool = False) -> None:
-        if self.current_handler_id:
-            clear_descriptor_by_handler_id(self.current_handler_id)
-            if client_closed:
-                logging.info(
-                    "Client disconnected for queue %s (%s via %s)",
-                    self.event_queue.id,
-                    self.user_profile_id,
-                    self.current_client_name,
-                )
-        self.current_handler_id = None
-        self.current_client_name = None
+    def disconnect_handler(
+        self, client_closed: bool = False, *, expected_handler: int | None = None
+    ) -> None:
+        disconnected = self._poll_connection.detach(expected_handler)
+        if disconnected is None:
+            return
+        handler_id, client_name = disconnected
+        clear_descriptor_by_handler_id(handler_id)
+        if client_closed:
+            logging.info(
+                "Client disconnected for queue %s (%s via %s)",
+                self.event_queue.id,
+                self.user_profile_id,
+                client_name,
+            )
         if self._timeout_handle is not None:
             ioloop = tornado.ioloop.IOLoop.current()
             ioloop.remove_timeout(self._timeout_handle)
@@ -374,6 +400,9 @@ class ClientDescriptor:
         # `do_gc_event_queues` is preserved.
         self.finish_current_handler()
         do_gc_event_queues({self.event_queue.id}, {self.user_profile_id}, {self.realm_id})
+
+
+_reference_add_event = ClientDescriptor.add_event
 
 
 def compute_full_event_type(event: Mapping[str, Any]) -> str:
@@ -481,6 +510,18 @@ class EventQueue:
             self.newest_pruned_id = self.queue[0]["id"]
             self.pop()
 
+    def acknowledge(self, through_id: int) -> native_event_queue.Acknowledgment:
+        native = native_event_queue.acknowledge(self.queue, self.newest_pruned_id, through_id)
+        if native is not None:
+            self.newest_pruned_id, result = native
+            return result
+        if self.newest_pruned_id is not None and through_id < self.newest_pruned_id:
+            return "stale"
+        self.prune(through_id)
+        if self.newest_pruned_id is not None and through_id != self.newest_pruned_id:
+            return "missing"
+        return "accepted"
+
     def contents(self, include_internal_data: bool = False) -> list[dict[str, Any]]:
         native = native_event_queue.merge(self.queue, self.virtual_events)
         if native is not None:
@@ -516,10 +557,83 @@ class EventQueue:
         return contents
 
 
+class RustStoredEventQueue:
+    def __init__(self, id: str, storage: native_event_queue.EventStorage) -> None:
+        self.id = id
+        self._storage: native_event_queue.EventStorage | EventQueue = storage
+
+    def _python_queue(self) -> EventQueue:
+        if not isinstance(self._storage, EventQueue):
+            storage = self._storage
+            self._storage = EventQueue.from_dict(storage.snapshot(self.id))
+            if isinstance(storage, RemoteEventStorage):
+                storage.close()
+        return self._storage
+
+    @property
+    def queue(self) -> deque[dict[str, Any]]:
+        # Existing callers requesting a mutable deque can keep using it.
+        return self._python_queue().queue
+
+    @queue.setter
+    def queue(self, queue: deque[dict[str, Any]]) -> None:
+        self._python_queue().queue = queue
+
+    @property
+    def virtual_events(self) -> dict[str, dict[str, Any]]:
+        return self._python_queue().virtual_events
+
+    @virtual_events.setter
+    def virtual_events(self, events: dict[str, dict[str, Any]]) -> None:
+        self._python_queue().virtual_events = events
+
+    def prune(self, through_id: int) -> None:
+        self._python_queue().prune(through_id)
+
+    def _merge_events(self) -> list[dict[str, Any]]:
+        return self._python_queue()._merge_events()
+
+    def push(self, event: Mapping[str, Any], prepared_message: object | None = None) -> None:
+        if isinstance(self._storage, EventQueue):
+            self._storage.push(event)
+        elif not self._storage.push(event, prepared_message):
+            self._python_queue().push(event)
+
+    def acknowledge(self, cursor: int) -> native_event_queue.Acknowledgment:
+        if isinstance(self._storage, EventQueue):
+            return self._storage.acknowledge(cursor)
+        result = self._storage.acknowledge(cursor)
+        if result is None:
+            return self._python_queue().acknowledge(cursor)
+        return result
+
+    def empty(self) -> bool:
+        return self._storage.empty()
+
+    def contents(self, include_internal_data: bool = False) -> list[dict[str, Any]]:
+        return self._storage.contents(include_internal_data)
+
+    def to_dict(self) -> dict[str, Any]:
+        if isinstance(self._storage, EventQueue):
+            return self._storage.to_dict()
+        return self._storage.snapshot(self.id)
+
+
+def restore_event_queue(snapshot: dict[str, Any]) -> EventQueue | RustStoredEventQueue:
+    storage = restore_remote_storage(snapshot) or native_event_queue.restore_storage(snapshot)
+    if storage is None:
+        return EventQueue.from_dict(snapshot)
+    return RustStoredEventQueue(snapshot["id"], storage)
+
+
 def prune_internal_data(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Prunes the internal_data data structures, which are not intended to
     be exposed to API clients.
     """
+    native = native_event_queue.public_events(events)
+    if native is not None:
+        return native
+
     # This performs the most shallow copy possible, since events may
     # have significant data.
     if not any(event["type"] == "message" for event in events):
@@ -557,6 +671,7 @@ gc_hooks: list[Callable[[int, ClientDescriptor, bool], None]] = []
 
 def clear_client_event_queues_for_testing() -> None:
     assert settings.TEST_SUITE
+    drop_remote_queues(clients.keys())
     clients.clear()
     web_reload_clients.clear()
     user_clients.clear()
@@ -569,9 +684,9 @@ def add_client_gc_hook(hook: Callable[[int, ClientDescriptor, bool], None]) -> N
 
 
 def access_client_descriptor(user_id: int, queue_id: str) -> ClientDescriptor:
-    client = clients.get(queue_id)
+    client, authorized = native_event_queue.lookup_queue(clients, user_id, queue_id)
     if client is not None:
-        if user_id == client.user_profile_id:
+        if authorized:
             return client
         logging.warning(
             "User %d is not authorized for queue %s (%d via %s)",
@@ -589,6 +704,31 @@ def get_client_descriptors_for_user(user_profile_id: int) -> list[ClientDescript
 
 def get_client_descriptors_for_realm_all_streams(realm_id: int) -> list[ClientDescriptor]:
     return realm_clients_all_streams.get(realm_id, [])
+
+
+_reference_user_client_lookup = get_client_descriptors_for_user
+_reference_stream_client_lookup = get_client_descriptors_for_realm_all_streams
+_reference_client_acceptance = ClientDescriptor.accepts_event
+
+
+def clients_accepting_event(
+    event: Mapping[str, Any], users: Iterable[int]
+) -> Iterable[ClientDescriptor]:
+    if (
+        get_client_descriptors_for_user is _reference_user_client_lookup
+        and ClientDescriptor.accepts_event is _reference_client_acceptance
+    ):
+        selected = native_event_queue.select_event_recipients(
+            event, users, user_clients, ClientDescriptor
+        )
+        if selected is not None:
+            yield from selected
+            return
+
+    for user_profile_id in users:
+        for client in get_client_descriptors_for_user(user_profile_id):
+            if client.accepts_event(event):
+                yield client
 
 
 def add_to_client_dicts(client: ClientDescriptor) -> None:
@@ -609,6 +749,17 @@ def allocate_client_descriptor(new_queue_data: MutableMapping[str, Any]) -> Clie
 def do_gc_event_queues(
     to_remove: AbstractSet[str], affected_users: AbstractSet[int], affected_realms: AbstractSet[int]
 ) -> None:
+    if native_event_queue.collect(
+        to_remove,
+        (user_clients, affected_users),
+        (realm_clients_all_streams, affected_realms),
+        clients,
+        web_reload_clients,
+        gc_hooks,
+    ):
+        drop_remote_queues(to_remove)
+        return
+
     def filter_client_dict(
         client_dict: MutableMapping[int, list[ClientDescriptor]], key: int
     ) -> None:
@@ -644,6 +795,7 @@ def do_gc_event_queues(
                 clients[id].user_profile_id not in user_clients,
             )
         del clients[id]
+    drop_remote_queues(to_remove)
 
 
 def mark_clients_offline(
@@ -674,23 +826,33 @@ def mark_clients_offline(
         client.offline = True
 
 
-def gc_event_queues(port: int) -> None:
-    # We cannot use perf_counter here, since we store and compare UNIX
-    # timestamps to it in the queues.
-    start = time.time()
+def plan_queue_gc(now: float) -> native_event_queue.QueueSweep:
+    native = native_event_queue.plan_gc(clients, now, EVENT_QUEUE_OFFLINE_TIMEOUT_SECS)
+    if native is not None:
+        return native
+
     to_remove: set[str] = set()
     affected_users: set[int] = set()
     affected_realms: set[int] = set()
     to_mark_offline: set[str] = set()
     offline_affected_users: set[int] = set()
     for id, client in clients.items():
-        if client.expired(start):
+        if client.expired(now):
             to_remove.add(id)
             affected_users.add(client.user_profile_id)
             affected_realms.add(client.realm_id)
-        elif client.should_mark_offline(start):
+        elif client.should_mark_offline(now):
             to_mark_offline.add(id)
             offline_affected_users.add(client.user_profile_id)
+    return to_remove, affected_users, affected_realms, to_mark_offline, offline_affected_users
+
+
+def gc_event_queues(port: int) -> None:
+    # We store and compare UNIX timestamps in the queues.
+    start = time.time()
+    to_remove, affected_users, affected_realms, to_mark_offline, offline_affected_users = (
+        plan_queue_gc(start)
+    )
 
     # We don't need to call e.g. finish_current_handler on the clients
     # being removed because they are guaranteed to be idle (because
@@ -728,10 +890,9 @@ def persistent_queue_filename(port: int, last: bool = False) -> str:
 def dump_event_queues(port: int) -> None:
     start = time.perf_counter()
 
+    contents = orjson.dumps([(qid, client.to_dict()) for (qid, client) in clients.items()])
     with open(persistent_queue_filename(port), "wb") as stored_queues:
-        stored_queues.write(
-            orjson.dumps([(qid, client.to_dict()) for (qid, client) in clients.items()])
-        )
+        stored_queues.write(contents)
 
     if len(clients) > 0 or settings.PRODUCTION:
         logging.info(
@@ -857,34 +1018,30 @@ def fetch_events(
                 assert new_queue_data is not None
                 client = allocate_client_descriptor(new_queue_data)
                 queue_id = client.event_queue.id
+                status = "ready"
             else:
                 raise JsonableError(_("Missing 'queue_id' argument"))
         else:
             if last_event_id is None:
                 raise JsonableError(_("Missing 'last_event_id' argument"))
             client = access_client_descriptor(user_profile_id, queue_id)
-            if (
-                client.event_queue.newest_pruned_id is not None
-                and last_event_id < client.event_queue.newest_pruned_id
-            ):
+            status, was_connected = native_event_queue.prepare_poll(
+                client, last_event_id, dont_block
+            )
+            if status == "stale":
                 raise JsonableError(
                     _("An event newer than {event_id} has already been pruned!").format(
                         event_id=last_event_id,
                     )
                 )
-            client.event_queue.prune(last_event_id)
-            if (
-                client.event_queue.newest_pruned_id is not None
-                and last_event_id != client.event_queue.newest_pruned_id
-            ):
+            if status == "missing":
                 raise JsonableError(
                     _("Event {event_id} was not in this queue").format(
                         event_id=last_event_id,
                     )
                 )
-            was_connected = client.finish_current_handler()
 
-        if not client.event_queue.empty() or dont_block:
+        if status == "ready":
             response: dict[str, Any] = dict(
                 events=client.events_for_client(),
             )
@@ -1094,12 +1251,11 @@ def maybe_enqueue_notifications(
     for high-level design documentation.
     """
     notified: dict[str, bool] = {}
+    push_trigger, email_trigger = user_notifications_data.delivery_triggers(acting_user_id, idle)
 
-    if user_notifications_data.is_push_notifiable(acting_user_id, idle):
+    if push_trigger is not None:
         notice = build_offline_notification(user_notifications_data.user_id, message_id)
-        notice["trigger"] = user_notifications_data.get_push_notification_trigger(
-            acting_user_id, idle
-        )
+        notice["trigger"] = push_trigger
         notice["type"] = "add"
         notice["mentioned_user_group_id"] = mentioned_user_group_id
         if not already_notified.get("push_notified"):
@@ -1112,11 +1268,9 @@ def maybe_enqueue_notifications(
     # mention.  Eventually, we'll add settings to allow email
     # notifications to match the model of push notifications
     # above.
-    if user_notifications_data.is_email_notifiable(acting_user_id, idle):
+    if email_trigger is not None:
         notice = build_offline_notification(user_notifications_data.user_id, message_id)
-        notice["trigger"] = user_notifications_data.get_email_notification_trigger(
-            acting_user_id, idle
-        )
+        notice["trigger"] = email_trigger
         notice["mentioned_user_group_id"] = mentioned_user_group_id
         if not already_notified.get("email_notified"):
             queue_json_publish_rollback_unsafe("missedmessage_emails", notice, lambda notice: None)
@@ -1140,6 +1294,16 @@ def get_client_info_for_message_event(
     of the message, with some nuances for bots that auto-subscribe
     to all streams, plus users who may be mentioned, etc.
     """
+
+    if (
+        get_client_descriptors_for_user is _reference_user_client_lookup
+        and get_client_descriptors_for_realm_all_streams is _reference_stream_client_lookup
+    ):
+        selected = native_event_queue.select_message_recipients(
+            event_template, users, user_clients, realm_clients_all_streams, ClientDescriptor
+        )
+        if selected is not None:
+            return selected
 
     send_to_clients: dict[str, ClientInfo] = {}
 
@@ -1281,8 +1445,8 @@ def process_message_event(
         client_gravatar: bool,
         allow_empty_topic_name: bool,
         can_access_sender: bool,
-    ) -> dict[str, Any]:
-        return MessageDict.finalize_payload(
+    ) -> tuple[dict[str, Any], object | None]:
+        payload = MessageDict.finalize_payload(
             wide_dict,
             apply_markdown=apply_markdown,
             client_gravatar=client_gravatar,
@@ -1290,6 +1454,7 @@ def process_message_event(
             can_access_sender=can_access_sender,
             realm_host=realm_host,
         )
+        return payload, native_event_queue.prepare_storage_message(payload)
 
     # Extra user-specific data to include
     extra_user_data: dict[int, Any] = {}
@@ -1365,7 +1530,7 @@ def process_message_event(
             continue
 
         can_access_sender = client.user_profile_id not in user_ids_without_access_to_sender
-        message_dict = get_client_payload(
+        message_dict, prepared_message = get_client_payload(
             apply_markdown=client.apply_markdown,
             client_gravatar=client.client_gravatar,
             allow_empty_topic_name=client.empty_topic_name,
@@ -1376,6 +1541,7 @@ def process_message_event(
         if "mirror" in client.client_type_name and event_template.get("invite_only"):
             message_dict = message_dict.copy()
             message_dict["invite_only_stream"] = True
+            prepared_message = None
 
         user_event = native_event_queue.build_client_message_event(message_dict, flags, extra_data)
 
@@ -1391,7 +1557,10 @@ def process_message_event(
         if "mirror" in sending_client and sending_client.lower() == client.client_type_name.lower():
             continue
 
-        client.add_event(user_event)
+        if prepared_message is not None and isinstance(client, ClientDescriptor):
+            client.add_event(user_event, prepared_message=prepared_message)
+        else:
+            client.add_event(user_event)
 
 
 def build_client_presence_events(event: Mapping[str, Any]) -> native_presence.ClientPresenceEvents:
@@ -1431,15 +1600,13 @@ def process_presence_event(event: Mapping[str, Any], users: Iterable[int]) -> No
 
     slim_event, legacy_event, modern_event = build_client_presence_events(event)
 
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(event):
-                if client.simplified_presence_events:
-                    client.add_event(modern_event)
-                elif client.slim_presence:
-                    client.add_event(slim_event)
-                else:
-                    client.add_event(legacy_event)
+    for client in clients_accepting_event(event, users):
+        if client.simplified_presence_events:
+            client.add_event(modern_event)
+        elif client.slim_presence:
+            client.add_event(slim_event)
+        else:
+            client.add_event(legacy_event)
 
 
 def build_client_realm_emoji_events(
@@ -1461,58 +1628,83 @@ def build_client_realm_emoji_events(
 
 def process_realm_emoji_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
     new_event, legacy_event = build_client_realm_emoji_events(event)
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(event):
-                if client.individual_emoji_changes:
-                    client.add_event(new_event)
-                else:
-                    client.add_event(legacy_event)
+    for client in clients_accepting_event(event, users):
+        if client.individual_emoji_changes:
+            client.add_event(new_event)
+        else:
+            client.add_event(legacy_event)
 
 
 def process_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(event):
-                client.add_event(event)
+    recipients: Iterable[ClientDescriptor] = clients_accepting_event(event, users)
+    if remote_storage_enabled() and type(users) is list:
+        clients = list(recipients)
+        if _store_broadcast(event, clients):
+            return
+        recipients = clients
+    for client in recipients:
+        client.add_event(event)
+
+
+def _store_broadcast(event: Mapping[str, Any], clients: list[ClientDescriptor]) -> bool:
+    if len(clients) < 2:
+        return False
+    queues = []
+    for client in clients:
+        queue = client.event_queue
+        if (
+            not isinstance(queue, RustStoredEventQueue)
+            or not isinstance(queue._storage, RemoteEventStorage)
+            or getattr(client.add_event, "__func__", None) is not _reference_add_event
+        ):
+            return False
+        queues.append(queue.id)
+    if len(set(queues)) != len(queues):
+        # A duplicate target can wake its connection on the first enqueue,
+        # before the second enqueue becomes visible to the client.
+        return False
+    stored = push_remote_event(event, queues)
+    if stored is None:
+        return False
+    for client, accepted in zip(clients, stored, strict=True):
+        if accepted:
+            client._restart_request_timer()
+            client.finish_current_handler()
+        else:
+            client.add_event(event)
+    return True
 
 
 def process_deletion_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if not client.accepts_event(event):
-                continue
+    for client in clients_accepting_event(event, users):
+        deletion_event = event
+        if deletion_event.get("topic") == "" and not client.empty_topic_name:
+            fallback_topic = Message.EMPTY_TOPIC_FALLBACK_NAME
+            native = native_event_queue.client_delete_empty_topic_fallback(event, fallback_topic)
+            if native is None:
+                deletion_event = dict(event)
+                deletion_event["topic"] = fallback_topic
+            else:
+                deletion_event = native
 
-            deletion_event = event
-            if deletion_event.get("topic") == "" and not client.empty_topic_name:
-                fallback_topic = Message.EMPTY_TOPIC_FALLBACK_NAME
-                native = native_event_queue.client_delete_empty_topic_fallback(
-                    event, fallback_topic
-                )
-                if native is None:
-                    deletion_event = dict(event)
-                    deletion_event["topic"] = fallback_topic
-                else:
-                    deletion_event = native
+        # For clients which support message deletion in bulk, we
+        # send a list of msgs_ids together, otherwise we send a
+        # delete event for each message.  All clients will be
+        # required to support bulk_message_deletion in the future;
+        # this logic is intended for backwards-compatibility only.
+        if client.bulk_message_deletion:
+            client.add_event(deletion_event)
+            continue
 
-            # For clients which support message deletion in bulk, we
-            # send a list of msgs_ids together, otherwise we send a
-            # delete event for each message.  All clients will be
-            # required to support bulk_message_deletion in the future;
-            # this logic is intended for backwards-compatibility only.
-            if client.bulk_message_deletion:
-                client.add_event(deletion_event)
-                continue
-
-            for message_id in deletion_event["message_ids"]:
-                compatibility_event = native_event_queue.build_prepared_single_message_deletion(
-                    deletion_event, message_id
-                )
-                if compatibility_event is None:
-                    compatibility_event = dict(deletion_event)
-                    compatibility_event["message_id"] = message_id
-                    del compatibility_event["message_ids"]
-                client.add_event(compatibility_event)
+        for message_id in deletion_event["message_ids"]:
+            compatibility_event = native_event_queue.build_prepared_single_message_deletion(
+                deletion_event, message_id
+            )
+            if compatibility_event is None:
+                compatibility_event = dict(deletion_event)
+                compatibility_event["message_id"] = message_id
+                del compatibility_event["message_ids"]
+            client.add_event(compatibility_event)
 
 
 def process_message_update_event(
@@ -1675,13 +1867,11 @@ def build_legacy_profile_fields_event(event: Mapping[str, Any]) -> dict[str, Any
 
 def process_custom_profile_fields_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
     pronouns_type_unsupported_event = build_legacy_profile_fields_event(event)
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(event):
-                if not client.pronouns_field_type_supported:
-                    client.add_event(pronouns_type_unsupported_event)
-                    continue
-                client.add_event(event)
+    for client in clients_accepting_event(event, users):
+        if not client.pronouns_field_type_supported:
+            client.add_event(pronouns_type_unsupported_event)
+            continue
+        client.add_event(event)
 
 
 def process_realm_user_add_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
@@ -1691,12 +1881,10 @@ def process_realm_user_add_event(event: Mapping[str, Any], users: Iterable[int])
         event_for_inaccessible_user = user_add_event.pop("inaccessible_user", False)
     else:
         user_add_event, event_for_inaccessible_user = prepared
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(user_add_event):
-                if event_for_inaccessible_user and client.user_list_incomplete:
-                    continue
-                client.add_event(user_add_event)
+    for client in clients_accepting_event(user_add_event, users):
+        if event_for_inaccessible_user and client.user_list_incomplete:
+            continue
+        client.add_event(user_add_event)
 
 
 def maybe_enqueue_notifications_for_message_update(
@@ -1781,12 +1969,10 @@ def process_user_group_creation_event(event: Mapping[str, Any], users: Iterable[
     group_creation_event, event_for_reactivation = prepare_client_user_group_marker(
         event, "for_reactivation"
     )
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(group_creation_event):
-                if event_for_reactivation and client.include_deactivated_groups:
-                    continue
-                client.add_event(group_creation_event)
+    for client in clients_accepting_event(group_creation_event, users):
+        if event_for_reactivation and client.include_deactivated_groups:
+            continue
+        client.add_event(group_creation_event)
 
 
 def process_user_group_name_update_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
@@ -1797,12 +1983,10 @@ def process_user_group_name_update_event(event: Mapping[str, Any], users: Iterab
     user_group_event, event_for_deactivated_group = prepare_client_user_group_marker(
         event, "deactivated"
     )
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(user_group_event):
-                if event_for_deactivated_group and not client.include_deactivated_groups:
-                    continue
-                client.add_event(user_group_event)
+    for client in clients_accepting_event(user_group_event, users):
+        if event_for_deactivated_group and not client.include_deactivated_groups:
+            continue
+        client.add_event(user_group_event)
 
 
 def process_stream_archival_compatible_event(
@@ -1814,12 +1998,10 @@ def process_stream_archival_compatible_event(
         archival_change = client_event.pop(marker, False)
     else:
         client_event, archival_change = native
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if client.accepts_event(client_event):
-                if archival_change and client.archived_channels:
-                    continue
-                client.add_event(client_event)
+    for client in clients_accepting_event(client_event, users):
+        if archival_change and client.archived_channels:
+            continue
+        client.add_event(client_event)
 
 
 def process_stream_creation_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
@@ -1842,15 +2024,11 @@ def process_empty_topic_compatible_event(
     else:
         legacy_event = event
 
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if not client.accepts_event(event):
-                continue
-
-            if client.empty_topic_name:
-                client.add_event(event)
-            else:
-                client.add_event(legacy_event)
+    for client in clients_accepting_event(event, users):
+        if client.empty_topic_name:
+            client.add_event(event)
+        else:
+            client.add_event(legacy_event)
 
 
 def process_user_topic_event(event: Mapping[str, Any], users: Iterable[int]) -> None:
@@ -1874,15 +2052,11 @@ def process_mark_message_unread_event(event: Mapping[str, Any], users: Iterable[
                     fallback_topic
                 )
 
-    for user_profile_id in users:
-        for client in get_client_descriptors_for_user(user_profile_id):
-            if not client.accepts_event(event):
-                continue
-
-            if client.empty_topic_name:
-                client.add_event(event)
-            else:
-                client.add_event(empty_topic_name_fallback_event)
+    for client in clients_accepting_event(event, users):
+        if client.empty_topic_name:
+            client.add_event(event)
+        else:
+            client.add_event(empty_topic_name_fallback_event)
 
 
 def process_notification(notice: Mapping[str, Any]) -> None:
@@ -1946,7 +2120,9 @@ def process_notification(notice: Mapping[str, Any]) -> None:
     )
 
 
-def get_wrapped_process_notification(queue_name: str) -> Callable[[list[dict[str, Any]]], None]:
+def get_wrapped_process_notification(
+    queue_name: str, *, publish_retry: RetryPublisher | None = None
+) -> Callable[[list[dict[str, Any]]], None]:
     def failure_processor(notice: dict[str, Any]) -> None:
         logging.error(
             "Maximum retries exceeded for Tornado notice:%s\nStack trace:\n%s\n",
@@ -1959,6 +2135,6 @@ def get_wrapped_process_notification(queue_name: str) -> Callable[[list[dict[str
             try:
                 process_notification(notice)
             except Exception:
-                retry_event(queue_name, notice, failure_processor)
+                retry_event(queue_name, notice, failure_processor, publish=publish_retry)
 
     return wrapped_process_notification

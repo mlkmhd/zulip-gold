@@ -85,6 +85,7 @@ mod message_read_write;
 mod message_render;
 mod message_report;
 mod message_send;
+pub mod message_summary;
 mod multiuse_invite_write;
 mod welcome_message;
 pub use message_send::MessageSendCache;
@@ -151,6 +152,7 @@ mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_channels;
+pub mod scheduled_delivery;
 mod scheduled_emoji;
 pub mod user_create;
 mod user_create_profile;
@@ -227,6 +229,7 @@ pub struct UserReadConfig<'a> {
     pub message_delete_mobile_shards: Option<NonZeroU32>,
     pub message_narrow_matches: bool,
     pub message_fetch_read: bool,
+    pub message_summary: Option<message_summary::Policy>,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
@@ -333,6 +336,33 @@ pub struct ScheduledWriteConfig {
     pub emoji: Option<Arc<ScheduledEmoji>>,
 }
 
+impl ScheduledWriteConfig {
+    fn validate(&self) -> Result<(), Box<dyn Error>> {
+        if let Some(cache) = &self.send_cache {
+            cache.validate()?;
+            if self.realm_urls.is_empty() {
+                return Err("Sending messages requires ZULIP_RUST_SCHEDULED_REALM_URLS".into());
+            }
+        }
+        if let Some(alerts) = &self.bot_alerts {
+            alerts.validate()?;
+        }
+        for origin in self.realm_urls.values() {
+            let Some(("https" | "http", host)) = origin.split_once("://") else {
+                return Err("Expected HTTP(S) origins in ZULIP_RUST_SCHEDULED_REALM_URLS".into());
+            };
+            let authority: axum::http::uri::Authority = host.parse()?;
+            if host.contains('@')
+                || !authority.host().split('.').all(user_reads::valid_label)
+                || (host.contains(':') && authority.port_u16().is_none())
+            {
+                return Err("Invalid scheduled message realm host".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct DraftWriteConfig {
     pub posts: bool,
     pub patches: bool,
@@ -355,6 +385,7 @@ pub struct RateLimitConfig<'a> {
     pub debug_rate_limiting: bool,
 }
 
+#[derive(Clone, Copy)]
 pub struct ActivityConfig<'a> {
     pub url: &'a str,
     pub shards: u32,
@@ -675,6 +706,7 @@ pub async fn router_with_user_reads(
     let message_delete_writes = config.message_delete_mobile_shards.is_some();
     let message_narrow_matches = config.message_narrow_matches;
     let message_fetch_read = config.message_fetch_read;
+    let message_summary_enabled = config.message_summary.is_some();
     let bot_read_pilot = config.bot_read_pilot;
     let bot_creates = config.bot_create_policy.is_some();
     let reminder_writes = config
@@ -1280,6 +1312,13 @@ pub async fn router_with_user_reads(
         routes = routes.route(message_fetch_read::PATH, fetch.clone());
         if browser_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, fetch);
+        }
+    }
+    if message_summary_enabled {
+        let summary = get(user_reads::get_message_summary);
+        routes = routes.route(message_summary::PATH, summary.clone());
+        if browser_enabled {
+            routes = routes.route(message_summary::SESSION_PATH, summary);
         }
     }
     if message_narrow_matches {

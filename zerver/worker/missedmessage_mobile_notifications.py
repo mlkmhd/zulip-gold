@@ -72,4 +72,4 @@ class PushNotificationsWorker(QueueProcessingWorker):
                         event["user_profile_id"],
                     )
 
-            retry_event(self.queue_name, event, failure_processor)
+            retry_event(self.queue_name, event, failure_processor, publish=self.publish_retry)

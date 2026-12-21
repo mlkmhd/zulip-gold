@@ -44,6 +44,11 @@ class Command(ZulipBaseCommand):
         )
         parser.add_argument("--all", action="store_true", help="run all queues")
         parser.add_argument(
+            "--missed-email-delivery-only",
+            action="store_true",
+            help="deliver scheduled missed-message emails while the Rust worker consumes the queue",
+        )
+        parser.add_argument(
             "--multi_threaded",
             nargs="+",
             metavar="<list of queue name>",
@@ -57,6 +62,15 @@ class Command(ZulipBaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         logging.basicConfig()
         logger = logging.getLogger("process_queue")
+        delivery_only = options.get("missed_email_delivery_only", False)
+        if delivery_only and (
+            options["queue_name"] != "missedmessage_emails"
+            or options["all"]
+            or options["multi_threaded"]
+        ):
+            raise CommandError(
+                "--missed-email-delivery-only requires --queue_name missedmessage_emails"
+            )
 
         def exit_with_three(signal: int, frame: FrameType | None) -> None:
             """
@@ -99,7 +113,8 @@ class Command(ZulipBaseCommand):
             def signal_handler(signal: int, frame: FrameType | None) -> None:
                 logger.info("Worker %d disconnecting from queue %s", worker_num, queue_name)
                 worker.stop()
-                sys.exit(0)
+                if not delivery_only:
+                    sys.exit(0)
 
             logger.info("Worker %d connecting to queue %s", worker_num, queue_name)
             with log_and_exit_if_exception(logger, queue_name, threaded=False):
@@ -108,7 +123,13 @@ class Command(ZulipBaseCommand):
                     scope.set_tag("queue_worker", queue_name)
                     scope.set_tag("worker_num", worker_num)
 
-                    worker.setup()
+                    if delivery_only:
+                        from zerver.worker.missedmessage_emails import MissedMessageWorker
+
+                        assert isinstance(worker, MissedMessageWorker)
+                        worker.delivery_only = True
+                    else:
+                        worker.setup()
                     signal.signal(signal.SIGTERM, signal_handler)
                     signal.signal(signal.SIGINT, signal_handler)
                     signal.signal(signal.SIGUSR1, signal_handler)

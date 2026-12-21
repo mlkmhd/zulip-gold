@@ -167,6 +167,11 @@ impl Change {
         let Some(body) =
             message_send::render_body(&transaction, config, realm, actor, &self.content, origin)
                 .await?
+                .filter(|body| {
+                    body.uploads.is_empty()
+                        && !body.html.contains("<img ")
+                        && !body.html.contains("<a ")
+                })
         else {
             return Ok(None);
         };

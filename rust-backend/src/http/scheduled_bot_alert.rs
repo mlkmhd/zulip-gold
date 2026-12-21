@@ -283,6 +283,7 @@ impl BotAlert {
             realm: self.realm,
             recipient,
             body: &self.body,
+            has_attachment: false,
             client: self.client,
             client_name: "Internal",
         }

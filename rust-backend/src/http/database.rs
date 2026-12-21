@@ -1,9 +1,10 @@
-use std::{error::Error, fmt::Write as _, io, net::IpAddr, sync::Arc, time::Duration};
+use std::{error::Error, fmt::Write as _, io, sync::Arc};
 
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
-use tokio_postgres::{Client, Config, NoTls, config::Host};
+use tokio_postgres::{Client, Config};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+use crate::postgres_connection::{CONNECT_TIMEOUT, local_config, open};
+
 const MESSAGE_SNAPSHOT_CONNECTIONS: usize = 4;
 
 // Shared SQL uses the Python driver's positional placeholders.
@@ -26,20 +27,8 @@ pub(super) struct Database {
 
 impl Database {
     pub(super) async fn connect(dsn: &str, read_only: bool) -> Result<Self, Box<dyn Error>> {
-        let config: Config = dsn.parse()?;
-        if config.get_hosts().is_empty()
-            || config.get_hosts().iter().any(|host| match host {
-                Host::Tcp(host) => {
-                    host != "localhost" && !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-                }
-                #[cfg(unix)]
-                Host::Unix(_) => false,
-            })
-            || config.get_hostaddrs().iter().any(|ip| !ip.is_loopback())
-        {
-            return Err("zulip-http requires an explicit local PostgreSQL host or socket".into());
-        }
-        let client = Self::open(&config, read_only).await?;
+        let config = local_config(dsn, "zulip-http")?;
+        let client = open(&config, read_only).await?;
         Ok(Self {
             config,
             read_only,
@@ -52,7 +41,7 @@ impl Database {
     pub(super) async fn client(&self) -> io::Result<Arc<Client>> {
         let mut client = tokio::time::timeout(CONNECT_TIMEOUT, self.client.lock()).await?;
         if client.is_closed() {
-            *client = Arc::new(Self::open(&self.config, self.read_only).await?);
+            *client = Arc::new(open(&self.config, self.read_only).await?);
         }
         Ok(Arc::clone(&client))
     }
@@ -78,7 +67,7 @@ impl Database {
         // A transaction owns its connection until commit or rollback.
         let mut connection = tokio::time::timeout(CONNECT_TIMEOUT, slot.lock()).await?;
         if connection.as_ref().is_none_or(Client::is_closed) {
-            *connection = Some(Self::open(&self.config, read_only).await?);
+            *connection = Some(open(&self.config, read_only).await?);
         }
         Ok(MutexGuard::map(connection, |client| {
             client.as_mut().expect("connection was initialized")
@@ -87,26 +76,6 @@ impl Database {
 
     // A transaction on this connection does not hold the shared writer.
     pub(super) async fn independent_client(&self) -> io::Result<Client> {
-        Self::open(&self.config, self.read_only).await
-    }
-
-    async fn open(config: &Config, read_only: bool) -> io::Result<Client> {
-        tokio::time::timeout(CONNECT_TIMEOUT, async {
-            let (client, connection) = config.connect(NoTls).await?;
-            tokio::spawn(async move {
-                if let Err(error) = connection.await {
-                    eprintln!("PostgreSQL connection failed: {error}");
-                }
-            });
-            client.batch_execute("SET statement_timeout = '5s'").await?;
-            if read_only {
-                client
-                    .batch_execute("SET default_transaction_read_only = on")
-                    .await?;
-            }
-            Ok::<_, tokio_postgres::Error>(client)
-        })
-        .await?
-        .map_err(io::Error::other)
+        open(&self.config, self.read_only).await
     }
 }

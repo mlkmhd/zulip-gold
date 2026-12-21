@@ -1,13 +1,20 @@
+import gzip
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from typing import Any
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import orjson
 import requests
 import responses
+from typing_extensions import override
 
 from version import ZULIP_VERSION
 from zerver.actions.create_user import do_create_user
 from zerver.actions.streams import do_deactivate_stream
+from zerver.lib import native_outbound_http
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.outgoing_webhook import (
     GenericOutgoingWebhookService,
@@ -19,7 +26,7 @@ from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.topic import TOPIC_NAME
 from zerver.lib.url_encoding import message_link_url
 from zerver.lib.users import add_service
-from zerver.models import Recipient, Service, SubMessage, UserProfile
+from zerver.models import Recipient, Service, SubMessage, UserMessage, UserProfile
 from zerver.models.realms import get_realm
 from zerver.models.recipients import get_or_create_direct_message_group
 from zerver.models.streams import get_stream
@@ -418,6 +425,159 @@ class TestOutgoingWebhookMessaging(ZulipTestCase):
             service_name="foo-service",
             payload_url='"https://bot.example.com/"',
         )
+
+    def test_outgoing_webhook_transport_through_proxy(self) -> None:
+        native_post = native_outbound_http._post_webhook
+        if native_post is None:
+            self.skipTest("The optional Rust webhook transport is unavailable")
+
+        calls: list[tuple[str, str | None, str | None, bytes]] = []
+        origin = "http://bot-webhook.invalid"
+        answer = "پاسخ آزمایشی وب‌هوک"
+
+        class FixtureProxy(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                calls.append(
+                    (self.path, self.headers["X-Smokescreen-Role"], self.headers["Cookie"], body)
+                )
+                path = urlsplit(self.path).path
+                if path == "/retry":
+                    self.close_connection = True
+                    return
+                if path == "/start":
+                    self.send_response(307)
+                    self.send_header("Location", "/answer")
+                    self.send_header("Set-Cookie", "fixture_session=ready; Path=/")
+                    self.send_header("Set-Cookie", "fixture_route=answer; Path=/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+
+                status = 407 if path == "/denied" else 200
+                payload = {"text": answer} if path == "/slack" else {"content": answer}
+                content = gzip.compress(orjson.dumps(payload)) if status == 200 else b""
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                if status == 200:
+                    self.send_header("Content-Encoding", "gzip")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                if content:
+                    self.wfile.write(f"{len(content):x}\r\n".encode() + content + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+
+            @override
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        sender = self.example_user("hamlet")
+        bot = self.create_outgoing_bot(self.example_user("othello"))
+        with ThreadingHTTPServer(("127.0.0.1", 0), FixtureProxy) as proxy:
+            thread = Thread(target=proxy.serve_forever)
+            thread.start()
+            try:
+                with (
+                    self.settings(DEVELOPMENT=False),
+                    mock.patch.dict(
+                        os.environ,
+                        {
+                            "NO_PROXY": "*",
+                            "no_proxy": "*",
+                            "REQUESTS_CA_BUNDLE": "",
+                            "CURL_CA_BUNDLE": "",
+                        },
+                    ),
+                    mock.patch(
+                        "zerver.lib.outgoing_http.get_config",
+                        side_effect=lambda section, option, default: {
+                            "host": "127.0.0.1",
+                            "port": str(proxy.server_port),
+                        }[option],
+                    ),
+                    responses.RequestsMock() as local_requests,
+                ):
+                    local_requests.add_passthru(origin + "/")
+                    for post in (None, mock.Mock(wraps=native_post)):
+                        with mock.patch.object(native_outbound_http, "_post_webhook", post):
+                            Service.objects.filter(user_profile=bot).update(
+                                base_url=origin + "/start", token="fixture-token"
+                            )
+                            message_id = self.send_personal_message(sender, bot, content="نمونه")
+                            receipt = UserMessage.objects.get(
+                                user_profile=bot, message_id=message_id
+                            )
+                            self.assertTrue(receipt.flags.read)
+                            reply = self.get_last_message()
+                            self.assertEqual((reply.sender_id, reply.content), (bot.id, answer))
+
+                            [start, redirected] = calls[-2:]
+                            self.assertEqual(start[:3], (origin + "/start", "webhook", None))
+                            self.assertEqual(redirected[0:2], (origin + "/answer", "webhook"))
+                            assert redirected[2] is not None
+                            self.assertEqual(
+                                set(redirected[2].split("; ")),
+                                {"fixture_session=ready", "fixture_route=answer"},
+                            )
+                            self.assertEqual(start[3], redirected[3])
+                            payload = orjson.loads(start[3])
+                            self.assertEqual(payload["token"], "fixture-token")
+                            self.assertEqual(payload["message"]["content"], "نمونه")
+
+                            slack = SlackOutgoingWebhookService("fixture-slack", bot, "slack")
+                            response = slack.make_request(
+                                origin + "/slack",
+                                {
+                                    "message": {
+                                        "type": "stream",
+                                        "stream_id": 41,
+                                        "display_recipient": "Test",
+                                        "timestamp": 10,
+                                        "sender_id": sender.id,
+                                        "sender_full_name": sender.full_name,
+                                    },
+                                    "command": "نمونه",
+                                    "trigger": "mention",
+                                    "user_profile_id": bot.id,
+                                },
+                                bot.realm,
+                            )
+                            assert response is not None
+                            self.assertEqual(response.json(), {"text": answer})
+                            self.assertEqual(calls[-1][:3], (origin + "/slack", "webhook", None))
+                            self.assertEqual(parse_qs(calls[-1][3].decode())["text"], ["نمونه"])
+
+                            Service.objects.filter(user_profile=bot).update(
+                                base_url=origin + "/denied"
+                            )
+                            with (
+                                mock.patch(
+                                    "zerver.lib.outgoing_webhook.fail_with_message"
+                                ) as failure,
+                                mock.patch("zerver.lib.outgoing_webhook.notify_bot_owner") as owner,
+                                mock.patch("zerver.lib.outgoing_webhook.retry_event") as retry,
+                            ):
+                                self.send_personal_message(sender, bot, content="denied")
+                                self.assertEqual(
+                                    failure.call_args.args[1], "Third party responded with 407"
+                                )
+                                self.assertEqual(owner.call_args.args[1:], (407, b""))
+                                retry.assert_not_called()
+
+                                Service.objects.filter(user_profile=bot).update(
+                                    base_url=origin + "/retry"
+                                )
+                                self.send_personal_message(sender, bot, content="retry")
+                                retry.assert_called_once()
+                                self.assertEqual(retry.call_args.args[0], "outgoing_webhooks")
+                        if post is not None:
+                            self.assertEqual(post.call_count, 5)
+            finally:
+                proxy.shutdown()
+                thread.join()
+        self.assertEqual(len(calls), 10)
 
     @responses.activate
     def test_multiple_services(self) -> None:

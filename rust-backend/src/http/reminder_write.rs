@@ -98,11 +98,31 @@ impl ReminderWrite {
         let Some(origin) = config.realm_urls.get(&realm) else {
             return Ok(Preparation::Delegate);
         };
-        // Check the message grant and read the quoted content in one snapshot.
-        // Leave cross-realm bots and inconsistent imported rows to Django.
-        static SQL: LazyLock<String> = LazyLock::new(|| {
-            format!(
-                "{VISIBLE_MESSAGE}
+        let Some(row) = reminder_target(&transaction, sender, realm, self.target).await? else {
+            return Ok(Preparation::Delegate);
+        };
+        let note = trim_message_body(&self.note);
+        let Some(content) =
+            format_reminder(&row, self.target, origin, note, config.max_message_length)?
+        else {
+            return Ok(Preparation::Delegate);
+        };
+        ScheduledWrite::reminder(sender, content, config.clone())
+            .prepare(transaction, sender, realm, locales)
+            .await
+    }
+}
+
+pub(super) async fn reminder_target(
+    transaction: &Transaction<'_>,
+    sender: i32,
+    realm: i32,
+    target: i32,
+) -> Result<Option<tokio_postgres::Row>, Error> {
+    // Read the quoted content and check its access grant in one snapshot.
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{VISIBLE_MESSAGE}
              SELECT m.content, m.sender_id, author.full_name,
                  channel.id AS channel_id, channel.name, m.subject, members.ids, members.names
              FROM visible
@@ -126,14 +146,15 @@ impl ReminderWrite {
                  OR (NOT m.is_channel_message AND recipient.type = 3 AND members.same_realm
                      AND $1 = ANY(members.ids) AND m.sender_id = ANY(members.ids))
                )"
-            )
-        });
-        let Some(row) = transaction
-            .query_opt(SQL.as_str(), &[&sender, &realm, &i64::from(self.target)])
-            .await?
-        else {
-            return Ok(Preparation::Delegate);
-        };
+        )
+    });
+    transaction
+        .query_opt(SQL.as_str(), &[&sender, &realm, &i64::from(target)])
+        .await
+}
+
+impl<'a> Target<'a> {
+    fn from_row(row: &'a tokio_postgres::Row, id: i32) -> Result<Self, Error> {
         let conversation = if let Some(id) = row.try_get("channel_id")? {
             Conversation::Channel {
                 id,
@@ -146,24 +167,15 @@ impl ReminderWrite {
                 names: row.try_get("names")?,
             }
         };
-        let target = Target {
-            id: self.target,
+        Ok(Self {
+            id,
             content: row.try_get(0)?,
             author: row.try_get(1)?,
             author_name: row.try_get(2)?,
             conversation,
-        };
-        let note = trim_message_body(&self.note);
-        let Some(content) = target.reminder_content(origin, note, config.max_message_length) else {
-            return Ok(Preparation::Delegate);
-        };
-        ScheduledWrite::reminder(sender, content, config.clone())
-            .prepare(transaction, sender, realm, locales)
-            .await
+        })
     }
-}
 
-impl Target<'_> {
     fn reminder_content(self, origin: &str, note: &str, max_length: usize) -> Option<String> {
         let mut body = match self.conversation {
             Conversation::Channel { .. } => "You requested a reminder for the following message.",
@@ -223,4 +235,14 @@ impl Target<'_> {
             append_quote(&body, self.content, max_length)
         }
     }
+}
+
+pub(super) fn format_reminder(
+    row: &tokio_postgres::Row,
+    id: i32,
+    origin: &str,
+    note: &str,
+    max_length: usize,
+) -> Result<Option<String>, Error> {
+    Ok(Target::from_row(row, id)?.reminder_content(origin, note, max_length))
 }

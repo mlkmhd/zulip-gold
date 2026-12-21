@@ -1,5 +1,8 @@
 use serde::Serialize;
-use tokio_postgres::{Client, Error};
+use serde_json::{Value, json};
+use tokio_postgres::{Client, Error, Row, Transaction};
+
+use super::attachment_delete::realm_upload_usage;
 
 pub(super) const PATH: &str = "/api/v1/attachments";
 pub(super) const SESSION_PATH: &str = "/json/attachments";
@@ -12,6 +15,72 @@ pub(super) struct Attachment {
     size: i32,
     create_time: i64,
     message_ids: Vec<i32>,
+}
+
+impl Attachment {
+    fn from_row(row: &Row, id: i64) -> Result<Self, Error> {
+        Ok(Self {
+            id,
+            name: row.try_get("file_name")?,
+            path_id: row.try_get("path_id")?,
+            size: row.try_get("size")?,
+            create_time: row.try_get("create_time")?,
+            message_ids: row.try_get("message_ids")?,
+        })
+    }
+}
+
+pub(super) async fn lock_owned_document(
+    tx: &Transaction<'_>,
+    path: &str,
+    sender: i32,
+    realm: i32,
+) -> Result<Option<i64>, Error> {
+    tx.query_opt(
+        "SELECT id FROM zulip.zerver_attachment a
+         WHERE a.path_id=$1 AND a.owner_id=$2 AND a.realm_id=$3
+           AND NOT EXISTS (
+               SELECT FROM zulip.zerver_imageattachment i WHERE i.path_id=a.path_id
+           )
+         FOR NO KEY UPDATE",
+        &[&path, &sender, &realm],
+    )
+    .await?
+    .map(|row| row.try_get(0))
+    .transpose()
+}
+
+pub(super) async fn claim_document(
+    tx: &Transaction<'_>,
+    id: i64,
+    message: i32,
+    realm: i32,
+    public: bool,
+) -> Result<Value, Error> {
+    tx.execute(
+        "INSERT INTO zulip.zerver_attachment_messages (attachment_id, message_id) VALUES ($1, $2)",
+        &[&id, &message],
+    )
+    .await?;
+    let row = tx
+        .query_one(
+            "UPDATE zulip.zerver_attachment a
+             SET is_realm_public = COALESCE(a.is_realm_public, false) OR $2,
+                 is_web_public = COALESCE(a.is_web_public, false)
+             WHERE a.id=$1
+             RETURNING a.file_name, a.path_id, a.size,
+                       floor(extract(epoch FROM a.create_time))::bigint AS create_time,
+                       ARRAY(SELECT l.message_id FROM zulip.zerver_attachment_messages l
+                             WHERE l.attachment_id=a.id ORDER BY l.message_id) AS message_ids",
+            &[&id, &public],
+        )
+        .await?;
+    Ok(json!({
+        "type": "attachment",
+        "op": "update",
+        "attachment": Attachment::from_row(&row, id)?,
+        "upload_space_used": realm_upload_usage(tx, realm).await?,
+    }))
 }
 
 pub(super) async fn list(
@@ -51,14 +120,7 @@ pub(super) async fn list(
     let mut attachments = Vec::new();
     for row in rows {
         if let Some(id) = row.try_get("id")? {
-            attachments.push(Attachment {
-                id,
-                name: row.try_get("file_name")?,
-                path_id: row.try_get("path_id")?,
-                size: row.try_get("size")?,
-                create_time: row.try_get("create_time")?,
-                message_ids: row.try_get("message_ids")?,
-            });
+            attachments.push(Attachment::from_row(&row, id)?);
         }
     }
     Ok((attachments, i128::from(recorded) + i128::from(added)))

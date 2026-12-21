@@ -511,8 +511,15 @@ def high_latency_queue_name() -> str:
     return "deferred_work"
 
 
+RetryPublisher = Callable[[str, dict[str, Any]], None]
+
+
 def retry_event(
-    queue_name: str, event: dict[str, Any], failure_processor: Callable[[dict[str, Any]], None]
+    queue_name: str,
+    event: dict[str, Any],
+    failure_processor: Callable[[dict[str, Any]], None],
+    *,
+    publish: RetryPublisher | None = None,
 ) -> None:
     native = getattr(_queue_retry_backend, "plan_prepared_queue_retry", None)
     plan = (
@@ -529,5 +536,7 @@ def retry_event(
         event["failed_tries"], exhausted = plan
     if exhausted:
         failure_processor(event)
-    else:
+    elif publish is None:
         queue_json_publish_rollback_unsafe(queue_name, event)
+    else:
+        publish(queue_name, event)

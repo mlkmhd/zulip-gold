@@ -20,7 +20,7 @@ from zerver.lib.db_connections import reset_queries
 from zerver.lib.partial import partial
 from zerver.lib.per_request_cache import flush_per_request_caches
 from zerver.lib.pysa import mark_sanitized
-from zerver.lib.queue import SimpleQueueClient
+from zerver.lib.queue import RetryPublisher, SimpleQueueClient
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,7 @@ def check_and_send_restart_signal() -> None:
 
 class QueueProcessingWorker(ABC):
     queue_name: str
+    publish_retry: RetryPublisher | None = None
     MAX_CONSUME_SECONDS: int | None = 30
     CONSUME_ITERATIONS_BEFORE_UPDATE_STATS_NUM = 50
     MAX_SECONDS_BEFORE_UPDATE_STATS = 30

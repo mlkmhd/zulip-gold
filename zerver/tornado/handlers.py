@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Collection
 from contextlib import suppress
+from contextvars import copy_context
 from typing import Any, Optional
 from urllib.parse import unquote
 
@@ -18,6 +19,7 @@ from tornado.wsgi import WSGIContainer
 from typing_extensions import override
 
 from zerver.lib.response import AsynchronousResponse, json_response
+from zerver.tornado import event_transport
 from zerver.tornado.descriptors import get_descriptor_by_handler_id
 
 current_handler_id = 0
@@ -72,7 +74,8 @@ def finish_handler(handler_id: int, event_queue_id: str, contents: list[dict[str
         else:
             log_data["extra"] = "[{}/1/{}]".format(event_queue_id, contents[0]["type"])
 
-        tornado.ioloop.IOLoop.current().add_callback(
+        handler._callback_context.run(
+            tornado.ioloop.IOLoop.current().add_callback,
             handler.zulip_finish,
             dict(result="success", msg="", events=contents, queue_id=event_queue_id),
             request,
@@ -95,6 +98,8 @@ class AsyncDjangoHandler(tornado.web.RequestHandler):
     @override
     def initialize(self, django_handler: base.BaseHandler) -> None:
         self.django_handler = django_handler
+        # A long poll may finish after another request has left its Django executor.
+        self._callback_context = copy_context()
 
         # Prevent Tornado from automatically finishing the request
         self._auto_finish = False
@@ -105,13 +110,29 @@ class AsyncDjangoHandler(tornado.web.RequestHandler):
         self.handler_id = allocate_handler_id(self)
 
         self._request: HttpRequest | None = None
+        self._event_token = event_transport.transport_token(self.request)
+        self._event_handed_off = False
+        self._event_cancelled = False
+        if self._event_token in event_transport.pending_polls:
+            self._event_token = None
+        if self._event_token is not None:
+            event_transport.pending_polls[self._event_token] = self
 
     @override
     def on_finish(self) -> None:
         # Note that this only runs on _successful_ requests.  If the
         # client closes the connection, see on_connection_close,
         # below.
+        if not self._event_handed_off:
+            self.clear_event_handler()
+
+    def clear_event_handler(self) -> None:
         clear_handler_by_id(self.handler_id)
+        if (
+            self._event_token is not None
+            and event_transport.pending_polls.get(self._event_token) is self
+        ):
+            del event_transport.pending_polls[self._event_token]
 
     @override
     def __repr__(self) -> str:
@@ -192,6 +213,17 @@ class AsyncDjangoHandler(tornado.web.RequestHandler):
                 # consumed by the request when it eventually returns a
                 # response and is logged.
                 async_request_timer_stop(request)
+                if self._event_token is not None:
+                    if self._event_cancelled:
+                        self.cancel_event_poll()
+                    else:
+                        # The public HTTP connection lives in Rust. Keep this handler
+                        # registered for queue bookkeeping and response middleware.
+                        self._event_handed_off = True
+                        self.set_status(202)
+                        self.set_header(event_transport.WAIT_HEADER, self._event_token)
+                        with suppress(StreamClosedError):
+                            await self.finish()
             else:
                 # For normal/synchronous requests that don't end up
                 # long-polling, we just need to write the HTTP
@@ -220,18 +252,23 @@ class AsyncDjangoHandler(tornado.web.RequestHandler):
 
         # If the client goes away, garbage collect the handler (with
         # attached request information).
-        clear_handler_by_id(self.handler_id)
+        self.cancel_event_poll()
+
+    def cancel_event_poll(self) -> None:
+        self._event_cancelled = True
+        self.clear_event_handler()
         client_descriptor = get_descriptor_by_handler_id(self.handler_id)
         if client_descriptor is not None:
-            client_descriptor.disconnect_handler(client_closed=True)
+            client_descriptor.disconnect_handler(
+                client_closed=True, expected_handler=self.handler_id
+            )
 
     async def zulip_finish(self, result_dict: dict[str, Any], old_request: HttpRequest) -> None:
         # Function called when we want to break a long-polled
         # get_events request and return a response to the client.
 
         # Marshall the response data from result_dict.
-        if result_dict["result"] == "error":
-            self.set_status(400)
+        status = 400 if result_dict["result"] == "error" else 200
 
         # The `result` dictionary contains the data we want to return
         # to the client.  We want to do so in a proper Tornado HTTP
@@ -269,7 +306,7 @@ class AsyncDjangoHandler(tornado.web.RequestHandler):
         # running expensive things like Zulip's authentication code a
         # second time.
         request_notes.saved_response = json_response(
-            res_type=result_dict["result"], data=result_dict, status=self.get_status()
+            res_type=result_dict["result"], data=result_dict, status=status
         )
 
         response = await sync_to_async(
@@ -280,7 +317,13 @@ class AsyncDjangoHandler(tornado.web.RequestHandler):
             # middleware will not have seen a session access
             patch_vary_headers(response, ("Cookie",))
             assert isinstance(response, HttpResponse)
-            await self.write_django_response_as_tornado_response(response)
+            if self._event_token is None:
+                await self.write_django_response_as_tornado_response(response)
+            elif not self._event_cancelled:
+                assert event_transport.transport is not None
+                await event_transport.transport.deliver(self._event_token, response)
         finally:
+            if self._event_token is not None:
+                self.clear_event_handler()
             # Tell Django we're done processing this request
             await sync_to_async(response.close, thread_sensitive=True)()

@@ -39,6 +39,7 @@ pub(super) struct MessageWrite<'a> {
     pub realm: i32,
     pub recipient: i32,
     pub body: &'a Body,
+    pub has_attachment: bool,
     pub client: i32,
     pub client_name: &'a str,
 }
@@ -70,7 +71,7 @@ impl<'a> MessageWrite<'a> {
              (sender_id, recipient_id, realm_id, type, subject, content, rendered_content,
               rendered_content_version, date_sent, sending_client_id,
               has_attachment, has_image, has_link, is_channel_message)
-             VALUES ($1,$2,$3,1,$8,$4,$5,1,clock_timestamp(),$6,false,false,$7,$9)
+             VALUES ($1,$2,$3,1,$8,$4,$5,1,clock_timestamp(),$6,$10,false,$7,$9)
              RETURNING id, floor(extract(epoch from date_sent))::bigint,
                        (SELECT type_id FROM zulip.zerver_recipient WHERE id = $2)",
                 &[
@@ -83,6 +84,7 @@ impl<'a> MessageWrite<'a> {
                     &self.body.html.contains("<a "),
                     &topic,
                     &channel,
+                    &self.has_attachment,
                 ],
             )
             .await?;

@@ -749,6 +749,7 @@ async fn verify_private_http(
         message_delete_mobile_shards: None,
         message_narrow_matches: false,
         message_fetch_read: false,
+        message_summary: None,
         bot_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),

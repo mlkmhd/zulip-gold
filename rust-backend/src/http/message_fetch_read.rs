@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
@@ -125,6 +126,10 @@ impl Narrow {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
+        Self::from_terms(terms)
+    }
+
+    fn from_terms(terms: Vec<Term>) -> Option<Self> {
         let mut filter = Self::default();
         for term in terms {
             let (operator, operand, negated) = term.into_parts();
@@ -223,6 +228,98 @@ impl Narrow {
             empty,
             topic: self.topic.as_deref(),
         }))
+    }
+}
+
+pub(super) struct SummarySelection {
+    narrow: Narrow,
+    channel: Option<String>,
+    topic: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(super) struct SummaryMessage {
+    sender: String,
+    content: String,
+}
+
+impl SummarySelection {
+    pub fn from_query(query: Option<&str>) -> Option<Self> {
+        let form = Form::from_query(query).ok()?;
+        let terms =
+            serde_json::from_str::<Option<Vec<Term>>>(form.value("narrow").unwrap_or("null"))
+                .ok()?
+                .unwrap_or_default();
+        let has_channel = terms.iter().any(|term| term.operator() == "channel");
+        let narrow = Narrow::from_terms(terms)?;
+        let (channel, topic) = if let (Some(channel), Some(topic), None) =
+            (&narrow.channel, &narrow.topic, &narrow.direct)
+        {
+            let channel = match channel {
+                _ if !has_channel => None,
+                Channel::Id(id) if *id != 0 => Some(id.to_string()),
+                Channel::Name(name) => Some(name.clone()),
+                Channel::Id(_) => None,
+            };
+            (channel, Some(topic.clone()))
+        } else {
+            (None, None)
+        };
+        Some(Self {
+            narrow,
+            channel,
+            topic,
+        })
+    }
+
+    pub fn prompt_context(&self) -> (Option<&str>, Option<&str>) {
+        (self.channel.as_deref(), self.topic.as_deref())
+    }
+
+    pub async fn read(
+        &self,
+        transaction: &Transaction<'_>,
+        viewer: i32,
+        realm: i32,
+    ) -> Result<Option<Vec<SummaryMessage>>, Error> {
+        let Some(scope) = self.narrow.scope(transaction, viewer, realm).await? else {
+            return Ok(None);
+        };
+        let cutoff = visibility_cutoff(transaction, realm).await?;
+        let (window, _) = RangeRequest {
+            anchor: Anchor::Id(NEWEST),
+            before: 100,
+            after: 0,
+            include_anchor: true,
+        }
+        .select(transaction, viewer, realm, cutoff, &scope)
+        .await?;
+        static SQL: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{VISIBLE_MESSAGES}
+             SELECT sender.full_name, m.content, sender.realm_id = $2 AND m.realm_id = $2
+             FROM visible JOIN zulip.zerver_message AS m ON m.id = visible.id
+             JOIN zulip.zerver_userprofile AS sender ON sender.id = m.sender_id
+             ORDER BY m.id"
+            )
+        });
+        let rows = transaction
+            .query(SQL.as_str(), &[&viewer, &realm, &window.ids])
+            .await?;
+        if rows.len() != window.ids.len() {
+            return Ok(None);
+        }
+        let mut messages = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !row.try_get::<_, bool>(2)? {
+                return Ok(None);
+            }
+            messages.push(SummaryMessage {
+                sender: row.try_get(0)?,
+                content: row.try_get(1)?,
+            });
+        }
+        Ok(Some(messages))
     }
 }
 

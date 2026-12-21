@@ -29,6 +29,13 @@ pub(super) enum Term {
 }
 
 impl Term {
+    pub fn operator(&self) -> &str {
+        match self {
+            Self::Object { operator, .. } => operator,
+            Self::Legacy([operator, _]) => operator,
+        }
+    }
+
     pub fn into_parts(self) -> (String, Value, bool) {
         match self {
             Self::Object {

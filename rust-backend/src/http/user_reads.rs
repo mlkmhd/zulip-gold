@@ -87,7 +87,7 @@ use super::{
     message_read_write::{
         self, ChannelSelection as ChannelReadSelection, Outcome as MarkReadOutcome,
     },
-    message_render, message_send,
+    message_render, message_send, message_summary,
     multiuse_invite_write::{self, Change as MultiuseInviteChange},
     muted_user_write::{self, Change as MutedUserChange},
     narrow_matches,
@@ -242,6 +242,7 @@ enum Endpoint {
     ReadMessage(ReadMessageSelection),
     NarrowMatches,
     FetchMessages,
+    MessageSummary,
     ExportConsents,
     RealmExports,
     RealmExportWrite,
@@ -555,6 +556,7 @@ impl Endpoint {
             Self::ReadMessage(_) => "json_fetch_raw_message",
             Self::NarrowMatches => "messages_in_narrow_backend",
             Self::FetchMessages => "get_messages_backend",
+            Self::MessageSummary => "get_messages_summary",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
             Self::RealmExportWrite => "export_realm",
@@ -823,6 +825,7 @@ impl Endpoint {
             | Self::ReadMessage(_)
             | Self::NarrowMatches
             | Self::FetchMessages
+            | Self::MessageSummary
             | Self::Bots
             | Self::BotKey(_) => {
                 unreachable!("endpoint prepares its response before accounting")
@@ -1177,6 +1180,7 @@ pub(super) struct UserReads {
     database: Arc<Database>,
     external_host: Arc<str>,
     channel_email: Option<ChannelEmailConfig>,
+    message_summary: Option<Arc<message_summary::Policy>>,
     emoji_url_base: Option<Arc<str>>,
     user_status_emoji: Option<Arc<ScheduledEmoji>>,
     presence_writes: Option<PresenceWritePolicy>,
@@ -1275,29 +1279,7 @@ impl UserReads {
             return Err("Realm emoji writes require ZULIP_RUST_EMOJI_URL_BASE".into());
         }
         if let Some(config) = &settings.scheduled_writes {
-            if let Some(cache) = &config.send_cache {
-                cache.validate()?;
-                if config.realm_urls.is_empty() {
-                    return Err("Sending messages requires ZULIP_RUST_SCHEDULED_REALM_URLS".into());
-                }
-            }
-            if let Some(alerts) = &config.bot_alerts {
-                alerts.validate()?;
-            }
-            for origin in config.realm_urls.values() {
-                let Some(("https" | "http", host)) = origin.split_once("://") else {
-                    return Err(
-                        "Expected HTTP(S) origins in ZULIP_RUST_SCHEDULED_REALM_URLS".into(),
-                    );
-                };
-                let authority: Authority = host.parse()?;
-                if host.contains('@')
-                    || !authority.host().split('.').all(valid_label)
-                    || (host.contains(':') && authority.port_u16().is_none())
-                {
-                    return Err("Invalid scheduled message realm host".into());
-                }
-            }
+            config.validate()?;
         }
         if settings.invite_resend_policy.is_some() && settings.invitation_policy.is_none() {
             return Err("Invitation resends require ZULIP_RUST_INVITATION_READ_POLICY".into());
@@ -1340,7 +1322,8 @@ impl UserReads {
             .map(Arc::new);
         let read_only = settings.activity.is_none()
             && !settings.bot_storage_deletes
-            && settings.bot_storage_size_limit.is_none();
+            && settings.bot_storage_size_limit.is_none()
+            && settings.message_summary.is_none();
         let database = Database::connect(settings.database, read_only).await?;
         let rate_limiter = match settings.rate_limit {
             Some(config) => Some(RateLimiter::connect(config).await?),
@@ -1761,6 +1744,7 @@ impl UserReads {
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
             scheduled_writes: settings.scheduled_writes,
+            message_summary: settings.message_summary.map(Arc::new),
             channel_email: settings.channel_email,
         })
     }
@@ -2068,6 +2052,47 @@ impl UserReads {
             .await?;
         transaction.commit().await?;
         Ok(results)
+    }
+
+    async fn prepare_message_summary(
+        &self,
+        user: i32,
+        realm: i32,
+        query: Option<&str>,
+    ) -> Result<message_summary::Preparation, ApiError> {
+        use message_summary::{Access, Preparation};
+        let Some(selection) = message_fetch_read::SummarySelection::from_query(query) else {
+            return Ok(Preparation::Delegate);
+        };
+        let policy = self
+            .message_summary
+            .as_ref()
+            .expect("message summary configured");
+        let mut reader = self
+            .database
+            .snapshot_reader(user)
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = reader
+            .build_transaction()
+            .read_only(true)
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        let prepared = match policy.access(&transaction, user, realm).await? {
+            Access::Delegate => Preparation::Delegate,
+            Access::Denied => Preparation::Reject("Insufficient permission"),
+            Access::LimitReached => Preparation::Reject("Reached monthly limit for AI credits."),
+            Access::Allowed => match selection.read(&transaction, user, realm).await? {
+                None => Preparation::Delegate,
+                Some(messages) if messages.is_empty() => {
+                    Preparation::Reject("No messages in conversation to summarize")
+                }
+                Some(messages) => Preparation::Request(selection, messages),
+            },
+        };
+        transaction.commit().await?;
+        Ok(prepared)
     }
 
     async fn prepare_message_flags_narrow(
@@ -2712,7 +2737,7 @@ struct AuthenticatedUser {
     is_bot: bool,
 }
 
-fn valid_label(label: &str) -> bool {
+pub(super) fn valid_label(label: &str) -> bool {
     !label.is_empty()
         && label.len() <= 63
         && !label.starts_with('-')
@@ -2827,6 +2852,7 @@ enum ApiError {
     MissingReadTopic(String),
     InvalidTopicVisibilityPolicy,
     ChannelListMissingBotOwner,
+    MessageSummaryFailed,
     InvalidMessage,
     MessageHistoryDisabled,
     ReadReceiptsDisabled,
@@ -3866,6 +3892,23 @@ pub(super) async fn get_message_page(
         headers,
         None,
         Some(Endpoint::FetchMessages),
+    )
+    .await
+}
+
+pub(super) async fn get_message_summary(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::MessageSummary),
     )
     .await
 }
@@ -6966,6 +7009,7 @@ async fn respond_with_target(
         let mut message = None;
         let mut matches = None;
         let mut page = None;
+        let mut summary = None;
         let mut flag_window = None;
         let mut attachment_writer = None;
         let mut prepared_attachment = None;
@@ -7011,7 +7055,7 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
-                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages | Endpoint::ChannelTopics(_) | Endpoint::SessionApiKey) {
+                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages | Endpoint::MessageSummary | Endpoint::ChannelTopics(_) | Endpoint::SessionApiKey) {
                         delegate = true;
                         return Ok(String::new());
                     }
@@ -7306,6 +7350,14 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 }
+            }
+            if matches!(endpoint, Endpoint::MessageSummary) {
+                let prepared = state.prepare_message_summary(user.id, user.realm_id, uri.query()).await?;
+                if matches!(prepared, message_summary::Preparation::Delegate) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                summary = Some(prepared);
             }
             if matches!(endpoint, Endpoint::NarrowMatches) {
                 if let Some(selection) = narrow_matches::Selection::from_query(uri.query()) {
@@ -7879,6 +7931,14 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
+            if matches!(endpoint, Endpoint::MessageSummary) {
+                let prepared = state.prepare_message_summary(user.id, user.realm_id, uri.query()).await?;
+                if matches!(prepared, message_summary::Preparation::Delegate) {
+                    delegate = true;
+                    return Ok(String::new());
+                }
+                summary = Some(prepared);
+            }
             if matches!(endpoint, Endpoint::NarrowMatches) {
                 if let Some(selection) = narrow_matches::Selection::from_query(uri.query()) {
                     matches = selection.read(&database, user.id, user.realm_id, &request_client).await?;
@@ -8232,6 +8292,28 @@ async fn respond_with_target(
             let page = serde_json::to_string(&page).expect("message page serializes");
             let fields = &page[1..page.len() - 1];
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
+        }
+        if let Some(prepared) = summary {
+            let (selection, messages) = match prepared {
+                message_summary::Preparation::Request(selection, messages) => (selection, messages),
+                message_summary::Preparation::Reject(message) => return Err(ApiError::BadRequest(message)),
+                message_summary::Preparation::Delegate => unreachable!("delegated before contacting provider"),
+            };
+            let policy = state.message_summary.as_ref().expect("message summary configured");
+            // A disconnected poll must not lose credits for an accepted provider call.
+            let content = tokio::spawn({
+                let policy = Arc::clone(policy);
+                async move {
+                    let completion = policy.complete(&selection, messages).await.ok_or(ApiError::MessageSummaryFailed)?;
+                    message_summary::record_credits(&database, user_id, realm_id, completion.credits).await?;
+                    completion.content.ok_or(ApiError::MessageSummaryFailed)
+                }
+            }).await.map_err(|_| ApiError::MessageSummaryFailed)??;
+            let rendered = policy.render(realm_id, content).await.ok_or(ApiError::MessageSummaryFailed)?;
+            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
+            let extra = ignored_parameters(&form, message_summary::FIELDS);
+            let rendered = serde_json::to_string(&rendered).expect("message summary serializes");
+            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"summary\":{rendered}{extra}}}\n"));
         }
         if let Some(messages) = matches {
             let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
@@ -10015,6 +10097,7 @@ async fn respond_with_target(
             Endpoint::FetchMessages | Endpoint::SendMessage => {
                 message_fetch_read::django_fallback(browser)
             }
+            Endpoint::MessageSummary => message_summary::django_fallback(browser),
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) | Endpoint::BotCreate => {
                 bot_reads::django_fallback(browser)
@@ -10462,6 +10545,7 @@ fn error_response(
             | Endpoint::ReadMessage(_)
             | Endpoint::NarrowMatches
             | Endpoint::FetchMessages
+            | Endpoint::MessageSummary
             | Endpoint::ExportConsents
             | Endpoint::RealmExports
             | Endpoint::InvitationList
@@ -10558,7 +10642,7 @@ fn error_response(
             "BAD_REQUEST",
             "Read receipts are disabled in this organization.",
         ),
-        ApiError::ChannelListMissingBotOwner => (
+        ApiError::ChannelListMissingBotOwner | ApiError::MessageSummaryFailed => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "",
             "Internal server error",

@@ -39,7 +39,7 @@ def retry_send_email_failures(
                     "Event %r failed due to exception %s", event, error_class_name, stack_info=True
                 )
 
-            retry_event(worker.queue_name, data, on_failure)
+            retry_event(worker.queue_name, data, on_failure, publish=worker.publish_retry)
 
     return wrapper
 
@@ -83,10 +83,13 @@ class EmailSendingWorker(LoopQueueProcessingWorker):
         for event in events:
             self.send_email(event)
 
+    def close_smtp_connection(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+
     @override
     def stop(self) -> None:  # nocoverage
         try:
-            if self.connection is not None:
-                self.connection.close()
+            self.close_smtp_connection()
         finally:
             super().stop()

@@ -22,7 +22,7 @@ from zerver.actions.streams import do_deactivate_stream
 from zerver.actions.uploads import do_claim_attachments
 from zerver.actions.user_settings import do_change_avatar_fields, do_change_user_setting
 from zerver.actions.users import do_deactivate_user
-from zerver.lib import native_search_highlights
+from zerver.lib import native_event_queue, native_search_highlights
 from zerver.lib.avatar import avatar_url
 from zerver.lib.display_recipient import get_display_recipient
 from zerver.lib.exceptions import JsonableError
@@ -950,6 +950,47 @@ class NarrowBuilderTest(ZulipTestCase):
 
 
 class NarrowLibraryTest(ZulipTestCase):
+    def test_native_event_narrow_matches_reference(self) -> None:
+        message = {
+            "type": "stream",
+            "display_recipient": "ΟΣ",
+            "subject": "Legacy topic",
+            "topic": "✔ Current topic",
+            "sender_email": "Hamlet@zulip.com",
+        }
+        cases = [
+            (("stream", "ΟΣ"), message, [], True),
+            (("channel", "different"), message, [], False),
+            (("topic", "✔ CURRENT TOPIC"), message, [], True),
+            (("topic", "legacy topic"), message, [], False),
+            (("topic", "legacy topic"), {"type": "stream", "subject": "Legacy topic"}, [], True),
+            (("sender", "hamlet@ZULIP.com"), message, [], True),
+            (("is", "private"), {"type": "private"}, [], True),
+            (("is", "dm"), message, [], False),
+            (("is", "starred"), message, ["starred"], True),
+            (("is", "unread"), message, ["read"], False),
+            (("is", "alerted"), message, ["mentioned"], True),
+            (("is", "mentioned"), message, ["has_alert_word"], False),
+            (("is", "resolved"), message, [], True),
+            (("is", "unrecognized"), {}, [], True),
+        ]
+        if native_event_queue.compile_event_narrow([], RESOLVED_TOPIC_PREFIX) is None:
+            self.skipTest("Rust event fanout is not enabled")
+        for (operator, operand), event, flags, expected in cases:
+            with self.subTest(operator=operator, operand=operand):
+                narrow = [NeverNegatedNarrowTerm(operator=operator, operand=operand)]
+                reference = build_narrow_predicate(narrow)
+                prepared = build_narrow_predicate(tuple(narrow))
+                native_operand = operand if operator == "is" else operand.lower()
+                native = native_event_queue.compile_event_narrow(
+                    [(operator, native_operand)], RESOLVED_TOPIC_PREFIX
+                )
+                assert native is not None
+                self.assertIs(native.matches(event, flags), expected)
+                self.assertIs(
+                    prepared(message=event, flags=flags), reference(message=event, flags=flags)
+                )
+
     def test_build_narrow_predicate(self) -> None:
         narrow_predicate = build_narrow_predicate(
             [NeverNegatedNarrowTerm(operator="channel", operand="devel")]

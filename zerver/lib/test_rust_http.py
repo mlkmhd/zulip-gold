@@ -52,6 +52,8 @@ def rust_http_service(
     env.pop("ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT", None)
     env.pop("ZULIP_RUST_MESSAGE_NARROW_MATCHES", None)
     env.pop("ZULIP_RUST_MESSAGE_FETCH_READ", None)
+    env.pop("ZULIP_RUST_SUMMARY_CONFIG", None)
+    env.pop("ZULIP_RUST_SUMMARY_API_KEY", None)
     env.pop("ZULIP_RUST_MESSAGE_SEND_CACHE", None)
     env.pop("ZULIP_RUST_WELCOME_BOT_EMAIL", None)
     env.pop("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL", None)
@@ -162,10 +164,9 @@ def rust_http_service(
         try:
             ready, _, _ = select.select([rust.stderr], [], [], 10)
             assert ready, "Rust HTTP service did not start"
-            address = re.fullmatch(
-                r"Zulip HTTP listening on 127\.0\.0\.1:(\d+)\n", rust.stderr.readline()
-            )
-            assert address is not None, "Rust HTTP service failed to bind"
+            startup = rust.stderr.readline()
+            address = re.fullmatch(r"Zulip HTTP listening on 127\.0\.0\.1:(\d+)\n", startup)
+            assert address is not None, f"Rust HTTP service failed to bind: {startup.strip()}"
             yield int(address[1])
         finally:
             rust.terminate()

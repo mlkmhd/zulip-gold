@@ -38,7 +38,7 @@ fn connect(address: SocketAddr) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "activity-worker"))]
 pub(crate) fn ping(address: SocketAddr) -> io::Result<bool> {
     validate_address(address)?;
     let mut stream = connect(address)?;

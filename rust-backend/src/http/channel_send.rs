@@ -4,9 +4,10 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
+    attachments, channel_metadata,
     form::Form,
     message_alert_words,
-    message_send::{Input, MessageSendCache, Sent, render_body},
+    message_send::{Input, MessageSendCache, Sent, prepare_send_body},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
@@ -51,6 +52,11 @@ enum Address {
     Name(String),
 }
 
+enum Content<'a> {
+    Message(&'a Input),
+    Report(Body),
+}
+
 pub(super) struct Target {
     address: Address,
     topic: String,
@@ -58,12 +64,18 @@ pub(super) struct Target {
 }
 
 impl Target {
-    pub(super) fn internal_report(stream: i64, topic: String) -> Self {
+    pub(super) fn for_stream_id(stream: i64, topic: String) -> Self {
         Self {
             address: Address::Id(stream),
             topic,
             legacy_subject: false,
         }
+    }
+
+    pub(super) fn scheduled(stream: i64, topic: &str) -> Option<Self> {
+        let normalized = normalize_channel_topic(topic, EMPTY_TOPIC_NAME).ok()?;
+        (normalize_topic(normalized, 60)? == topic)
+            .then(|| Self::for_stream_id(stream, topic.to_owned()))
     }
 
     pub(super) async fn prepare_report<'tx>(
@@ -74,7 +86,7 @@ impl Target {
         realm: i32,
         body: Body,
     ) -> Result<Option<Prepared<'tx>>, Error> {
-        self.prepare_inner(tx, config, sender, realm, "", Some(body))
+        self.prepare_inner(tx, config, sender, realm, Content::Report(body))
             .await
     }
 
@@ -128,9 +140,9 @@ impl Target {
         config: &ScheduledWriteConfig,
         sender: i32,
         realm: i32,
-        content: &str,
+        input: &Input,
     ) -> Result<Option<Prepared<'tx>>, Error> {
-        self.prepare_inner(tx, config, sender, realm, content, None)
+        self.prepare_inner(tx, config, sender, realm, Content::Message(input))
             .await
     }
 
@@ -140,10 +152,9 @@ impl Target {
         config: &ScheduledWriteConfig,
         sender: i32,
         realm: i32,
-        content: &str,
-        report: Option<Body>,
+        content: Content<'_>,
     ) -> Result<Option<Prepared<'tx>>, Error> {
-        let internal = report.is_some();
+        let internal = matches!(content, Content::Report(_));
         let Some(origin) = config.realm_urls.get(&realm) else {
             return Ok(None);
         };
@@ -263,22 +274,33 @@ impl Target {
         let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
-        let (body, automatic_visibility) = if let Some(body) = report {
-            (body, None)
-        } else {
-            let visibility = automatic_topic_visibility(
-                &tx,
-                profile,
-                recipient,
-                realm,
-                &self.topic,
-                shared_history,
-            )
-            .await?;
-            let Some(body) = render_body(&tx, config, realm, sender, content, origin).await? else {
-                return Ok(None);
-            };
-            (body, visibility)
+        let (body, attachment, automatic_visibility) = match content {
+            Content::Report(body) => (body, None, None),
+            Content::Message(input) => {
+                let visibility = automatic_topic_visibility(
+                    &tx,
+                    profile,
+                    recipient,
+                    realm,
+                    &self.topic,
+                    shared_history,
+                )
+                .await?;
+                let Some((body, attachment)) = prepare_send_body(
+                    &tx,
+                    config,
+                    realm,
+                    sender,
+                    &input.content,
+                    origin,
+                    input.scheduled && !web_public,
+                )
+                .await?
+                else {
+                    return Ok(None);
+                };
+                (body, attachment, visibility)
+            }
         };
         let filters = tx.query(
             r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter WHERE realm_id=$1 ORDER BY "order""#,
@@ -299,6 +321,7 @@ impl Target {
             members,
             profiles,
             body,
+            attachment,
             origin: origin.clone(),
             channel_name: channel.try_get("name")?,
             public,
@@ -310,6 +333,7 @@ impl Target {
             links,
             threshold,
             automatic_visibility,
+            scheduled_job: None,
         }))
     }
 }
@@ -366,6 +390,7 @@ pub(super) struct Prepared<'a> {
     members: Vec<i32>,
     profiles: Vec<Row>,
     body: Body,
+    attachment: Option<i64>,
     origin: String,
     channel_name: String,
     public: bool,
@@ -377,9 +402,23 @@ pub(super) struct Prepared<'a> {
     links: Vec<Payload>,
     threshold: i32,
     automatic_visibility: Option<i16>,
+    scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
 
 impl Prepared<'_> {
+    pub(super) fn for_scheduled_job(
+        mut self,
+        job: super::scheduled_delivery::Completion,
+        recipient: i32,
+        has_attachment: bool,
+    ) -> Option<Self> {
+        if self.recipient != recipient || (has_attachment && self.attachment.is_none()) {
+            return None;
+        }
+        self.scheduled_job = Some(job);
+        Some(self)
+    }
+
     pub async fn send(
         self,
         input: &Input,
@@ -406,27 +445,73 @@ impl Prepared<'_> {
             .notification_queues(self.realm, &ordered)
             .await
             .ok_or("no channel queues")?;
+        let scheduled_removal =
+            super::scheduled_delivery::Removal::prepare(self.scheduled_job, activity, self.realm)
+                .await?;
         let cached = MessageWrite {
             sender,
             sender_realm: profile.try_get("realm_id")?,
             realm: self.realm,
             recipient: self.recipient,
             body: &self.body,
+            has_attachment: self.attachment.is_some(),
             client: client.0,
             client_name: client.1,
         }
         .channel(&self.tx, &self.topic, self.links)
         .await?;
         let id = cached.id;
+        let attachment_event = if let Some(attachment) = self.attachment {
+            Some(
+                attachments::claim_document(&self.tx, attachment, id, self.realm, self.public)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let mut muted: Vec<i32> = profile.try_get("muted")?;
         if self.members.contains(&sender) && input.read_by_sender(client.1) {
             muted.push(sender);
         }
         write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
-        self.tx.execute(
-            "UPDATE zulip.zerver_stream SET first_message_id = $2 WHERE id = $1 AND first_message_id IS NULL",
-            &[&self.stream, &id],
-        ).await?;
+        let activation_recipients = match self
+            .tx
+            .query_opt(
+                "WITH previous AS MATERIALIZED (
+                 SELECT id, is_recently_active FROM zulip.zerver_stream
+                 WHERE id = $1 AND (first_message_id IS NULL OR NOT is_recently_active)
+                 FOR NO KEY UPDATE
+             )
+             UPDATE zulip.zerver_stream AS s
+             SET first_message_id = COALESCE(s.first_message_id, $2), is_recently_active = true
+             FROM previous WHERE s.id = previous.id
+             RETURNING NOT previous.is_recently_active AS reactivated,
+                       s.invite_only, s.is_web_public, s.can_administer_channel_group_id,
+                       s.can_subscribe_group_id, s.can_add_subscribers_group_id",
+                &[&self.stream, &id],
+            )
+            .await?
+        {
+            Some(channel) if channel.try_get::<_, bool>("reactivated")? => {
+                let permission_groups = [
+                    channel.try_get("can_administer_channel_group_id")?,
+                    channel.try_get("can_subscribe_group_id")?,
+                    channel.try_get("can_add_subscribers_group_id")?,
+                ];
+                Some(
+                    channel_metadata::recipients(
+                        &self.tx,
+                        self.realm,
+                        self.recipient,
+                        channel.try_get("invite_only")?,
+                        channel.try_get("is_web_public")?,
+                        &permission_groups,
+                    )
+                    .await?,
+                )
+            }
+            _ => None,
+        };
         let mut eligible = Vec::new();
         let mut channel_push = Vec::new();
         let mut channel_email = Vec::new();
@@ -538,8 +623,14 @@ impl Prepared<'_> {
                 }
             }
         }
+        if let Some(removal) = &scheduled_removal {
+            removal.record(&self.tx, id).await?;
+        }
         cache.warm(id, bytes).await;
         self.tx.commit().await?;
+        if let Some(event) = attachment_event {
+            activity.notify_event(self.realm, &[sender], event).await?;
+        }
         if let Some(events) = topic_events {
             let queue = queues
                 .iter()
@@ -549,7 +640,26 @@ impl Prepared<'_> {
                 activity.notify_user(queue, sender, event).await?;
             }
         }
+        if let Some(recipients) = activation_recipients {
+            activity
+                .notify_event(
+                    self.realm,
+                    &recipients,
+                    json!({
+                        "type": "stream",
+                        "op": "update",
+                        "property": "is_recently_active",
+                        "value": true,
+                        "stream_id": self.stream,
+                        "name": self.channel_name,
+                    }),
+                )
+                .await?;
+        }
         super::message_send::publish(activity, queues, event, &muted, &self.alerts).await?;
+        if let Some(removal) = scheduled_removal {
+            removal.publish(activity).await?;
+        }
         Ok(Sent {
             id,
             message_url: url,

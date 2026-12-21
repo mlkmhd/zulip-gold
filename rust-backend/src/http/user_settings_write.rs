@@ -6,10 +6,9 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha1_smol::Sha1;
 use tokio_postgres::{Error, Transaction};
 
-use crate::{draft_text::is_python_whitespace, memcached};
+use crate::{memcached, user_profile_cache};
 
 use super::form::Form;
 
@@ -192,7 +191,7 @@ struct Manifest {
 }
 
 pub(super) struct UserCache {
-    keys: Vec<String>,
+    pub(super) keys: Vec<String>,
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
@@ -393,16 +392,7 @@ impl UserCache {
         delivery_email: &str,
         api_key: &str,
     ) -> Vec<String> {
-        let hash = |input: &str| Sha1::from(input.trim_matches(is_python_whitespace)).digest();
-        let email = hash(email);
-        let delivery = hash(delivery_email);
-        vec![
-            format!("user_profile_by_id:{user}"),
-            format!("user_profile_narrow_by_id:{user}"),
-            format!("user_profile_by_api_key:{api_key}"),
-            format!("user_profile:{email}:{realm}"),
-            format!("user_profile_by_delivery_email:{delivery}:{realm}"),
-        ]
+        user_profile_cache::profile_keys(user, realm, email, delivery_email, api_key)
     }
 
     pub fn for_key_rotation(

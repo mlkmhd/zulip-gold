@@ -11,6 +11,42 @@ pub mod stream_color;
 pub mod user_status;
 pub mod widget_text;
 
+#[cfg(any(feature = "http", feature = "activity-worker"))]
+mod activity_queue;
+
+#[cfg(feature = "activity-worker")]
+pub mod activity_worker;
+
+#[cfg(feature = "activity-worker")]
+pub mod missed_email_worker;
+
+#[cfg(feature = "activity-worker")]
+pub mod queue_worker;
+
+#[cfg(any(feature = "activity-worker", feature = "http"))]
+pub mod worker_signal;
+
+#[cfg(feature = "activity-worker")]
+pub mod soft_reactivation_worker;
+
+#[cfg(feature = "webhook-worker")]
+pub mod webhook_worker;
+
+#[cfg(feature = "django-queue-worker")]
+pub mod django_queue_worker;
+
+#[cfg(feature = "email-worker")]
+pub mod email_worker;
+
+#[cfg(feature = "mobile-notification-worker")]
+pub mod mobile_notification_worker;
+
+#[cfg(any(feature = "http", feature = "activity-worker"))]
+mod user_profile_cache;
+
+#[cfg(any(feature = "http", feature = "activity-worker"))]
+mod postgres_connection;
+
 #[cfg(any(feature = "python", feature = "http"))]
 mod attachment_access;
 
@@ -28,6 +64,30 @@ mod draft_recipients;
 
 #[cfg(feature = "http")]
 pub mod http;
+
+#[cfg(feature = "event-http")]
+pub mod event_http;
+
+#[cfg(feature = "event-notice-worker")]
+pub mod event_notice_worker;
+
+#[cfg(any(feature = "python", feature = "event-storage-worker"))]
+mod event_storage;
+
+#[cfg(feature = "event-storage-worker")]
+pub mod event_storage_worker;
+
+#[cfg(feature = "python")]
+mod python_event_storage;
+
+#[cfg(feature = "python")]
+mod python_event_fanout;
+
+#[cfg(feature = "summary-provider")]
+mod python_summary_request;
+
+#[cfg(any(feature = "http", feature = "summary-provider"))]
+mod summary_request;
 
 #[cfg(any(feature = "http", feature = "python"))]
 mod user_agent;
@@ -185,7 +245,7 @@ mod markdown_upload;
 #[cfg(any(feature = "python", feature = "http", test))]
 mod markdown_whitespace;
 
-#[cfg(any(feature = "http", feature = "python"))]
+#[cfg(any(feature = "http", feature = "python", feature = "activity-worker"))]
 mod memcached;
 
 #[cfg(any(feature = "python", feature = "http"))]
@@ -363,6 +423,24 @@ mod python_git_display_people;
 
 #[cfg(feature = "python")]
 mod python_git_commit_summary_text;
+
+#[cfg(any(
+    feature = "summary-provider",
+    feature = "outgoing-webhook",
+    feature = "push-bouncer-transport"
+))]
+mod python_outbound_post;
+
+#[cfg(any(
+    feature = "http",
+    feature = "summary-provider",
+    feature = "outgoing-webhook",
+    feature = "push-bouncer-transport"
+))]
+mod outbound_post;
+
+#[cfg(feature = "smtp-transport")]
+mod python_smtp;
 
 #[cfg(feature = "python")]
 mod python_sonarqube_display;

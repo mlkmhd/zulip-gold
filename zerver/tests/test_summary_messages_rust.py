@@ -2,12 +2,38 @@ from typing import Any
 from unittest.mock import patch
 
 import orjson
+from django.test import override_settings
 
 from zerver.actions import message_summary
+from zerver.lib import summary_provider
 from zerver.lib.test_classes import ZulipTestCase
 
 
 class SummaryMessagesRustTest(ZulipTestCase):
+    def test_summary_prompt_and_credits_match_the_reference(self) -> None:
+        if (
+            summary_provider.native_summary_messages is None
+            or summary_provider.native_summary_credits is None
+        ):
+            self.skipTest("Rust summary provider is not enabled")
+        conversation = '[{"sender":"Sara","content":"آماده‌ است"}]'
+        for size in (0, 1, 10, 19, 20, 30, 100):
+            for channel, topic in ((None, None), ("", "بحث"), ("کار", "وضعیت")):
+                args = conversation, size, channel, topic
+                with patch.object(message_summary, "native_summary_messages", None):
+                    expected = message_summary.build_summary_messages(*args)
+                self.assertEqual(message_summary.build_summary_messages(*args), expected)
+        with override_settings(INPUT_COST_PER_GIGATOKEN=9, OUTPUT_COST_PER_GIGATOKEN=12):
+            for input_tokens, output_tokens in ((5, 2), (0, 0), (2**62, 1), (2**80, 2)):
+                with patch.object(message_summary, "native_summary_credits", None):
+                    expected_cost = message_summary.calculate_summary_credits(
+                        input_tokens, output_tokens
+                    )
+                self.assertEqual(
+                    message_summary.calculate_summary_credits(input_tokens, output_tokens),
+                    expected_cost,
+                )
+
     def test_summary_projection_preserves_order_and_excludes_other_fields(self) -> None:
         native = message_summary._project_prepared_summary_messages
         if native is None:

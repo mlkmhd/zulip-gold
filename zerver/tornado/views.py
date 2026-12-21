@@ -101,8 +101,10 @@ def cleanup_event_queue(
         )
         return json_success(request)
 
-    client = access_client_descriptor(user_profile.id, queue_id)
-    in_tornado_thread(client.cleanup)()
+    def cleanup() -> None:
+        access_client_descriptor(user_profile.id, queue_id).cleanup()
+
+    in_tornado_thread(cleanup)()
     return json_success(request)
 
 

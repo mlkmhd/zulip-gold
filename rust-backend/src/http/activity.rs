@@ -24,6 +24,7 @@ use super::{
     tornado_routing::{DEFAULT_QUEUE, TornadoRouting},
     user_agent,
 };
+use crate::activity_queue::queue_name;
 
 #[derive(Clone)]
 pub(super) struct ActivityPublisher(Arc<Publisher>);
@@ -301,14 +302,6 @@ impl ActivityPublisher {
             return Err("RabbitMQ did not confirm a routed message".into());
         }
         Ok(())
-    }
-}
-
-fn queue_name(shard: u32, shards: u32) -> String {
-    if shards == 1 {
-        "user_activity".to_owned()
-    } else {
-        format!("user_activity_shard{}", shard + 1)
     }
 }
 

@@ -1,6 +1,9 @@
 //! Select which already-prepared group to display in a notification.
 
-use pyo3::prelude::*;
+use pyo3::{
+    prelude::*,
+    types::{PyBool, PyInt, PyTuple},
+};
 
 #[pyfunction]
 pub(crate) fn select_prepared_notification_group<'py>(
@@ -79,7 +82,7 @@ pub(crate) fn prepare_notification_group_ids<'py>(
 #[pyfunction]
 pub(crate) fn select_prepared_notification_trigger<'py>(
     data: &Bound<'py, PyAny>,
-    ordered_rules: &Bound<'py, pyo3::types::PyTuple>,
+    ordered_rules: &Bound<'py, PyTuple>,
 ) -> PyResult<Option<Bound<'py, PyAny>>> {
     for rule in ordered_rules.iter() {
         let rule = rule.cast::<pyo3::types::PyTuple>()?;
@@ -89,4 +92,50 @@ pub(crate) fn select_prepared_notification_trigger<'py>(
         }
     }
     Ok(None)
+}
+
+type NotificationTriggers<'py> = (Option<Bound<'py, PyAny>>, Option<Bound<'py, PyAny>>);
+
+#[pyfunction]
+pub(crate) fn plan_event_notification_triggers<'py>(
+    data: &Bound<'py, PyAny>,
+    acting_user_id: &Bound<'py, PyAny>,
+    idle: &Bound<'py, PyAny>,
+    push_rules: &Bound<'py, PyTuple>,
+    email_rules: &Bound<'py, PyTuple>,
+) -> Option<NotificationTriggers<'py>> {
+    let enabled = |field| {
+        Some(
+            data.getattr(field)
+                .ok()?
+                .cast_into_exact::<PyBool>()
+                .ok()?
+                .is_true(),
+        )
+    };
+    let user_id = data
+        .getattr("user_id")
+        .ok()?
+        .cast_into_exact::<PyInt>()
+        .ok()?;
+    let acting_user_id = acting_user_id.cast_exact::<PyInt>().ok()?;
+    let idle = idle.cast_exact::<PyBool>().ok()?.is_true();
+    if user_id.as_any().eq(acting_user_id.as_any()).ok()?
+        || enabled("sender_is_muted")?
+        || enabled("disable_external_notifications")?
+    {
+        return Some((None, None));
+    }
+
+    let push = if idle || enabled("online_push_enabled")? {
+        select_prepared_notification_trigger(data, push_rules).ok()?
+    } else {
+        None
+    };
+    let email = if idle {
+        select_prepared_notification_trigger(data, email_rules).ok()?
+    } else {
+        None
+    };
+    Some((push, email))
 }

@@ -70,6 +70,7 @@ class MissedMessageWorker(QueueProcessingWorker):
     CHECK_FREQUENCY_SECONDS = 5
 
     worker_thread: threading.Thread | None = None
+    delivery_only = False
 
     # This condition variable mediates the stopping and has_timeout
     # pieces of state, below it.
@@ -153,7 +154,11 @@ class MissedMessageWorker(QueueProcessingWorker):
         # not support running multiple copies of this worker.
         if settings.STAGING:
             with self.cv:
-                self.cv.wait()
+                self.cv.wait_for(lambda: self.stopping)
+            return
+
+        if self.delivery_only:
+            self.work()
             return
 
         self.worker_thread = threading.Thread(target=self.work)
@@ -222,7 +227,9 @@ class MissedMessageWorker(QueueProcessingWorker):
             #     timeout and calling maybe_send_batched_emails().
             #     There is no explicit notify() for this.
             timeout: int | None = None
-            if ScheduledMessageNotificationEmail.objects.exists():
+            # Rust inserts rows in a separate process and cannot notify this
+            # condition variable when the first row arrives.
+            if self.delivery_only or ScheduledMessageNotificationEmail.objects.exists():
                 timeout = self.CHECK_FREQUENCY_SECONDS
             self.has_timeout = timeout is not None
 
@@ -313,7 +320,7 @@ class MissedMessageWorker(QueueProcessingWorker):
         if self.worker_thread is not None:
             self.worker_thread.join()
 
-        if settings.STAGING:
+        if settings.STAGING or self.delivery_only:
             return
 
         super().stop()

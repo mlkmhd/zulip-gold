@@ -9,8 +9,8 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 use crate::send_permissions::RECURSIVE_GROUP_IDS_SQL;
 
 use super::{
-    channel_create_write::render_description, database::postgres_sql, form::Form, local_images,
-    realm_write::RealmWrite, user_reads::ignored_parameters,
+    channel_create_write::render_description, channel_metadata, database::postgres_sql, form::Form,
+    local_images, realm_write::RealmWrite, user_reads::ignored_parameters,
 };
 
 pub(super) const FIELDS: &[&str] = &[
@@ -414,21 +414,8 @@ impl Change {
             row.try_get("can_subscribe_group_id")?,
             row.try_get("can_add_subscribers_group_id")?,
         ];
-        let recipients = tx.query(
-            "WITH RECURSIVE visible_groups(id) AS (
-                 SELECT id FROM zulip.zerver_usergroup WHERE $3 AND id=ANY($5) AND realm_id=$1
-                 UNION SELECT relationship.subgroup_id FROM zulip.zerver_groupgroupmembership relationship
-                       JOIN visible_groups ON visible_groups.id=relationship.supergroup_id
-             )
-             SELECT u.id FROM zulip.zerver_userprofile u WHERE u.realm_id=$1 AND u.is_active
-                 AND ($4 OR (NOT $3 AND u.role<>600) OR ($3 AND u.role IN (100,200))
-                     OR EXISTS(SELECT 1 FROM zulip.zerver_subscription s WHERE s.user_profile_id=u.id AND s.active AND s.is_user_active AND s.recipient_id=$2)
-                     OR (u.role<>600 AND EXISTS(SELECT 1 FROM zulip.zerver_usergroupmembership member
-                                                JOIN visible_groups ON visible_groups.id=member.user_group_id
-                                                WHERE member.user_profile_id=u.id)))
-             ORDER BY u.id",
-            &[&realm, &recipient, &private, &web, &&permissions[..]],
-        ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
+        let recipients =
+            channel_metadata::recipients(tx, realm, recipient, private, web, &permissions).await?;
         Ok(Some(Prepared {
             transaction: write.transaction,
             events,

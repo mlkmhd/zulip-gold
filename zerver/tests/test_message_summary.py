@@ -1,15 +1,24 @@
+import gzip
+import os
+from collections import deque
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from typing import Any
 from unittest import mock
 
 import orjson
 import time_machine
 from django.conf import settings
+from openai import BadRequestError
 from openai.resources.chat.completions import Completions
 from openai.types.chat import ChatCompletion
 from typing_extensions import override
 
+from analytics.lib.counts import COUNT_STATS
 from analytics.models import UserCount
 from zerver.actions.realm_settings import do_change_realm_permission_group_setting
+from zerver.lib import summary_provider
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import NamedUserGroup
 from zerver.models.groups import SystemGroups
@@ -133,6 +142,124 @@ class MessagesSummaryTestCase(ZulipTestCase):
         ):
             response = self.client_get("/json/messages/summary")
             self.assert_json_error_contains(response, "Reached monthly limit for AI credits.")
+
+    def test_summary_provider_transport(self) -> None:
+        native_post = summary_provider._post_summary_request
+        if native_post is None:
+            self.skipTest("The optional Rust summary provider transport is unavailable")
+
+        with open(LLM_FIXTURES_FILE, "rb") as f:
+            fixture = orjson.loads(f.read())
+        statuses: deque[int] = deque()
+        requests: list[tuple[str, str | None, Any]] = []
+
+        class CompletionHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                requests.append((self.path, self.headers["Authorization"], orjson.loads(body)))
+                status = statuses.popleft()
+                content = gzip.compress(
+                    orjson.dumps(
+                        fixture["response"]
+                        if status == 200
+                        else {"error": {"message": "Synthetic provider error", "code": "fixture"}}
+                    )
+                )
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("X-Request-ID", "fixture-provider-request")
+                self.send_header("Retry-After", "0.001")
+                self.end_headers()
+                self.wfile.write(content)
+
+            @override
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        input_tokens = fixture["response"]["usage"]["prompt_tokens"]
+        output_tokens = fixture["response"]["usage"]["completion_tokens"]
+        credits_used = (output_tokens * settings.OUTPUT_COST_PER_GIGATOKEN) + (
+            input_tokens * settings.INPUT_COST_PER_GIGATOKEN
+        )
+        credits = COUNT_STATS["ai_credit_usage::day"]
+        narrow = orjson.dumps([["channel", self.channel_name], ["topic", self.topic_name]]).decode()
+        parameters = {"temperature": 0.2, "max_tokens": 500}
+        expected_request = (
+            "/fixture/v1/chat/completions",
+            "Bearer fixture-key",
+            {"model": fixture["model"], "messages": fixture["messages"], **parameters},
+        )
+        responses = []
+        with ThreadingHTTPServer(("127.0.0.1", 0), CompletionHandler) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                with (
+                    self.settings(
+                        TOPIC_SUMMARIZATION_MODEL=fixture["model"],
+                        TOPIC_SUMMARIZATION_API_KEY="fixture-key",
+                        TOPIC_SUMMARIZATION_API_BASE=f"http://127.0.0.1:{server.server_port}/fixture/v1",
+                        TOPIC_SUMMARIZATION_PARAMETERS=parameters,
+                    ),
+                    mock.patch.object(summary_provider, "getproxies", return_value={}),
+                    mock.patch.dict(
+                        os.environ,
+                        {"NO_PROXY": "127.0.0.1", "SSL_CERT_FILE": "", "SSL_CERT_DIR": ""},
+                    ),
+                ):
+                    for index, (route, auth, native) in enumerate(
+                        [
+                            ("/json/messages/summary", {}, None),
+                            (
+                                "/api/v1/messages/summary",
+                                {"Authorization": self.encode_user(self.user)},
+                                mock.Mock(wraps=native_post),
+                            ),
+                        ]
+                    ):
+                        with mock.patch.object(summary_provider, "_post_summary_request", native):
+                            statuses.extend([429, 200])
+                            responses.append(
+                                self.assert_json_success(
+                                    self.client_get(
+                                        route,
+                                        {"narrow": narrow},
+                                        intentionally_undocumented=True,
+                                        headers=auth,
+                                    )
+                                )
+                            )
+                            self.assertEqual(len(statuses), 0)
+                            self.assertEqual(requests[-2:], [expected_request, expected_request])
+                            self.assertEqual(
+                                credits.current_month_accumulated_count_for_user(self.user),
+                                (index + 1) * credits_used,
+                            )
+
+                            statuses.append(400)
+                            with self.assertRaises(BadRequestError) as error:
+                                self.client_get(
+                                    route,
+                                    {"narrow": narrow},
+                                    intentionally_undocumented=True,
+                                    headers=auth,
+                                )
+                            self.assertEqual(error.exception.request_id, "fixture-provider-request")
+                            self.assertEqual(error.exception.code, "fixture")
+                            self.assertEqual(len(statuses), 0)
+                            self.assertEqual(
+                                credits.current_month_accumulated_count_for_user(self.user),
+                                (index + 1) * credits_used,
+                            )
+                        if native is not None:
+                            self.assertEqual(native.call_count, 3)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(responses[0], responses[1])
+        self.assertEqual(requests, [expected_request] * 6)
 
     def test_permission_to_summarize_message_in_topics(self) -> None:
         narrow = orjson.dumps([["channel", self.channel_name], ["topic", self.topic_name]]).decode()

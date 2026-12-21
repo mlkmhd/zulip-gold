@@ -7,14 +7,15 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
-    channel_send,
+    attachments, channel_send,
     dm_recipient::{find_group_recipient, group_recipient},
     form::Form,
     message_alert_words,
     message_render::Snapshot,
     persisted_send::{MessageWrite, write_receipts},
-    scheduled_body::Body,
+    scheduled_body::{Body, external_image_link, video_path},
     scheduled_permissions::{self, Decision, DirectPolicy},
+    scheduled_previews,
     scheduled_recipients::set_order,
 };
 use crate::{
@@ -80,22 +81,29 @@ impl MessageSendCache {
 pub(super) enum DirectMode {
     User,
     Welcome,
-    Report(Body),
+    BotMessage(Body),
     Onboarding(Body, Box<super::user_create::CreatedEffects>),
 }
 
-enum Target {
+pub(super) enum Target {
     Direct(Vec<i32>),
     DirectEmails(Vec<String>),
     Channel(channel_send::Target),
 }
 
 pub(super) struct Input {
-    content: String,
+    pub(super) content: String,
+    pub(super) scheduled: bool,
     target: Target,
     read: Option<bool>,
     local_id: Option<String>,
     queue_id: Option<String>,
+}
+
+fn user_message_content(content: &str, limit: usize) -> Option<String> {
+    let content = normalize_body(content, limit).ok()?;
+    // The Rust writer does not handle mention notification side effects.
+    (!content.contains(['@', '\x02', '\x03'])).then(|| content.into_owned())
 }
 
 impl Input {
@@ -117,12 +125,10 @@ impl Input {
             _ => return None,
         };
         let read = form.json_bool("read_by_sender").ok()?;
-        let content = normalize_body(form.value("content")?, limit).ok()?;
-        if content.contains(['@', '\x02', '\x03']) {
-            return None;
-        }
+        let content = user_message_content(form.value("content")?, limit)?;
         Some(Self {
-            content: content.into_owned(),
+            content,
+            scheduled: false,
             target,
             read,
             local_id: form.value("local_id").map(str::to_owned),
@@ -133,11 +139,33 @@ impl Input {
     pub(super) fn internal_direct(content: String, recipient: i32) -> Self {
         Self {
             content,
+            scheduled: false,
             target: Target::Direct(vec![recipient]),
             read: Some(false),
             local_id: None,
             queue_id: None,
         }
+    }
+
+    pub(super) fn scheduled(
+        content: &str,
+        target: Target,
+        read: bool,
+        limit: usize,
+    ) -> Option<Self> {
+        let content = normalize_body(content, limit).ok()?;
+        // Active mentions can change receipts and notification recipients.
+        if content.contains("@*") || content.contains(['\x02', '\x03']) {
+            return None;
+        }
+        Some(Self {
+            content: content.into_owned(),
+            scheduled: true,
+            target,
+            read: Some(read),
+            local_id: None,
+            queue_id: None,
+        })
     }
 
     pub async fn prepare<'tx>(
@@ -168,7 +196,7 @@ impl Input {
                     .map(Prepared::Direct)
             }
             Target::Channel(target) => target
-                .prepare(transaction, config, sender, realm, &self.content)
+                .prepare(transaction, config, sender, realm, self)
                 .await?
                 .map(Prepared::Channel),
         };
@@ -283,16 +311,24 @@ impl Input {
                 _ => return Ok(None),
             }
         }
-        let (body, effects) = match mode {
-            DirectMode::Report(body) => (body, None),
-            DirectMode::Onboarding(body, effects) => (body, Some(effects)),
+        let (body, attachment, effects) = match mode {
+            DirectMode::BotMessage(body) => (body, None, None),
+            DirectMode::Onboarding(body, effects) => (body, None, Some(effects)),
             _ => {
-                let Some(body) =
-                    render_body(&transaction, config, realm, sender, &self.content, origin).await?
+                let Some((body, attachment)) = prepare_send_body(
+                    &transaction,
+                    config,
+                    realm,
+                    sender,
+                    &self.content,
+                    origin,
+                    self.scheduled,
+                )
+                .await?
                 else {
                     return Ok(None);
                 };
-                (body, None)
+                (body, attachment, None)
             }
         };
         let Some(alerts) =
@@ -309,9 +345,11 @@ impl Input {
             transaction,
             origin: origin.clone(),
             body,
+            attachment,
             sender_index: members.binary_search(&sender).expect("sender in DM"),
             members,
             profiles,
+            scheduled_job: None,
         }))
     }
 }
@@ -384,11 +422,83 @@ pub(super) async fn render_body(
         return Ok(None);
     };
     let rules = snapshot.rules()?;
-    Ok(snapshot
-        .render(content.to_owned(), Some(origin), &rules)
-        .filter(|body| {
-            body.uploads.is_empty() && !body.html.contains("<img ") && !body.html.contains("<a ")
-        }))
+    Ok(snapshot.render(content.to_owned(), Some(origin), &rules))
+}
+
+pub(super) async fn prepare_send_body(
+    tx: &Transaction<'_>,
+    config: &ScheduledWriteConfig,
+    realm: i32,
+    sender: i32,
+    content: &str,
+    origin: &str,
+    allow_document: bool,
+) -> Result<Option<(Body, Option<i64>)>, Error> {
+    let Some(mut body) = render_body(tx, config, realm, sender, content, origin).await? else {
+        return Ok(None);
+    };
+    let attachment = match body.uploads.len() {
+        0 if !content.contains("/user_uploads/") => None,
+        1 if allow_document => {
+            let Some(thumbnails) =
+                scheduled_previews::prepare(tx, realm, &mut body, config).await?
+            else {
+                return Ok(None);
+            };
+            if !thumbnails.is_empty() {
+                return Ok(None);
+            }
+            let path = body.uploads.first().expect("single document");
+            let Some(id) = attachments::lock_owned_document(tx, path, sender, realm).await? else {
+                return Ok(None);
+            };
+            Some(id)
+        }
+        _ => return Ok(None),
+    };
+    let document = body.uploads.first().map(String::as_str);
+    let Some(has_web_links) = plain_links(&body.html, document) else {
+        return Ok(None);
+    };
+    if has_web_links
+        && tx
+            .query_one(
+                "SELECT inline_url_embed_preview FROM zulip.zerver_realm WHERE id=$1",
+                &[&realm],
+            )
+            .await?
+            .try_get::<_, bool>(0)?
+    {
+        return Ok(None);
+    }
+    Ok(Some((body, attachment)))
+}
+
+fn plain_links(html: &str, document: Option<&str>) -> Option<bool> {
+    if html.contains("<img ") || html.contains("<zulip-media ") {
+        return None;
+    }
+    let mut has_web_links = false;
+    let mut has_document_link = false;
+    for anchor in html.split("<a ").skip(1) {
+        let (tag, _) = anchor.split_once('>')?;
+        let (_, href) = tag.split_once("href=\"")?;
+        let (href, _) = href.split_once('"')?;
+        if video_path(href) || external_image_link(href) {
+            return None;
+        }
+        if href.starts_with("https://") || href.starts_with("http://") {
+            has_web_links = true;
+        } else if let Some(path) = href.strip_prefix("/user_uploads/") {
+            if Some(path.split(['?', '#']).next()?) != document {
+                return None;
+            }
+            has_document_link = true;
+        } else if !href.starts_with('#') && !href.starts_with("mailto:") {
+            return None;
+        }
+    }
+    (has_document_link == document.is_some()).then_some(has_web_links)
 }
 
 #[derive(Serialize)]
@@ -406,6 +516,23 @@ pub(super) enum Prepared<'a> {
 }
 
 impl Prepared<'_> {
+    pub(super) fn for_scheduled_job(
+        self,
+        job: super::scheduled_delivery::Completion,
+        recipient: i32,
+        has_attachment: bool,
+    ) -> Option<Self> {
+        match self {
+            Self::Direct(prepared) if !has_attachment || prepared.attachment.is_some() => {
+                Some(Self::Direct(prepared.for_scheduled_job(job)))
+            }
+            Self::Direct(_) => None,
+            Self::Channel(prepared) => prepared
+                .for_scheduled_job(job, recipient, has_attachment)
+                .map(Self::Channel),
+        }
+    }
+
     pub async fn send(
         self,
         input: &Input,
@@ -437,12 +564,19 @@ pub(super) struct PreparedDirect<'a> {
     transaction: Transaction<'a>,
     origin: String,
     body: Body,
+    attachment: Option<i64>,
     members: Vec<i32>,
     profiles: Vec<Row>,
     sender_index: usize,
+    scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
 
 impl PreparedDirect<'_> {
+    pub(super) fn for_scheduled_job(mut self, job: super::scheduled_delivery::Completion) -> Self {
+        self.scheduled_job = Some(job);
+        self
+    }
+
     pub(super) async fn send(
         self,
         input: &Input,
@@ -465,6 +599,9 @@ impl PreparedDirect<'_> {
             .notification_queues(realm, &ordered)
             .await
             .ok_or("no message recipient queues")?;
+        let scheduled_removal =
+            super::scheduled_delivery::Removal::prepare(self.scheduled_job, activity, realm)
+                .await?;
         let account_queues = match self.effects.as_deref() {
             Some(effects) => Some(
                 activity
@@ -483,12 +620,21 @@ impl PreparedDirect<'_> {
             realm,
             recipient,
             body: &self.body,
+            has_attachment: self.attachment.is_some(),
             client: client.0,
             client_name: client.1,
         }
         .direct(&self.transaction)
         .await?;
         let id = cached.id;
+        let attachment_event = if let Some(attachment) = self.attachment {
+            Some(
+                attachments::claim_document(&self.transaction, attachment, id, realm, false)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let mut muted: Vec<i32> = profile.try_get("muted")?;
         if input.read_by_sender(client.1) {
             muted.push(user);
@@ -545,8 +691,14 @@ impl PreparedDirect<'_> {
             "disable_external_notifications": self.disable_external_notifications,
         });
         input.add_local_fields(&mut event);
+        if let Some(removal) = &scheduled_removal {
+            removal.record(&self.transaction, id).await?;
+        }
         cache.warm(id, bytes).await;
         self.transaction.commit().await?;
+        if let Some(event) = attachment_event {
+            activity.notify_event(realm, &[user], event).await?;
+        }
         if let (Some(effects), Some(queues)) = (self.effects, account_queues) {
             effects.cache.invalidate(&effects.cache_manifest).await?;
             for event in effects.events {
@@ -557,6 +709,9 @@ impl PreparedDirect<'_> {
                 .await?;
         }
         publish(activity, queues, event, &muted, &self.alerts).await?;
+        if let Some(removal) = scheduled_removal {
+            removal.publish(activity).await?;
+        }
         let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
         Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
     }

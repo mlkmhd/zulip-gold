@@ -67,6 +67,11 @@ parser.add_argument(
     help="Forward supported development routes to the Rust server on this loopback port",
 )
 parser.add_argument(
+    "--rust-event-http-port",
+    type=int,
+    help="Forward the browser and API event routes to zulip-event-http on this loopback port",
+)
+parser.add_argument(
     "--rust-alert-words",
     action="store_true",
     help="Forward alert-word GET and HEAD requests to the Rust HTTP server",
@@ -308,6 +313,13 @@ if options.rust_http_port is not None and (
     not 1 <= options.rust_http_port <= 65535 or proxy_port <= options.rust_http_port <= tusd_port
 ):
     parser.error("--rust-http-port must be a valid port outside the development server port range")
+if options.rust_event_http_port is not None:
+    event_port = options.rust_event_http_port
+    if not 1 <= event_port <= 65535 or proxy_port <= event_port <= tusd_port:
+        parser.error("--rust-event-http-port must be outside the development server port range")
+    if event_port == options.rust_http_port:
+        parser.error("--rust-event-http-port must differ from --rust-http-port")
+    os.environ["ZULIP_RUST_EVENT_PORT"] = str(event_port)
 if options.rust_alert_words and options.rust_http_port is None:
     parser.error("--rust-alert-words requires --rust-http-port")
 if options.rust_alert_word_deletes and options.rust_http_port is None:
@@ -767,7 +779,9 @@ build step and rerun `run-dev`.""")
     app.add_routes(
         [
             web.route(
-                hdrs.METH_ANY, r"/{path:json/events|api/v1/events}", partial(forward, tornado_port)
+                hdrs.METH_ANY,
+                r"/{path:json/events|api/v1/events}",
+                partial(forward, options.rust_event_http_port or tornado_port),
             ),
             web.route(hdrs.METH_ANY, r"/{path:webpack/.*}", partial(forward, webpack_port)),
             web.route(hdrs.METH_ANY, r"/{path:api/v1/tus/.*}", partial(forward, tusd_port)),

@@ -386,6 +386,9 @@ mod _zulip_backend {
         module.add("PREPARED_EVENT_CLASSIFICATION_API", 1)?;
         module.add("PREPARED_EVENT_FOLD_API", 1)?;
         module.add("PREPARED_EVENT_MERGE_API", 1)?;
+        module.add("EVENT_ACKNOWLEDGMENT_API", 1)?;
+        module.add("EVENT_POLLING_API", 1)?;
+        module.add("EVENT_QUEUE_GC_API", 1)?;
         module.add("PREPARED_QUEUE_RETRY_API", 1)?;
         module.add("PREPARED_USER_DIRECTORY_API", 1)?;
         module.add("PREPARED_USER_DIRECTORY_RESPONSE_API", 1)?;
@@ -636,6 +639,45 @@ mod _zulip_backend {
         module.add("PREPARED_OPEN_GRAPH_METADATA_API", 1)?;
         module.add("PREPARED_GENERIC_LINK_TEXT_API", 1)?;
         module.add("PREPARED_SUMMARY_MESSAGES_API", 1)?;
+        module.add("EVENT_STORAGE_API", 1)?;
+        module.add("EVENT_FANOUT_API", 1)?;
+        #[cfg(feature = "summary-provider")]
+        {
+            module.add("SUMMARY_PROVIDER_API", 1)?;
+            module.add_function(wrap_pyfunction!(
+                crate::python_outbound_post::post_summary_request,
+                module
+            )?)?;
+            module.add_function(wrap_pyfunction!(
+                crate::python_summary_request::build_summary_request_messages,
+                module
+            )?)?;
+            module.add_function(wrap_pyfunction!(
+                crate::python_summary_request::calculate_summary_credits,
+                module
+            )?)?;
+        }
+        #[cfg(feature = "outgoing-webhook")]
+        {
+            module.add("OUTGOING_WEBHOOK_TRANSPORT_API", 1)?;
+            module.add_function(wrap_pyfunction!(
+                crate::python_outbound_post::post_webhook_request,
+                module
+            )?)?;
+        }
+        #[cfg(feature = "smtp-transport")]
+        {
+            module.add("SMTP_TRANSPORT_API", 1)?;
+            module.add_function(wrap_pyfunction!(crate::python_smtp::deliver_smtp, module)?)?;
+        }
+        #[cfg(feature = "push-bouncer-transport")]
+        {
+            module.add("PUSH_BOUNCER_TRANSPORT_API", 1)?;
+            module.add_function(wrap_pyfunction!(
+                crate::python_outbound_post::post_push_bouncer_request,
+                module
+            )?)?;
+        }
         module.add("PREPARED_EXPORT_CONSENT_ROWS_API", 1)?;
         module.add("PREPARED_EDIT_TYPING_EVENT_API", 1)?;
         module.add("PREPARED_COMPOSE_TYPING_EVENT_API", 1)?;
@@ -1080,9 +1122,21 @@ mod _zulip_backend {
     use crate::python_event_queue::plan_prepared_queue_retry;
 
     #[pymodule_export]
+    use crate::python_event_fanout::{
+        EventNarrow, compile_event_narrow, select_event_recipients, select_message_recipients,
+    };
+
+    #[pymodule_export]
     use crate::python_event_queue::{
-        classify_queued_event, fold_queued_flag_event, merge_prepared_queued_events,
-        merge_queued_events,
+        EventPollConnection, acknowledge_queued_events, classify_queued_event,
+        collect_event_queues, fold_queued_flag_event, lookup_event_queue,
+        merge_prepared_queued_events, merge_queued_events, plan_event_queue_gc, prepare_event_poll,
+        public_queued_events,
+    };
+
+    #[pymodule_export]
+    use crate::python_event_storage::{
+        RustEventStorage, prepare_event_storage_message, restore_event_storage,
     };
 
     #[pymodule_export]
@@ -1210,8 +1264,9 @@ mod _zulip_backend {
 
     #[pymodule_export]
     use crate::python_notification_group::{
-        prepare_notification_group_ids, select_prepared_notification_group,
-        select_prepared_notification_member_groups, select_prepared_notification_trigger,
+        plan_event_notification_triggers, prepare_notification_group_ids,
+        select_prepared_notification_group, select_prepared_notification_member_groups,
+        select_prepared_notification_trigger,
     };
 
     #[pymodule_export]

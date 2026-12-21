@@ -267,6 +267,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_FETCH_READ")? {
                 return Err("Message fetch requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if env::var_os("ZULIP_RUST_SUMMARY_CONFIG").is_some() {
+                return Err("Message summary requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")? {
                 return Err("Message narrow matching requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -774,6 +777,16 @@ async fn user_read_router(
                 .transpose()?,
             message_narrow_matches: enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")?,
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
+            message_summary: optional_env("ZULIP_RUST_SUMMARY_CONFIG")?
+                .map(|config| -> Result<_, Box<dyn std::error::Error>> {
+                    let settings = serde_json::from_str(&config)?;
+                    let api_key = optional_env("ZULIP_RUST_SUMMARY_API_KEY")?
+                        .ok_or("Missing ZULIP_RUST_SUMMARY_API_KEY")?;
+                    Ok(_zulip_backend::http::message_summary::Policy::new(
+                        settings, api_key,
+                    )?)
+                })
+                .transpose()?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
             attachment_upload: env::var_os("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")

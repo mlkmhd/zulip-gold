@@ -1,8 +1,11 @@
 import asyncio
 import logging
+import os
+import re
 import signal
 import sys
 from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult
 
@@ -26,6 +29,7 @@ from zerver.tornado.event_queue import (
     missedmessage_hook,
     setup_event_queue,
 )
+from zerver.tornado.event_storage_transport import EventStorageError, start_event_storage
 from zerver.tornado.sharding import notify_tornado_queue_name
 
 if settings.USING_RABBITMQ:
@@ -43,6 +47,9 @@ class Command(ZulipBaseCommand):
     @override
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--autoreload", action="store_true", help="Enable Tornado autoreload")
+        parser.add_argument(
+            "--rust-event-storage", type=Path, help="Run the event queues in a Rust child process."
+        )
         parser.add_argument(
             "--immediate-reloads",
             action="store_true",
@@ -71,6 +78,18 @@ class Command(ZulipBaseCommand):
 
         if not addr:
             addr = "127.0.0.1"
+
+        queue_name = notify_tornado_queue_name(port)
+        notice_secret = os.environ.get("ZULIP_RUST_EVENT_NOTICE_SECRET")
+        notice_receiver = None
+        if notice_secret is not None:
+            if not settings.USING_RABBITMQ:
+                raise CommandError("The Rust event notice worker requires RabbitMQ.")
+            if re.fullmatch(r"[0-9a-f]{64}", notice_secret) is None:
+                raise CommandError(
+                    "ZULIP_RUST_EVENT_NOTICE_SECRET must be a 32-byte hexadecimal secret."
+                )
+            notice_receiver = (queue_name, notice_secret)
 
         if settings.DEBUG:
             logging.basicConfig(
@@ -104,6 +123,16 @@ class Command(ZulipBaseCommand):
                 set_current_port(port)
                 translation.activate(settings.LANGUAGE_CODE)
 
+                if options["rust_event_storage"] is not None:
+                    try:
+                        stack.enter_context(
+                            start_event_storage(options["rust_event_storage"], stop)
+                        )
+                    except (OSError, EventStorageError) as error:
+                        raise CommandError(
+                            f"Could not start Rust event storage: {error}"
+                        ) from error
+
                 if settings.CUSTOM_DEVELOPMENT_SETTINGS:
                     print("Using custom settings from zproject/custom_dev_settings.py.")
 
@@ -116,15 +145,16 @@ class Command(ZulipBaseCommand):
                 if settings.USING_RABBITMQ:
                     queue_client = TornadoQueueClient()
                     set_queue_client(queue_client)
-                    # Process notifications received via RabbitMQ
-                    queue_name = notify_tornado_queue_name(port)
                     stack.callback(queue_client.close)
-                    queue_client.start_json_consumer(
-                        queue_name, get_wrapped_process_notification(queue_name)
-                    )
+                    if notice_receiver is None:
+                        queue_client.start_json_consumer(
+                            queue_name, get_wrapped_process_notification(queue_name)
+                        )
 
                 # Application is an instance of Django's standard wsgi handler.
-                application = create_tornado_application(autoreload=options["autoreload"])
+                application = create_tornado_application(
+                    autoreload=options["autoreload"], notice_receiver=notice_receiver
+                )
 
                 # start tornado web server in single-threaded mode
                 http_server = httpserver.HTTPServer(application, xheaders=True)

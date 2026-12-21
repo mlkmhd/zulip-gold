@@ -3,6 +3,7 @@ from typing import Any, Protocol
 
 from django.utils.translation import gettext as _
 
+from zerver.lib import native_event_queue
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.narrow_helpers import NeverNegatedNarrowTerm
 from zerver.lib.topic import RESOLVED_TOPIC_PREFIX, get_topic_from_message_info
@@ -36,8 +37,22 @@ def build_narrow_predicate(
     """Changes to this function should come with corresponding changes to
     NarrowLibraryTest."""
     check_narrow_for_events(narrow)
+    native = None
+    if narrow and isinstance(narrow, tuple):
+        native = native_event_queue.compile_event_narrow(
+            [
+                (term.operator, term.operand if term.operator == "is" else term.operand.lower())
+                for term in narrow
+            ],
+            RESOLVED_TOPIC_PREFIX,
+        )
 
     def narrow_predicate(*, message: dict[str, Any], flags: list[str]) -> bool:
+        if native is not None:
+            result = native.matches(message, flags)
+            if result is not None:
+                return result
+
         def satisfies_operator(*, operator: str, operand: str) -> bool:
             if operator in channel_operators:
                 if message["type"] != "stream":

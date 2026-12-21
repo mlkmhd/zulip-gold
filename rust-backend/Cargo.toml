@@ -13,16 +13,86 @@ crate-type = ["cdylib", "rlib"]
 [features]
 native-markdown = ["dep:libc", "dep:regex"]
 python = ["dep:aho-corasick", "dep:base64", "dep:jiter", "dep:pyo3", "dep:serde", "dep:serde_json", "native-markdown"]
+summary-provider = ["python", "dep:curl"]
+outgoing-webhook = ["python", "dep:curl"]
+push-bouncer-transport = ["python", "dep:curl"]
+smtp-transport = ["python", "dep:lettre", "dep:tokio"]
+django-queue-worker = ["activity-worker", "tokio/io-util", "tokio/process"]
+webhook-worker = ["django-queue-worker"]
+email-worker = ["django-queue-worker"]
+mobile-notification-worker = ["django-queue-worker"]
+event-notice-worker = ["activity-worker", "dep:axum", "dep:hyper-util"]
+event-storage-worker = ["dep:serde", "dep:serde_json"]
+event-http = [
+    "dep:axum", "dep:base64", "dep:ctutils", "dep:hyper-util", "dep:rand", "dep:serde",
+    "dep:serde_json", "dep:tokio", "tokio/signal",
+]
+activity-worker = ["dep:futures-lite", "dep:lapin", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tokio-postgres", "serde_json/float_roundtrip", "tokio/signal"]
 http = [
     "dep:aho-corasick", "dep:argon2", "dep:axum", "dep:base64", "dep:crypto_box", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
     "dep:httpdate", "dep:jiter", "dep:lapin", "dep:md-5", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
-    "dep:sha2", "dep:tokio", "dep:tokio-postgres", "dep:zxcvbn",
+    "dep:sha2", "dep:tokio", "dep:tokio-postgres", "dep:zxcvbn", "tokio/process", "tokio/signal",
 ]
 
 [[bin]]
 name = "zulip-http"
 path = "src/bin/zulip-http.rs"
 required-features = ["http"]
+
+[[bin]]
+name = "zulip-activity-worker"
+path = "src/bin/zulip-activity-worker.rs"
+required-features = ["activity-worker"]
+
+[[bin]]
+name = "zulip-scheduled-worker"
+path = "src/bin/zulip-scheduled-worker.rs"
+required-features = ["http"]
+
+[[bin]]
+name = "zulip-soft-reactivation-worker"
+path = "src/bin/zulip-soft-reactivation-worker.rs"
+required-features = ["activity-worker"]
+
+[[bin]]
+name = "zulip-missed-email-worker"
+path = "src/bin/zulip-missed-email-worker.rs"
+required-features = ["activity-worker"]
+
+[[bin]]
+name = "zulip-event-http"
+path = "src/bin/zulip-event-http.rs"
+required-features = ["event-http"]
+
+[[bin]]
+name = "zulip-event-notice-worker"
+path = "src/bin/zulip-event-notice-worker.rs"
+required-features = ["event-notice-worker"]
+
+[[bin]]
+name = "zulip-event-storage-worker"
+path = "src/bin/zulip-event-storage-worker.rs"
+required-features = ["event-storage-worker"]
+
+[[bin]]
+name = "zulip-outgoing-webhook-worker"
+path = "src/bin/zulip-outgoing-webhook-worker.rs"
+required-features = ["webhook-worker"]
+
+[[bin]]
+name = "zulip-email-worker"
+path = "src/bin/zulip-email-worker.rs"
+required-features = ["email-worker"]
+
+[[bin]]
+name = "zulip-mobile-notification-worker"
+path = "src/bin/zulip-mobile-notification-worker.rs"
+required-features = ["mobile-notification-worker"]
+
+[[bin]]
+name = "zulip-django-queue-worker"
+path = "src/bin/zulip-django-queue-worker.rs"
+required-features = ["django-queue-worker"]
 
 [[example]]
 name = "link_syntax"
@@ -83,11 +153,14 @@ ctutils = { version = "0.4", optional = true }
 curl = { version = "0.4.51", optional = true }
 flate2 = { version = "1", optional = true }
 form_urlencoded = { version = "1", optional = true }
+futures-lite = { version = "2", optional = true }
 gettext = { version = "0.4.0", optional = true }
 hmac = { version = "0.13", optional = true }
+hyper-util = { version = "0.1.21", default-features = false, features = ["client-legacy", "http1", "tokio"], optional = true }
 httpdate = { version = "1.0", optional = true }
 jiter = { version = "~0.18.0", optional = true }
-lapin = { version = "~4.7.2", default-features = false, features = ["default-runtime"], optional = true }
+lapin = { version = "~4.7.2", default-features = false, features = ["default-runtime", "native-tls"], optional = true }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-native-tls"], optional = true }
 libc = { version = "0.2", optional = true }
 md-5 = { version = "0.11", optional = true }
 pyo3 = { version = "0.30.1", features = ["abi3-py310", "num-bigint"], optional = true }

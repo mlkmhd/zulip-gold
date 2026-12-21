@@ -17,7 +17,7 @@ from zerver.actions.message_send import check_send_message
 from zerver.lib.exceptions import JsonableError, StreamDoesNotExistError
 from zerver.lib.message_cache import MessageDict
 from zerver.lib.outgoing_http import OutgoingSession
-from zerver.lib.queue import retry_event
+from zerver.lib.queue import RetryPublisher, retry_event
 from zerver.lib.topic import get_topic_from_message_info
 from zerver.lib.url_encoding import message_link_url
 from zerver.lib.users import check_can_access_user, check_user_can_access_all_users
@@ -297,7 +297,12 @@ def notify_bot_owner(
     send_response_message(bot_id=bot_id, message_info=message_info, response_data=response_data)
 
 
-def request_retry(event: dict[str, Any], failure_message: str | None = None) -> None:
+def request_retry(
+    event: dict[str, Any],
+    failure_message: str | None = None,
+    *,
+    publish_retry: RetryPublisher | None = None,
+) -> None:
     def failure_processor(event: dict[str, Any]) -> None:
         """
         The name of the argument is 'event' on purpose. This argument will hide
@@ -313,7 +318,10 @@ def request_retry(event: dict[str, Any], failure_message: str | None = None) -> 
             event["command"],
         )
 
-    retry_event("outgoing_webhooks", event, failure_processor)
+    if publish_retry is None:
+        retry_event("outgoing_webhooks", event, failure_processor)
+    else:
+        retry_event("outgoing_webhooks", event, failure_processor, publish=publish_retry)
 
 
 def process_success_response(
@@ -354,6 +362,8 @@ def do_rest_call(
     base_url: str,
     event: dict[str, Any],
     service_handler: OutgoingWebhookServiceInterface,
+    *,
+    publish_retry: RetryPublisher | None = None,
 ) -> Response | None:
     """Returns response of call if no exception occurs."""
     try:
@@ -408,7 +418,7 @@ def do_rest_call(
         failure_message = (
             f"Request timed out after {settings.OUTGOING_WEBHOOK_TIMEOUT_SECONDS} seconds."
         )
-        request_retry(event, failure_message=failure_message)
+        request_retry(event, failure_message=failure_message, publish_retry=publish_retry)
         return None
 
     except (requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError):
@@ -418,7 +428,7 @@ def do_rest_call(
             event["service_name"],
         )
         failure_message = "A connection error occurred. Is my bot server down?"
-        request_retry(event, failure_message=failure_message)
+        request_retry(event, failure_message=failure_message, publish_retry=publish_retry)
         return None
 
     except requests.exceptions.RequestException as e:

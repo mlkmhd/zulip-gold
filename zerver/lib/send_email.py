@@ -35,6 +35,7 @@ from django.utils.translation import override as override_language
 from confirmation.models import generate_key
 from zerver.lib.logging_util import log_to_file
 from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_smtp import send_smtp
 from zerver.lib.queue import queue_event_on_commit
 from zerver.models import Realm, RealmAuditLog, ScheduledEmail, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
@@ -277,6 +278,9 @@ class NoEmailArgumentError(CommandError):
 
 @smtp_connection_backoff
 def _send_messages(connection: BaseEmailBackend, messages: list[EmailMultiAlternatives]) -> int:
+    result = send_smtp(connection, messages)
+    if result is not None:
+        return result
     return connection.send_messages(messages)
 
 

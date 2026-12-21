@@ -49,8 +49,10 @@ from zerver.tornado.event_queue import (
     build_client_realm_emoji_events,
     build_legacy_profile_fields_event,
     clients,
+    clients_accepting_event,
     compute_full_event_type,
     gc_event_queues,
+    get_client_info_for_message_event,
     mark_clients_offline,
     maybe_enqueue_notifications,
     missedmessage_hook,
@@ -1351,6 +1353,118 @@ class PruneInternalDataTest(ZulipTestCase):
         self.assertTrue("internal_data" in events[2])
 
 
+class EventFanoutTest(ZulipTestCase):
+    def allocate(self, user: UserProfile, **options: Any) -> ClientDescriptor:
+        return allocate_client_descriptor(
+            {
+                "all_public_streams": False,
+                "apply_markdown": True,
+                "client_type_name": "website",
+                "event_types": None,
+                "last_connection_time": time.time(),
+                "queue_timeout": None,
+                "realm_id": user.realm_id,
+                "user_profile_id": user.id,
+                **options,
+            }
+        )
+
+    def test_native_client_capabilities_and_recipient_order(self) -> None:
+        native = native_event_queue._select_event_recipients
+        if native is None:
+            self.skipTest("Rust event fanout is disabled")
+        legacy_user = self.example_user("othello")
+        modern_user = self.example_user("hamlet")
+        modern = self.allocate(
+            modern_user,
+            event_types=["user_topic", "muted_topics", "user_group", "stream", "typing"],
+            stream_typing_notifications=True,
+            include_deactivated_groups=True,
+            archived_channels=True,
+        )
+        legacy = self.allocate(legacy_user)
+        users = [legacy_user.id, modern_user.id, legacy_user.id]
+        cases: list[tuple[dict[str, Any], list[ClientDescriptor]]] = [
+            ({"type": "muted_topics"}, [legacy, legacy]),
+            ({"type": "typing", "stream_id": 1}, [modern]),
+            ({"type": "typing"}, [legacy, modern, legacy]),
+            ({"type": "user_group", "op": "remove"}, [legacy, legacy]),
+            ({"type": "user_group", "op": "update", "data": {"deactivated": True}}, [modern]),
+            ({"type": "stream", "op": "update", "property": "is_archived"}, [modern]),
+        ]
+
+        def select_native(*args: Any) -> Any:
+            selected = native(*args)
+            self.assertIsNotNone(selected)
+            return selected
+
+        with mock.patch.object(
+            native_event_queue, "_select_event_recipients", side_effect=select_native
+        ) as select:
+            for event, expected in cases:
+                self.assertEqual(list(clients_accepting_event(event, users)), expected)
+            self.assertEqual(select.call_count, len(cases))
+            self.assertEqual(
+                list(clients_accepting_event(cases[0][0], iter(users))), [legacy, legacy]
+            )
+            self.assertEqual(select.call_count, len(cases))
+        with mock.patch.object(legacy, "accepts_event", return_value=False):
+            self.assertEqual(list(clients_accepting_event(cases[2][0], users)), [modern])
+
+    def test_native_message_recipients_preserve_guest_access_and_sender_flags(self) -> None:
+        native = native_event_queue._select_message_recipients
+        if native is None:
+            self.skipTest("Rust event fanout is disabled")
+        member = self.example_user("hamlet")
+        guest = self.example_user("cordelia")
+        watcher = self.allocate(self.example_user("othello"), all_public_streams=True)
+        guest_watcher = self.allocate(guest, all_public_streams=True)
+        member_watcher = self.allocate(member, all_public_streams=True)
+        member_client = self.allocate(member)
+        message = {
+            "stream_name": "general",
+            "realm_id": member.realm_id,
+            "realm_guest_user_ids": [guest.id],
+            "sender_queue_id": member_client.event_queue.id,
+        }
+        flags = ["read", "mentioned"]
+        users = [{"id": member.id, "flags": flags}]
+        member_clients = [member_watcher, member_client]
+        cases = [
+            (message, users, [watcher, *member_clients]),
+            ({**message, "is_web_public": True}, users, [watcher, guest_watcher, *member_clients]),
+            ({**message, "invite_only": True}, users, member_clients),
+            ({}, users, member_clients),
+            (
+                message,
+                [*users, {"id": guest.id, "flags": ["mentioned"]}],
+                [watcher, *member_clients, guest_watcher],
+            ),
+        ]
+
+        def select_native(*args: Any) -> Any:
+            selected = native(*args)
+            self.assertIsNotNone(selected)
+            return selected
+
+        for event, recipients, expected in cases:
+            with mock.patch.object(native_event_queue, "_select_message_recipients", None):
+                reference = get_client_info_for_message_event(event, recipients)
+            with mock.patch.object(
+                native_event_queue, "_select_message_recipients", side_effect=select_native
+            ) as select:
+                actual = get_client_info_for_message_event(event, recipients)
+                select.assert_called_once()
+            self.assertEqual(actual, reference)
+            self.assertEqual([item["client"] for item in actual.values()], expected)
+            self.assertIs(actual[member_client.event_queue.id]["flags"], flags)
+        self.assertTrue(
+            get_client_info_for_message_event(message, users)[member_client.event_queue.id][
+                "is_sender"
+            ]
+        )
+
+
 class EventQueueTest(ZulipTestCase):
     def test_saved_snippet_create_audit_and_owner_queue(self) -> None:
         owner = self.example_user("hamlet")
@@ -2472,9 +2586,9 @@ class OfflineEventQueueTest(ZulipTestCase):
         now = time.time()
 
         # A connected handler should not be marked offline.
-        client.current_handler_id = 999
+        client.connect_handler(999, "test client")
         self.assertFalse(client.should_mark_offline(now))
-        client.current_handler_id = None
+        client.disconnect_handler()
 
         # Already offline queues should not be re-marked.
         client.offline = True

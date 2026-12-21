@@ -2,6 +2,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Any, cast
 
+from zerver.lib import native_event_queue
 from zerver.lib.mention import MentionData
 from zerver.lib.native_backend import load_native_contract
 from zerver.lib.user_groups import get_user_group_member_ids
@@ -277,6 +278,18 @@ class UserMessageNotificationsData:
     def is_notifiable(self, acting_user_id: int, idle: bool) -> bool:
         return self.is_email_notifiable(acting_user_id, idle) or self.is_push_notifiable(
             acting_user_id, idle
+        )
+
+    def delivery_triggers(self, acting_user_id: int, idle: bool) -> tuple[str | None, str | None]:
+        if type(self) is UserMessageNotificationsData:
+            prepared = native_event_queue.plan_event_notification_triggers(
+                self, acting_user_id, idle, _PUSH_TRIGGER_PRIORITY, _EMAIL_TRIGGER_PRIORITY
+            )
+            if prepared is not None:
+                return prepared
+        return (
+            self.get_push_notification_trigger(acting_user_id, idle),
+            self.get_email_notification_trigger(acting_user_id, idle),
         )
 
     def is_push_notifiable(self, acting_user_id: int, idle: bool) -> bool:
