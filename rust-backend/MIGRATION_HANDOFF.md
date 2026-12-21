@@ -17022,3 +17022,7 @@ listener متصل به PostgreSQL متن، خالی‌بودن پاسخ HEAD، �
 گذشتند. افزونهٔ محلی با Python همان محیط ساخته شد و هنگام اجرا
 `ZULIP_RUST_SCIM_RESOURCES=1` و `ZULIP_RUST_ANTISPAM_CHALLENGE=1`
 فعال بودند.
+
+برای ثبت خط مبنای بخش بعدی، ۵۸۵ آزمون `zerver.tests.test_sessions`
+و `zerver.tests.test_auth_backends` هم در همان محیط با مسیر جاری Django
+گذشتند. بررسی نوع پنج فایل Python تغییرکرده با هدف Python 3.12 موفق بود.
