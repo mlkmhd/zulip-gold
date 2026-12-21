@@ -54,6 +54,8 @@ def rust_http_service(
     env.pop("ZULIP_RUST_MESSAGE_FETCH_READ", None)
     env.pop("ZULIP_RUST_SUMMARY_CONFIG", None)
     env.pop("ZULIP_RUST_SUMMARY_API_KEY", None)
+    env.pop("ZULIP_RUST_SELF_HOSTED_BILLING_WITHOUT_BOUNCER", None)
+    env.pop("ZULIP_RUST_SELF_HOSTED_BILLING_REDIRECT_WITHOUT_2FA", None)
     env.pop("ZULIP_RUST_MESSAGE_SEND_CACHE", None)
     env.pop("ZULIP_RUST_WELCOME_BOT_EMAIL", None)
     env.pop("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL", None)

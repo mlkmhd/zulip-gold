@@ -244,7 +244,7 @@ enum Endpoint {
     NarrowMatches,
     FetchMessages,
     MessageSummary,
-    SelfHostedBilling,
+    SelfHostedBilling { redirect: bool },
     ExportConsents,
     RealmExports,
     RealmExportWrite,
@@ -559,7 +559,8 @@ impl Endpoint {
             Self::NarrowMatches => "messages_in_narrow_backend",
             Self::FetchMessages => "get_messages_backend",
             Self::MessageSummary => "get_messages_summary",
-            Self::SelfHostedBilling => "self_hosting_auth_json_endpoint",
+            Self::SelfHostedBilling { redirect: true } => "self_hosting_auth_redirect_endpoint",
+            Self::SelfHostedBilling { redirect: false } => "self_hosting_auth_json_endpoint",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
             Self::RealmExportWrite => "export_realm",
@@ -605,13 +606,14 @@ impl Endpoint {
                 "saved_snippets",
                 serde_json::to_string(&saved_snippets::list(database, user_id).await?),
             ),
-            Self::SelfHostedBilling => {
-                let form = Form::from_query(query).map_err(ApiError::Form)?;
+            Self::SelfHostedBilling { redirect } => {
                 if !self_hosted_billing::may_manage(database, user_id, realm_id).await? {
-                    return Err(ApiError::BadRequest(
-                        "You do not have permission to manage plans and billing.",
-                    ));
+                    return Err(ApiError::BadRequest(self_hosted_billing::PERMISSION_ERROR));
                 }
+                if redirect {
+                    return Ok(String::new());
+                }
+                let form = Form::from_query(query).map_err(ApiError::Form)?;
                 let location = serde_json::json!(self_hosted_billing::NOT_CONFIGURED_URL);
                 let extra = ignored_parameters(&form, &["client", "next_page"]);
                 return Ok(format!("\"billing_access_url\":{location}{extra}"));
@@ -3951,7 +3953,7 @@ pub(super) async fn get_self_hosted_billing(
     headers: HeaderMap,
 ) -> Response {
     if Form::from_query(uri.query()).is_err() {
-        return self_hosted_billing::django_fallback();
+        return self_hosted_billing::django_fallback(false);
     }
     respond(
         state,
@@ -3959,7 +3961,27 @@ pub(super) async fn get_self_hosted_billing(
         uri,
         headers,
         None,
-        Some(Endpoint::SelfHostedBilling),
+        Some(Endpoint::SelfHostedBilling { redirect: false }),
+    )
+    .await
+}
+
+pub(super) async fn get_self_hosted_billing_redirect(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if headers.contains_key(header::AUTHORIZATION) || Form::from_query(uri.query()).is_err() {
+        return self_hosted_billing::django_fallback(true);
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::SelfHostedBilling { redirect: true }),
     )
     .await
 }
@@ -6843,6 +6865,7 @@ async fn respond_with_target(
         _ => Endpoint::AlertWords,
     });
     let attachment_url = matches!(endpoint, Endpoint::AttachmentUrl);
+    let billing_redirect = matches!(endpoint, Endpoint::SelfHostedBilling { redirect: true });
     let thumbnail = if matches!(endpoint, Endpoint::ThumbnailStatus) {
         Some(
             state
@@ -6871,7 +6894,7 @@ async fn respond_with_target(
     } else {
         None
     };
-    let browser_session = if uri.path().starts_with("/json/")
+    let browser_session = if (billing_redirect || uri.path().starts_with("/json/"))
         && !(attachment_url && headers.contains_key(header::AUTHORIZATION))
     {
         state.sessions.as_deref()
@@ -7096,7 +7119,7 @@ async fn respond_with_target(
                             | Endpoint::MessageSummary
                             | Endpoint::ChannelTopics(_)
                             | Endpoint::SessionApiKey
-                            | Endpoint::SelfHostedBilling
+                            | Endpoint::SelfHostedBilling { .. }
                     ) {
                         delegate = true;
                         return Ok(String::new());
@@ -7122,6 +7145,12 @@ async fn respond_with_target(
                     return Err(ApiError::MissingAuthentication);
                 }
             };
+            if billing_redirect
+                && (!user.active || user.realm_deactivated || user.is_bot || user.subdomain != subdomain)
+            {
+                delegate = true;
+                return Ok(String::new());
+            }
             if requested_write.is_some() {
                 // Django only accepts the form token on a physical POST.
                 let form_token = form
@@ -7687,7 +7716,7 @@ async fn respond_with_target(
                 delegate = true;
                 return Ok(String::new());
             }
-            if !attachment_url {
+            if !attachment_url && !billing_redirect {
                 // The browser dispatcher checks the quota before account state and activity.
                 state.limit(user.id, &user.rate_limits, &mut rate_limit).await?;
             }
@@ -7720,6 +7749,9 @@ async fn respond_with_target(
                     .record_activity(&database, user.id, activity_name, client)
                     .await?
             };
+            if billing_redirect {
+                state.limit(user.id, &user.rate_limits, &mut rate_limit).await?;
+            }
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
             let (database, user) = state.authenticate(&headers).await?;
@@ -10057,6 +10089,9 @@ async fn respond_with_target(
         } else {
             endpoint.read(&database, user_id, realm_id, uri.query(), target, &state).await?
         };
+        if billing_redirect {
+            return Ok(String::new());
+        }
         Ok(format!(
             "{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"
         ))
@@ -10140,7 +10175,9 @@ async fn respond_with_target(
                 message_fetch_read::django_fallback(browser)
             }
             Endpoint::MessageSummary => message_summary::django_fallback(browser),
-            Endpoint::SelfHostedBilling => self_hosted_billing::django_fallback(),
+            Endpoint::SelfHostedBilling { redirect } => {
+                self_hosted_billing::django_fallback(redirect)
+            }
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) | Endpoint::BotCreate => {
                 bot_reads::django_fallback(browser)
@@ -10184,6 +10221,14 @@ async fn respond_with_target(
                 (header::VARY, HeaderValue::from_static("Accept-Language")),
             ],
             "",
+        )
+            .into_response(),
+        (Ok(_), None) if billing_redirect => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, self_hosted_billing::NOT_CONFIGURED_URL),
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            ],
         )
             .into_response(),
         (Ok(body), None) => (
@@ -10589,7 +10634,7 @@ fn error_response(
             | Endpoint::NarrowMatches
             | Endpoint::FetchMessages
             | Endpoint::MessageSummary
-            | Endpoint::SelfHostedBilling
+            | Endpoint::SelfHostedBilling { .. }
             | Endpoint::ExportConsents
             | Endpoint::RealmExports
             | Endpoint::InvitationList

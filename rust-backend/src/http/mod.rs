@@ -236,6 +236,7 @@ pub struct UserReadConfig<'a> {
     pub message_fetch_read: bool,
     pub message_summary: Option<message_summary::Policy>,
     pub self_hosted_billing_without_bouncer: bool,
+    pub self_hosted_billing_redirect_without_2fa: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
@@ -405,6 +406,12 @@ pub async fn router_with_user_reads(
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
     let local_billing = config.self_hosted_billing_without_bouncer;
+    let local_billing_redirect = config.self_hosted_billing_redirect_without_2fa;
+    if local_billing_redirect && !local_billing {
+        return Err(
+            "The self-hosted billing redirect requires the no-bouncer billing pilot".into(),
+        );
+    }
     if local_billing
         && (!browser_enabled || config.activity.is_none() || config.rate_limit.is_none())
     {
@@ -1337,6 +1344,12 @@ pub async fn router_with_user_reads(
         routes = routes.route(
             self_hosted_billing::PATH,
             get(user_reads::get_self_hosted_billing),
+        );
+    }
+    if local_billing_redirect {
+        routes = routes.route(
+            self_hosted_billing::REDIRECT_PATH,
+            get(user_reads::get_self_hosted_billing_redirect),
         );
     }
     if message_narrow_matches {

@@ -751,6 +751,7 @@ async fn verify_private_http(
         message_fetch_read: false,
         message_summary: None,
         self_hosted_billing_without_bouncer: false,
+        self_hosted_billing_redirect_without_2fa: false,
         bot_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),

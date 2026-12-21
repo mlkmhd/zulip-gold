@@ -8,7 +8,9 @@ use super::database::postgres_sql;
 use crate::send_permissions::RECURSIVE_GROUP_IDS_SQL;
 
 pub(super) const PATH: &str = "/json/self-hosted-billing";
+pub(super) const REDIRECT_PATH: &str = "/self-hosted-billing/";
 pub(super) const NOT_CONFIGURED_URL: &str = "/self-hosted-billing/not-configured/";
+pub(super) const PERMISSION_ERROR: &str = "You do not have permission to manage plans and billing.";
 
 pub(super) async fn may_manage(
     db: &impl GenericClient,
@@ -89,10 +91,11 @@ mod tests {
     }
 }
 
-pub(super) fn django_fallback() -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        [("x-accel-redirect", "@zulip_django_self_hosted_billing")],
-    )
-        .into_response()
+pub(super) fn django_fallback(redirect: bool) -> Response {
+    let target = if redirect {
+        "@zulip_django_self_hosted_billing_redirect"
+    } else {
+        "@zulip_django_self_hosted_billing"
+    };
+    (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
 }

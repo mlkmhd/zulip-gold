@@ -9755,13 +9755,22 @@ On an isolated self-hosted staging host with `CORPORATE_ENABLED` and
 `ZULIP_RUST_SELF_HOSTED_BILLING_WITHOUT_BOUNCER=1` with signed sessions,
 PostgreSQL, Redis and RabbitMQ configured. Use the matching
 `self-hosted-billing-map.conf` and `self-hosted-billing-routes.conf`
-includes. GET and HEAD on `/json/self-hosted-billing` use the authenticated
+includes, with the canonical staging realm host in the map. GET and HEAD
+on `/json/self-hosted-billing` use the authenticated
 web request path and check the current `can_manage_billing_group` in
 PostgreSQL before returning the configuration page URL. Requests without a
-supported session return to Django. Deployments using the push bouncer,
-corporate installations, and the HTML billing views use Django. Remove both
-nginx includes and unset the switch to roll back. Remove the includes before
-enabling the bouncer or corporate settings on that host.
+supported session return to Django. Remove both nginx includes and unset the
+switch to roll back. Remove the includes before enabling the bouncer or
+corporate settings on that host.
+
+If `TWO_FACTOR_AUTHENTICATION_ENABLED` is also disabled, set
+`ZULIP_RUST_SELF_HOSTED_BILLING_REDIRECT_WITHOUT_2FA=1` and add
+`self-hosted-billing-redirect-map.conf` and
+`self-hosted-billing-redirect-routes.conf` for the same host. GET and HEAD on
+`/self-hosted-billing/` check the signed session and billing permission, record
+browser activity and apply the user rate limit before returning the
+configuration page redirect. Django handles unsupported sessions and renders
+the configuration page. Remove the extra nginx includes before enabling 2FA.
 
 Run the billing permission fixture from `rust-backend` with
 `ZULIP_BILLING_TEST_DATABASE_URL` set to an empty local PostgreSQL database.
