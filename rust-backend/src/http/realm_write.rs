@@ -154,9 +154,21 @@ impl<'a> RealmWrite<'a> {
     }
 
     pub async fn recipients(&self) -> Result<Vec<i32>, Error> {
-        self.transaction.query(
-            "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
-            &[&self.realm],
-        ).await?.iter().map(|row| row.try_get(0)).collect()
+        active_recipients(&self.transaction, self.realm).await
     }
+}
+
+pub(super) async fn active_recipients(
+    transaction: &Transaction<'_>,
+    realm: i32,
+) -> Result<Vec<i32>, Error> {
+    transaction
+        .query(
+            "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
+            &[&realm],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect()
 }

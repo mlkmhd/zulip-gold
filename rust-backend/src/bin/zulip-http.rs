@@ -703,6 +703,71 @@ async fn scim_write_router(
     .await
 }
 
+fn scheduled_write_config(
+    emoji_url_base: Option<&str>,
+) -> Result<Option<ScheduledWriteConfig>, Box<dyn Error>> {
+    let scheduled_message_writes = enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")?;
+    let render_preview = enabled("ZULIP_RUST_MESSAGE_RENDER")?;
+    let send_cache = optional_env("ZULIP_RUST_MESSAGE_SEND_CACHE")?
+        .map(|value| serde_json::from_str::<_zulip_backend::http::MessageSendCache>(&value))
+        .transpose()?;
+    let welcome_bot = optional_env("ZULIP_RUST_WELCOME_BOT_EMAIL")?;
+    let message_report_bot = optional_env("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL")?;
+    if message_report_bot.is_some() && send_cache.is_none() {
+        return Err("Message reporting requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
+    }
+    if welcome_bot.is_some() && send_cache.is_none() {
+        return Err("Welcome message testing requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
+    }
+    Ok(
+        if scheduled_message_writes || render_preview || send_cache.is_some() {
+            Some(ScheduledWriteConfig {
+                message_writes: scheduled_message_writes,
+                render_preview,
+                send_cache,
+                welcome_bot,
+                message_report_bot,
+                bot_alerts: optional_env("ZULIP_RUST_SCHEDULED_BOT_ALERTS")?
+                    .map(|value| {
+                        serde_json::from_str::<_zulip_backend::http::BotAlertConfig>(&value)
+                    })
+                    .transpose()?
+                    .map(Into::into),
+                inline_image_preview: optional_switch("ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW")?,
+                video_preview_proxy: env::var_os("ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG")
+                    .map(|path| {
+                        _zulip_backend::markdown_media::VideoPreviewProxy::from_file(Path::new(
+                            &path,
+                        ))
+                    })
+                    .transpose()?
+                    .map(Into::into),
+                max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
+                reminder_note_limit: optional_env("ZULIP_RUST_REMINDER_NOTE_LIMIT")?
+                    .map(|value| value.parse())
+                    .transpose()?,
+                channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
+                cross_realm_bot_emails: optional_env("ZULIP_RUST_CROSS_REALM_BOT_EMAILS")?
+                    .map(|value| serde_json::from_str::<std::collections::HashSet<String>>(&value))
+                    .transpose()?
+                    .map(Into::into),
+                emoji: env::var_os("ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE")
+                    .map(|path| ScheduledEmoji::load(Path::new(&path), emoji_url_base))
+                    .transpose()?
+                    .map(Into::into),
+                realm_urls: serde_json::from_str::<std::collections::HashMap<i32, String>>(
+                    optional_env("ZULIP_RUST_SCHEDULED_REALM_URLS")?
+                        .as_deref()
+                        .unwrap_or("{}"),
+                )?
+                .into(),
+            })
+        } else {
+            None
+        },
+    )
+}
+
 async fn user_read_router(
     locale_dir: &Path,
     database: &str,
@@ -712,11 +777,6 @@ async fn user_read_router(
     draft_deletes: bool,
     navigation_view_writes: NavigationViewWrites,
 ) -> Result<Router, Box<dyn Error>> {
-    let scheduled_message_writes = enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")?;
-    let render_preview = enabled("ZULIP_RUST_MESSAGE_RENDER")?;
-    let send_cache = optional_env("ZULIP_RUST_MESSAGE_SEND_CACHE")?
-        .map(|value| serde_json::from_str::<_zulip_backend::http::MessageSendCache>(&value))
-        .transpose()?;
     let external_host = env::var("ZULIP_RUST_EXTERNAL_HOST")?;
     let channel_topics_lowercase_file =
         env::var_os("ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE").map(PathBuf::from);
@@ -914,14 +974,7 @@ async fn user_read_router(
     }) {
         return Err("Invitation-list policy does not match the authorized deployment host".into());
     }
-    let welcome_bot = optional_env("ZULIP_RUST_WELCOME_BOT_EMAIL")?;
-    let message_report_bot = optional_env("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL")?;
-    if message_report_bot.is_some() && send_cache.is_none() {
-        return Err("Message reporting requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
-    }
-    if welcome_bot.is_some() && send_cache.is_none() {
-        return Err("Welcome message testing requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
-    }
+    let scheduled_writes = scheduled_write_config(emoji_url_base.as_deref())?;
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
@@ -945,58 +998,7 @@ async fn user_read_router(
             user_topic_writes: enabled("ZULIP_RUST_USER_TOPIC_WRITES")?,
             reminder_deletes: enabled("ZULIP_RUST_REMINDER_DELETES")?,
             scheduled_message_deletes: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_DELETES")?,
-            scheduled_writes: if scheduled_message_writes || render_preview || send_cache.is_some()
-            {
-                Some(ScheduledWriteConfig {
-                    message_writes: scheduled_message_writes,
-                    render_preview,
-                    send_cache,
-                    welcome_bot,
-                    message_report_bot,
-                    bot_alerts: optional_env("ZULIP_RUST_SCHEDULED_BOT_ALERTS")?
-                        .map(|value| {
-                            serde_json::from_str::<_zulip_backend::http::BotAlertConfig>(&value)
-                        })
-                        .transpose()?
-                        .map(Into::into),
-                    inline_image_preview: optional_switch(
-                        "ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW",
-                    )?,
-                    video_preview_proxy: env::var_os("ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG")
-                        .map(|path| {
-                            _zulip_backend::markdown_media::VideoPreviewProxy::from_file(Path::new(
-                                &path,
-                            ))
-                        })
-                        .transpose()?
-                        .map(Into::into),
-                    max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
-                    reminder_note_limit: optional_env("ZULIP_RUST_REMINDER_NOTE_LIMIT")?
-                        .map(|value| value.parse())
-                        .transpose()?,
-                    channels: enabled("ZULIP_RUST_SCHEDULED_CHANNEL_WRITES")?,
-                    cross_realm_bot_emails: optional_env("ZULIP_RUST_CROSS_REALM_BOT_EMAILS")?
-                        .map(|value| {
-                            serde_json::from_str::<std::collections::HashSet<String>>(&value)
-                        })
-                        .transpose()?
-                        .map(Into::into),
-                    emoji: env::var_os("ZULIP_RUST_SCHEDULED_EMOJI_CODES_FILE")
-                        .map(|path| {
-                            ScheduledEmoji::load(Path::new(&path), emoji_url_base.as_deref())
-                        })
-                        .transpose()?
-                        .map(Into::into),
-                    realm_urls: serde_json::from_str::<std::collections::HashMap<i32, String>>(
-                        optional_env("ZULIP_RUST_SCHEDULED_REALM_URLS")?
-                            .as_deref()
-                            .unwrap_or("{}"),
-                    )?
-                    .into(),
-                })
-            } else {
-                None
-            },
+            scheduled_writes,
             scheduled_message_reschedules: enabled("ZULIP_RUST_SCHEDULED_MESSAGE_RESCHEDULES")?,
             bot_storage_deletes: enabled("ZULIP_RUST_BOT_STORAGE_DELETES")?,
             bot_storage_size_limit,

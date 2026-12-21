@@ -20,7 +20,7 @@ use super::{
     activity::ActivityPublisher,
     message_send::{self, DirectMode},
     own_profile_presentation::DefaultAvatarPolicy,
-    realm_write::RealmWrite,
+    realm_write::{RealmWrite, active_recipients},
     scheduled_body::{self, Body},
     scheduled_previews,
     user_create_profile::{self, Identity, NewProfile},
@@ -100,7 +100,9 @@ impl Policy {
 }
 
 pub(super) struct Prepared<'a> {
-    write: RealmWrite<'a>,
+    transaction: Transaction<'a>,
+    realm: i32,
+    actor: i32,
     identity: Identity,
     slot: Option<tokio::sync::OwnedSemaphorePermit>,
     realm_name: String,
@@ -179,7 +181,9 @@ pub(super) async fn prepare<'a>(
         return Ok(None);
     };
     Ok(Some(Prepared {
-        write,
+        transaction: write.transaction,
+        realm,
+        actor,
         identity: Identity {
             email: identity.email.clone(),
             full_name: identity.full_name.clone(),
@@ -197,10 +201,10 @@ pub(super) async fn prepare<'a>(
 
 impl Prepared<'_> {
     pub(super) async fn audit_count(&self) -> Result<Value, Error> {
-        let users = self.write.transaction.query(
+        let users = self.transaction.query(
             "SELECT is_bot,role,count(*) FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active
              GROUP BY is_bot,role",
-            &[&self.write.realm],
+            &[&self.realm],
         ).await?;
         let mut counts = json!({"100":0,"200":0,"300":0,"400":0,"600":0});
         let (mut humans, mut guests, mut bots): (i64, i64, i64) = (0, 0, 0);
@@ -279,9 +283,9 @@ impl Prepared<'_> {
         .await?
         .ok_or("could not hash new account password")?;
         let api_key = Alphanumeric.sample_string(&mut rand::rng(), 32);
-        let tx = &self.write.transaction;
-        let realm = self.write.realm;
-        let actor = self.write.actor;
+        let tx = &self.transaction;
+        let realm = self.realm;
+        let actor = self.actor;
         let profile = user_create_profile::insert(
             tx,
             NewProfile {
@@ -334,7 +338,7 @@ impl Prepared<'_> {
                 "group_id":group_id, "user_ids":[target], "type":"user_group", "op":"add_members",
             })
         });
-        let recipients = self.write.recipients().await?;
+        let recipients = active_recipients(tx, realm).await?;
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,
@@ -371,7 +375,7 @@ impl Prepared<'_> {
         let input = message_send::Input::internal_direct(content, target);
         let direct = input
             .prepare_direct(
-                self.write.transaction,
+                self.transaction,
                 config,
                 self.welcome_bot,
                 realm,
