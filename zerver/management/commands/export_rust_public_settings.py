@@ -20,13 +20,19 @@ class Command(ZulipBaseCommand):
             action="store_true",
             help="Include the configured OAuth initiation routes.",
         )
+        parser.add_argument(
+            "--saml-metadata",
+            action="store_true",
+            help="Include the public SAML service provider metadata.",
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
         output = options["output"]
         assert isinstance(output, Path)
         policy = export_public_settings_policy(
-            include_social_auth_start=bool(options["social_auth_start"])
+            include_social_auth_start=bool(options["social_auth_start"]),
+            include_saml_metadata=bool(options["saml_metadata"]),
         )
         staged: Path | None = None
         try:

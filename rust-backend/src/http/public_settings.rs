@@ -324,6 +324,14 @@ pub struct SocialAuthStartPolicy {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct SamlMetadataPolicy {
+    pub origin: String,
+    pub default_language: String,
+    pub xml: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SettingsPolicy {
     format: u32,
     pub zulip_version: String,
@@ -335,6 +343,7 @@ pub struct SettingsPolicy {
     pub branding: BrandingPolicy,
     pub external_providers: Vec<ProviderEntry>,
     pub social_auth_start: Option<SocialAuthStartPolicy>,
+    saml_metadata: Option<Vec<SamlMetadataPolicy>>,
 }
 
 impl SettingsPolicy {
@@ -592,7 +601,12 @@ pub async fn pilot_router(
     use axum::{Router, routing::any};
     use std::sync::Arc;
 
-    let policy = SettingsPolicy::from_file(policy_file)?;
+    let mut policy = SettingsPolicy::from_file(policy_file)?;
+    let saml_metadata = policy
+        .saml_metadata
+        .take()
+        .map(super::saml_metadata::router)
+        .transpose()?;
     if !canonical_hostname(&policy.branding.external_host) {
         return Err(
             "server settings pilot requires a canonical external host without a port".into(),
@@ -637,7 +651,12 @@ pub async fn pilot_router(
     } else {
         routes
     };
-    Ok(routes.with_state(pilot))
+    let routes = routes.with_state(pilot);
+    Ok(if let Some(saml_metadata) = saml_metadata {
+        routes.merge(saml_metadata)
+    } else {
+        routes
+    })
 }
 
 pub(super) fn anonymous_home_login_path(path: &str) -> bool {

@@ -160,6 +160,8 @@ mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_channels;
 pub mod scheduled_delivery;
+#[cfg(unix)]
+mod saml_metadata;
 mod scheduled_emoji;
 #[cfg(unix)]
 pub mod social_auth_start;

@@ -10087,6 +10087,21 @@ origin and the enabled provider names. Django handles the provider
 handshake, callbacks, desktop and mobile cases. Remove the two nginx
 includes and unset the switch to roll back.
 
+### Stage public SAML metadata
+
+Run `export_rust_public_settings --saml-metadata` and load the resulting
+policy with `ZULIP_RUST_PUBLIC_SETTINGS_POLICY`. It contains the public
+service-provider XML for the HTTPS root and dedicated authentication host,
+when configured. The export accepts stable unsigned metadata and checks
+the GET and HEAD response headers.
+
+Use `saml-metadata-map.conf` and `saml-metadata-routes.conf` in staging
+nginx and set the map hosts to the exported origins. Rust serves anonymous
+GET and HEAD requests to `/saml/metadata.xml` on those hosts. Django
+handles other hosts, requests with cookies, and signed or time-dependent
+metadata. Export again and restart the listener when SAML settings or
+certificates change. Remove both nginx includes to roll back.
+
 ### Stage external login state consumption
 
 Build the Python extension with the `python` feature and set

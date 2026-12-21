@@ -1,8 +1,14 @@
 """Public identity-provider metadata for the standalone settings reader."""
 
 from typing import TypedDict
+from urllib.parse import urlsplit
 
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 from django.conf import settings
+from django.core.management.base import CommandError
+from django.http.request import validate_host
+from django.test import Client
 
 from zerver.models import Realm
 from zerver.models.realms import supported_auth_backends
@@ -95,7 +101,71 @@ def export_social_auth_start_policy() -> dict[str, object]:
     return {"origin": origin, "providers": providers}
 
 
-def export_public_settings_policy(*, include_social_auth_start: bool = False) -> dict[str, object]:
+def export_saml_metadata_policy() -> list[dict[str, str]]:
+    origins = [settings.ROOT_DOMAIN_URI]
+    if settings.SOCIAL_AUTH_SUBDOMAIN is not None:
+        origins.append(
+            f"{settings.EXTERNAL_URI_SCHEME}{settings.SOCIAL_AUTH_SUBDOMAIN}.{settings.EXTERNAL_HOST}"
+        )
+    entries = []
+    for origin in dict.fromkeys(origins):
+        url = urlsplit(origin)
+        if (
+            url.scheme != "https"
+            or url.hostname is None
+            or not validate_host(url.hostname, settings.ALLOWED_HOSTS)
+            or url.path
+            or url.query
+            or url.fragment
+            or url.username is not None
+            or settings.USE_X_FORWARDED_HOST
+            or settings.USE_X_FORWARDED_PORT
+            or settings.FORCE_SCRIPT_NAME is not None
+        ):
+            raise CommandError("SAML metadata requires canonical HTTPS authentication hosts")
+        headers = {"Host": url.netloc}
+        response = Client().get("/saml/metadata.xml", secure=True, headers=headers)
+        repeat = Client().get(
+            "/saml/metadata.xml", secure=True, headers={**headers, "User-Agent": "Mozilla/5.0"}
+        )
+        head = Client().head("/saml/metadata.xml", secure=True, headers=headers)
+        if (
+            response.status_code != 200
+            or repeat.status_code != 200
+            or head.status_code != 200
+            or response.cookies
+            or repeat.cookies
+            or head.cookies
+            or response.headers != repeat.headers
+            or response.headers != head.headers
+            or response.content != repeat.content
+            or len(response.content) > 64 * 1024
+            or {name.lower() for name in response.headers}
+            != {"content-type", "content-length", "content-language", "vary"}
+            or response.headers.get("Content-Type") != "text/xml"
+            or response.headers.get("Vary") != "Accept-Language, Cookie"
+        ):
+            raise CommandError(f"SAML metadata is unavailable or varies on {url.netloc}")
+        try:
+            root = ElementTree.fromstring(response.content)
+            xml = response.content.decode("utf-8")
+        except (DefusedXmlException, ElementTree.ParseError, UnicodeDecodeError) as exc:
+            raise CommandError("SAML metadata must be valid UTF-8 XML") from exc
+        if (
+            root.tag != "{urn:oasis:names:tc:SAML:2.0:metadata}EntityDescriptor"
+            or root.find(".//{http://www.w3.org/2000/09/xmldsig#}Signature") is not None
+            or any("validUntil" in node.attrib for node in root.iter())
+        ):
+            raise CommandError("The staged route requires stable, unsigned SAML metadata")
+        entries.append(
+            {"origin": origin, "default_language": response.headers["Content-Language"], "xml": xml}
+        )
+    return entries
+
+
+def export_public_settings_policy(
+    *, include_social_auth_start: bool = False, include_saml_metadata: bool = False
+) -> dict[str, object]:
     from django.contrib.staticfiles.storage import staticfiles_storage
 
     from version import API_FEATURE_LEVEL, ZULIP_MERGE_BASE, ZULIP_VERSION
@@ -149,4 +219,6 @@ def export_public_settings_policy(*, include_social_auth_start: bool = False) ->
     }
     if include_social_auth_start:
         policy["social_auth_start"] = export_social_auth_start_policy()
+    if include_saml_metadata:
+        policy["saml_metadata"] = export_saml_metadata_policy()
     return policy
