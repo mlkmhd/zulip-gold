@@ -17016,3 +17016,9 @@ listener متصل به PostgreSQL متن، خالی‌بودن پاسخ HEAD، �
 را هم پوشش داد. چهارده حالت nginx روی TLS محلی برای این مسیر و
 پیوندهای ثابت مستندات بررسی شدند.
 [پیکربندی و بازگشت](README.md#stage-public-channel-discovery)
+
+در محیط توسعهٔ آماده‌شدهٔ Zulip، هر ۶۰ آزمون Django برای SCIM،
+تغییرمسیرهای مستندات، `/llms.txt` و تولید چالش ثبت‌نام و سازمان آزمایشی
+گذشتند. افزونهٔ محلی با Python همان محیط ساخته شد و هنگام اجرا
+`ZULIP_RUST_SCIM_RESOURCES=1` و `ZULIP_RUST_ANTISPAM_CHALLENGE=1`
+فعال بودند.
