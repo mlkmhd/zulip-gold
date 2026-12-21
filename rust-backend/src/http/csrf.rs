@@ -1,8 +1,24 @@
 use axum::http::{HeaderMap, Uri, header};
 use ctutils::CtEq;
+use rand::distr::{Alphanumeric, SampleString};
 
 const SECRET_LENGTH: usize = 32;
 const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+pub(super) fn new_cookie_and_form_token() -> (String, String) {
+    let mut rng = rand::rng();
+    let secret = Alphanumeric.sample_string(&mut rng, SECRET_LENGTH);
+    let mut token = Alphanumeric.sample_string(&mut rng, SECRET_LENGTH);
+    let cipher: String = secret
+        .bytes()
+        .zip(token.bytes())
+        .map(|(secret, mask)| {
+            char::from(ALPHABET[(alphabet_index(secret) + alphabet_index(mask)) % ALPHABET.len()])
+        })
+        .collect();
+    token.push_str(&cipher);
+    (secret, token)
+}
 
 #[derive(Clone, Copy)]
 pub enum WebPostScheme {
@@ -115,5 +131,18 @@ fn alphabet_index(byte: u8) -> usize {
         b'A'..=b'Z' => usize::from(byte - b'A') + 26,
         b'0'..=b'9' => usize::from(byte - b'0') + 52,
         _ => unreachable!("validated CSRF token alphabet"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_form_token_matches_its_cookie() {
+        let (cookie, token) = new_cookie_and_form_token();
+        assert_eq!(cookie.len(), SECRET_LENGTH);
+        assert_eq!(token.len(), 2 * SECRET_LENGTH);
+        assert_eq!(token_secret(&token).unwrap().as_slice(), cookie.as_bytes());
     }
 }

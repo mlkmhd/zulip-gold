@@ -51,6 +51,7 @@
 [تغییرمسیر صفحهٔ اصلی برای بازدید ناشناس](README.md#stage-the-anonymous-home-login-redirect)،
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
+[صفحه‌های ورود و ثبت‌نام برای بازدید ناشناس](README.md#stage-anonymous-login-and-registration-pages)،
 [تغییرمسیر دسکتاپ برای بازدید ناشناس](README.md#stage-anonymous-desktop-sign-in)،
 [تغییرمسیر آغاز ورود از طریق SSO](README.md#stage-the-remote_user-sign-in-redirect)،
 [تغییرمسیر آغاز ورود و ثبت‌نام OAuth](README.md#stage-oauth-sign-in-and-signup-redirects)،

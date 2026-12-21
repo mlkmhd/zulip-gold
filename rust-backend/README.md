@@ -10270,3 +10270,23 @@ change in the audit log with Rust in the current PostgreSQL transaction.
 Django validates the change, invalidates the user cache and schedules the
 same profile notifications. Custom save hooks and other databases use
 the Django write path. Unset the flag and restart Django to roll back.
+
+### Stage anonymous login and registration pages
+
+Add `--auth-pages` when running `export_rust_public_pages` for the HTTPS
+organization and load the result with `ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT`.
+The export requires Django's secure, host-only CSRF cookie and a deployment
+with two-factor authentication disabled. Use the `public-pages`,
+`auth-pages` and `browser-redirect` nginx includes for routing and set
+their maps to the organization host. The browser redirect listener can
+share these routes for users with signed-in sessions.
+
+Rust serves anonymous `GET` and `HEAD` requests for `/login/`,
+`/accounts/login/`, `/register/` and `/accounts/home/`. It checks the current
+organization revision and issues a fresh CSRF cookie and matching form
+token. The snapshot contains only the form markup and token placeholders.
+Django handles form submissions and requests with cookies, query strings
+or language and browser variants outside the snapshot. Export again and
+restart the listener after organization or deployment settings change.
+Remove the `auth-pages` nginx includes, omit `--auth-pages` and re-export
+to roll back.

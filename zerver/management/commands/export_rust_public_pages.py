@@ -1,18 +1,26 @@
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import time
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import orjson
 from django.conf import settings
 from django.core.management.base import CommandError, CommandParser
+from django.db import connection
 from django.http.request import validate_host
 from django.test import Client
+from django.utils.http import parse_http_date_safe
 from typing_extensions import override
 
 from zerver.lib.integrations import CATEGORIES
 from zerver.lib.management import ZulipBaseCommand
 from zerver.lib.subdomains import get_subdomain_from_hostname
 from zerver.models import Realm
+
+if TYPE_CHECKING:
+    from django.test.client import _MonkeyPatchedWSGIResponse as TestHttpResponse
 
 SNAPSHOT_HEADERS = {
     "cache-control",
@@ -26,6 +34,9 @@ SNAPSHOT_HEADERS = {
 }
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 PLATFORMS = {"Unspecified": None, "Mozilla": "Mozilla/5.0"}
+AUTH_PATHS = ("/login/", "/accounts/login/", "/register/", "/accounts/home/")
+CSRF_SLOT = b' name="csrfmiddlewaretoken" value="{{ZULIP_CSRF_TOKEN}}"'
+CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"')
 
 
 def render_page(host: str, language: str, path: str, platform: str) -> dict[str, object]:
@@ -36,44 +47,104 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
     response = Client().get(path, secure=True, headers=headers)
     repeat = Client().get(path, secure=True, headers=headers)
     head = Client().head(path, secure=True, headers=headers)
+    is_auth_page = path in AUTH_PATHS
+    dynamic_headers = {"content-length"}
+    if is_auth_page and path in AUTH_PATHS[:2]:
+        dynamic_headers.add("expires")
+    contents = response.content
+    repeated = repeat.content
+    if is_auth_page:
+        contents = auth_page_content(response, path)
+        repeated = auth_page_content(repeat, path)
+        auth_page_content(head, path)
+    stable_headers = response_headers(response)
+    vary = response.headers.get("Vary")
+    valid_vary = vary == "Accept-Language, Cookie" or (
+        is_auth_page and vary == "Cookie, Accept-Language"
+    )
     if (
         response.status_code != 200
         or repeat.status_code != 200
         or head.status_code != 200
-        or response.cookies
-        or repeat.cookies
-        or head.cookies
-        or response.content != repeat.content
-        or response.headers != repeat.headers
-        or response.headers != head.headers
+        or (not is_auth_page and (response.cookies or repeat.cookies or head.cookies))
+        or not contents
+        or contents != repeated
+        or stable_headers != response_headers(repeat)
+        or stable_headers != response_headers(head)
         or response.headers.get("Content-Type") != "text/html; charset=utf-8"
         or response.headers.get("Content-Language") != language
         or response.headers.get("Content-Length") != str(len(response.content))
-        or response.headers.get("Vary") != "Accept-Language, Cookie"
-        or {name.lower() for name in response.headers} - SNAPSHOT_HEADERS - {"content-length"}
+        or response.headers.get("Content-Length") != repeat.headers.get("Content-Length")
+        or response.headers.get("Content-Length") != head.headers.get("Content-Length")
+        or not valid_vary
+        or any(
+            {name.lower() for name in result.headers} - SNAPSHOT_HEADERS - dynamic_headers
+            for result in (response, repeat, head)
+        )
     ):
-        raise CommandError(f"{path} did not return a stable anonymous page in {language} for {platform}")
+        raise CommandError(
+            f"{path} did not return a stable anonymous page in {language} for {platform}"
+        )
     return {
         "path": path,
         "language": language,
         "platform": platform,
-        "headers": {
-            name.lower(): value
-            for name, value in response.headers.items()
-            if name.lower() in SNAPSHOT_HEADERS
-        },
-        "html": response.content.decode("utf-8"),
+        "headers": stable_headers,
+        "html": contents.decode("utf-8"),
     }
 
 
+def response_headers(response: "TestHttpResponse") -> dict[str, str]:
+    return {
+        name.lower(): value
+        for name, value in response.headers.items()
+        if name.lower() in SNAPSHOT_HEADERS
+    }
+
+
+def auth_page_content(response: "TestHttpResponse", path: str) -> bytes:
+    name = settings.CSRF_COOKIE_NAME
+    cookie = response.cookies.get(name)
+    login = path in AUTH_PATHS[:2]
+    expires = response.headers.get("Expires")
+    if (
+        cookie is None
+        or set(response.cookies) != {name}
+        or not re.fullmatch(r"[A-Za-z0-9]{32}", cookie.value)
+        or {key for key, value in cookie.items() if value}
+        != {"expires", "path", "max-age", "httponly", "secure", "samesite"}
+        or cookie["path"] != "/"
+        or str(cookie["max-age"]) != str(settings.CSRF_COOKIE_AGE)
+        or cookie["samesite"] != settings.CSRF_COOKIE_SAMESITE
+        or (expires is not None) != login
+        or (expires is not None and abs((parse_http_date_safe(expires) or 0) - time()) > 10)
+    ):
+        raise CommandError(f"{path} did not return the supported anonymous CSRF cookie and headers")
+    if not response.content:
+        return b""
+    tokens = CSRF_FIELD.findall(response.content)
+    contents, count = CSRF_FIELD.subn(CSRF_SLOT, response.content)
+    if (
+        CSRF_SLOT in response.content
+        or count != (2 if login else 1)
+        or cookie.value.encode() in contents
+        or any(token in contents for token in tokens)
+    ):
+        raise CommandError(f"{path} did not return the supported anonymous CSRF fields")
+    return contents
+
+
 class Command(ZulipBaseCommand):
-    help = "Export public documentation pages for the standalone Rust listener."
+    help = "Export public pages for the standalone Rust listener."
 
     @override
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument("--language", action="append", help="Language to export (repeatable)")
+        parser.add_argument(
+            "--auth-pages", action="store_true", help="Include anonymous login and signup forms"
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
@@ -104,6 +175,37 @@ class Command(ZulipBaseCommand):
 
         paths = ["/api/", "/policies/", "/integrations/"]
         paths += [f"/integrations/category/{slug}" for slug in sorted(CATEGORIES)]
+        auth = {}
+        if options["auth_pages"]:
+            name = settings.CSRF_COOKIE_NAME
+            if (
+                settings.TWO_FACTOR_AUTHENTICATION_ENABLED
+                or settings.CSRF_USE_SESSIONS
+                or settings.CSRF_COOKIE_DOMAIN is not None
+                or not settings.CSRF_COOKIE_HTTPONLY
+                or not settings.CSRF_COOKIE_SECURE
+                or settings.CSRF_COOKIE_PATH != "/"
+                or settings.CSRF_COOKIE_SAMESITE not in {"Lax", "Strict"}
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+                or not 1 <= settings.CSRF_COOKIE_AGE <= 2**31 - 1
+            ):
+                raise CommandError(
+                    "Anonymous auth pages require the supported HTTPS CSRF settings without 2FA"
+                )
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT xmin::text FROM zerver_realm WHERE id = %s", [realm.id])
+                revision = cursor.fetchone()
+            if revision is None:
+                raise CommandError("Unable to resolve the current organization revision")
+            auth = {
+                "auth": {
+                    "realm_revision": revision[0],
+                    "cookie_name": name,
+                    "cookie_age": settings.CSRF_COOKIE_AGE,
+                    "same_site": settings.CSRF_COOKIE_SAMESITE,
+                }
+            }
+            paths.extend(AUTH_PATHS)
         default = Client().get("/api/", secure=True, headers={"Host": origin.netloc})
         default_language = default.headers.get("Content-Language")
         if default.status_code != 200 or default.cookies or default_language is None:
@@ -116,6 +218,7 @@ class Command(ZulipBaseCommand):
                 "realm_uuid": str(realm.uuid),
                 "subdomain": realm.string_id,
                 "default_language": default_language,
+                **auth,
                 "pages": [
                     render_page(origin.netloc, language, path, platform)
                     for language in languages

@@ -6,25 +6,31 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::Arc,
+    time::{Duration, SystemTime},
 };
 
 use axum::{
     Router,
     body::Bytes,
-    extract::State,
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
 
 use super::{
-    database::Database, remote_sso_start::ordinary_browser, user_agent, video_call_create::origin,
+    csrf, database::Database, remote_sso_start::ordinary_browser, user_agent,
+    video_call_create::origin,
 };
 
 const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 const ROOTS: [&str; 3] = ["/api/", "/policies/", "/integrations/"];
 const CATEGORIES: &str = "/integrations/category/";
+const LOGIN: [&str; 2] = ["/login/", "/accounts/login/"];
+const SIGNUP: [&str; 2] = ["/register/", "/accounts/home/"];
+const CSRF_FIELD: &str = " name=\"csrfmiddlewaretoken\" value=\"{{ZULIP_CSRF_TOKEN}}\"";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +42,16 @@ struct Snapshot {
     subdomain: String,
     default_language: String,
     pages: Vec<ExportedPage>,
+    auth: Option<AuthSettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthSettings {
+    realm_revision: String,
+    cookie_name: String,
+    cookie_age: u32,
+    same_site: String,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +67,7 @@ struct ExportedPage {
 struct Page {
     headers: HeaderMap,
     html: Bytes,
+    auth_form: bool,
 }
 
 struct PublicPages {
@@ -60,6 +77,7 @@ struct PublicPages {
     subdomain: String,
     default_language: String,
     pages: HashMap<String, HashMap<String, Variants>>,
+    auth: Option<AuthSettings>,
 }
 
 #[derive(Default)]
@@ -74,6 +92,14 @@ struct StateData {
 }
 
 pub async fn router(path: &Path, dsn: &str) -> Result<Router, Box<dyn Error>> {
+    router_with_browser_redirects(path, dsn, None).await
+}
+
+pub async fn router_with_browser_redirects(
+    path: &Path,
+    dsn: &str,
+    browser_redirects: Option<Router>,
+) -> Result<Router, Box<dyn Error>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -90,19 +116,31 @@ pub async fn router(path: &Path, dsn: &str) -> Result<Router, Box<dyn Error>> {
     if raw.len() as u64 > MAX_SNAPSHOT_BYTES {
         return Err("The public page snapshot exceeded its file limit".into());
     }
-    let pages = PublicPages::from_snapshot(serde_json::from_slice(&raw)?)?;
-    let routes = ROOTS.into_iter().fold(Router::new(), |router, path| {
+    let state = Arc::new(StateData {
+        db: Database::connect(dsn, true).await?,
+        pages: PublicPages::from_snapshot(serde_json::from_slice(&raw)?)?,
+    });
+    let mut paths = ROOTS.to_vec();
+    paths.extend(SIGNUP);
+    if browser_redirects.is_none() {
+        paths.extend(LOGIN);
+    }
+    let routes = paths.into_iter().fold(Router::new(), |router, path| {
         router.route(path, get(serve).fallback(fallback))
     });
-    Ok(routes
+    let routes = routes
         .route(
             &format!("{CATEGORIES}{{slug}}"),
             get(serve).fallback(fallback),
         )
-        .with_state(Arc::new(StateData {
-            db: Database::connect(dsn, true).await?,
-            pages,
-        })))
+        .with_state(Arc::clone(&state));
+    Ok(match browser_redirects {
+        Some(browser) if state.pages.auth.is_some() => routes.merge(browser.route_layer(
+            middleware::from_fn_with_state(state, serve_login_or_redirect),
+        )),
+        Some(browser) => routes.merge(browser),
+        None => routes,
+    })
 }
 
 impl PublicPages {
@@ -115,6 +153,7 @@ impl PublicPages {
             || snapshot.realm_uuid.is_empty()
             || !valid_slug(&snapshot.default_language)
             || snapshot.pages.is_empty()
+            || snapshot.auth.as_ref().is_some_and(|auth| !auth.valid())
         {
             return Err("Public pages require a supported HTTPS snapshot".into());
         }
@@ -125,16 +164,25 @@ impl PublicPages {
             subdomain: snapshot.subdomain,
             default_language: snapshot.default_language,
             pages: HashMap::new(),
+            auth: snapshot.auth,
         };
         for page in snapshot.pages {
+            let login = LOGIN.contains(&page.path.as_str());
+            let auth_form = login || SIGNUP.contains(&page.path.as_str());
+            let vary = page.headers.get("vary").map(String::as_str);
+            let valid_vary = vary == Some("Accept-Language, Cookie")
+                || (auth_form && vary == Some("Cookie, Accept-Language"));
             if !(ROOTS.contains(&page.path.as_str())
-                || page.path.strip_prefix(CATEGORIES).is_some_and(valid_slug))
+                || page.path.strip_prefix(CATEGORIES).is_some_and(valid_slug)
+                || (auth_form && pages.auth.is_some()))
+                || page.html.matches(CSRF_FIELD).count()
+                    != if login { 2 } else { usize::from(auth_form) }
                 || !valid_slug(&page.language)
                 || page.html.is_empty()
                 || page.headers.get("content-language") != Some(&page.language)
                 || page.headers.get("content-type").map(String::as_str)
                     != Some("text/html; charset=utf-8")
-                || page.headers.get("vary").map(String::as_str) != Some("Accept-Language, Cookie")
+                || !valid_vary
             {
                 return Err(
                     "Invalid path, language or response in the public page snapshot".into(),
@@ -176,6 +224,7 @@ impl PublicPages {
                 .replace(Page {
                     headers,
                     html: Bytes::from(page.html),
+                    auth_form,
                 })
                 .is_some()
             {
@@ -227,6 +276,45 @@ impl PublicPages {
     }
 }
 
+impl AuthSettings {
+    fn valid(&self) -> bool {
+        self.realm_revision.parse::<u32>().is_ok()
+            && (1..=64).contains(&self.cookie_name.len())
+            && self
+                .cookie_name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            && (1..=i32::MAX as u32).contains(&self.cookie_age)
+            && matches!(self.same_site.as_str(), "Lax" | "Strict")
+    }
+
+    fn render(&self, page: &Page, login: bool) -> Option<Response> {
+        let (secret, token) = csrf::new_cookie_and_form_token();
+        let now = SystemTime::now();
+        let expires =
+            httpdate::fmt_http_date(now + Duration::from_secs(u64::from(self.cookie_age)));
+        let cookie = HeaderValue::from_str(&format!(
+            "{}={secret}; expires={expires}; HttpOnly; Max-Age={}; Path=/; SameSite={}; Secure",
+            self.cookie_name, self.cookie_age, self.same_site
+        ))
+        .ok()?;
+        let mut headers = page.headers.clone();
+        headers.insert(header::SET_COOKIE, cookie);
+        if login {
+            headers.insert(
+                header::EXPIRES,
+                HeaderValue::from_str(&httpdate::fmt_http_date(now)).ok()?,
+            );
+        }
+        let html = std::str::from_utf8(&page.html).ok()?.replace(
+            CSRF_FIELD,
+            &format!(" name=\"csrfmiddlewaretoken\" value=\"{token}\""),
+        );
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(html.len()));
+        Some((headers, html).into_response())
+    }
+}
+
 fn valid_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.split('-').all(|part| {
@@ -238,24 +326,56 @@ fn valid_slug(slug: &str) -> bool {
 }
 
 async fn serve(State(state): State<Arc<StateData>>, uri: Uri, headers: HeaderMap) -> Response {
-    let Some(page) = state.pages.select(&uri, &headers) else {
-        return fallback().await;
-    };
-    let Ok(db) = state.db.client().await else {
-        return fallback().await;
-    };
-    let pages = &state.pages;
-    let realm = db
-        .query_opt(
-            "SELECT 1 FROM zulip.zerver_realm
-         WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated",
-            &[&pages.realm_id, &pages.realm_uuid, &pages.subdomain],
-        )
-        .await;
-    if !matches!(realm, Ok(Some(_))) {
-        return fallback().await;
+    match load_page(&state, &uri, &headers).await {
+        Some(response) => response,
+        None => fallback().await,
     }
-    (page.headers.clone(), page.html.clone()).into_response()
+}
+
+async fn serve_login_or_redirect(
+    State(state): State<Arc<StateData>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let uri = request.uri();
+    if LOGIN.contains(&uri.path())
+        && matches!(request.method(), &Method::GET | &Method::HEAD)
+        && let Some(mut response) = load_page(&state, uri, request.headers()).await
+    {
+        if request.method() == Method::HEAD {
+            *response.body_mut() = axum::body::Body::empty();
+        }
+        return response;
+    }
+    next.run(request).await
+}
+
+async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
+    let page = state.pages.select(uri, headers)?;
+    let auth = page
+        .auth_form
+        .then_some(state.pages.auth.as_ref())
+        .flatten();
+    let revision = auth.map(|auth| auth.realm_revision.as_str());
+    let db = state.db.client().await.ok()?;
+    let pages = &state.pages;
+    db.query_opt(
+        "SELECT 1 FROM zulip.zerver_realm
+         WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated
+               AND ($4::text IS NULL OR xmin::text = $4)",
+        &[
+            &pages.realm_id,
+            &pages.realm_uuid,
+            &pages.subdomain,
+            &revision,
+        ],
+    )
+    .await
+    .ok()??;
+    if let Some(auth) = auth {
+        return auth.render(page, LOGIN.contains(&uri.path()));
+    }
+    Some((page.headers.clone(), page.html.clone()).into_response())
 }
 
 async fn fallback() -> Response {

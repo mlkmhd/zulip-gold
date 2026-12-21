@@ -95,29 +95,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 navigation_view_writes,
             )
             .await?;
-            let app = if let Some(snapshot) = public_pages {
-                #[cfg(not(unix))]
-                return Err("Public page snapshots require Unix file permissions".into());
-                #[cfg(unix)]
-                app.merge(
-                    _zulip_backend::http::public_pages::router(Path::new(&snapshot), &database)
-                        .await?,
-                )
-            } else {
-                app
-            };
             let app = if let Some(host) = logout_host {
                 app.merge(logout_router(&database, &host).await?)
             } else {
                 app
             };
-            let app = if let Some(origin) = browser_redirect_origin {
-                app.merge(
+            let browser_redirects = if let Some(origin) = browser_redirect_origin {
+                Some(
                     browser_redirect_router(&database, &origin, desktop_login_path.as_deref())
                         .await?,
                 )
             } else {
-                app
+                None
+            };
+            let app = match (public_pages, browser_redirects) {
+                (Some(snapshot), browser_redirects) => {
+                    #[cfg(not(unix))]
+                    return Err("Public page snapshots require Unix file permissions".into());
+                    #[cfg(unix)]
+                    app.merge(
+                        _zulip_backend::http::public_pages::router_with_browser_redirects(
+                            Path::new(&snapshot),
+                            &database,
+                            browser_redirects,
+                        )
+                        .await?,
+                    )
+                }
+                (None, Some(browser)) => app.merge(browser),
+                (None, None) => app,
             };
             let app = if let Some(path) = scim_reads_policy {
                 #[cfg(unix)]
