@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use std::time::SystemTime;
 use tokio_postgres::{Error, Row, Transaction};
 
-use super::form::Form;
+use super::{database::postgres_sql, form::Form};
+use crate::account_creation_writes::{INSERT_AUDIT, INSERT_MEMBERSHIPS};
 
 pub(super) struct Identity {
     pub email: String,
@@ -134,12 +135,8 @@ pub(super) async fn insert_memberships(
     target: i32,
     groups: &[i64],
 ) -> Result<(), Error> {
-    tx.execute(
-        "INSERT INTO zulip.zerver_usergroupmembership (user_profile_id,user_group_id)
-         SELECT $1,group_id FROM unnest($2::bigint[]) AS group_id",
-        &[&target, &groups],
-    )
-    .await?;
+    tx.execute(&postgres_sql(INSERT_MEMBERSHIPS), &[&target, &groups])
+        .await?;
     Ok(())
 }
 
@@ -152,19 +149,10 @@ pub(super) async fn insert_audit(
 ) -> Result<(), Error> {
     let counts = json!({"10":counts}).to_string();
     tx.execute(
-        "INSERT INTO zulip.zerver_realmauditlog
-         (realm_id,acting_user_id,modified_user_id,event_type,event_time,extra_data,backfilled)
-         VALUES ($1,$2,$3,101,$4,CAST($5 AS text)::jsonb,false)",
-        &[&realm, &actor, &target, &joined, &counts],
+        &postgres_sql(INSERT_AUDIT),
+        &[&realm, &actor, &target, &joined, &counts, &groups],
     )
     .await?;
-    tx.execute(
-        "INSERT INTO zulip.zerver_realmauditlog
-         (realm_id,acting_user_id,modified_user_id,modified_user_group_id,event_type,event_time,extra_data,backfilled)
-         SELECT $1,$2,$3,group_id,703,$4,'{}'::jsonb,false
-         FROM unnest($5::bigint[]) AS group_id",
-        &[&realm, &actor, &target, &joined, &groups],
-    ).await?;
     Ok(())
 }
 
