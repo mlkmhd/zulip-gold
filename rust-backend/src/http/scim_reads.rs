@@ -18,7 +18,7 @@ use ctutils::CtEq;
 use serde::{Deserialize, Serialize};
 use serde_json::ser::{Formatter, Serializer};
 use sha2::{Digest, Sha256};
-use tokio_postgres::{Client, GenericClient, Row};
+use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 
 use super::{database::Database, form::Form, locale::Locales, video_call_create::origin};
 
@@ -193,11 +193,7 @@ struct Page {
 }
 
 impl Page {
-    fn parse(query: Option<&str>) -> Option<Self> {
-        let form = Form::from_query(query).ok()?;
-        if !form.ignored_parameters(&["startIndex", "count"]).is_empty() {
-            return None;
-        }
+    fn parse(form: &Form) -> Option<Self> {
         let start = form
             .value("startIndex")
             .map(|value| value.parse())
@@ -214,6 +210,123 @@ impl Page {
     }
 }
 
+const MAX_FILTER_BYTES: usize = 1024;
+
+enum FilterField {
+    UserName,
+    FullName,
+    Active,
+    GroupName,
+}
+
+enum FilterValue {
+    Text(String),
+    Boolean(bool),
+}
+
+struct Filter {
+    field: FilterField,
+    operator: &'static str,
+    value: FilterValue,
+}
+
+impl Filter {
+    fn parse(resource: Resource, expression: &str) -> Option<Self> {
+        if expression.len() > MAX_FILTER_BYTES {
+            return None;
+        }
+        let is_separator = |ch| matches!(ch, ' ' | '\t');
+        let (field, comparison) = expression
+            .trim_matches(is_separator)
+            .split_once(is_separator)?;
+        let (operator, value) = comparison
+            .trim_start_matches(is_separator)
+            .split_once(is_separator)?;
+        let value = value.trim_start_matches(is_separator);
+        let field = match (resource, field) {
+            (Resource::User, "userName") => FilterField::UserName,
+            (Resource::User, "name.formatted") => FilterField::FullName,
+            (Resource::User, "active") => FilterField::Active,
+            (Resource::Group, "displayName") => FilterField::GroupName,
+            _ => return None,
+        };
+        let operator = operator.to_ascii_lowercase();
+        let sql_operator = match operator.as_str() {
+            "eq" => "=",
+            "ne" => "<>",
+            "gt" => ">",
+            "ge" => ">=",
+            "lt" => "<",
+            "le" => "<=",
+            "co" | "sw" | "ew" => "LIKE",
+            _ => return None,
+        };
+        let value = if matches!(field, FilterField::Active) {
+            if !matches!(operator.as_str(), "eq" | "ne") {
+                return None;
+            }
+            FilterValue::Boolean(value.parse().ok()?)
+        } else {
+            let value = value.strip_prefix('"')?.strip_suffix('"')?;
+            if value.contains(['"', '\\', '\0']) {
+                return None;
+            }
+            // The Django transpiler canonicalizes these tokens even inside quotes.
+            let value = match value {
+                "true" => "TRUE",
+                "false" => "FALSE",
+                "null" => "NULL",
+                _ => value,
+            };
+            FilterValue::Text(match operator.as_str() {
+                "co" => format!("%{value}%"),
+                "sw" => format!("{value}%"),
+                "ew" => format!("%{value}"),
+                _ => value.to_owned(),
+            })
+        };
+        Some(Self {
+            field,
+            operator: sql_operator,
+            value,
+        })
+    }
+
+    fn condition(&self, parameter: usize) -> String {
+        let operator = self.operator;
+        match self.field {
+            FilterField::UserName => {
+                format!("AND upper(u.delivery_email) {operator} upper(${parameter}::text)")
+            }
+            FilterField::FullName => format!("AND u.full_name {operator} ${parameter}::text"),
+            FilterField::Active => format!("AND u.is_active {operator} ${parameter}::boolean"),
+            FilterField::GroupName => format!("AND g.name {operator} ${parameter}::text"),
+        }
+    }
+
+    fn parameter(&self) -> &(dyn ToSql + Sync) {
+        match &self.value {
+            FilterValue::Text(value) => value,
+            FilterValue::Boolean(value) => value,
+        }
+    }
+}
+
+fn list_query(resource: Resource, query: Option<&str>) -> Option<(Page, Option<Filter>)> {
+    let form = Form::from_query(query).ok()?;
+    if !form
+        .ignored_parameters(&["startIndex", "count", "filter"])
+        .is_empty()
+    {
+        return None;
+    }
+    let filter = match form.value("filter") {
+        None | Some("") => None,
+        Some(value) => Some(Filter::parse(resource, value)?),
+    };
+    Some((Page::parse(&form)?, filter))
+}
+
 async fn list_users(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderMap) -> Response {
     list(state, Resource::User, uri, headers).await
 }
@@ -226,17 +339,17 @@ async fn list(state: Arc<Reads>, resource: Resource, uri: Uri, headers: HeaderMa
     if uri.path() != resource.path() {
         return fallback();
     }
-    let Some(page) = Page::parse(uri.query()) else {
+    let Some((page, filter)) = list_query(resource, uri.query()) else {
         return fallback();
     };
     let Some((policy, database)) = state.authorize(&headers).await else {
         return fallback();
     };
     let response = match resource {
-        Resource::User => read_users(&*database, &policy, &page)
+        Resource::User => read_users(&*database, &policy, &page, filter.as_ref())
             .await
             .map(|body| body.map(|body| (body, resource.vary()))),
-        Resource::Group => read_groups(&*database, &policy, &page).await,
+        Resource::Group => read_groups(&*database, &policy, &page, filter.as_ref()).await,
     };
     let Ok(Some((body, vary))) = response else {
         return fallback();
@@ -445,31 +558,37 @@ async fn read_users(
     database: &impl GenericClient,
     policy: &Policy,
     page: &Page,
+    filter: Option<&Filter>,
 ) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
+    let condition = filter.map_or_else(String::new, |filter| filter.condition(6));
     let sql = format!(
-        "SELECT (SELECT count(*) FROM zulip.zerver_userprofile u
-                 WHERE u.realm_id = r.id AND NOT u.is_bot) AS total, page.*
-         FROM zulip.zerver_realm r
+        "WITH realm AS (
+             SELECT id FROM zulip.zerver_realm
+             WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated
+         ), eligible AS NOT MATERIALIZED (
+             SELECT u.* FROM zulip.zerver_userprofile u JOIN realm r ON r.id = u.realm_id
+             WHERE NOT u.is_bot {condition}
+         )
+         SELECT (SELECT count(*) FROM eligible) AS total, page.*
+         FROM realm
          LEFT JOIN LATERAL (
-             SELECT {USER_FIELDS} FROM zulip.zerver_userprofile u
-             WHERE u.realm_id = r.id AND NOT u.is_bot
+             SELECT {USER_FIELDS} FROM eligible u
              ORDER BY u.id LIMIT $4 OFFSET $5
          ) AS page ON TRUE
-         WHERE r.id = $1 AND r.uuid::text = $2 AND r.string_id = $3 AND NOT r.deactivated
          ORDER BY page.id"
     );
-    let rows = database
-        .query(
-            &sql,
-            &[
-                &policy.realm_id,
-                &policy.realm_uuid,
-                &policy.realm_subdomain,
-                &page.count,
-                &(page.start - 1),
-            ],
-        )
-        .await?;
+    let offset = page.start - 1;
+    let mut parameters: Vec<&(dyn ToSql + Sync)> = vec![
+        &policy.realm_id,
+        &policy.realm_uuid,
+        &policy.realm_subdomain,
+        &page.count,
+        &offset,
+    ];
+    if let Some(filter) = filter {
+        parameters.push(filter.parameter());
+    }
+    let rows = database.query(&sql, &parameters).await?;
     let Some(first) = rows.first() else {
         return Ok(None);
     };
@@ -526,7 +645,7 @@ async fn read_group(
     id: i64,
 ) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
     let page = Page { start: 1, count: 1 };
-    let Some(rows) = group_rows(database, policy, Some(id), &page).await? else {
+    let Some(rows) = group_rows(database, policy, Some(id), &page, None).await? else {
         return Ok(None);
     };
     Ok(groups_from_rows(&rows, policy)?.first().map(json))
@@ -536,8 +655,9 @@ async fn read_groups(
     database: &impl GenericClient,
     policy: &Policy,
     page: &Page,
+    filter: Option<&Filter>,
 ) -> Result<Option<(Vec<u8>, &'static str)>, tokio_postgres::Error> {
-    let Some(rows) = group_rows(database, policy, None, page).await? else {
+    let Some(rows) = group_rows(database, policy, None, page, filter).await? else {
         return Ok(None);
     };
     let groups = groups_from_rows(&rows, policy)?;
@@ -563,10 +683,11 @@ async fn group_rows(
     policy: &Policy,
     id: Option<i64>,
     page: &Page,
+    filter: Option<&Filter>,
 ) -> Result<Option<Vec<Row>>, tokio_postgres::Error> {
-    let rows = database
-        .query(
-            "WITH realm AS (
+    let condition = filter.map_or_else(String::new, |filter| filter.condition(8));
+    let sql = format!(
+        "WITH realm AS (
                  SELECT id FROM zulip.zerver_realm
                  WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated
              ), eligible AS NOT MATERIALIZED (
@@ -575,7 +696,7 @@ async fn group_rows(
                  JOIN zulip.zerver_usergroup ug
                       ON ug.id = g.usergroup_ptr_id AND ug.realm_id = g.realm_id
                  JOIN realm r ON r.id = ug.realm_id
-                 WHERE NOT g.deactivated AND ($4::bigint IS NULL OR ug.id = $4)
+                 WHERE NOT g.deactivated AND ($4::bigint IS NULL OR ug.id = $4) {condition}
              ), paged AS (
                  SELECT * FROM eligible ORDER BY group_id LIMIT $5 OFFSET $6
              ), resources AS (
@@ -595,18 +716,22 @@ async fn group_rows(
              FROM (SELECT count(*) AS total FROM eligible) counts
              LEFT JOIN resources ON TRUE
              WHERE EXISTS(SELECT 1 FROM realm)
-             ORDER BY resources.group_id, resources.user_id",
-            &[
-                &policy.realm_id,
-                &policy.realm_uuid,
-                &policy.realm_subdomain,
-                &id,
-                &page.count,
-                &(page.start - 1),
-                &(MAX_GROUP_ROWS + 1),
-            ],
-        )
-        .await?;
+             ORDER BY resources.group_id, resources.user_id"
+    );
+    let offset = page.start - 1;
+    let mut parameters: Vec<&(dyn ToSql + Sync)> = vec![
+        &policy.realm_id,
+        &policy.realm_uuid,
+        &policy.realm_subdomain,
+        &id,
+        &page.count,
+        &offset,
+        &(MAX_GROUP_ROWS + 1),
+    ];
+    if let Some(filter) = filter {
+        parameters.push(filter.parameter());
+    }
+    let rows = database.query(&sql, &parameters).await?;
     // Let Django handle larger responses. The extra row detects truncation.
     Ok((!rows.is_empty() && rows.len() as i64 <= MAX_GROUP_ROWS).then_some(rows))
 }
@@ -759,20 +884,37 @@ mod tests {
     }
 
     #[test]
-    fn pagination_accepts_bounded_unfiltered_user_pages() {
-        let defaults = Page::parse(None).unwrap();
+    fn pagination_accepts_bounded_pages_and_simple_filters() {
+        let (defaults, filter) = list_query(Resource::User, None).unwrap();
         assert_eq!((defaults.start, defaults.count), (1, 50));
-        let empty = Page::parse(Some("startIndex=99&count=0")).unwrap();
+        assert!(filter.is_none());
+        let (empty, _) = list_query(Resource::Group, Some("startIndex=99&count=0")).unwrap();
         assert_eq!((empty.start, empty.count), (99, 0));
+        let (_, filter) = list_query(Resource::User, Some("filter=active+Eq+true")).unwrap();
+        assert!(matches!(filter.unwrap().value, FilterValue::Boolean(true)));
+        let (_, filter) = list_query(
+            Resource::User,
+            Some("filter=userName+eW+%22%40zulip.com%22"),
+        )
+        .unwrap();
+        assert!(
+            matches!(filter.unwrap().value, FilterValue::Text(value) if value == "%@zulip.com")
+        );
         for unsupported in [
             "startIndex=0",
             "count=101",
             "count=-1",
             "count=all",
-            "filter=active+eq+true",
+            "filter=active+eq+TRUE",
+            "filter=active+eq+true+or+active+eq+false",
+            "filter=displayName+eq+%22Example%22",
+            "filter=userName+eq+%22example%5Cpath%22",
             "attributes=id",
         ] {
-            assert!(Page::parse(Some(unsupported)).is_none(), "{unsupported}");
+            assert!(
+                list_query(Resource::User, Some(unsupported)).is_none(),
+                "{unsupported}"
+            );
         }
     }
 
@@ -844,7 +986,7 @@ mod tests {
             );
         }
         let page: Value = serde_json::from_slice(
-            &read_users(&tx, &settings, &Page { start: 2, count: 2 })
+            &read_users(&tx, &settings, &Page { start: 2, count: 2 }, None)
                 .await
                 .unwrap()
                 .unwrap(),
@@ -858,12 +1000,36 @@ mod tests {
         assert_eq!(page["Resources"][1]["id"], "5");
         for options in [Page { start: 1, count: 0 }, Page { start: 4, count: 3 }] {
             let page: Value = serde_json::from_slice(
-                &read_users(&tx, &settings, &options).await.unwrap().unwrap(),
+                &read_users(&tx, &settings, &options, None)
+                    .await
+                    .unwrap()
+                    .unwrap(),
             )
             .unwrap();
             assert_eq!(page["totalResults"], 3);
             assert_eq!(page["itemsPerPage"], 0);
             assert_eq!(page["Resources"], json!([]));
+        }
+        for (expression, total, expected) in [
+            (r#"userName eq "MEMBER@FIXTURE.TEST""#, 1, Some("1")),
+            (r#"userName ew "@fixture.test""#, 3, Some("1")),
+            (r#"userName eq "other@fixture.test""#, 0, None),
+            (r#"userName eq "bot@fixture.test""#, 0, None),
+            (r#"name.formatted eq "آزاده  احمدی""#, 1, Some("1")),
+            ("active eq false", 1, Some("2")),
+        ] {
+            let filter = Filter::parse(Resource::User, expression).unwrap();
+            let body = read_users(&tx, &settings, &Page { start: 1, count: 1 }, Some(&filter))
+                .await
+                .unwrap()
+                .unwrap();
+            let page: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(page["totalResults"], total, "{expression}");
+            assert_eq!(
+                page["Resources"][0]["id"].as_str(),
+                expected,
+                "{expression}"
+            );
         }
         let value: Value = serde_json::from_slice(
             &read_group(&tx, &settings, 3_000_000_001)
@@ -882,7 +1048,7 @@ mod tests {
         for id in [2, 3, 5] {
             assert!(read_group(&tx, &settings, id).await.unwrap().is_none());
         }
-        let (body, vary) = read_groups(&tx, &settings, &Page { start: 1, count: 2 })
+        let (body, vary) = read_groups(&tx, &settings, &Page { start: 1, count: 2 }, None)
             .await
             .unwrap()
             .unwrap();
@@ -895,7 +1061,7 @@ mod tests {
         assert_eq!(page["Resources"][1]["id"], "3000000001");
         assert_eq!(page["Resources"][1]["members"].as_array().unwrap().len(), 2);
         for options in [Page { start: 1, count: 0 }, Page { start: 3, count: 2 }] {
-            let (body, vary) = read_groups(&tx, &settings, &options)
+            let (body, vary) = read_groups(&tx, &settings, &options, None)
                 .await
                 .unwrap()
                 .unwrap();
@@ -904,6 +1070,30 @@ mod tests {
             assert_eq!(page["totalResults"], 2);
             assert_eq!(page["itemsPerPage"], 0);
             assert_eq!(page["Resources"], json!([]));
+        }
+        for (expression, expected) in [
+            (r#"displayName eq "Core team""#, Some("3000000001")),
+            (r#"displayName eq "core team""#, None),
+            (r#"displayName eq "Other realm""#, None),
+            (r#"displayName eq "Inactive group""#, None),
+        ] {
+            let filter = Filter::parse(Resource::Group, expression).unwrap();
+            let (body, _) =
+                read_groups(&tx, &settings, &Page { start: 1, count: 1 }, Some(&filter))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let page: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                page["totalResults"],
+                usize::from(expected.is_some()),
+                "{expression}"
+            );
+            assert_eq!(
+                page["Resources"][0]["id"].as_str(),
+                expected,
+                "{expression}"
+            );
         }
         settings.realm_uuid = "ea7d0f7d-8375-43d6-9dbb-ec0592b67361".to_owned();
         assert!(
@@ -919,7 +1109,8 @@ mod tests {
                 &Page {
                     start: 1,
                     count: 10
-                }
+                },
+                None,
             )
             .await
             .unwrap()
