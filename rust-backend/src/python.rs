@@ -423,6 +423,55 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_user_delivery_email(
+        cursor: &Bound<'_, PyAny>,
+        target: i32,
+        realm: i32,
+        email: &str,
+        public_email: bool,
+    ) -> PyResult<bool> {
+        if public_email {
+            cursor.call_method1(
+                "execute",
+                (
+                    "UPDATE zulip.zerver_userprofile SET delivery_email = %s, email = %s
+                     WHERE id = %s AND realm_id = %s",
+                    (email, email, target, realm),
+                ),
+            )?;
+        } else {
+            cursor.call_method1(
+                "execute",
+                (
+                    "UPDATE zulip.zerver_userprofile SET delivery_email = %s
+                     WHERE id = %s AND realm_id = %s",
+                    (email, target, realm),
+                ),
+            )?;
+        }
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn write_user_delivery_email_audit(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, event_type, event_time, extra_data,
+                     backfilled)
+                 VALUES (%(realm)s, %(actor)s, %(target)s, 125, %(event_time)s,
+                    jsonb_build_object('1', %(old_email)s::text, '2', %(new_email)s::text), false)",
+                fields,
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn verify_django_hs256_email(
         token: &Bound<'_, PyString>,
         key: &[u8],
@@ -619,6 +668,7 @@ mod _zulip_backend {
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
+        module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;

@@ -10260,3 +10260,13 @@ asynchronous saves follow Django's implementation.
 
 Use the persistence and encoding switches independently. Unset the
 persistence switch and restart Django to roll back.
+
+### Stage delivery email writes
+
+Set `ZULIP_RUST_USER_EMAIL_WRITE=1` on Django with the `python` extension
+exporting `USER_EMAIL_WRITE_API`. The shared delivery email action used by
+SCIM and email confirmation can update the email columns and record the
+change in the audit log with Rust in the current PostgreSQL transaction.
+Django validates the change, invalidates the user cache and schedules the
+same profile notifications. Custom save hooks and other databases use
+the Django write path. Unset the flag and restart Django to roll back.

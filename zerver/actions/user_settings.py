@@ -32,6 +32,7 @@ from zerver.lib.event_types import (
 )
 from zerver.lib.i18n import get_language_name
 from zerver.lib.queue import queue_event_on_commit
+from zerver.lib.rust_user_email import try_write_delivery_email, try_write_email_change_audit
 from zerver.lib.send_email import FromAddress, clear_scheduled_emails, send_email
 from zerver.lib.timezone import canonicalize_timezone
 from zerver.lib.types import UserProfileChangeDict
@@ -135,11 +136,13 @@ def do_change_user_delivery_email(
     original_email = user_profile.delivery_email
 
     user_profile.delivery_email = new_email
-    if user_profile.email_address_is_realm_public():
+    public_email = user_profile.email_address_is_realm_public()
+    update_fields = ["delivery_email"]
+    if public_email:
         user_profile.email = new_email
-        user_profile.save(update_fields=["email", "delivery_email"])
-    else:
-        user_profile.save(update_fields=["delivery_email"])
+        update_fields.append("email")
+    if not try_write_delivery_email(user_profile, public_email):
+        user_profile.save(update_fields=update_fields)
 
     # We notify all the users who have access to delivery email.
     payload = PersonDeliveryEmail(user_id=user_profile.id, delivery_email=new_email)
@@ -160,14 +163,20 @@ def do_change_user_delivery_email(
         send_user_email_update_event(user_profile)
 
     event_time = timezone_now()
-    RealmAuditLog.objects.create(
-        realm=user_profile.realm,
-        acting_user=acting_user,
-        modified_user=user_profile,
-        event_type=AuditLogEventType.USER_EMAIL_CHANGED,
-        event_time=event_time,
-        extra_data={RealmAuditLog.OLD_VALUE: original_email, RealmAuditLog.NEW_VALUE: new_email},
-    )
+    if not try_write_email_change_audit(
+        user_profile, acting_user, original_email, new_email, event_time
+    ):
+        RealmAuditLog.objects.create(
+            realm=user_profile.realm,
+            acting_user=acting_user,
+            modified_user=user_profile,
+            event_type=AuditLogEventType.USER_EMAIL_CHANGED,
+            event_time=event_time,
+            extra_data={
+                RealmAuditLog.OLD_VALUE: original_email,
+                RealmAuditLog.NEW_VALUE: new_email,
+            },
+        )
 
 
 def do_start_email_change_process(user_profile: UserProfile, new_email: str) -> None:
