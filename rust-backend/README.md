@@ -10153,8 +10153,21 @@ Set `ZULIP_RUST_SESSION_ENCODING=1` on Django with the `python` extension
 exporting `SESSION_ENCODING_API`. When `zerver.lib.safe_session_cached_db`
 uses Django's JSON session serializer, Rust compresses and signs the
 serialized session payload. Django controls authentication, session key
-creation and rotation, settings, and PostgreSQL and Memcached persistence.
-It also reads both formats using its existing signer and key fallbacks.
+creation and rotation, settings, and the cache. It reads both formats
+using its existing signer and key fallbacks.
 
 Unset the flag and restart Django to roll back. Django can read sessions
 written while the flag was enabled.
+
+### Stage cached session persistence
+
+Set `ZULIP_RUST_SESSION_PERSISTENCE=1` on Django with the `python`
+extension exporting `SESSION_PERSISTENCE_API`. The cached database session
+engine writes new and updated sessions to PostgreSQL using Rust on the
+default Django connection. Django chooses and rotates keys and updates
+the cache after the write commits. A deleted session cannot be restored by
+an update. Custom stores, save signal handlers, other databases and
+asynchronous saves follow Django's implementation.
+
+Use the persistence and encoding switches independently. Unset the
+persistence switch and restart Django to roll back.

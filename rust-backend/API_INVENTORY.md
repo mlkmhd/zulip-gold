@@ -56,6 +56,7 @@
 [بررسی گذرواژهٔ ورود ایمیلی](README.md#stage-argon2-verification-for-email-sign-in)،
 [ساخت هش Argon2 هنگام تغییر گذرواژه](README.md#stage-argon2-hashing-for-password-changes)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
+[ثبت و به‌روزرسانی نشست مرورگر](README.md#stage-cached-session-persistence)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM](README.md#stage-explicit-scim-501-responses)،

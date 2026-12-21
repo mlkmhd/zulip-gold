@@ -367,6 +367,25 @@ mod _zulip_backend {
         )?)
     }
 
+    #[pyfunction]
+    fn save_django_session(
+        cursor: &Bound<'_, PyAny>,
+        key: &str,
+        data: &str,
+        expiry: &Bound<'_, PyAny>,
+        must_create: bool,
+    ) -> PyResult<bool> {
+        let query = if must_create {
+            "INSERT INTO zulip.django_session (session_data, expire_date, session_key)
+             VALUES (%s, %s, %s)"
+        } else {
+            "UPDATE zulip.django_session SET session_data = %s, expire_date = %s
+             WHERE session_key = %s"
+        };
+        cursor.call_method1("execute", (query, (data, expiry, key)))?;
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
     #[cfg(feature = "password-verification")]
     #[pyfunction]
     fn verify_django_argon2(
@@ -547,6 +566,7 @@ mod _zulip_backend {
         module.add("ANTISPAM_CHALLENGE_API", 1)?;
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
+        module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;

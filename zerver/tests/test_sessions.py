@@ -1,11 +1,13 @@
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
-from unittest import mock
+from unittest import mock, skipUnless
 
 import time_machine
+from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.cached_db import SessionStore as DjangoSessionStore
-from django.test import SimpleTestCase
+from django.contrib.sessions.models import Session
+from django.test import SimpleTestCase, TransactionTestCase
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
@@ -48,6 +50,53 @@ class TestCachedSessionEncoding(SimpleTestCase):
         self.assertTrue(signed.startswith("."))
         self.assertEqual(django_store.decode(signed), session)
         self.assertEqual(store.decode(django_store.encode(session)), session)
+
+
+@skipUnless(
+    safe_session_cached_db._save_session_native is not None, "Rust session persistence is disabled"
+)
+class TestCachedSessionPersistence(TransactionTestCase):
+    def test_create_update_and_rotate_session(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        self.addCleanup(store.delete)
+        store["value"] = "first"
+        with mock.patch.object(
+            safe_session_cached_db,
+            "_save_session_native",
+            wraps=safe_session_cached_db._save_session_native,
+        ) as write:
+            store.save()
+            store["value"] = "second"
+            store.save()
+            first_key = store.session_key
+            store.cycle_key()
+            self.assertEqual([call.args[-1] for call in write.call_args_list], [True, False, True])
+        assert store.session_key is not None
+        self.assertNotEqual(store.session_key, first_key)
+        self.assertFalse(Session.objects.filter(session_key=first_key).exists())
+        self.assertEqual(store._cache.get(store.cache_key), {"value": "second"})
+        store._cache.delete(store.cache_key)
+        self.assertEqual(DjangoSessionStore(store.session_key)["value"], "second")
+
+    def test_failed_write_does_not_change_cache(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        store["value"] = "existing"
+        store.save()
+        self.addCleanup(store.delete)
+        key = store.session_key
+        assert key is not None
+        conflict = safe_session_cached_db.SessionStore(key)
+        conflict["value"] = "conflict"
+        with self.assertRaises(CreateError):
+            conflict.save(must_create=True)
+        self.assertEqual(store._cache.get(store.cache_key), {"value": "existing"})
+
+        store.delete()
+        store["value"] = "concurrent delete"
+        with self.assertRaises(UpdateError):
+            store.save()
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        self.assertIsNone(store._cache.get(store.cache_key))
 
 
 class TestSessions(ZulipTestCase):
