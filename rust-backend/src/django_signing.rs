@@ -29,8 +29,52 @@ pub(crate) fn base62(mut timestamp: u64) -> String {
     }
 }
 
-pub(crate) fn sign_session_payload(key: &[u8; 32], value: &[u8], timestamp: u64) -> String {
-    let text = format!("{}:{}", URL_SAFE_NO_PAD.encode(value), base62(timestamp));
+pub(crate) fn sign_session_payload(
+    key: &[u8; 32],
+    value: &[u8],
+    timestamp: u64,
+    compressed: bool,
+) -> String {
+    let prefix = if compressed { "." } else { "" };
+    let text = format!(
+        "{prefix}{}:{}",
+        URL_SAFE_NO_PAD.encode(value),
+        base62(timestamp)
+    );
     let signature = URL_SAFE_NO_PAD.encode(mac(key, text.as_bytes()).finalize().into_bytes());
     format!("{text}:{signature}")
+}
+
+#[cfg(feature = "python")]
+pub(crate) fn encode_session(
+    value: &[u8],
+    secret: &str,
+    timestamp: u64,
+) -> std::io::Result<String> {
+    use std::io::Write as _;
+
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(value)?;
+    let compressed = encoder.finish()?;
+    let key = derive_key(SESSION_SALT, secret);
+    if compressed.len() + 1 < value.len() {
+        Ok(sign_session_payload(&key, &compressed, timestamp, true))
+    } else {
+        Ok(sign_session_payload(&key, value, timestamp, false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn django_serialized_session_matches_reference_signature() {
+        let json = br#"{"a":"\u0641\u0627\u0631\u0633\u06cc"}"#;
+        let key = derive_key(SESSION_SALT, "session-test-é");
+        assert_eq!(
+            sign_session_payload(&key, json, 1_700_000_000, false),
+            "eyJhIjoiXHUwNjQxXHUwNjI3XHUwNjMxXHUwNjMzXHUwNmNjIn0:1r31eq:VfYZyoJ6fnOHrs4wfWLJhSqdQdzbIE94glrbY0y8VGo"
+        );
+    }
 }

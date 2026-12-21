@@ -360,6 +360,13 @@ pub(crate) fn serialize_inline_plan(result: markdown_native_inline::State) -> Na
 mod _zulip_backend {
     use super::*;
 
+    #[pyfunction]
+    fn encode_django_session(payload: &[u8], secret: &str, timestamp: u64) -> PyResult<String> {
+        Ok(crate::django_signing::encode_session(
+            payload, secret, timestamp,
+        )?)
+    }
+
     #[pymodule_init]
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
@@ -373,6 +380,7 @@ mod _zulip_backend {
         module.add("REALM_SUBDOMAIN_RESERVATIONS_API", 1)?;
         module.add("ANTISPAM_CHALLENGE_API", 1)?;
         module.add("SCIM_RESOURCE_API", 1)?;
+        module.add("SESSION_ENCODING_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_topic_history_response,

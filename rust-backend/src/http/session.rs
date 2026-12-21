@@ -317,7 +317,7 @@ impl Sessions {
             "_auth_user_hash": auth,
         }))
         .expect("session fields serialize");
-        let data = sign_session_payload(&self.signing_key, &data, timestamp.as_secs());
+        let data = sign_session_payload(&self.signing_key, &data, timestamp.as_secs(), false);
         let expiry = now + Duration::from_secs(u64::from(age));
         for _ in 0..8 {
             let key: String = (0..32)

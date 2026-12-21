@@ -9836,3 +9836,15 @@ before returning the login redirect and expired cookie. Failed database or
 cache operations return 503. Requests with social login state or saved
 Google Meet, Webex or Zoom credentials go to Django, as do unsupported
 requests and sessions. Remove both nginx includes to roll back.
+
+### Stage cached session encoding
+
+Set `ZULIP_RUST_SESSION_ENCODING=1` on Django with the `python` extension
+exporting `SESSION_ENCODING_API`. When `zerver.lib.safe_session_cached_db`
+uses Django's JSON session serializer, Rust compresses and signs the
+serialized session payload. Django controls authentication, session key
+creation and rotation, settings, and PostgreSQL and Memcached persistence.
+It also reads both formats using its existing signer and key fallbacks.
+
+Unset the flag and restart Django to roll back. Django can read sessions
+written while the flag was enabled.

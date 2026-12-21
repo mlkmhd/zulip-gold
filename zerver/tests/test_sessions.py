@@ -1,13 +1,17 @@
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from unittest import mock
 
 import time_machine
+from django.contrib.sessions.backends.cached_db import SessionStore as DjangoSessionStore
+from django.test import SimpleTestCase
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
 from zerver.actions.realm_settings import do_set_realm_property
 from zerver.actions.users import change_user_is_active
+from zerver.lib import safe_session_cached_db
 from zerver.lib.sessions import (
     delete_all_deactivated_user_sessions,
     delete_all_user_sessions,
@@ -21,6 +25,29 @@ from zerver.lib.sessions import (
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.models import Realm, UserProfile
 from zerver.models.realms import get_realm
+
+
+class TestCachedSessionEncoding(SimpleTestCase):
+    def test_native_envelope_is_readable_by_django(self) -> None:
+        native_encode = safe_session_cached_db._encode_native
+        if native_encode is None:
+            self.skipTest("Rust session encoding is disabled")
+
+        store = safe_session_cached_db.SessionStore()
+        django_store = DjangoSessionStore()
+        session = {
+            "_auth_user_id": "42",
+            "_auth_user_backend": "zproject.backends.EmailAuthBackend",
+            "payload": "فارسی " * 100,
+        }
+        with mock.patch.object(
+            safe_session_cached_db, "_encode_native", wraps=native_encode
+        ) as encode:
+            signed = store.encode(session)
+            encode.assert_called_once()
+        self.assertTrue(signed.startswith("."))
+        self.assertEqual(django_store.decode(signed), session)
+        self.assertEqual(store.decode(django_store.encode(session)), session)
 
 
 class TestSessions(ZulipTestCase):

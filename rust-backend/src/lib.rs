@@ -1,6 +1,6 @@
 pub mod alert_words;
 pub mod bot_storage;
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod django_signing;
 pub mod direct_message_group;
 pub mod draft_text;
