@@ -317,6 +317,13 @@ pub fn external_provider_advertisements<'a>(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SocialAuthStartPolicy {
+    pub origin: String,
+    pub providers: HashSet<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SettingsPolicy {
     format: u32,
     pub zulip_version: String,
@@ -327,6 +334,7 @@ pub struct SettingsPolicy {
     pub login: LoginPolicy,
     pub branding: BrandingPolicy,
     pub external_providers: Vec<ProviderEntry>,
+    pub social_auth_start: Option<SocialAuthStartPolicy>,
 }
 
 impl SettingsPolicy {
@@ -599,20 +607,13 @@ pub async fn pilot_router(
         return Err("server settings pilot requires canonical custom hosts without ports".into());
     }
     let anonymous_home = if let Some((subdomain, login_path)) = anonymous_home {
-        let host = format!("{subdomain}.{}", policy.branding.external_host);
-        if host_subdomain(&host, &policy) != Some(subdomain)
-            || policy.branding.realm_hosts.contains_key(subdomain)
-            || policy
-                .branding
-                .realm_hosts
-                .values()
-                .any(|mapped| mapped == &host)
-            || !anonymous_home_login_path(&login_path)
-        {
+        let Some(host) = ordinary_realm_host(subdomain, &policy)
+            .filter(|_| anonymous_home_login_path(&login_path))
+        else {
             return Err(
                 "Anonymous home requires an ordinary subdomain and a local login path".into(),
             );
-        }
+        };
         Some(AnonymousHome {
             subdomain: subdomain.to_owned(),
             host,
@@ -895,6 +896,19 @@ fn host_subdomain<'a>(host: &'a str, policy: &'a SettingsPolicy) -> Option<&'a s
         .realm_hosts
         .iter()
         .find_map(|(subdomain, exact_host)| (host == exact_host).then_some(subdomain.as_str()))
+}
+
+#[cfg(unix)]
+pub(super) fn ordinary_realm_host(subdomain: &str, policy: &SettingsPolicy) -> Option<String> {
+    let host = format!("{subdomain}.{}", policy.branding.external_host);
+    (host_subdomain(&host, policy) == Some(subdomain)
+        && !policy.branding.realm_hosts.contains_key(subdomain)
+        && !policy
+            .branding
+            .realm_hosts
+            .values()
+            .any(|mapped| mapped == &host))
+    .then_some(host)
 }
 
 #[cfg(unix)]

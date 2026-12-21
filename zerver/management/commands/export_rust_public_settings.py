@@ -15,12 +15,19 @@ class Command(ZulipBaseCommand):
     @override
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("output", type=Path, help="Destination JSON file")
+        parser.add_argument(
+            "--social-auth-start",
+            action="store_true",
+            help="Include the configured OAuth initiation routes.",
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
         output = options["output"]
         assert isinstance(output, Path)
-        policy = export_public_settings_policy()
+        policy = export_public_settings_policy(
+            include_social_auth_start=bool(options["social_auth_start"])
+        )
         staged: Path | None = None
         try:
             with NamedTemporaryFile(dir=output.parent, delete=False) as temporary:

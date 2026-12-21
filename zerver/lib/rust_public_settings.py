@@ -12,6 +12,7 @@ from zproject.backends import (
     GenericOpenIdConnectBackend,
     SAMLAuthBackend,
 )
+from zproject.settings_types import OIDCIdPConfigDict, SAMLIdPConfigDict
 
 
 class PublicProviderEntry(TypedDict):
@@ -26,6 +27,7 @@ def export_external_provider_catalog() -> list[PublicProviderEntry]:
     for backend in EXTERNAL_AUTH_METHODS:
         if not any(isinstance(item, backend) for item in active):
             continue
+        idps: dict[str, SAMLIdPConfigDict] | dict[str, OIDCIdPConfigDict]
         if backend is SAMLAuthBackend:
             idps = settings.SOCIAL_AUTH_SAML_ENABLED_IDPS
             prefix = "saml"
@@ -51,7 +53,7 @@ def export_external_provider_catalog() -> list[PublicProviderEntry]:
         for name, config in idps.items():
             scope = None
             if "limit_to_subdomains" in config:
-                configured_scope = config["limit_to_subdomains"]
+                configured_scope: object = config["limit_to_subdomains"]
                 if not isinstance(configured_scope, (list, tuple)) or not all(
                     isinstance(subdomain, str) for subdomain in configured_scope
                 ):
@@ -76,12 +78,30 @@ def export_external_provider_catalog() -> list[PublicProviderEntry]:
     return entries
 
 
-def export_public_settings_policy() -> dict[str, object]:
+def export_social_auth_start_policy() -> dict[str, object]:
+    origin = settings.ROOT_DOMAIN_URI
+    if settings.SOCIAL_AUTH_SUBDOMAIN is not None:
+        origin = (
+            settings.EXTERNAL_URI_SCHEME
+            + settings.SOCIAL_AUTH_SUBDOMAIN
+            + "."
+            + settings.EXTERNAL_HOST
+        )
+    providers = []
+    for backend in ("github", "google", "gitlab", "discord"):
+        prefix = f"SOCIAL_AUTH_{backend.upper()}"
+        if getattr(settings, f"{prefix}_KEY") and getattr(settings, f"{prefix}_SECRET"):
+            providers.append(backend)
+    return {"origin": origin, "providers": providers}
+
+
+def export_public_settings_policy(*, include_social_auth_start: bool = False) -> dict[str, object]:
     from django.contrib.staticfiles.storage import staticfiles_storage
 
     from version import API_FEATURE_LEVEL, ZULIP_MERGE_BASE, ZULIP_VERSION
+    from zerver.lib.markdown import version as markdown_version
     from zerver.lib.push_notifications import push_notifications_configured
-    from zerver.lib.realm_description import _DEFAULT_REALM_DESCRIPTION, markdown_version
+    from zerver.lib.realm_description import _DEFAULT_REALM_DESCRIPTION
     from zerver.lib.upload import get_public_upload_root_url
     from zproject.backends import AUTH_BACKEND_NAME_MAP
 
@@ -89,7 +109,7 @@ def export_public_settings_policy() -> dict[str, object]:
     default_icon = settings.DEFAULT_AVATAR_URI
     if default_icon is None:
         default_icon = staticfiles_storage.url("images/default-avatar.png") + "?version=0"
-    return {
+    policy: dict[str, object] = {
         "format": 1,
         "zulip_version": ZULIP_VERSION,
         "zulip_merge_base": ZULIP_MERGE_BASE,
@@ -127,3 +147,6 @@ def export_public_settings_policy() -> dict[str, object]:
         },
         "external_providers": export_external_provider_catalog(),
     }
+    if include_social_auth_start:
+        policy["social_auth_start"] = export_social_auth_start_policy()
+    return policy

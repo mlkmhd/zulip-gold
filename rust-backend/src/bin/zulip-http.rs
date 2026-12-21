@@ -50,6 +50,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if anonymous_home.is_some() && public_settings_policy.is_none() {
         return Err("Anonymous home requires ZULIP_RUST_PUBLIC_SETTINGS_POLICY".into());
     }
+    let social_auth_start = optional_env("ZULIP_RUST_SOCIAL_AUTH_START_REALM")?;
+    if social_auth_start.is_some() && public_settings_policy.is_none() {
+        return Err(
+            "Social authentication redirects require ZULIP_RUST_PUBLIC_SETTINGS_POLICY".into(),
+        );
+    }
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
@@ -201,7 +207,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                 .transpose()?,
                         )
                         .await?;
-                        app.merge(pilot)
+                        let app = app.merge(pilot);
+                        if let Some(subdomain) = social_auth_start.as_deref() {
+                            app.merge(_zulip_backend::http::social_auth_start::router(
+                                &policy, subdomain,
+                            )?)
+                        } else {
+                            app
+                        }
                     }
                     #[cfg(not(unix))]
                     {

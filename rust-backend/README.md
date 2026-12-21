@@ -10002,6 +10002,21 @@ Django handles the desktop sign-in page, language-prefixed routes and the
 `REMOTE_USER` authentication endpoint. Remove both nginx includes to roll
 back the initial redirect.
 
+### Stage OAuth sign-in and signup redirects
+
+Export the settings with `./manage.py export_rust_public_settings PATH
+--social-auth-start`. Set `ZULIP_RUST_PUBLIC_SETTINGS_POLICY` to the
+exported file and `ZULIP_RUST_SOCIAL_AUTH_START_REALM` to the staging
+organization's ordinary subdomain. Match its HTTPS host in
+`social-auth-start-map.conf` and include `social-auth-start-routes.conf`.
+
+Rust redirects anonymous browser GET and HEAD requests for configured
+GitHub, Google, GitLab and Discord login and signup, including the legacy
+Google URL. The policy contains the root or dedicated authentication
+origin and the enabled provider names. Django handles the provider
+handshake, callbacks, desktop and mobile cases. Remove the two nginx
+includes and unset the switch to roll back.
+
 ### Stage Argon2 verification for email sign-in
 
 Build the Python extension with the `password-verification` Cargo feature

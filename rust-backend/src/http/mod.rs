@@ -160,6 +160,8 @@ mod scheduled_body;
 mod scheduled_channels;
 pub mod scheduled_delivery;
 mod scheduled_emoji;
+#[cfg(unix)]
+pub mod social_auth_start;
 pub mod user_create;
 mod user_create_profile;
 mod user_deactivate;
