@@ -68,6 +68,49 @@ pub(crate) fn set_bytes(address: SocketAddr, key: &str, bytes: &[u8]) -> io::Res
     Ok(())
 }
 
+#[cfg(feature = "http")]
+pub(crate) fn health_round_trip(address: SocketAddr, key: &str, value: &str) -> io::Result<bool> {
+    validate_address(address)?;
+    validate_key(key)?;
+    let mut stream = connect(address)?;
+    // Send the delete with the other commands so it also runs if the reader disconnects.
+    write!(
+        stream,
+        "set {key} 0 60 {}\r\n{value}\r\nget {key}\r\ndelete {key}\r\n",
+        value.len()
+    )?;
+    let mut reply = BufReader::new(stream).take(512);
+    let mut line = Vec::new();
+    reply.read_until(b'\n', &mut line)?;
+    if line != b"STORED\r\n" {
+        return Err(io::Error::other(
+            "Memcached rejected the health check write",
+        ));
+    }
+    line.clear();
+    reply.read_until(b'\n', &mut line)?;
+    let expected_header = format!("VALUE {key} 0 {}\r\n", value.len());
+    if line != expected_header.as_bytes() {
+        return Err(io::Error::other(
+            "Memcached health check value is unavailable",
+        ));
+    }
+    line.clear();
+    reply.read_until(b'\n', &mut line)?;
+    let correct = line.strip_suffix(b"\r\n") == Some(value.as_bytes());
+    line.clear();
+    reply.read_until(b'\n', &mut line)?;
+    if line != b"END\r\n" {
+        return Err(io::Error::other("Memcached health check read failed"));
+    }
+    line.clear();
+    reply.read_until(b'\n', &mut line)?;
+    if line != b"DELETED\r\n" {
+        return Err(io::Error::other("Memcached health check cleanup failed"));
+    }
+    Ok(correct)
+}
+
 pub(crate) fn delete_keys(address: SocketAddr, keys: &[String]) -> io::Result<()> {
     validate_address(address)?;
     if keys.is_empty() {

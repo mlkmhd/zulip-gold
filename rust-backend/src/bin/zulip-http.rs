@@ -560,6 +560,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         app
     };
+    let app = if let Some(origin) = optional_env("ZULIP_RUST_HEALTH_ORIGIN")? {
+        let dsn = env::var("ZULIP_RUST_HEALTH_DATABASE_URL")?;
+        let redis_url = env::var("ZULIP_RUST_REDIS_URL")?;
+        let broker_url = optional_env("ZULIP_RUST_HEALTH_AMQP_URL")?;
+        let memcached_address = env::var("ZULIP_RUST_HEALTH_MEMCACHED_ADDRESS")?.parse()?;
+        let cache_prefix = optional_env("ZULIP_RUST_HEALTH_CACHE_PREFIX")?.unwrap_or_default();
+        app.merge(_zulip_backend::http::readiness::router(
+            &origin,
+            &dsn,
+            &redis_url,
+            broker_url,
+            memcached_address,
+            cache_prefix,
+            &locale_dir,
+        )?)
+    } else {
+        app
+    };
     let listener = TcpListener::bind(address).await?;
     eprintln!("Zulip HTTP listening on {}", listener.local_addr()?);
     axum::serve(

@@ -89,6 +89,7 @@
 [صفحات عمومی مستندات](README.md#stage-anonymous-documentation-pages)،
 [صفحه‌های منفرد API، سیاست‌ها و ادغام](README.md#stage-individual-documentation-articles)،
 [دریافت گزارش‌های سیاست امنیت محتوا از مرورگر](README.md#stage-browser-csp-reports)،
+[بررسی آمادگی سرویس در `/health`](README.md#stage-the-deployment-readiness-route)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 

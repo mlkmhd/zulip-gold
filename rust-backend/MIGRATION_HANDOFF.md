@@ -17520,6 +17520,17 @@ state اجرا شد. میانهٔ رفت‌وبرگشت مرورگر در Django
 تا ۳۲۵٫۱۲۸ میلی‌ثانیه بود.
 [پیکربندی و بازگشت](README.md#stage-initial-account-profile-inserts)
 
+## بررسی آمادگی استقرار در `/health`
+
+۶۴ پاسخ روی HTTP و TLS برای سلامت سرویس با و بدون RabbitMQ و خرابی‌های
+PostgreSQL، Redis، RabbitMQ و Memcached با مرجع Django برابر بودند.
+آزمون‌ها پایگاه دادهٔ خالی، پاسخ نادرست کش، زبان انگلیسی و فارسی،
+`HEAD` و واگذاری درخواست خارج از دامنه را پوشش دادند. میانه بدون
+RabbitMQ در Django برابر ۶٫۲۰۱ و در Rust روی HTTP محلی ۵٫۷۱۵
+میلی‌ثانیه بود. با RabbitMQ میانه در Rust روی HTTP محلی ۴۵٫۰۹۹ و از
+nginx روی TLS محلی ۴۷٫۸۹۳ میلی‌ثانیه بود.
+[پیکربندی و بازگشت](README.md#stage-the-deployment-readiness-route)
+
 ## ثبت پذیرش شرایط استفاده
 
 ثبت پذیرش از مرورگر با نشست Django و بررسی CSRF آزمایش شد. بازپخش،

@@ -10433,6 +10433,25 @@ existing outgoing session and circuit breaker. Envelopes with explicit
 item lengths or unsupported payloads use the Django rewriter. Unset the
 flag and restart Django to roll back.
 
+### Stage the deployment readiness route
+
+Set `ZULIP_RUST_HEALTH_ORIGIN` to the canonical HTTPS origin and
+`ZULIP_RUST_HEALTH_DATABASE_URL` to the deployment's local PostgreSQL DSN.
+Use the Django Redis database 0 URL in `ZULIP_RUST_REDIS_URL` and the
+loopback Memcached address in `ZULIP_RUST_HEALTH_MEMCACHED_ADDRESS`.
+Set `ZULIP_RUST_HEALTH_AMQP_URL` when Django uses RabbitMQ and
+`ZULIP_RUST_HEALTH_CACHE_PREFIX` when the deployment prefixes its cache
+keys. Put the matching HTTPS host in `readiness-map.conf` and include it
+with `readiness-routes.conf`.
+
+Rust handles anonymous `GET` and `HEAD` at `/health`. It checks for
+applied PostgreSQL migrations, opens a RabbitMQ channel when configured,
+pings Redis, and writes, reads, and removes a short-lived Memcached key.
+The listener can start during a dependency outage and returns the
+localized readiness failure until the dependency recovers. Requests
+outside the configured host, method, and header scope use Django. Remove
+the nginx includes and unset the origin to roll back.
+
 ### Stage registration transfer verification
 
 Set `ZULIP_RUST_REGISTRATION_TRANSFER_ORIGIN` to the canonical HTTPS
