@@ -13,8 +13,17 @@ const MAX_QUERY_BYTES: usize = 8192;
 const MAX_QUERY_FIELDS: usize = 1000;
 
 pub(super) async fn redirect(uri: Uri, headers: HeaderMap) -> Response {
-    if uri.path() != PATH
-        || headers.contains_key(header::COOKIE)
+    if uri.path() != PATH || !ordinary_browser(&headers) {
+        return fallback();
+    }
+    let Some(location) = destination(uri.query().unwrap_or("")) else {
+        return fallback();
+    };
+    redirect_response(&headers, &location)
+}
+
+pub(super) fn ordinary_browser(headers: &HeaderMap) -> bool {
+    if headers.contains_key(header::COOKIE)
         || headers.contains_key(header::AUTHORIZATION)
         || headers.contains_key(header::TRANSFER_ENCODING)
         || headers
@@ -22,29 +31,30 @@ pub(super) async fn redirect(uri: Uri, headers: HeaderMap) -> Response {
             .is_some_and(|value| value != "0")
         || headers.get_all(header::USER_AGENT).iter().nth(1).is_some()
     {
-        return fallback();
+        return false;
     }
     if let Some(value) = headers.get(header::USER_AGENT) {
         let value = user_agent::decode(value);
         let Some(agent) = user_agent::parse(&value) else {
-            return fallback();
+            return false;
         };
         if agent
             .name("name")
             .is_some_and(|name| name.as_str() == "ZulipElectron")
         {
-            return fallback();
+            return false;
         }
     }
-    let Some(location) = destination(uri.query().unwrap_or("")) else {
-        return fallback();
-    };
+    true
+}
+
+pub(super) fn redirect_response(headers: &HeaderMap, location: &str) -> Response {
     (
         StatusCode::FOUND,
         [
-            (header::LOCATION, location.as_str()),
+            (header::LOCATION, location),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_LANGUAGE, Locales::for_request(&headers)),
+            (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
             (header::VARY, "Accept-Language, Cookie"),
         ],
     )
@@ -76,8 +86,12 @@ fn destination(query: &str) -> Option<String> {
         }
     }
     // Match urllib.parse.quote_plus for the two characters where the safe sets differ.
-    let encoded = encoded.finish().replace('*', "%2A").replace("%7E", "~");
+    let encoded = django_query(encoded.finish());
     Some(format!("{DESTINATION}?{encoded}"))
+}
+
+pub(super) fn django_query(encoded: String) -> String {
+    encoded.replace('*', "%2A").replace("%7E", "~")
 }
 
 fn fallback() -> Response {
