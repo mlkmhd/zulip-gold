@@ -137,6 +137,11 @@ parser.add_argument(
     help="Forward allowed domain GET and HEAD requests to the Rust HTTP server",
 )
 parser.add_argument(
+    "--rust-realm-subdomain-checks",
+    metavar="HOST",
+    help="Forward realm subdomain availability checks for this exact Host header to Rust",
+)
+parser.add_argument(
     "--rust-realm-emoji-reads",
     action="store_true",
     help="Forward custom emoji GET and HEAD requests to the Rust HTTP server",
@@ -346,6 +351,8 @@ if options.rust_linkifier_reads and options.rust_http_port is None:
     parser.error("--rust-linkifier-reads requires --rust-http-port")
 if options.rust_realm_domain_reads and options.rust_http_port is None:
     parser.error("--rust-realm-domain-reads requires --rust-http-port")
+if options.rust_realm_subdomain_checks and options.rust_http_port is None:
+    parser.error("--rust-realm-subdomain-checks requires --rust-http-port")
 if options.rust_realm_emoji_reads and options.rust_http_port is None:
     parser.error("--rust-realm-emoji-reads requires --rust-http-port")
 if options.rust_profile_field_reads and options.rust_http_port is None:
@@ -668,6 +675,27 @@ build step and rerun `run-dev`.""")
             return await forward(port, request)
 
         app.router.add_get("/compatibility", forward_compatibility)
+
+        if options.rust_realm_subdomain_checks:
+
+            async def forward_realm_subdomain_check(request: web.Request) -> web.StreamResponse:
+                # Check the literal path before decoding to match the staging map.
+                allowed = (
+                    request.method in {hdrs.METH_GET, hdrs.METH_HEAD}
+                    and request.headers.getall(hdrs.HOST, [])
+                    == [options.rust_realm_subdomain_checks]
+                    and re.fullmatch(
+                        r"/(?:api/v1|json)/realm/subdomain/[A-Za-z0-9_-]+",
+                        request.raw_path.partition("?")[0],
+                    )
+                )
+                return await forward(rust_http_port if allowed else django_port, request)
+
+            app.router.add_route(
+                hdrs.METH_ANY,
+                r"/{prefix:api/v1|json}/realm/subdomain/{name:[A-Za-z0-9_-]+}",
+                forward_realm_subdomain_check,
+            )
 
         rust_routes: dict[str, set[str]] = {}
         read_methods = {hdrs.METH_GET, hdrs.METH_HEAD}

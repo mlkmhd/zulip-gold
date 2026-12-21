@@ -87,6 +87,30 @@ struct Pilot {
 }
 
 #[cfg(unix)]
+fn canonical_host(value: &str) -> bool {
+    let (host, valid_port) = match value.split_once(':') {
+        Some((host, port)) => (
+            host,
+            port.bytes().all(|byte| byte.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|port| port != 0),
+        ),
+        None => (value, true),
+    };
+    valid_port
+        && !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+}
+
+#[cfg(unix)]
 pub async fn pilot_router(
     database: &str,
     host: &str,
@@ -97,21 +121,8 @@ pub async fn pilot_router(
 
     use axum::{Router, routing::any};
 
-    if host.is_empty()
-        || host.len() > 253
-        || host.split('.').any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || !label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        })
-    {
-        return Err(
-            "Subdomain availability pilot requires one canonical host without a port".into(),
-        );
+    if !canonical_host(host) {
+        return Err("Subdomain availability pilot requires one canonical Host header".into());
     }
     let pilot = Arc::new(Pilot {
         database: super::database::Database::connect(database, true).await?,
@@ -167,6 +178,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_host_accepts_an_explicit_development_port() {
+        for value in ["testserver", "localhost:9991", "zulip.example.com:443"] {
+            assert!(canonical_host(value), "{value}");
+        }
+        for value in [
+            "",
+            ":9991",
+            "localhost:",
+            "localhost:+443",
+            "localhost:0",
+            "localhost:65536",
+            "user@localhost:9991",
+            "localhost:9991:443",
+            "localhost:9991/path",
+            "Bad.example",
+        ] {
+            assert!(!canonical_host(value), "{value}");
+        }
+    }
 
     fn example() -> serde_json::Value {
         json!({
