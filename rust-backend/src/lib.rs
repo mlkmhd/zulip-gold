@@ -67,6 +67,9 @@ mod draft_recipients;
 #[cfg(feature = "http")]
 pub mod http;
 
+#[cfg(feature = "http")]
+mod password_verification;
+
 #[cfg(feature = "event-http")]
 pub mod event_http;
 
