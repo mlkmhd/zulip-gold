@@ -4,7 +4,6 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 
-#[cfg(feature = "http")]
 const MAX_SESSION_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn derive_key(salt: &[u8], secret: &str) -> [u8; 32] {
@@ -48,7 +47,6 @@ pub(crate) fn sign_session_payload(
     format!("{text}:{signature}")
 }
 
-#[cfg(feature = "http")]
 pub(crate) fn decode_session_payload(key: &[u8; 32], signed: &str) -> Option<Vec<u8>> {
     use std::io::Read as _;
 

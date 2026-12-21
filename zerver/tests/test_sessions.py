@@ -51,6 +51,42 @@ class TestCachedSessionEncoding(SimpleTestCase):
         self.assertEqual(django_store.decode(signed), session)
         self.assertEqual(store.decode(django_store.encode(session)), session)
 
+    def test_native_decodes_django_sessions(self) -> None:
+        native_decode = safe_session_cached_db._decode_native
+        if native_decode is None:
+            self.skipTest("Rust session decoding is disabled")
+
+        store = safe_session_cached_db.SessionStore()
+        django_store = DjangoSessionStore()
+        sessions = ({"data": "a"}, {"data": "فارسی " * 100})
+        with mock.patch.object(
+            safe_session_cached_db, "_decode_native", wraps=native_decode
+        ) as decode:
+            for session in sessions:
+                self.assertEqual(store.decode(django_store.encode(session)), session)
+            self.assertEqual(decode.call_count, len(sessions))
+
+    def test_native_decode_uses_django_fallback_for_rotated_and_invalid_signatures(self) -> None:
+        native_decode = safe_session_cached_db._decode_native
+        if native_decode is None:
+            self.skipTest("Rust session decoding is disabled")
+
+        store = safe_session_cached_db.SessionStore()
+        django_store = DjangoSessionStore()
+        session = {"old": "value"}
+        with self.settings(SECRET_KEY="previous-session-key"):
+            signed = django_store.encode(session)
+        with self.settings(
+            SECRET_KEY="current-session-key", SECRET_KEY_FALLBACKS=["previous-session-key"]
+        ):
+            with mock.patch.object(
+                safe_session_cached_db, "_decode_native", wraps=native_decode
+            ) as decode:
+                self.assertEqual(store.decode(signed), session)
+                decode.assert_called_once()
+            with self.assertLogs("django.security.SuspiciousSession", level="WARNING"):
+                self.assertEqual(store.decode(signed + "bad"), {})
+
 
 @skipUnless(
     safe_session_cached_db._save_session_native is not None, "Rust session persistence is disabled"

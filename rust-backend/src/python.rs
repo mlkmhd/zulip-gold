@@ -368,6 +368,19 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn decode_django_session<'py>(
+        py: Python<'py>,
+        signed: &Bound<'_, PyString>,
+        secret: &Bound<'_, PyString>,
+    ) -> Option<Bound<'py, PyBytes>> {
+        use crate::django_signing::{SESSION_SALT, decode_session_payload, derive_key};
+
+        let key = derive_key(SESSION_SALT, secret.to_str().ok()?);
+        let payload = decode_session_payload(&key, signed.to_str().ok()?)?;
+        Some(PyBytes::new(py, &payload))
+    }
+
+    #[pyfunction]
     fn save_django_session(
         cursor: &Bound<'_, PyAny>,
         key: &str,
@@ -713,6 +726,7 @@ mod _zulip_backend {
         module.add("ANTISPAM_CHALLENGE_API", 1)?;
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
+        module.add("SESSION_DECODING_API", 1)?;
         module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;

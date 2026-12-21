@@ -26,6 +26,7 @@ from typing_extensions import override
 from zerver.lib.native_backend import load_native_contract
 
 _native_flag = "ZULIP_RUST_SESSION_ENCODING"
+_decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _native_backend = (
     load_native_contract(_native_flag, "SESSION_ENCODING_API")
@@ -34,6 +35,16 @@ _native_backend = (
 )
 _encode_native: Callable[[bytes, str, int], str] | None = getattr(
     _native_backend, "encode_django_session", None
+)
+_decoding_backend = (
+    load_native_contract(_decoding_flag, "SESSION_DECODING_API")
+    if environ.get(_decoding_flag) == "1"
+    else None
+)
+_decode_native: Callable[[str, str], bytes | None] | None = (
+    getattr(_decoding_backend, "decode_django_session", None)
+    if getattr(_decoding_backend, "SESSION_DECODING_API", None) == 1
+    else None
 )
 _persistence_backend = (
     load_native_contract(_persistence_flag, "SESSION_PERSISTENCE_API")
@@ -78,6 +89,24 @@ class SessionStore(CachedDbSessionStore):
             if timestamp >= 0 and isinstance(secret, str):
                 return _encode_native(self.serializer().dumps(session_dict), secret, timestamp)
         return super().encode(session_dict)
+
+    @override
+    def decode(self, session_data: bytes | str) -> dict[str, Any]:
+        if (
+            _decode_native is not None
+            and type(self) is SessionStore
+            and self.serializer is JSONSerializer
+            and self.key_salt == "django.contrib.sessions.SessionStore"
+            and isinstance(session_data, str)
+            and isinstance(settings.SECRET_KEY, str)
+        ):
+            payload = _decode_native(session_data, settings.SECRET_KEY)
+            if payload is not None:
+                try:
+                    return self.serializer().loads(payload)
+                except Exception:
+                    pass
+        return super().decode(session_data)
 
     @override
     def save(self, must_create: bool = False) -> None:

@@ -10273,6 +10273,17 @@ asynchronous saves follow Django's implementation.
 Use the persistence and encoding switches independently. Unset the
 persistence switch and restart Django to roll back.
 
+### Stage cached session decoding
+
+Set `ZULIP_RUST_SESSION_DECODING=1` on Django with the `python` extension
+exporting `SESSION_DECODING_API`. Rust verifies the current signature
+and extracts the ordinary cached database session payload. Django uses
+its JSON serializer, checks database expiry, and manages the cache.
+Sessions signed with an older key, custom serializers and malformed
+envelopes retain Django's fallback-key and logging behavior. The decoding
+switch works independently of encoding and persistence. Unset it and
+restart Django to roll back.
+
 ### Stage delivery email writes
 
 Set `ZULIP_RUST_USER_EMAIL_WRITE=1` on Django with the `python` extension
