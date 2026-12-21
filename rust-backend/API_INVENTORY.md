@@ -51,7 +51,8 @@
 [تغییرمسیر آغاز ورود از طریق SSO](README.md#stage-the-remote_user-sign-in-redirect)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
-[خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads) و
+[خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
+[تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
@@ -2120,6 +2121,16 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   آزمون Django برابر ۲٫۶۰۷ میلی‌ثانیه، در Rust محلی ۰٫۷۶۶ و از طریق
   nginx محلی ۳٫۵۹۹ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-the-remote_user-sign-in-redirect)
+
+## تغییرمسیرهای دائمی مستندات API و سیاست‌ها
+
+- Django و Rust مقصدهای ۱۳ نشانی قدیمی را از یک فایل می‌خوانند. مسیر
+  مرحله‌ای برای `GET` و `HEAD` ناشناس همان ۳۰۱ را بدون query string
+  اولیه برمی‌گرداند.
+- هر ۵۲ بازپخش پاسخ Django و ۹ بررسی واگذاری nginx موفق بودند. میانهٔ
+  ۲۰ تغییرمسیر در کلاینت آزمون Django برابر ۰٫۸۰۱ میلی‌ثانیه، در Rust
+  محلی ۰٫۳۷۵ و از طریق nginx محلی ۴٫۱۶۵ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-legacy-documentation-redirects)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

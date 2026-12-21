@@ -9849,6 +9849,19 @@ Unknown IDs use Django's HTML 404 page. Cookie-bearing requests, other HTTP
 methods, and normalized paths follow Django routing. Remove the two nginx
 includes to roll back.
 
+### Stage legacy documentation redirects
+
+Django and Rust share `zerver/lib/documentation_redirects.json` for the
+permanent redirects from old API and policy URLs. Include
+`documentation-redirects-map.conf` and `documentation-redirects-routes.conf`
+in the isolated nginx vhost, matching the Django-allowed host. The map
+selects the listed anonymous GET and HEAD requests. Rust returns the
+configured destination and discards the original query string.
+
+Django serves the documentation articles and handles session-bearing
+requests. Add new paths to the staging map when routing them through Rust.
+Remove both nginx includes to roll back.
+
 ### Stage public channel discovery
 
 Export policy with `./manage.py export_rust_public_settings PATH` and set
