@@ -9,7 +9,7 @@ the corresponding behavior and side effects have been verified.
 | 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases |
 | 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
-| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Pending                                                                  |
+| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
 
@@ -23,13 +23,71 @@ Verify rollback before switching traffic.
 
 Track independent routes in [the API inventory](API_INVENTORY.md) and
 evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
-Phase 3 provides opt-in Rust handlers for 166 live operations documented
-in OpenAPI and 183 of 190 explicit web operations. The two other live
-operations in OpenAPI are the phase 4 event polling and queue cleanup
-routes. The other three entries are documentation examples. The
-remaining web operations are event polling and cleanup and message
-summarization in phase 4, signup checks and self-hosted billing in phase
-5, and realm import status in phase 6.
+Phases 3 and 4 provide opt-in Rust routing for all 168 live operations
+documented in OpenAPI and 186 of 190 explicit web operations. The other
+three OpenAPI entries are documentation examples. The remaining web
+operations are signup checks and self-hosted billing in phase 5 and
+realm import status in phase 6.
+
+Phase 4 has opt-in workers for
+[`user_activity` and `user_activity_interval`](README.md#consume-user-activity-through-rust),
+[soft reactivation](README.md#consume-soft-reactivation-through-rust), and
+[missed-message email scheduling](README.md#schedule-missed-message-email-notifications-through-rust).
+The missed-email renderer uses the Django delivery path, and the sender
+can [deliver eligible notifications through Rust SMTP](README.md#deliver-notification-email-through-rust-smtp).
+The [email consumers](README.md#consume-email-jobs-through-rust) accept
+immediate and deferred jobs and confirm retries while Django renders
+and sends the email.
+The mobile notification worker can
+[send HTTPS notifications to the push bouncer through Rust](README.md#send-mobile-notifications-to-the-push-bouncer-through-rust).
+The [mobile notification consumer](README.md#consume-mobile-notification-jobs-through-rust)
+also handles RabbitMQ deliveries and retries for ordinary and sharded
+queues while Django applies notification policy.
+Both message summarization routes can use the
+[Rust HTTP listener](README.md#serve-message-summaries-through-rust-http).
+It checks access and limits, reads the messages, calls the provider and
+records token usage. A Django child renders the returned Markdown.
+Requests routed to Django can also use its
+[Rust provider transport](README.md#send-message-summary-requests-through-rust).
+The outgoing webhook worker can use
+[Rust POSTs through Smokescreen](README.md#send-outgoing-webhooks-through-rust)
+for the generic and Slack formats.
+The [Rust webhook consumer](README.md#consume-outgoing-webhook-jobs-through-rust)
+can acknowledge deliveries and confirm retries while Django processes
+the bot jobs.
+The [remaining single-job queue consumers](README.md#consume-the-other-single-job-queues-through-rust)
+cover deferred work, digests, inbound email, link previews, embedded bots,
+and thumbnails. They retain the existing Django job handlers and time limits.
+The [Rust event listener](README.md#serve-long-poll-connections-through-rust)
+can hold both event routes and follow configured shard redirects while
+Tornado handles authentication and fanout. Its event queues can use
+[Rust storage with the existing snapshots](README.md#store-queued-events-through-rust)
+and [Rust polling, cursor handling and queue cleanup](README.md#classify-fold-and-merge-tornado-event-queues-through-rust).
+Each shard can move queue payloads and cursors to a
+[separate Rust process](README.md#run-a-separate-rust-storage-process)
+and batch generic broadcasts. The process uses the existing snapshots for
+restart and rollback.
+The [Rust event notice worker](README.md#consume-tornado-event-notifications-through-rust)
+can consume each shard's RabbitMQ queue in order and confirm retries
+while Tornado applies notices to client queues.
+[Rust recipient selection](README.md#select-event-recipients-through-rust)
+can use the existing indexes and capabilities for prepared events and
+message candidates. Rust evaluates supported message narrows. Tornado
+applies per-client payload handling.
+The
+[scheduled-delivery pilot](README.md#deliver-ordinary-scheduled-messages-through-rust)
+locks and sends supported direct messages, channel messages, and reminders
+in the continuous Rust scheduler or from the existing scheduler. Direct and
+channel delivery reuse the ordinary
+Rust message renderer for supported Markdown, silent mentions, links
+that need no preview and one sender-owned plain document.
+Reminders use the renderer
+for supported notes and quotations in the English reminder template.
+Channel delivery also
+reactivates dormant channels and publishes their activity update.
+Tornado handles per-client event compatibility and Django handles
+unsupported scheduled content, delegated summaries, and the handlers
+listed above. The defaults can be used to roll back each opt-in.
 
 The [direct-message pin pilot](README.md#pin-direct-message-conversations-over-rust-http)
 passed isolated service checks and a full Zulip replay over both HTTP aliases.

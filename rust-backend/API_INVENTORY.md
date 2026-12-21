@@ -25,15 +25,12 @@
 
 ## وضعیت مهاجرت
 
-جدول‌ها ۱۶۶ از ۱۷۱ عملیات OpenAPI (۹۷٫۱٪) و ۱۸۳ از ۱۹۰ عملیات صریح
-وب (۹۶٫۳٪) را با مسیر مستقل و اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
+جدول‌ها ۱۶۸ از ۱۷۱ عملیات OpenAPI (۹۸٫۲٪) و ۱۸۶ از ۱۹۰ عملیات صریح
+وب (۹۷٫۹٪) را با مسیر اختیاری Rust ثبت می‌کنند. فهرست‌ها هم‌پوشانی دارند؛
 `HEAD` متناظر جداگانه شمرده نشده و این اعداد درصد کل backend نیستند.
-دو عملیات زندهٔ باقی‌مانده در جدول OpenAPI، `GET` و `DELETE` روی
-`/api/v1/events`، به مهاجرت polling و صف‌های رویداد در گام چهارم
-تعلق دارند. سه مدخل دیگر نمونه‌های مستندات‌اند. در فهرست وب، دو
-روش `/json/events` و خلاصه‌سازی پیام با سرویس خارجی به گام چهارم،
-بررسی ضداسپم و زیردامنهٔ ثبت‌نام و صورتحساب به گام پنجم، و وضعیت
-درون‌ریزی سازمان به گام ششم تعلق دارند.
+سه مدخل دیگر OpenAPI نمونه‌های مستندات‌اند. در فهرست وب، بررسی
+ضداسپم و زیردامنهٔ ثبت‌نام و صورتحساب به گام پنجم و وضعیت درون‌ریزی
+سازمان به گام ششم تعلق دارند.
 [برنامهٔ مهاجرت](MIGRATION_PLAN.md)
 
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
@@ -803,8 +800,8 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `POST`   | `/api/v1/drafts`                                        | `create-drafts`                        | `zerver.views.drafts.create_drafts`                                            | Rust اختیاری                   |
 | `DELETE` | `/api/v1/drafts/{draft_id}`                             | `delete-draft`                         | `zerver.views.drafts.delete_draft`                                             | Rust اختیاری                   |
 | `PATCH`  | `/api/v1/drafts/{draft_id}`                             | `edit-draft`                           | `zerver.views.drafts.edit_draft`                                               | Rust اختیاری                   |
-| `DELETE` | `/api/v1/events`                                        | `delete-queue`                         | `zerver.tornado.views.cleanup_event_queue`                                     | Tornado                        |
-| `GET`    | `/api/v1/events`                                        | `get-events`                           | `zerver.tornado.views.get_events`                                              | Tornado                        |
+| `DELETE` | `/api/v1/events`                                        | `delete-queue`                         | `zerver.tornado.views.cleanup_event_queue`                                     | Tornado through optional Rust listener |
+| `GET`    | `/api/v1/events`                                        | `get-events`                           | `zerver.tornado.views.get_events`                                              | Optional Rust listener with Tornado queues |
 | `GET`    | `/api/v1/export/realm`                                  | `get-realm-exports`                    | `zerver.views.realm_export.get_realm_exports`                                  | Rust اختیاری برای ذخیرهٔ محلی  |
 | `POST`   | `/api/v1/export/realm`                                  | `export-realm`                         | `zerver.views.realm_export.export_realm`                                       | Rust آزمایشی با واگذاری به Django                         |
 | `GET`    | `/api/v1/export/realm/consents`                         | `get-realm-export-consents`            | `zerver.views.realm_export.get_users_export_consents`                          | Rust اختیاری                   |
@@ -965,7 +962,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/default_stream_groups/{group_id}`         | `zerver.views.streams.remove_default_stream_group`                                    | Rust آزمایشی با واگذاری به Django | —                            |
 | `PATCH`  | `/api/v1/default_stream_groups/{group_id}`         | `zerver.views.streams.update_default_stream_group_info`                               | Rust آزمایشی با واگذاری به Django | —                            |
 | `PATCH`  | `/api/v1/default_stream_groups/{group_id}/streams` | `zerver.views.streams.update_default_stream_group_streams`                            | Rust آزمایشی با واگذاری به Django | —                            |
-| `GET`    | `/api/v1/messages/summary`                         | `zerver.views.message_summary.get_messages_summary`                                   | Django                     | `intentionally_undocumented` |
+| `GET`    | `/api/v1/messages/summary`                         | `zerver.views.message_summary.get_messages_summary`                                   | Rust اختیاری با رندر و واگذاری به Django | `intentionally_undocumented` |
 | `PATCH`  | `/api/v1/realm`                                    | `zerver.views.realm.update_realm`                                                     | Rust آزمایشی با واگذاری                     | —                            |
 | `DELETE` | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.delete_icon_backend`                                         | Rust آزمایشی با واگذاری به Django                     | —                            |
 | `GET`    | `/api/v1/realm/icon`                               | `zerver.views.realm_icon.get_icon_backend`                                            | Rust اختیاری               | —                            |
@@ -1026,7 +1023,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/default_streams`                               | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |
 | `/json/drafts`                                        | `GET`, `POST`            | Rust اختیاری برای هر روش                                        |
 | `/json/drafts/{draft_id}`                             | `DELETE`, `PATCH`        | Rust اختیاری برای هر روش                                        |
-| `/json/events`                                        | `DELETE`, `GET`          | Tornado                                                         |
+| `/json/events`                                        | `DELETE`, `GET`          | Optional Rust listener with Tornado queues                      |
 | `/json/export/realm`                                  | `GET`, `POST`            | `GET` و `POST` در Rust اختیاری برای ذخیرهٔ محلی با واگذاری به Django       |
 | `/json/export/realm/consents`                         | `GET`                    | Rust اختیاری                                                    |
 | `/json/export/realm/{export_id}`                      | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
@@ -1045,7 +1042,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/messages/flags/narrow`                         | `POST`                   | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/matches_narrow`                       | `GET`                    | Rust آزمایشی با واگذاری به Django |
 | `/json/messages/render`                               | `POST`                   | Rust اختیاری با واگذاری به Django                                                          |
-| `/json/messages/summary`                              | `GET`                    | Django                                                          |
+| `/json/messages/summary`                              | `GET`                    | Rust اختیاری با رندر و واگذاری به Django |
 | `/json/messages/{message_id}`                         | `DELETE`, `GET`, `PATCH` | `GET` Rust آزمایشی با واگذاری به Django، `PATCH` در Rust آزمایشی با واگذاری، `DELETE` در Rust آزمایشی با واگذاری |
 | `/json/messages/{message_id}/history`                 | `GET`                    | Rust اختیاری با واگذاری به Django                                                          |
 | `/json/messages/{message_id}/reactions`               | `DELETE`, `POST`         | Rust آزمایشی با واگذاری به Django |

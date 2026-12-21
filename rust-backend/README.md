@@ -1765,6 +1765,70 @@ for mode in 0 1; do
 done
 ```
 
+## Deliver ordinary scheduled messages through Rust
+
+Build the `zulip-scheduled-worker` binary with the `http` feature. Run the
+worker with `--watch` to scan for due jobs continuously. Configure
+`ZULIP_RUST_DATABASE_URL`, `ZULIP_RUST_AMQP_URL`,
+`ZULIP_RUST_MESSAGE_SEND_CACHE`, `ZULIP_RUST_MAX_MESSAGE_LENGTH`, and
+`ZULIP_RUST_SCHEDULED_REALM_URLS` to match Django. Set
+`ZULIP_RUST_TORNADO_ROUTING_FILE` when events are sharded.
+
+```sh
+rust-backend/target/debug/zulip-scheduled-worker --watch -- .venv/bin/python ./manage.py deliver_scheduled_messages --skip-checks --once
+```
+
+In this mode, Rust reuses its PostgreSQL connection between jobs and
+sleeps until the next minute when the queue is empty. The Django command
+after `--` handles a single job when Rust delegates delivery. SIGTERM
+lets the active job finish before exiting the watch loop. The supervisor
+can also run the Django delivery command with
+`--rust-worker /path/to/zulip-scheduled-worker` to use a Rust process
+for one job at a time.
+
+The worker locks the oldest due job by ID. It uses the same Rust body
+renderer as the ordinary message sender for supported direct and
+channel messages, including its supported Markdown and Unicode text.
+Supported silent mentions do not trigger notifications. Fragment and
+email links are eligible, and ordinary HTTP links are eligible when the
+realm's inline URL preview setting is off at delivery time.
+Rust can claim one plain document owned by the sender for a direct or
+ordinary channel message. It updates visibility and claims the
+attachment in the same transaction, then publishes the attachment update
+before the message event.
+Channel delivery requires a supported topic, current posting permissions,
+and a subscribed sender. Rust commits the message and its scheduled job
+result together. When delivery reactivates a dormant channel, the same
+transaction updates the channel and sets its first message ID if needed.
+After commit, Rust publishes applicable topic preference events and the
+channel activity update, followed by the message and the owner-only
+removal event. The activity update goes to clients with access to the
+channel's metadata.
+
+The existing command dispatches late messages, permission failures,
+active mentions, links requiring preview processing, and other
+unsupported messages through Django.
+The command exits on unexpected Rust errors. The next invocation rechecks
+the persisted job state before attempting delivery. Run the usual single
+scheduler process for each database.
+
+Set `ZULIP_RUST_NOTIFICATION_BOT` to Django's `NOTIFICATION_BOT` address
+and `ZULIP_RUST_REMINDER_NOTE_LIMIT` to `MAX_REMINDER_NOTE_LENGTH` to try
+Rust reminder delivery. Set `ZULIP_RUST_CROSS_REALM_BOT_EMAILS` to the
+JSON array of Django's trusted cross-realm bot addresses. The worker
+rechecks access to an existing target
+and quotes its current text. It uses the saved reminder text when the
+target was deleted. Rust supports the English reminder template with
+supported Markdown and Unicode in the note and quote, and local links
+to the original message. Rust delivers it from Notification
+Bot as a direct message, including after the ordinary late cutoff, and
+then sends the reminder removal event to its owner. Django handles
+unsupported reminders and existing targets that fail the native access check.
+
+To roll back, resume the Django command `deliver_scheduled_messages`.
+The isolated replay is
+[check_scheduled_delivery.py](tests/check_scheduled_delivery.py).
+
 ## Read scheduled messages and reminders through Rust
 
 The listener serves `GET` and `HEAD` on `/api/v1/scheduled_messages` and
@@ -7215,26 +7279,551 @@ PYTHONPATH="$NATIVE_EXTENSION_DIR:$PWD" \
 ./tools/test-backend zerver.tests.test_event_system.EventsEndpointTest.test_register_separates_personal_and_realm_settings_payloads
 ```
 
+## Consume user activity through Rust
+
+Build `zulip-activity-worker` with the `activity-worker` feature. Set
+`ZULIP_RUST_DATABASE_URL` to the local writable PostgreSQL database and
+`ZULIP_RUST_AMQP_URL` to the RabbitMQ vhost used by the activity publisher.
+For a sharded deployment, set `ZULIP_RUST_USER_ACTIVITY_SHARDS` to the
+publisher's shard count and `ZULIP_RUST_USER_ACTIVITY_SHARD` to the
+one-based shard number. Both settings default to 1.
+
+The worker consumes the durable activity queue in batches of up to 100,
+with a one-second wait after the first delivery. Its atomic upsert adds
+the number of visits for each user, client, and endpoint and keeps the
+latest timestamp. It sends a batch acknowledgment after the upsert
+commits. A failed upsert closes the broker connection and leaves the
+batch available for redelivery. A malformed delivery also stops the
+worker with that batch unacknowledged. As with the Django worker, a
+connection loss between the database commit and broker acknowledgment
+can cause redelivery and count the batch twice.
+
+Run `zulip-activity-worker intervals` in a separate process to consume
+`user_activity_interval`. It applies each delivery in queue order,
+extending the user's latest interval if it overlaps or creating a new
+15-minute interval. It serializes concurrent writes for the same user
+and acknowledges each delivery after the transaction commits.
+
+In staging, stop the Python consumer for the selected shard before
+starting the Rust consumer. To return to Python, send the Rust worker
+SIGTERM, wait for the in-flight batch and connection closure, then
+start the original worker for that shard. The queue and message format
+are shared. The existing worker statistics file and error-file
+reporting are provided by the Python worker.
+
+The integration replay uses the same two connection variables with a
+fresh disposable PostgreSQL database and RabbitMQ vhost.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features activity-worker --bin zulip-activity-worker
+python rust-backend/tests/check_user_activity_worker.py rust-backend/target/debug/zulip-activity-worker
+```
+
+## Consume soft reactivation through Rust
+
+The `zulip-soft-reactivation-worker` binary consumes the dedicated
+`soft_reactivation` queue. For staging, set
+`application_server.dedicated_soft_reactivation_queue` to true and use
+the Rust binary in place of its Django consumer. Set
+`ZULIP_RUST_DATABASE_URL` and `ZULIP_RUST_AMQP_URL` to match Django and
+use the [profile cache manifest](#rotate-api-keys-through-rust) through
+`ZULIP_RUST_API_KEY_CACHE_MANIFEST`.
+
+The worker checks channel subscription history before backfilling
+receipts. Each batch of up to 10,000 receipts commits with the user's
+checkpoint. The worker locks the user row across each update and
+records the reactivation audit entry with the change to active status.
+It acknowledges the RabbitMQ job after invalidating the profile and
+realm-user caches. Redelivery resumes from the committed checkpoint
+and repeats cache invalidation for a job that already committed.
+
+The worker finishes an outstanding delivery on SIGTERM. To return to
+the Django consumer, stop the Rust process and start the dedicated
+Django worker against the same queue. The mixed `deferred_work` queue
+uses the Django worker.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features activity-worker --bin zulip-soft-reactivation-worker
+```
+
+In the owner-private Django fixture with a disposable RabbitMQ vhost,
+replay with [check_soft_reactivation_worker.py](tests/check_soft_reactivation_worker.py).
+
+## Schedule missed-message email notifications through Rust
+
+The `zulip-missed-email-worker` consumes `missedmessage_emails` and stores
+the delivery deadline in PostgreSQL. Set `ZULIP_RUST_DATABASE_URL` and
+`ZULIP_RUST_AMQP_URL` to the same database and broker vhost Django uses.
+The worker locks the recipient while it reads the current batching
+preference and reuses the first pending deadline. It acknowledges a
+RabbitMQ event after committing, skips deliveries for removed messages
+or mention groups, and discards duplicates while the identical
+notification is pending. A redelivery after the pending row has been
+removed can schedule it again. A database error leaves the delivery
+available for retry.
+
+Stop the existing Django `missedmessage_emails` consumer and run the
+Rust worker together with the Django delivery command below. Route the
+existing `email_senders` queue as usual. The Django delivery process
+checks for due rows every five seconds, evaluates recipient settings
+and message visibility, and prepares mail for the existing sender.
+To roll back, stop the Rust and Django delivery processes and restart
+the original Django consumer against the same queue and database.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features activity-worker --bin zulip-missed-email-worker
+./manage.py process_queue --queue_name missedmessage_emails --missed-email-delivery-only
+```
+
+In the owner-private Django fixture with a disposable RabbitMQ vhost,
+replay with [check_missed_email_worker.py](tests/check_missed_email_worker.py).
+
+## Deliver notification email through Rust SMTP
+
+Build the extension with SMTP support and set the flag in the processes
+that send email, including the `email_senders` and `deferred_email_senders`
+workers.
+
+```sh
+maturin develop --manifest-path rust-backend/Cargo.toml --release --locked --features smtp-transport
+export ZULIP_RUST_SMTP_TRANSPORT=1
+```
+
+The standard Django SMTP backend can send a single-recipient message with
+Rust when it opens a new connection to an unauthenticated relay. The
+transport uses the configured host, port and timeout and preserves
+Django's rendered MIME and envelope. It supports plaintext,
+certificate-verified STARTTLS and implicit TLS. The usual email backoff
+and RabbitMQ retry policy apply. Once the SMTP server accepts DATA, a
+failed QUIT does not cause the delivery to be retried.
+
+Authenticated relays, persistent or custom backends, custom client
+certificates, and multi-recipient messages continue through Django.
+Legacy HELO fallback and messages requiring capabilities unavailable
+in the native session return to Django before attempting delivery.
+Unset the flag to restore Django SMTP on all sends.
+
+The private replay in
+[`tests/check_smtp_transport.py`](tests/check_smtp_transport.py) verifies
+the transport and replays accepted and retried notification messages
+through the existing email worker and a disposable RabbitMQ vhost.
+
+## Consume email jobs through Rust
+
+`zulip-email-worker` consumes either the durable `email_senders` queue
+or `deferred_email_senders`. A private Django job processor renders
+the template and delivers the email with the configured backend. It
+keeps a persistent SMTP connection open when the backend calls for one.
+The Rust SMTP transport flag is independent of the queue consumer.
+
+Set `ZULIP_RUST_AMQP_URL` to the RabbitMQ vhost configured for Django
+and pass the same queue name to the Rust worker and the job processor.
+The worker publishes retries with broker confirmation before it
+acknowledges the original delivery. If the processor exits during a job,
+RabbitMQ can redeliver it. Mail delivery remains at least once.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features email-worker --bin zulip-email-worker
+rust-backend/target/debug/zulip-email-worker email_senders -- .venv/bin/python ./manage.py process_email_jobs --skip-checks email_senders
+```
+
+On SIGTERM, the worker finishes the active delivery and closes the
+processor's input so it can also close its SMTP session. To roll back,
+stop the Rust process and resume `process_queue --queue_name email_senders`
+or its deferred counterpart. The [SMTP fixture](tests/check_smtp_transport.py)
+accepts `--rust-worker` to replay both queues and the Django consumer.
+
+## Send message summary requests through Rust
+
+Build the Python extension with the `summary-provider` feature and set
+`ZULIP_RUST_SUMMARY_PROVIDER=1` on Django. Both summary routes can use
+Rust to send the configured chat completion POST and read the provider
+response. Rust also builds the system and user messages and calculates
+token charges when the inputs fit checked integer arithmetic. The
+OpenAI client serializes the request, handles redirects and retries,
+and validates the response. Django checks access and monthly limits,
+selects the messages, records the charge, and renders the summary.
+
+The transport supports buffered HTTPS chat completions and loopback HTTP
+for local providers. It uses the SDK's connect timeout and applies the
+read timeout as the overall request deadline. It caps raw responses at
+8 MiB. Deployments using environment proxies or custom certificate
+settings use the SDK transport. Unset the flag and restart Django to
+roll back.
+
+```sh
+maturin develop --manifest-path rust-backend/Cargo.toml --release --locked --features summary-provider
+ZULIP_RUST_SUMMARY_PROVIDER=1 ./tools/test-backend zerver.tests.test_message_summary zerver.tests.test_summary_messages_rust
+```
+
+## Serve message summaries through Rust HTTP
+
+Build `zulip-http` with the `http` feature, provide the provider credential
+in `ZULIP_RUST_SUMMARY_API_KEY`, and set `ZULIP_RUST_SUMMARY_CONFIG` to an
+object with the matching Django provider and accounting settings:
+
+```json
+{
+  "base_url": "https://api.openai.com/v1",
+  "model": "configured-chat-model",
+  "parameters": {},
+  "ca_bundle": "/etc/ssl/certs/ca-certificates.crt",
+  "input_cost": 0,
+  "output_cost": 0,
+  "monthly_cost": 0.5,
+  "render_command": ["/srv/zulip/.venv/bin/python", "/srv/zulip/manage.py", "render_message_summary", "--skip-checks"]
+}
+```
+
+`input_cost` and `output_cost` are the configured cost per gigatoken.
+Use `null` for `monthly_cost` when Django's monthly limit is disabled.
+The database role needs read access to messages and permission groups
+and read and write access to `zulip.analytics_usercount`. The usual API
+auth, browser session, activity and quota settings apply.
+
+The listener serves `/api/v1/messages/summary` and, with signed sessions,
+`/json/messages/summary`. It checks topic-summary permissions and
+monthly usage, selects up to 100 accessible messages for supported
+narrows, and posts a buffered chat completion over HTTPS or loopback
+HTTP. It records successful usage through the existing PostgreSQL
+counter. A persistent Django child receives the completed text and
+realm ID over its private pipes. It renders Markdown using the existing
+realm settings. An unsupported narrow or viewer delegates before
+sending anything to the provider. A render failure returns an error
+after recording usage. It does not repeat the provider call.
+
+The [nginx staging example](staging/nginx/message-summary-routes.conf)
+pairs with [the host map](staging/nginx/message-summary-map.conf).
+Route both aliases to Django to roll back. The
+[summary replay](tests/check_message_summary.py) uses a local provider
+and the private Django PostgreSQL fixture.
+
+## Send outgoing webhooks through Rust
+
+Build the Python extension with the `outgoing-webhook` feature and set
+`ZULIP_RUST_OUTGOING_WEBHOOK=1` on the Django `outgoing_webhooks` worker.
+Rust can send buffered JSON and form POSTs through the configured
+Smokescreen proxy. It uses the proxy selected by Requests, forwards
+the webhook role, verifies TLS and observes the configured connection
+and inactivity timeout. Requests still handles redirects and cookies.
+Django selects the bot, posts replies, marks the source message
+processed and schedules retries through RabbitMQ.
+
+The pilot uses the Python HTTP adapter for direct connections, custom
+certificate settings, or request options outside the supported
+configuration. Unset the flag and restart the worker to return to the
+Python transport.
+
+```sh
+maturin develop --manifest-path rust-backend/Cargo.toml --release --locked --features outgoing-webhook
+ZULIP_RUST_OUTGOING_WEBHOOK=1 ./tools/test-backend zerver.tests.test_outgoing_webhook_system zerver.tests.test_outgoing_webhook_interfaces
+```
+
+In the owner-private Django fixture with a disposable RabbitMQ vhost,
+replay with [check_outgoing_webhook_transport.py](tests/check_outgoing_webhook_transport.py).
+
+## Send mobile notifications to the push bouncer through Rust
+
+Build the extension with push bouncer transport support and set the flag in
+the processes that deliver mobile notifications.
+
+```sh
+maturin develop --manifest-path rust-backend/Cargo.toml --release --locked --features push-bouncer-transport
+export ZULIP_RUST_PUSH_BOUNCER=1
+```
+
+HTTPS JSON POST requests to `push/notify` and `push/e2ee/notify` can use Rust
+over the existing Smokescreen proxy. Requests prepares the installation
+credentials and follows redirects. Smokescreen sees the `push_bouncer`
+role on CONNECT. The tunneled HTTPS connection carries the credentials
+and notification payload. Django retains response handling, retry policy,
+device state and notification accounting.
+
+Other bouncer endpoints and custom proxy or trust settings use the existing
+Requests transport. Unset the flag to restore Requests for delivery.
+[`tests/check_push_bouncer_transport.py`](tests/check_push_bouncer_transport.py)
+replays the HTTPS requests through a private loopback CONNECT proxy.
+
+## Consume mobile notification jobs through Rust
+
+`zulip-mobile-notification-worker` consumes the existing durable
+`missedmessage_mobile_notifications` queue. For a sharded deployment,
+run it on the configured `missedmessage_mobile_notifications_shardN`
+queues. The Django processor checks its configured shard and performs
+the same startup checks, payload handling, device updates and notification
+accounting as the original worker. The Rust bouncer transport flag is
+independent of the queue consumer.
+
+Set `ZULIP_RUST_AMQP_URL` to Django's broker vhost and pass the same
+queue name to the Rust worker and the child command. Rust confirms every
+retry before acknowledging the original job. It drains the active job
+on SIGTERM, including direct push delivery with no per-job timeout.
+To roll back, resume the original Django worker with
+`process_queue --queue_name missedmessage_mobile_notifications` and the
+existing `--worker_num` when shards are configured.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features mobile-notification-worker --bin zulip-mobile-notification-worker
+rust-backend/target/debug/zulip-mobile-notification-worker missedmessage_mobile_notifications -- .venv/bin/python ./manage.py process_mobile_notification_jobs --skip-checks missedmessage_mobile_notifications
+```
+
+Pass `--rust-worker` to the [push bouncer replay](tests/check_push_bouncer_transport.py)
+to exercise the unsharded and sharded queues and the Django consumer.
+
+## Consume outgoing webhook jobs through Rust
+
+The `zulip-outgoing-webhook-worker` consumes the existing durable
+`outgoing_webhooks` queue. It passes each delivery over private pipes to
+a managed Django job processor, which applies the usual bot rules and
+records the result. Rust publishes any returned retries with RabbitMQ
+publisher confirmation before acknowledging the original delivery.
+Messages remain available for redelivery if the job processor exits or
+RabbitMQ refuses a retry. Delivery remains at least once.
+
+Set `ZULIP_RUST_AMQP_URL` to the RabbitMQ vhost Django uses and stop the
+original consumer before starting the Rust worker. Set
+`ZULIP_RUST_OUTGOING_WEBHOOK=1` with the extension above to enable the
+Rust HTTP transport inside the job processor. On SIGTERM, the Rust
+worker completes the active delivery and closes the processor's input.
+To roll back, stop the Rust worker and start the original Django
+consumer on the same queue.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features webhook-worker --bin zulip-outgoing-webhook-worker
+rust-backend/target/debug/zulip-outgoing-webhook-worker -- .venv/bin/python ./manage.py process_outgoing_webhook_jobs --skip-checks
+```
+
+In the private fixture, pass `--rust-worker` to
+[check_outgoing_webhook_transport.py](tests/check_outgoing_webhook_transport.py)
+to verify the Rust consumer and Django rollback with the same broker.
+
+## Consume the other single-job queues through Rust
+
+`zulip-django-queue-worker` handles `deferred_work`,
+`deferred_work_high_latency`, `digest_emails`, `email_mirror`,
+`embed_links`, `embedded_bots`, and `thumbnail`. The process connects to
+the existing durable queue and waits for a job to finish before
+acknowledging it. Django executes each job with the normal time limit,
+including the unbounded deferred work handlers. Rust confirms any
+retry returned by Django before acknowledging the original job.
+
+Set `ZULIP_RUST_AMQP_URL` to the RabbitMQ vhost configured for Django
+and pass the queue name to both processes. For example, to consume the
+thumbnail queue, run the following command.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features django-queue-worker --bin zulip-django-queue-worker
+rust-backend/target/debug/zulip-django-queue-worker thumbnail -- .venv/bin/python ./manage.py process_rust_queue_jobs --skip-checks thumbnail
+```
+
+For a TLS-enabled RabbitMQ listener, use an `amqps://` URL with the
+broker's certificate hostname. The Rust AMQP client uses the system
+trust store and validates the certificate and hostname.
+
+Keep the deployment's existing choice of whether to run the dedicated
+high-latency queue. On SIGTERM, the worker finishes the active delivery
+and closes the processor's input. To roll back, resume the corresponding
+`process_queue --queue_name` worker on the same queue. The
+[private replay](tests/check_django_queue_worker.py) checks job results
+against the Django consumers using PostgreSQL and RabbitMQ.
+
+## Serve long-poll connections through Rust
+
+The `zulip-event-http` binary serves `/api/v1/events` and `/json/events`
+on a loopback port. Tornado authenticates each incoming request and owns
+the queues, event fanout and heartbeat schedule. For a deferred poll,
+Tornado returns a short handoff response and closes its request. Rust
+holds the client connection, forwards cancellation to the owning shard,
+and returns the result after Tornado applies Django response middleware.
+
+Set `ZULIP_RUST_EVENT_PORT` and `ZULIP_RUST_EVENT_TRANSPORT_SECRET` on
+the Rust listener and every participating Tornado process. Set
+`ZULIP_RUST_EVENT_TORNADO_PORTS` on Rust to a comma-separated list of the
+local Tornado shard ports. Rust starts at the first port and follows
+shard redirects to configured ports for the same request. Cross-shard
+queue deletion uses the existing RabbitMQ route.
+
+For the default development server, run the following in a shell and
+start `tools/run-dev --rust-event-http-port 10001` with the same secret
+in its environment. In staging, point the two existing exact Nginx
+event locations at the Rust listener and keep their headers,
+method handling and timeouts. Keep the internal callback and
+cancellation routes on loopback.
+
+```sh
+export ZULIP_RUST_EVENT_PORT=10001
+export ZULIP_RUST_EVENT_TORNADO_PORTS=9993
+export ZULIP_RUST_EVENT_TRANSPORT_SECRET="$(openssl rand -hex 32)"
+cargo run --locked --manifest-path rust-backend/Cargo.toml --features event-http --bin zulip-event-http
+```
+
+For rollback, send requests for both aliases directly to Tornado or
+remove the development flag. Existing queue IDs and cursors can be
+used immediately. The gateway waits up to 65 seconds for a deferred
+result. If the callback is unavailable, the client can poll again
+using its previous cursor.
+
+Replay against the owner-private Django fixture with
+[check_event_lifecycle.py](tests/check_event_lifecycle.py) using
+`--gateway`. Use [check_event_shards.py](tests/check_event_shards.py)
+with a disposable RabbitMQ vhost and Memcached for the two-shard replay.
+
+## Consume Tornado event notifications through Rust
+
+The `zulip-event-notice-worker` can consume a shard's existing classic
+RabbitMQ queue. It holds an exclusive consumer with one delivery in flight and
+hands each notice to its owning Tornado process on loopback. Tornado
+applies recipient and client policy, updates the queues and wakes waiting
+polls. The worker confirms any retry publication before acknowledging the
+original notice. If Tornado is unavailable, the broker retains the notice
+for redelivery.
+
+Set `ZULIP_RUST_EVENT_NOTICE_SECRET` to the same 32-byte hexadecimal
+secret on the worker and the Tornado shard it serves. Tornado keeps its
+RabbitMQ connection for publishing and delegates consumption of its
+notification queue. The private handler checks the secret and queue name.
+Start the Tornado shard before starting its worker, and provide the
+installation's existing broker URL in `ZULIP_RUST_AMQP_URL`.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml --features event-notice-worker --bin zulip-event-notice-worker
+rust-backend/target/debug/zulip-event-notice-worker 9993
+```
+
+In a multi-shard deployment, run one worker per participating Tornado
+port with `--sharded` to consume `notify_tornado_port_<port>`. Unset the
+secret and restart a shard after stopping its Rust worker to resume
+consumption in Tornado. Queued notifications remain in the same RabbitMQ
+queue. Delivery is at least once, including when a process stops after
+processing a notice and before its acknowledgment reaches RabbitMQ.
+
+Pass `--notice-worker` to
+[`check_event_shards.py`](tests/check_event_shards.py) to verify exclusive
+consumption, ordering, retries, shard unavailability and rollback.
+
+## Select event recipients through Rust
+
+Set `ZULIP_RUST_EVENT_FANOUT=1` on Tornado with the current Python
+extension. Rust selects clients for prepared events using the current
+user index, event subscriptions, and the stream typing, group and
+channel capabilities. This covers ordinary events and selection before
+client-specific compatibility handling for presence, emoji and other
+variants.
+
+For message events, Rust can select direct recipients and public
+channel watchers using the existing user and realm indexes. It
+preserves guest visibility, per-user flags, recipient order and the
+identity of the sending queue. Rust also evaluates the client's message
+narrow, including legacy channel and direct-message aliases and topic
+field names. Tornado renders the payload and updates or wakes queues.
+
+Both selection paths use the existing Python implementation for input
+shapes outside their Rust contracts. Unset the flag and restart
+Tornado to restore Python selection. The queues and snapshots use the
+same formats in either mode.
+
+Pass `--exercise-message-fanout` to
+[`check_event_shards.py`](tests/check_event_shards.py) to replay a real
+direct-message notice and check recipient access, message narrows, and
+the jobs queued for offline email and mobile notifications. With the
+fanout flag set, Rust selects the notification triggers in the same
+priority order. Tornado publishes the resulting jobs to the configured
+queues and tracks which notifications it already sent.
+
+## Store queued events through Rust
+
+Set `ZULIP_RUST_EVENT_STORAGE=1` on Tornado with the current Python
+extension. Rust stores the event payloads, sequence numbers and pending
+flag updates for newly created and restored queues. It merges virtual
+events, prunes acknowledged events and removes notification metadata
+from the payloads returned to clients. Queues receiving the same prepared
+message can share its Rust payload.
+
+The queue snapshot uses the existing JSON format, including older
+snapshots without a saved cursor. Unset the flag and restart Tornado
+to restore the same snapshots with Python. A queue switches to the
+Python implementation when it encounters a value outside the Rust
+representation or a caller accesses its mutable Python containers.
+
+```sh
+ZULIP_RUST_EVENT_STORAGE=1 ./tools/test-backend zerver.tests.test_event_queue zerver.tests.test_event_system
+```
+
+Run [the queue comparison](tests/test_event_queue_parity.py) with the
+current extension to compare restored snapshots and cursor behavior.
+[The two-shard replay](tests/check_event_shards.py) restarts the owner
+of a populated queue. Pass `--restore-with-python` to test rollback.
+
+### Run a separate Rust storage process
+
+Build the worker and pass its path to each Tornado shard:
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml \
+  --features event-storage-worker --bin zulip-event-storage-worker
+./manage.py runtornado 9993 --rust-event-storage "$PWD/rust-backend/target/debug/zulip-event-storage-worker"
+```
+
+Each shard starts a child over a private Unix socket. The child owns
+queued payloads, sequence numbers and pending flag updates. Tornado
+keeps client authentication, subscriptions and poll handlers, and sends
+generic broadcasts to the child in a single batch when possible.
+On shutdown, Tornado writes the existing snapshot format before stopping
+its child. A child failure stops the shard and preserves the previous
+snapshot. A queue whose contents the worker cannot represent uses
+Python storage.
+
+Pass `--storage-worker` to the two-shard replay to test the separate
+process. To roll back, remove `--rust-event-storage` and restart the
+shards to read their latest snapshots.
+
 ## Classify, fold and merge Tornado event queues through Rust
 
 Set `ZULIP_RUST_EVENT_QUEUE=1` to classify queued events, fold later
 message IDs into an existing compatible flag event, and weave pending
-virtual events into the real queue. The opt-in preserves event order,
+virtual events into the real queue. The bridge also removes internal
+notification data from the copies of message events sent to clients,
+keeping that data on the queued originals. The opt-in preserves event order,
 event and list identity, timestamps, and duplicate-ID behavior for
 restored queues. Unusual Python values and older wheels use the Python
 implementation.
 
-Tornado still selects recipients and queues, assigns IDs, decides which
-flag events can collapse, prunes acknowledged events, and controls
-delivery. Internal-data removal before a client receives an event
-continues to run in Python regardless of the flag.
+Tornado selects recipients and queues, assigns IDs, decides which flag
+events can collapse, and controls delivery. Separately, set
+`ZULIP_RUST_EVENT_ACKNOWLEDGMENT=1` on Tornado to enable Rust cursor
+validation and pruning for both polling aliases. The bridge preserves
+pruning after an unknown cursor, retrying the most recently acknowledged
+cursor, and queues restored from snapshots without a cursor. Disable
+the flag and restart Tornado to use Python cursor handling with the
+same queue snapshots.
+
+Set `ZULIP_RUST_EVENT_POLLING=1` to use Rust for queue ownership checks,
+active poll bindings, and the decision to return events immediately or
+wait. Both the API and browser endpoints use these operations. An invalid
+cursor leaves the pending poll attached. A late close or heartbeat from
+an earlier handler cannot detach a newer poll. Django authenticates the
+requests and Tornado manages the HTTP connections and heartbeat timers.
+
+Set `ZULIP_RUST_EVENT_QUEUE_GC=1` to use Rust to select expired and
+long-idle queues and remove queues from Tornado's registry. This applies
+to periodic eviction and explicit queue deletion. Rust removes the
+secondary index entries before invoking the existing notification hooks.
+Tornado marks long-idle queues offline and runs the notification hooks.
 
 ```sh
 PYTHONPATH="$NATIVE_EXTENSION_DIR:$PWD" \
   python -m unittest discover -s rust-backend/tests -p test_event_queue_parity.py
-./tools/test-backend zerver.tests.test_event_queue.EventQueueTest \
-  zerver.tests.test_event_system.GetEventsTest
+PYTHONPATH="$NATIVE_EXTENSION_DIR:$PWD" \
+  ZULIP_RUST_EVENT_POLLING=1 ZULIP_RUST_EVENT_QUEUE_GC=1 \
+  ./tools/test-backend \
+  zerver.tests.test_event_queue.OfflineEventQueueTest \
+  zerver.tests.test_event_queue.MissedMessageHookTest \
+  zerver.tests.test_event_queue.EventQueueTest zerver.tests.test_event_system.GetEventsTest
 ```
+
+In the owner-private Django fixture, replay the loopback HTTP connections
+with [check_event_lifecycle.py](tests/check_event_lifecycle.py). Set
+`ZULIP_RUST_EVENT_POLLING` to `0` and `1` in separate runs.
 
 ## Assemble user group memberships and responses through Rust
 
