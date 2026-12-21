@@ -367,6 +367,21 @@ mod _zulip_backend {
         )?)
     }
 
+    #[cfg(feature = "password-verification")]
+    #[pyfunction]
+    fn verify_django_argon2(
+        py: Python<'_>,
+        password: &Bound<'_, PyString>,
+        encoded: &Bound<'_, PyString>,
+    ) -> Option<bool> {
+        let password = password.to_str().ok()?;
+        if password.len() > 4096 {
+            return None;
+        }
+        let hash = crate::password_verification::current_hash(encoded.to_str().ok()?)?;
+        Some(py.detach(|| crate::password_verification::verify(password, hash)))
+    }
+
     #[pymodule_init]
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
@@ -381,6 +396,8 @@ mod _zulip_backend {
         module.add("ANTISPAM_CHALLENGE_API", 1)?;
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
+        #[cfg(feature = "password-verification")]
+        module.add("ARGON2_VERIFICATION_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_topic_history_response,

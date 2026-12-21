@@ -9976,6 +9976,17 @@ Django handles the desktop sign-in page, language-prefixed routes and the
 `REMOTE_USER` authentication endpoint. Remove both nginx includes to roll
 back the initial redirect.
 
+### Stage Argon2 verification for email sign-in
+
+Build the Python extension with the `password-verification` Cargo feature
+and set `ZULIP_RUST_PASSWORD_VERIFICATION=1` in an isolated deployment.
+The Django Argon2 hasher can then verify its current format through the
+same Rust verifier as the API key exchange. Django continues to select
+the user, enforce authentication policy and rate limits, upgrade stored
+hashes, and create the session. Older hashes and wheels use Django's
+existing verifier. Local measurements found higher verification latency
+with the Rust extension. Unset the switch and restart Django to roll back.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with

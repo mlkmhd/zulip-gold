@@ -16,6 +16,7 @@ python = ["dep:aho-corasick", "dep:base64", "dep:flate2", "dep:hmac", "dep:jiter
 summary-provider = ["python", "dep:curl"]
 outgoing-webhook = ["python", "dep:curl"]
 push-bouncer-transport = ["python", "dep:curl"]
+password-verification = ["python", "dep:argon2"]
 smtp-transport = ["python", "dep:lettre", "dep:tokio"]
 django-queue-worker = ["activity-worker", "tokio/io-util", "tokio/process"]
 webhook-worker = ["django-queue-worker"]

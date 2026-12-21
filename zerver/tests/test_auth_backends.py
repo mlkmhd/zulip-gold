@@ -26,6 +26,7 @@ from bs4.element import Tag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
 from django.contrib.auth import authenticate
+from django.contrib.auth.hashers import Argon2PasswordHasher
 from django.core import mail
 from django.http import HttpRequest
 from django.test import override_settings
@@ -62,6 +63,7 @@ from zerver.actions.user_groups import (
 )
 from zerver.actions.user_settings import do_change_password, do_change_user_setting
 from zerver.actions.users import change_user_is_active, do_deactivate_user
+from zerver.lib import rust_password_hasher
 from zerver.lib.avatar import avatar_url
 from zerver.lib.avatar_hash import user_avatar_path
 from zerver.lib.dev_ldap_directory import generate_dev_ldap_dir
@@ -534,6 +536,61 @@ class AuthBackendTest(ZulipTestCase):
             good_kwargs=dict(remote_user=username, realm=get_realm("zulip")),
             bad_kwargs=dict(remote_user=username, realm=get_realm("zephyr")),
         )
+
+
+class RustPasswordVerificationTest(ZulipTestCase):
+    @override_settings(
+        PASSWORD_HASHERS=[
+            "zerver.lib.rust_password_hasher.RustArgon2PasswordHasher",
+            "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+        ],
+        SEND_LOGIN_EMAILS=False,
+    )
+    def test_browser_login_checks_current_argon2_hashes_in_rust(self) -> None:
+        native_verify = rust_password_hasher._verify_native
+        if native_verify is None:
+            self.skipTest("Rust password verification is disabled")
+
+        user = self.example_user("hamlet")
+        password = "Browser verification fixture 123! سلام"
+        incorrect_password = password + "-wrong"
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        self.assertIs(native_verify(password, user.password), True)
+        self.assertIs(native_verify(incorrect_password, user.password), False)
+
+        with mock.patch.object(
+            rust_password_hasher, "_verify_native", wraps=native_verify
+        ) as verify:
+            rejected = self.client_post(
+                "/accounts/login/",
+                {"username": user.delivery_email, "password": incorrect_password},
+                subdomain="zulip",
+            )
+            self.assertEqual(rejected.status_code, 200)
+            self.assertNotIn("_auth_user_id", self.client.session)
+            verify.assert_any_call(incorrect_password, user.password)
+
+            accepted = self.client_post(
+                "/accounts/login/",
+                {"username": user.delivery_email, "password": password},
+                subdomain="zulip",
+            )
+            self.assertEqual(accepted.status_code, 302)
+            self.assertEqual(self.client.session["_auth_user_id"], str(user.id))
+            verify.assert_any_call(password, user.password)
+
+    def test_older_argon2_hashes_use_the_django_hasher(self) -> None:
+        native_verify = rust_password_hasher._verify_native
+        if native_verify is None:
+            self.skipTest("Rust password verification is disabled")
+
+        password = "Legacy verification fixture 123!"
+        encoded = Argon2PasswordHasher().encode(password, "legacysaltfixture")
+        self.assertIsNone(native_verify(password, encoded))
+        hasher = rust_password_hasher.RustArgon2PasswordHasher()
+        self.assertTrue(hasher.verify(password, encoded))
+        self.assertFalse(hasher.verify(password + "-wrong", encoded))
 
 
 class RateLimitAuthenticationTests(ZulipTestCase):
