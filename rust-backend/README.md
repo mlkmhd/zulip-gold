@@ -10271,6 +10271,17 @@ Django validates the change, invalidates the user cache and schedules the
 same profile notifications. Custom save hooks and other databases use
 the Django write path. Unset the flag and restart Django to roll back.
 
+### Stage role membership and audit writes
+
+Set `ZULIP_RUST_ROLE_MEMBERSHIP_WRITE=1` on Django with the `python`
+extension exporting `ROLE_MEMBERSHIP_WRITE_API`. The role change action
+used by SCIM writes the new role group membership and the ordered removal
+and addition audit entries with Rust on the existing PostgreSQL
+transaction. Django controls authorization, removal of the old membership,
+full-member status, counts, billing and notifications. Custom membership
+save hooks and other database configurations use the Django writes.
+Unset the flag and restart Django to roll back.
+
 ### Stage anonymous login and registration pages
 
 Add `--auth-pages` when running `export_rust_public_pages` for the HTTPS

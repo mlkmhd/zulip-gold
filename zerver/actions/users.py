@@ -48,6 +48,7 @@ from zerver.lib.event_types import (
 )
 from zerver.lib.internal_event_types import InternalStreamCreateEvent
 from zerver.lib.invites import revoke_invites_generated_by_user
+from zerver.lib.rust_user_role import try_write_role_membership
 from zerver.lib.send_email import FromAddress, clear_scheduled_emails, send_email
 from zerver.lib.sessions import delete_user_sessions
 from zerver.lib.soft_deactivation import queue_soft_reactivation
@@ -670,27 +671,30 @@ def do_change_user_role(
 
     system_group = get_system_user_group_for_user(user_profile)
     now = timezone_now()
-    UserGroupMembership.objects.create(user_profile=user_profile, user_group=system_group)
-    RealmAuditLog.objects.bulk_create(
-        [
-            RealmAuditLog(
-                realm=user_profile.realm,
-                modified_user=user_profile,
-                modified_user_group=old_system_group,
-                event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED,
-                event_time=now,
-                acting_user=acting_user,
-            ),
-            RealmAuditLog(
-                realm=user_profile.realm,
-                modified_user=user_profile,
-                modified_user_group=system_group,
-                event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
-                event_time=now,
-                acting_user=acting_user,
-            ),
-        ]
-    )
+    if not try_write_role_membership(
+        user_profile, acting_user, old_system_group, system_group, now
+    ):
+        UserGroupMembership.objects.create(user_profile=user_profile, user_group=system_group)
+        RealmAuditLog.objects.bulk_create(
+            [
+                RealmAuditLog(
+                    realm=user_profile.realm,
+                    modified_user=user_profile,
+                    modified_user_group=old_system_group,
+                    event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED,
+                    event_time=now,
+                    acting_user=acting_user,
+                ),
+                RealmAuditLog(
+                    realm=user_profile.realm,
+                    modified_user=user_profile,
+                    modified_user_group=system_group,
+                    event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+                    event_time=now,
+                    acting_user=acting_user,
+                ),
+            ]
+        )
 
     do_send_user_group_members_update_event("remove_members", old_system_group, [user_profile.id])
 

@@ -472,6 +472,43 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_role_membership(
+        cursor: &Bound<'_, PyAny>,
+        realm: i32,
+        target: i32,
+        actor: Option<i32>,
+        old_group: i64,
+        new_group: i64,
+        event_time: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH request(realm, actor, target, recorded_at, old_group, new_group) AS (
+                     VALUES (%s::integer, %s::integer, %s::integer, %s::timestamptz,
+                             %s::bigint, %s::bigint)
+                 ), membership AS (
+                     INSERT INTO zulip.zerver_usergroupmembership (user_profile_id, user_group_id)
+                     SELECT target, new_group FROM request
+                     RETURNING user_profile_id
+                 )
+                 INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, modified_user_group_id,
+                     event_type, event_time, extra_data, backfilled)
+                 SELECT request.realm, request.actor, request.target, changes.group_id,
+                        changes.event_type, request.recorded_at, '{}'::jsonb, false
+                 FROM request JOIN membership ON membership.user_profile_id = request.target
+                 CROSS JOIN LATERAL (
+                     VALUES (1, request.old_group, 704), (2, request.new_group, 703)
+                 ) AS changes(position, group_id, event_type)
+                 ORDER BY changes.position",
+                (realm, actor, target, event_time, old_group, new_group),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn verify_django_hs256_email(
         token: &Bound<'_, PyString>,
         key: &[u8],
@@ -669,6 +706,7 @@ mod _zulip_backend {
         module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;
+        module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
