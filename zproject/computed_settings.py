@@ -515,7 +515,10 @@ else:
         "django.contrib.auth.hashers.Argon2PasswordHasher",
         "django.contrib.auth.hashers.PBKDF2PasswordHasher",
     ]
-    if os.environ.get("ZULIP_RUST_PASSWORD_VERIFICATION") == "1":
+    if (
+        os.environ.get("ZULIP_RUST_PASSWORD_VERIFICATION") == "1"
+        or os.environ.get("ZULIP_RUST_PASSWORD_ENCODING") == "1"
+    ):
         PASSWORD_HASHERS[0] = "zerver.lib.rust_password_hasher.RustArgon2PasswordHasher"
 
 ########################################################################

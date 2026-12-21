@@ -382,6 +382,22 @@ mod _zulip_backend {
         Some(py.detach(|| crate::password_verification::verify(password, hash)))
     }
 
+    #[cfg(feature = "password-verification")]
+    #[pyfunction]
+    fn encode_django_argon2(
+        py: Python<'_>,
+        password: &Bound<'_, PyString>,
+        salt: &Bound<'_, PyString>,
+    ) -> Option<String> {
+        let password = password.to_str().ok()?;
+        let salt = salt.to_str().ok()?.as_bytes();
+        if password.len() > 4096 || salt.len() != 22 || !salt.iter().all(u8::is_ascii_alphanumeric)
+        {
+            return None;
+        }
+        py.detach(|| crate::password_verification::encode_current(password, salt))
+    }
+
     #[pyfunction]
     fn write_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
@@ -470,6 +486,8 @@ mod _zulip_backend {
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         #[cfg(feature = "password-verification")]
         module.add("ARGON2_VERIFICATION_API", 1)?;
+        #[cfg(feature = "password-verification")]
+        module.add("ARGON2_ENCODING_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;
         module.add_function(wrap_pyfunction!(
             build_prepared_topic_history_response,

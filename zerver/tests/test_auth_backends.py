@@ -29,7 +29,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import Argon2PasswordHasher
 from django.core import mail
 from django.http import HttpRequest
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils.timezone import now as timezone_now
 from django_auth_ldap.backend import LDAPSearch, _LDAPUser
@@ -591,6 +591,25 @@ class RustPasswordVerificationTest(ZulipTestCase):
         hasher = rust_password_hasher.RustArgon2PasswordHasher()
         self.assertTrue(hasher.verify(password, encoded))
         self.assertFalse(hasher.verify(password + "-wrong", encoded))
+
+
+class RustPasswordEncodingTest(SimpleTestCase):
+    def test_current_argon2_encoding_matches_django(self) -> None:
+        native_encode = rust_password_hasher._encode_native
+        if native_encode is None:
+            self.skipTest("Rust password encoding is disabled")
+        password = "Argon2 encoding fixture 📦 سلام"
+        salt = "abcdefghijklmnopqrstuv"
+        reference = Argon2PasswordHasher()
+        expected = reference.encode(password, salt)
+        self.assertEqual(native_encode(password, salt), expected)
+        hasher = rust_password_hasher.RustArgon2PasswordHasher()
+        self.assertEqual(hasher.encode(password, salt), expected)
+        legacy_salt = "legacysaltfixture"
+        self.assertIsNone(native_encode(password, legacy_salt))
+        self.assertEqual(
+            hasher.encode(password, legacy_salt), reference.encode(password, legacy_salt)
+        )
 
 
 class RateLimitAuthenticationTests(ZulipTestCase):

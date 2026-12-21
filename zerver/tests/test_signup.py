@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import timedelta
 from email.utils import parseaddr
 from typing import TYPE_CHECKING, Any, Union
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 from urllib.parse import quote, urlencode, urlsplit
 
 import orjson
@@ -35,7 +35,7 @@ from zerver.actions.realm_settings import (
 from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
-from zerver.lib import rust_signup
+from zerver.lib import rust_password_hasher, rust_signup
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.email_notifications import enqueue_welcome_emails
 from zerver.lib.exceptions import RealmSubdomainUnavailableError
@@ -504,6 +504,27 @@ class PasswordResetTest(ZulipTestCase):
         return str(message.body)
 
     def test_password_reset(self) -> None:
+        self.verify_password_reset("f657gdGGk9")
+
+    def test_password_reset_with_native_argon2_encoding(self) -> None:
+        native_encode = rust_password_hasher._encode_native
+        if native_encode is None:
+            self.skipTest("Rust password encoding is disabled")
+        new_password = "Account recovery fixture 📦 86 سلام"
+        with (
+            self.settings(
+                PASSWORD_HASHERS=[
+                    "zerver.lib.rust_password_hasher.RustArgon2PasswordHasher",
+                    "django.contrib.auth.hashers.MD5PasswordHasher",
+                    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+                ]
+            ),
+            patch.object(rust_password_hasher, "_encode_native", wraps=native_encode) as encode,
+        ):
+            self.verify_password_reset(new_password)
+            encode.assert_any_call(new_password, ANY)
+
+    def verify_password_reset(self, new_password: str) -> None:
         user = self.example_user("hamlet")
         email = user.delivery_email
         old_password = initial_password(email)
@@ -556,14 +577,14 @@ class PasswordResetTest(ZulipTestCase):
             self.assert_in_response("The password is too weak.", result)
 
             result = self.client_post(
-                final_reset_url, {"new_password1": "f657gdGGk9", "new_password2": "f657gdGGk9"}
+                final_reset_url, {"new_password1": new_password, "new_password2": new_password}
             )
             # password reset succeeded
             self.assertEqual(result.status_code, 302)
             self.assertTrue(result["Location"].endswith("/password/done/"))
 
             # log back in with new password
-            self.login_by_email(email, password="f657gdGGk9")
+            self.login_by_email(email, password=new_password)
             user_profile = self.example_user("hamlet")
             self.assert_logged_in_user_id(user_profile.id)
 
