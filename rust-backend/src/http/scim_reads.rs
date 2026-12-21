@@ -211,6 +211,8 @@ impl Page {
 }
 
 const MAX_FILTER_BYTES: usize = 1024;
+const MAX_FILTER_DEPTH: usize = 16;
+const MAX_FILTER_COMPARISONS: usize = 16;
 
 enum FilterField {
     UserName,
@@ -224,25 +226,14 @@ enum FilterValue {
     Boolean(bool),
 }
 
-struct Filter {
+struct Comparison {
     field: FilterField,
     operator: &'static str,
     value: FilterValue,
 }
 
-impl Filter {
-    fn parse(resource: Resource, expression: &str) -> Option<Self> {
-        if expression.len() > MAX_FILTER_BYTES {
-            return None;
-        }
-        let is_separator = |ch| matches!(ch, ' ' | '\t');
-        let (field, comparison) = expression
-            .trim_matches(is_separator)
-            .split_once(is_separator)?;
-        let (operator, value) = comparison
-            .trim_start_matches(is_separator)
-            .split_once(is_separator)?;
-        let value = value.trim_start_matches(is_separator);
+impl Comparison {
+    fn parse(resource: Resource, field: &str, operator: &str, value: &str) -> Option<Self> {
         let field = match (resource, field) {
             (Resource::User, "userName") => FilterField::UserName,
             (Resource::User, "name.formatted") => FilterField::FullName,
@@ -296,11 +287,11 @@ impl Filter {
         let operator = self.operator;
         match self.field {
             FilterField::UserName => {
-                format!("AND upper(u.delivery_email) {operator} upper(${parameter}::text)")
+                format!("upper(u.delivery_email) {operator} upper(${parameter}::text)")
             }
-            FilterField::FullName => format!("AND u.full_name {operator} ${parameter}::text"),
-            FilterField::Active => format!("AND u.is_active {operator} ${parameter}::boolean"),
-            FilterField::GroupName => format!("AND g.name {operator} ${parameter}::text"),
+            FilterField::FullName => format!("u.full_name {operator} ${parameter}::text"),
+            FilterField::Active => format!("u.is_active {operator} ${parameter}::boolean"),
+            FilterField::GroupName => format!("g.name {operator} ${parameter}::text"),
         }
     }
 
@@ -309,6 +300,131 @@ impl Filter {
             FilterValue::Text(value) => value,
             FilterValue::Boolean(value) => value,
         }
+    }
+}
+
+enum Filter {
+    Comparison(Comparison),
+    Pair(Box<Filter>, &'static str, Box<Filter>),
+    Not(Box<Filter>),
+}
+
+impl Filter {
+    fn parse(resource: Resource, expression: &str) -> Option<Self> {
+        if expression.len() > MAX_FILTER_BYTES {
+            return None;
+        }
+        let mut parser = FilterParser {
+            resource,
+            remaining: expression,
+            comparisons: 0,
+        };
+        let filter = parser.expression(0)?;
+        parser.remaining.is_empty().then_some(filter)
+    }
+
+    fn condition<'a>(&'a self, parameters: &mut Vec<&'a (dyn ToSql + Sync)>) -> String {
+        match self {
+            Self::Comparison(comparison) => {
+                parameters.push(comparison.parameter());
+                comparison.condition(parameters.len())
+            }
+            Self::Pair(left, operator, right) => {
+                let left = left.condition(parameters);
+                let right = right.condition(parameters);
+                format!("({left}) {operator} ({right})")
+            }
+            Self::Not(filter) => format!("NOT ({})", filter.condition(parameters)),
+        }
+    }
+}
+
+struct FilterParser<'a> {
+    resource: Resource,
+    remaining: &'a str,
+    comparisons: usize,
+}
+
+impl<'a> FilterParser<'a> {
+    fn expression(&mut self, depth: usize) -> Option<Filter> {
+        // The Django parser gives AND and OR equal precedence and associates left.
+        let mut result = self.term(depth)?;
+        loop {
+            self.skip_spaces();
+            if self.remaining.is_empty() || self.remaining.starts_with(')') {
+                return Some(result);
+            }
+            let operator = self.word()?;
+            let sql_operator = if operator.eq_ignore_ascii_case("and") {
+                "AND"
+            } else if operator.eq_ignore_ascii_case("or") {
+                "OR"
+            } else {
+                return None;
+            };
+            let right = self.term(depth)?;
+            result = Filter::Pair(Box::new(result), sql_operator, Box::new(right));
+        }
+    }
+
+    fn term(&mut self, depth: usize) -> Option<Filter> {
+        if depth > MAX_FILTER_DEPTH {
+            return None;
+        }
+        self.skip_spaces();
+        if self.remaining.starts_with('(') {
+            return self.group(depth);
+        }
+        let field = self.word()?;
+        if field.eq_ignore_ascii_case("not") {
+            return Some(Filter::Not(Box::new(self.group(depth)?)));
+        }
+        if self.comparisons == MAX_FILTER_COMPARISONS {
+            return None;
+        }
+        self.comparisons += 1;
+        let operator = self.word()?;
+        self.skip_spaces();
+        let value = if let Some(quoted) = self.remaining.strip_prefix('"') {
+            let (literal, rest) = quoted.split_once('"')?;
+            let value = &self.remaining[..literal.len() + 2];
+            self.remaining = rest;
+            value
+        } else {
+            self.word()?
+        };
+        Some(Filter::Comparison(Comparison::parse(
+            self.resource,
+            field,
+            operator,
+            value,
+        )?))
+    }
+
+    fn group(&mut self, depth: usize) -> Option<Filter> {
+        self.skip_spaces();
+        self.remaining = self.remaining.strip_prefix('(')?;
+        let result = self.expression(depth + 1)?;
+        self.remaining = self.remaining.strip_prefix(')')?;
+        Some(result)
+    }
+
+    fn word(&mut self) -> Option<&'a str> {
+        self.skip_spaces();
+        let end = self
+            .remaining
+            .bytes()
+            .take_while(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'$')
+            })
+            .count();
+        let (word, remaining) = self.remaining.split_at(end);
+        self.remaining = remaining;
+        (!word.is_empty()).then_some(word)
+    }
+
+    fn skip_spaces(&mut self) {
+        self.remaining = self.remaining.trim_start_matches([' ', '\t']);
     }
 }
 
@@ -621,7 +737,17 @@ async fn read_users(
     page: &Page,
     filter: Option<&Filter>,
 ) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
-    let condition = filter.map_or_else(String::new, |filter| filter.condition(6));
+    let offset = page.start - 1;
+    let mut parameters: Vec<&(dyn ToSql + Sync)> = vec![
+        &policy.realm_id,
+        &policy.realm_uuid,
+        &policy.realm_subdomain,
+        &page.count,
+        &offset,
+    ];
+    let condition = filter.map_or_else(String::new, |filter| {
+        format!("AND ({})", filter.condition(&mut parameters))
+    });
     let sql = format!(
         "WITH realm AS (
              SELECT id FROM zulip.zerver_realm
@@ -638,17 +764,6 @@ async fn read_users(
          ) AS page ON TRUE
          ORDER BY page.id"
     );
-    let offset = page.start - 1;
-    let mut parameters: Vec<&(dyn ToSql + Sync)> = vec![
-        &policy.realm_id,
-        &policy.realm_uuid,
-        &policy.realm_subdomain,
-        &page.count,
-        &offset,
-    ];
-    if let Some(filter) = filter {
-        parameters.push(filter.parameter());
-    }
     let rows = database.query(&sql, &parameters).await?;
     let Some(first) = rows.first() else {
         return Ok(None);
@@ -746,7 +861,19 @@ async fn group_rows(
     page: &Page,
     filter: Option<&Filter>,
 ) -> Result<Option<Vec<Row>>, tokio_postgres::Error> {
-    let condition = filter.map_or_else(String::new, |filter| filter.condition(8));
+    let offset = page.start - 1;
+    let mut parameters: Vec<&(dyn ToSql + Sync)> = vec![
+        &policy.realm_id,
+        &policy.realm_uuid,
+        &policy.realm_subdomain,
+        &id,
+        &page.count,
+        &offset,
+        &(MAX_GROUP_ROWS + 1),
+    ];
+    let condition = filter.map_or_else(String::new, |filter| {
+        format!("AND ({})", filter.condition(&mut parameters))
+    });
     let sql = format!(
         "WITH realm AS (
                  SELECT id FROM zulip.zerver_realm
@@ -779,19 +906,6 @@ async fn group_rows(
              WHERE EXISTS(SELECT 1 FROM realm)
              ORDER BY resources.group_id, resources.user_id"
     );
-    let offset = page.start - 1;
-    let mut parameters: Vec<&(dyn ToSql + Sync)> = vec![
-        &policy.realm_id,
-        &policy.realm_uuid,
-        &policy.realm_subdomain,
-        &id,
-        &page.count,
-        &offset,
-        &(MAX_GROUP_ROWS + 1),
-    ];
-    if let Some(filter) = filter {
-        parameters.push(filter.parameter());
-    }
     let rows = database.query(&sql, &parameters).await?;
     // Let Django handle larger responses. The extra row detects truncation.
     Ok((!rows.is_empty() && rows.len() as i64 <= MAX_GROUP_ROWS).then_some(rows))
@@ -952,14 +1066,20 @@ mod tests {
         let (empty, _) = list_query(Resource::Group, Some("startIndex=99&count=0")).unwrap();
         assert_eq!((empty.start, empty.count), (99, 0));
         let (_, filter) = list_query(Resource::User, Some("filter=active+Eq+true")).unwrap();
-        assert!(matches!(filter.unwrap().value, FilterValue::Boolean(true)));
+        assert!(matches!(
+            filter,
+            Some(Filter::Comparison(Comparison {
+                value: FilterValue::Boolean(true),
+                ..
+            }))
+        ));
         let (_, filter) = list_query(
             Resource::User,
             Some("filter=userName+eW+%22%40zulip.com%22"),
         )
         .unwrap();
         assert!(
-            matches!(filter.unwrap().value, FilterValue::Text(value) if value == "%@zulip.com")
+            matches!(filter, Some(Filter::Comparison(Comparison { value: FilterValue::Text(value), .. })) if value == "%@zulip.com")
         );
         for unsupported in [
             "startIndex=0",
@@ -967,7 +1087,7 @@ mod tests {
             "count=-1",
             "count=all",
             "filter=active+eq+TRUE",
-            "filter=active+eq+true+or+active+eq+false",
+            "filter=active+eq+true+or+active",
             "filter=displayName+eq+%22Example%22",
             "filter=userName+eq+%22example%5Cpath%22",
             "attributes=id",
@@ -977,6 +1097,35 @@ mod tests {
                 "{unsupported}"
             );
         }
+    }
+
+    #[test]
+    fn composite_filters_match_django_precedence() {
+        let value =
+            r#"active eq true OR active eq false and not (name.formatted co "and (these)")"#;
+        let filter = Filter::parse(Resource::User, value).unwrap();
+        let mut parameters = Vec::new();
+        let condition = filter.condition(&mut parameters);
+        assert_eq!(parameters.len(), 3);
+        assert_eq!(
+            condition,
+            "((u.is_active = $1::boolean) OR (u.is_active = $2::boolean)) AND (NOT (u.full_name LIKE $3::text))"
+        );
+        for invalid in [
+            "not active eq false",
+            "(active eq true",
+            "active eq true)",
+            "active eq true and displayName co \"Core\"",
+        ] {
+            assert!(
+                Filter::parse(Resource::User, invalid).is_none(),
+                "{invalid}"
+            );
+        }
+        let too_deep = format!("{}active eq true{}", "(".repeat(17), ")".repeat(17));
+        assert!(Filter::parse(Resource::User, &too_deep).is_none());
+        let too_many = ["active eq false"; 17].join(" and ");
+        assert!(Filter::parse(Resource::User, &too_many).is_none());
     }
 
     #[test]
@@ -990,13 +1139,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!((page.start, page.count), (2, 4));
-        assert!(matches!(filter.value, FilterValue::Boolean(true)));
+        assert!(matches!(
+            filter,
+            Filter::Comparison(Comparison {
+                value: FilterValue::Boolean(true),
+                ..
+            })
+        ));
 
         let document = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"]}}"#);
         assert!(search_query(None, document.as_bytes()).is_none());
         let (_, filter) =
             search_query(Some("filter=active+eq+false"), document.as_bytes()).unwrap();
-        assert!(matches!(filter.value, FilterValue::Boolean(false)));
+        assert!(matches!(
+            filter,
+            Filter::Comparison(Comparison {
+                value: FilterValue::Boolean(false),
+                ..
+            })
+        ));
 
         let invalid = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":null}}"#);
         assert!(search_query(Some("filter=active+eq+false"), invalid.as_bytes()).is_none());
@@ -1102,6 +1263,22 @@ mod tests {
             (r#"userName eq "bot@fixture.test""#, 0, None),
             (r#"name.formatted eq "آزاده  احمدی""#, 1, Some("1")),
             ("active eq false", 1, Some("2")),
+            (
+                r#"active eq true or active eq false and userName eq "inactive@fixture.test""#,
+                1,
+                Some("2"),
+            ),
+            (
+                r#"active eq true or (active eq false and userName eq "inactive@fixture.test")"#,
+                3,
+                Some("1"),
+            ),
+            (
+                r#"userName eq "bot@fixture.test" or userName eq "other@fixture.test""#,
+                0,
+                None,
+            ),
+            ("not (active eq false)", 2, Some("1")),
         ] {
             let filter = Filter::parse(Resource::User, expression).unwrap();
             let body = read_users(&tx, &settings, &Page { start: 1, count: 1 }, Some(&filter))
@@ -1161,6 +1338,10 @@ mod tests {
             (r#"displayName eq "core team""#, None),
             (r#"displayName eq "Other realm""#, None),
             (r#"displayName eq "Inactive group""#, None),
+            (
+                r#"(displayName eq "Other realm" or displayName eq "Inactive group") or displayName eq "Core team""#,
+                Some("3000000001"),
+            ),
         ] {
             let filter = Filter::parse(Resource::Group, expression).unwrap();
             let (body, _) =

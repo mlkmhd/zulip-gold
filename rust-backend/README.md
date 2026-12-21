@@ -9814,10 +9814,13 @@ The same nginx includes route GET `/scim/v2/Users` and
 100 resources per page. Rust counts and selects resources in the same
 PostgreSQL statement and orders each page by resource ID. Group members
 are ordered by user ID. Rust delegates pages that exceed 10,000 group and
-member rows to Django. Rust accepts a single filter comparison for
+member rows to Django. Rust accepts filter comparisons for
 `userName`, `name.formatted` or `displayName` with a quoted string
 (`eq`, `ne`, `co`, `sw`, `ew`, `gt`, `ge`, `lt`, `le`), and for `active`
-with a boolean (`eq`, `ne`). The total and page use the same filter.
+with a boolean (`eq`, `ne`). A filter can combine up to 16 comparisons
+with `and`, `or`, `not (...)` and parentheses. As in Django, unparenthesized
+`and` and `or` associate left at equal precedence. The total and page use
+the same filter.
 
 The includes also stage `POST /scim/v2/Users/.search` with the same
 user filters. Rust accepts SearchRequest documents up to 4,096 bytes with
