@@ -424,6 +424,34 @@ mod _zulip_backend {
         Ok(())
     }
 
+    #[pyfunction]
+    fn consume_signup_confirmation(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<bool> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH claimed AS (
+                    UPDATE zulip.zerver_preregistrationuser
+                    SET status = %(used)s, created_user_id = %(user)s
+                    WHERE id = %(preregistration)s AND realm_id = %(realm)s
+                    RETURNING id
+                 ), revoked AS (
+                    UPDATE zulip.zerver_preregistrationuser AS previous
+                    SET status = %(revoked)s
+                    FROM claimed
+                    WHERE previous.id <> claimed.id AND previous.realm_id = %(realm)s
+                      AND UPPER(previous.email::text) = UPPER(%(email)s::text)
+                 )
+                 SELECT EXISTS (SELECT 1 FROM claimed)",
+                fields,
+            ),
+        )?;
+        let (claimed,): (bool,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(claimed)
+    }
+
     #[pymodule_init]
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
@@ -439,6 +467,7 @@ mod _zulip_backend {
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
+        module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         #[cfg(feature = "password-verification")]
         module.add("ARGON2_VERIFICATION_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;

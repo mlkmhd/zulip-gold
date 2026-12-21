@@ -10038,8 +10038,10 @@ confirmation rows together in one PostgreSQL statement on Django's
 connection. For multiuse invitations, the same statement carries over the
 role, default subscriptions, selected channels and groups, and welcome
 message. Django validates the form and invitation, generates the key,
-delivers the email and completes the account after confirmation. New
-organization flows use the existing Django writes.
+delivers the email and creates the account after confirmation. In that
+account transaction, Rust links the used request to the new user and
+revokes other signup requests for the same email in the organization.
+New organization setup uses the existing Django writes.
 Unset the switch and restart Django to roll back.
 
 ### Stage redirects for signed-in browsers

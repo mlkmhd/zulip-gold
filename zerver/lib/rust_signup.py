@@ -6,6 +6,7 @@ from django.db import connections, router
 from django.db.backends.utils import CursorWrapper
 from django.utils.timezone import now as timezone_now
 
+from confirmation import settings as confirmation_settings
 from confirmation.models import (
     Confirmation,
     confirmation_url,
@@ -13,7 +14,7 @@ from confirmation.models import (
     generate_key,
 )
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
-from zerver.models import MultiuseInvite, PreregistrationUser, Realm
+from zerver.models import MultiuseInvite, PreregistrationUser, Realm, UserProfile
 
 _flag = "ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE"
 _contract = "SIGNUP_CONFIRMATION_WRITE_API"
@@ -21,6 +22,11 @@ _module = load_native_contract(_flag, _contract) if environ.get(_flag) == "1" el
 _write_native: Callable[[CursorWrapper, dict[str, object]], None] | None = (
     getattr(_module, "write_signup_confirmation", None)
     if getattr(_module, _contract, None) == 2
+    else None
+)
+_consume_native: Callable[[CursorWrapper, dict[str, object]], bool] | None = (
+    getattr(_module, "consume_signup_confirmation", None)
+    if getattr(_module, "SIGNUP_CONFIRMATION_CONSUMPTION_API", None) == 1
     else None
 )
 
@@ -70,3 +76,38 @@ def try_create_signup_confirmation(
             },
         )
     return confirmation_url(key, realm, confirmation_type)
+
+
+def try_consume_signup_confirmation(
+    user: UserProfile, preregistration: PreregistrationUser
+) -> bool:
+    if (
+        _consume_native is None
+        or not is_exact_runtime_type(user, UserProfile)
+        or not is_exact_runtime_type(preregistration, PreregistrationUser)
+        or preregistration.realm_id != user.realm_id
+    ):
+        return False
+    database = router.db_for_write(PreregistrationUser, instance=preregistration)
+    if user._state.db != database or preregistration._state.db != database:
+        return False
+    connection = connections[database]
+    if connection.vendor != "postgresql":
+        return False
+
+    with connection.cursor() as cursor:
+        consumed = _consume_native(
+            cursor,
+            {
+                "preregistration": preregistration.id,
+                "realm": user.realm_id,
+                "user": user.id,
+                "email": user.delivery_email,
+                "used": confirmation_settings.STATUS_USED,
+                "revoked": confirmation_settings.STATUS_REVOKED,
+            },
+        )
+    if consumed:
+        preregistration.status = confirmation_settings.STATUS_USED
+        preregistration.created_user = user
+    return consumed

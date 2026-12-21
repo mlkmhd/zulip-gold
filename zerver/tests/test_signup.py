@@ -18,6 +18,7 @@ from django.template.response import TemplateResponse
 from django.test import Client, override_settings
 from django.utils import translation
 
+from confirmation import settings as confirmation_settings
 from confirmation.models import Confirmation, create_confirmation_link, one_click_unsubscribe_link
 from zerver.actions.create_realm import do_change_realm_subdomain, do_create_realm
 from zerver.actions.create_user import add_new_user_history, do_create_user
@@ -1874,6 +1875,29 @@ class UserSignUpTest(ZulipTestCase):
             rust_signup.try_create_signup_confirmation(email, realm)
         self.assertFalse(PreregistrationUser.objects.filter(email=email).exists())
         self.assertEqual(existing.confirmation.get().confirmation_key, key)
+
+    def test_native_signup_consumes_only_confirmations_in_the_same_realm(self) -> None:
+        native_consume = rust_signup._consume_native
+        if native_consume is None:
+            self.skipTest("Rust signup confirmation consumption is disabled")
+        email = "consume-signup@zulip.com"
+        realm = get_realm("zulip")
+        previous = create_preregistration_user(email.upper(), realm)
+        other = create_preregistration_user(email, get_realm("zephyr"))
+        other_status = other.status
+
+        with patch.object(rust_signup, "_consume_native", wraps=native_consume) as consume:
+            user = self.verify_signup(email=email)
+            assert isinstance(user, UserProfile)
+            consume.assert_called_once()
+        previous.refresh_from_db()
+        other.refresh_from_db()
+        consumed = PreregistrationUser.objects.get(email=email, realm=realm)
+        self.assertEqual(consumed.status, confirmation_settings.STATUS_USED)
+        self.assertEqual(consumed.created_user_id, user.id)
+        self.assertEqual(previous.status, confirmation_settings.STATUS_REVOKED)
+        self.assertEqual(other.status, other_status)
+        self.assertIsNone(other.created_user_id)
 
     def test_signup_redirects_to_next(self) -> None:
         email = "nextuser@zulip.com"

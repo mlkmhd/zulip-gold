@@ -42,6 +42,7 @@ from zerver.lib.exceptions import JsonableError
 from zerver.lib.internal_event_types import InternalRealmUserAddEvent
 from zerver.lib.invites import notify_invites_changed
 from zerver.lib.mention import silent_mention_syntax_for_user
+from zerver.lib.rust_signup import try_consume_signup_confirmation
 from zerver.lib.send_email import clear_scheduled_invitation_emails
 from zerver.lib.streams import can_access_stream_history
 from zerver.lib.subscription_info import bulk_get_subscriber_peer_info
@@ -327,25 +328,19 @@ def process_new_human_user(
                 ),
             )
 
-    # For the sake of tracking the history of UserProfiles,
-    # we want to tie the newly created user to the PreregistrationUser
-    # it was created from.
-    if prereg_user is not None:
-        prereg_user.status = confirmation_settings.STATUS_USED
-        prereg_user.created_user = user_profile
-        prereg_user.save(update_fields=["status", "created_user"])
-
-    # Mark any other PreregistrationUsers in the realm that are STATUS_USED as
-    # inactive so we can keep track of the PreregistrationUser we
-    # actually used for analytics.
-    if prereg_user is not None:
-        PreregistrationUser.objects.filter(
+    # Keep the PreregistrationUser that created the account for analytics and
+    # revoke the remaining signup requests for the same address in this realm.
+    if prereg_user is None or not try_consume_signup_confirmation(user_profile, prereg_user):
+        if prereg_user is not None:
+            prereg_user.status = confirmation_settings.STATUS_USED
+            prereg_user.created_user = user_profile
+            prereg_user.save(update_fields=["status", "created_user"])
+        previous_signups = PreregistrationUser.objects.filter(
             email__iexact=user_profile.delivery_email, realm=user_profile.realm
-        ).exclude(id=prereg_user.id).update(status=confirmation_settings.STATUS_REVOKED)
-    else:
-        PreregistrationUser.objects.filter(
-            email__iexact=user_profile.delivery_email, realm=user_profile.realm
-        ).update(status=confirmation_settings.STATUS_REVOKED)
+        )
+        if prereg_user is not None:
+            previous_signups = previous_signups.exclude(id=prereg_user.id)
+        previous_signups.update(status=confirmation_settings.STATUS_REVOKED)
 
     if prereg_user is not None and prereg_user.referred_by is not None:
         notify_invites_changed(user_profile.realm, changed_invite_referrer=prereg_user.referred_by)
