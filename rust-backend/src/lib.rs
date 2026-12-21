@@ -49,6 +49,9 @@ mod user_profile_cache;
 #[cfg(any(feature = "http", feature = "activity-worker"))]
 mod postgres_connection;
 
+#[cfg(feature = "http")]
+mod api_jwt_token;
+
 #[cfg(any(feature = "python", feature = "http"))]
 mod attachment_access;
 

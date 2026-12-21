@@ -17,7 +17,6 @@ pub use rate_limit::ClientIpSource;
 mod activity;
 pub mod alert_words;
 pub mod api_jwt;
-mod api_jwt_token;
 mod api_key_write;
 mod attachment_delete;
 pub mod attachment_upload;

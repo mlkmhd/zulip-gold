@@ -7,10 +7,8 @@ use axum::{
 use serde::Deserialize;
 use tokio_postgres::{Client, Error};
 
-use super::{
-    api_jwt_token::{self, Claims},
-    form::Form,
-};
+use super::form::Form;
+use crate::api_jwt_token::{self, Claims};
 
 pub(super) const PATH: &str = "/api/v1/jwt/fetch_api_key";
 pub(super) const FIELDS: &[&str] = &["token", "client", "include_profile"];
