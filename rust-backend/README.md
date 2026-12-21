@@ -9724,3 +9724,43 @@ recipient lookup, timestamp conversion and response envelope are unchanged.
 The new default does not affect bootstrap, writes or events. It falls back
 with older or absent wheels and does not override the existing explicit
 `ZULIP_RUST_DRAFT_SERIALIZATION=1` path.
+
+### Stage registration and self-hosted billing
+
+For development, export the subdomain policy with
+`./manage.py export_rust_subdomain_policy PATH`. Start `zulip-http` with
+`ZULIP_RUST_REALM_SUBDOMAIN_POLICY=PATH` and
+`ZULIP_RUST_REALM_SUBDOMAIN_HOST=localhost:9991`. Run the development proxy
+with `--rust-http-port 9997 --rust-realm-subdomain-checks localhost:9991`.
+The configured Host header must match exactly, including its port. The proxy
+selects GET and HEAD for literal slugs on the API and browser aliases. Remove
+the proxy flag to return those checks to Django.
+
+`/json/antispam_challenge` uses the native ALTCHA v1 generator when
+`ZULIP_RUST_ANTISPAM_CHALLENGE=1` and the installed extension exports the
+generator. Unset the switch and restart Django to roll back.
+Django retains its configured HMAC key, expiry, challenge list, and
+one-time consumption of solutions. A wheel without the contract uses the
+Python generator. Both generators write the same session format, so existing
+challenges remain valid until their original expiry when switching generators.
+
+On an isolated self-hosted staging host with `CORPORATE_ENABLED` and
+`ZULIP_SERVICE_PUSH_NOTIFICATIONS` both disabled, set
+`ZULIP_RUST_SELF_HOSTED_BILLING_WITHOUT_BOUNCER=1` with signed sessions,
+PostgreSQL, Redis and RabbitMQ configured. Use the matching
+`self-hosted-billing-map.conf` and `self-hosted-billing-routes.conf`
+includes. GET and HEAD on `/json/self-hosted-billing` use the authenticated
+web request path and check the current `can_manage_billing_group` in
+PostgreSQL before returning the configuration page URL. Requests without a
+supported session return to Django. Deployments using the push bouncer,
+corporate installations, and the HTML billing views use Django. Remove both
+nginx includes and unset the switch to roll back. Remove the includes before
+enabling the bouncer or corporate settings on that host.
+
+Run the billing permission fixture from `rust-backend` with
+`ZULIP_BILLING_TEST_DATABASE_URL` set to an empty local PostgreSQL database.
+The test creates its schema inside a transaction and rolls it back.
+
+```sh
+cargo test --locked --features http billing_permission_resolves_nested_groups_and_denies_guests -- --ignored
+```

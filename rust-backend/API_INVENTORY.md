@@ -33,6 +33,19 @@
 سازمان به گام ششم تعلق دارند.
 [برنامهٔ مهاجرت](MIGRATION_PLAN.md)
 
+### خانواده‌های باقی‌ماندهٔ گام پنجم
+
+| خانواده | مسیر یا محل ثبت | رفتار مرجع برای بازپخش |
+| --- | --- | --- |
+| ورود، نشست و بازیابی حساب | `/login/`، `/accounts/login/`، `/accounts/logout/`، `/accounts/password/` | انتخاب سازمان، ایجاد یا چرخش نشست، CSRF، تغییرمسیر و بازیابی رمز در `test_auth_backends` و `test_sessions` |
+| ثبت‌نام و دعوت | `/register/`، `/join/<confirmation_key>/`، `/accounts/`، `/realm/register/` و `/new/` | مصرف پیوند تأیید و چالش، ایجاد حساب یا سازمان، صف و ایمیل در `test_realm_creation` |
+| SSO و OAuth | `/accounts/login/sso/`، `/accounts/login/jwt/`، `/accounts/login/social/`، `/accounts/login/subdomain/`، مسیرهای `social_django.urls`، `/saml/metadata.xml` و callbackهای تماس | نشست و state، انتخاب backend و سازمان، رد callback نامعتبر و تغییرمسیر به کلاینت |
+| SCIM | `/scim/v2/` و مسیرهای صریح ۵۰۱ در `zproject/urls.py` | محدودیت سازمان، توکن SCIM، فیلتر و صفحه‌بندی، تغییر کاربر و گروه و عوارض جانبی در `test_scim` |
+| صفحات و مسیرهای وابسته به استقرار | صفحهٔ اصلی، صفحهٔ دسکتاپ، کاتالوگ ادغام، `/api/`، `/policies/`، صورتحساب HTML، مسیرهای شرکتی، احراز هویت دومرحله‌ای و `EXTRA_INSTALLED_APPS` | ترتیب resolver، پیشوند زبان، هدرها، قالب‌ها، تغییرمسیرها و مسیرهای شرطی در هر تنظیم استقرار |
+
+عبور آزمون‌های یک خانواده فقط همان دامنهٔ پشتیبانی‌شده را پوشش می‌دهد.
+[تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)
+
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.
 [قرارداد پایلوت](README.md#pin-direct-message-conversations-over-rust-http)
@@ -970,7 +983,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `DELETE` | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.delete_logo_backend`                                         | Rust آزمایشی با واگذاری به Django                     | —                            |
 | `GET`    | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.get_logo_backend`                                            | Rust اختیاری               | —                            |
 | `POST`   | `/api/v1/realm/logo`                               | `zerver.views.realm_logo.upload_logo`                                                 | Rust آزمایشی با واگذاری به Django                     | —                            |
-| `GET`    | `/api/v1/realm/subdomain/{subdomain}`              | `zerver.views.realm.check_subdomain_available`                                        | Django (آزمایش محدود Rust) | —                            |
+| `GET`    | `/api/v1/realm/subdomain/{subdomain}`              | `zerver.views.realm.check_subdomain_available`                                        | Rust اختیاری برای میزبان مشخص | —                         |
 | `POST`   | `/api/v1/remotes/push/e2ee/notify`                 | `zilencer.views.remote_server_send_e2ee_push_notification`                            | Django (push)              | —                            |
 | `POST`   | `/api/v1/remotes/push/notify`                      | `zilencer.views.remote_server_notify_push`                                            | Django (push)              | `intentionally_undocumented` |
 | `POST`   | `/api/v1/remotes/push/register`                    | `zilencer.views.register_remote_push_device`                                          | Django (push)              | `intentionally_undocumented` |
@@ -999,7 +1012,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 
 | مسیر                                                  | روش‌ها                   | مسیریابی                                                        |
 | ----------------------------------------------------- | ------------------------ | --------------------------------------------------------------- |
-| `/json/antispam_challenge`                            | `GET`                    | Django (مخصوص وب)                                               |
+| `/json/antispam_challenge`                            | `GET`                    | Django با تولید چالش در Rust از طریق PyO3                      |
 | `/json/attachments`                                   | `GET`                    | Rust اختیاری                                                    |
 | `/json/attachments/{attachment_id}`                   | `DELETE`                 | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/bot_storage`                                   | `DELETE`, `GET`, `PUT`   | هر سه روش در Rust اختیاری                                       |
@@ -1071,7 +1084,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/presence`                                | `GET`                    | Rust اختیاری                                                    |
 | `/json/realm/profile_fields`                          | `GET`, `PATCH`, `POST`   | `GET` در Rust اختیاری، نوشتن اختیاری با واگذاری به Django                          |
 | `/json/realm/profile_fields/{field_id}`               | `DELETE`, `PATCH`        | Rust اختیاری با واگذاری به Django                                                          |
-| `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Django (آزمایش محدود Rust)                                      |
+| `/json/realm/subdomain/{subdomain}`                   | `GET`                    | Rust اختیاری در توسعه و staging برای میزبان مشخص               |
 | `/json/realm/test_welcome_bot_custom_message`         | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
 | `/json/realm/user_settings_defaults`                  | `PATCH`                  | Rust آزمایشی با واگذاری                                        |
 | `/json/register`                                      | `POST`                   | Rust آزمایشی با واگذاری به Django                                                          |
@@ -1083,7 +1096,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/saved_snippets/{saved_snippet_id}`             | `DELETE`, `PATCH`        | Rust اختیاری                                                    |
 | `/json/scheduled_messages`                            | `GET`, `POST`            | `GET` در Rust اختیاری، `POST` آزمایشی برای پیام ساده            |
 | `/json/scheduled_messages/{scheduled_message_id}`     | `DELETE`, `PATCH`        | `DELETE` در Rust اختیاری، `PATCH` آزمایشی برای زمان، متن و مقصد |
-| `/json/self-hosted-billing`                           | `GET`                    | Django (مخصوص وب)                                               |
+| `/json/self-hosted-billing`                           | `GET`                    | Rust آزمایشی برای استقرار بدون سرویس اعلان واسط                |
 | `/json/settings`                                      | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
 | `/json/settings/display`                              | `PATCH`                  | Rust آزمایشی با واگذاری به Django |
 | `/json/settings/notifications`                        | `PATCH`                  | Rust آزمایشی با واگذاری به Django |

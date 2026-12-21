@@ -10,7 +10,7 @@ the corresponding behavior and side effects have been verified.
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases |
 | 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff |
-| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Pending                                                                  |
+| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | In progress. See [registration and billing](README.md#stage-registration-and-self-hosted-billing) |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
 
 For each supported unit, record the Python reference with error messages,
@@ -26,8 +26,9 @@ evidence and limitations in [the migration handoff](MIGRATION_HANDOFF.md).
 Phases 3 and 4 provide opt-in Rust routing for all 168 live operations
 documented in OpenAPI and 186 of 190 explicit web operations. The other
 three OpenAPI entries are documentation examples. The remaining web
-operations are signup checks and self-hosted billing in phase 5 and
-realm import status in phase 6.
+operations include signup checks and self-hosted billing in phase 5 and
+realm import status in phase 6. The phase 4 totals are the baseline for
+full parity checks.
 
 Phase 4 has opt-in workers for
 [`user_activity` and `user_activity_interval`](README.md#consume-user-activity-through-rust),
