@@ -30,7 +30,7 @@ mod group_create;
 mod group_membership;
 mod group_rename;
 mod group_write;
-mod user_name;
+mod user_patch;
 
 const USERS: &str = "/scim/v2/Users";
 const USER_SEARCH: &str = "/scim/v2/Users/.search";
@@ -225,7 +225,7 @@ async fn router_with_activity(
     }
     let mut user_resource = get(user).head(|| async { fallback() });
     if user_name_cache.is_some() {
-        user_resource = user_resource.patch(user_name::patch);
+        user_resource = user_resource.patch(user_patch::patch);
     }
     let state = Reads {
         policy_path: policy_path.to_owned(),
