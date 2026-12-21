@@ -10334,6 +10334,15 @@ full-member status, counts, billing and notifications. Custom membership
 save hooks and other database configurations use the Django writes.
 Unset the flag and restart Django to roll back.
 
+### Stage terms-of-service consent writes
+
+Set `ZULIP_RUST_USER_TERMS_WRITE=1` on Django with the `python` extension
+exporting `USER_TERMS_WRITE_API`. The terms action writes the accepted
+version and the audit entry with Rust in the current PostgreSQL transaction.
+Django validates the signed-in browser request and runs the existing user
+cache invalidation. Custom pre-save hooks and other database configurations
+use the Django write path. Unset the flag and restart Django to roll back.
+
 ### Stage anonymous login and registration pages
 
 Add `--auth-pages` when running `export_rust_public_pages` for the HTTPS

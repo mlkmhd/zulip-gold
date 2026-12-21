@@ -2284,6 +2284,13 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-explicit-scim-501-responses)
 
+## ثبت پذیرش شرایط استفاده
+
+- `POST /accounts/accept_terms/` با نشست مرورگر، CSRF و اعتبارسنجی
+  Django اجرا می‌شود. در حالت اختیاری، Rust نسخه و ممیزی را در همان
+  تراکنش PostgreSQL می‌نویسد.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-terms-of-service-consent-writes)
+
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 
 - `27c615d986` تاریخچهٔ محدودِ فهرست‌های بازنشستهٔ ancestor را به

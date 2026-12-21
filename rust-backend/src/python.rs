@@ -485,6 +485,43 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_user_terms_version(
+        cursor: &Bound<'_, PyAny>,
+        target: i32,
+        realm: i32,
+        version: Option<&str>,
+    ) -> PyResult<bool> {
+        cursor.call_method1(
+            "execute",
+            (
+                "UPDATE zulip.zerver_userprofile SET tos_version = %s
+                 WHERE id = %s AND realm_id = %s",
+                (version, target, realm),
+            ),
+        )?;
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn write_user_terms_audit(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, event_type, event_time, extra_data,
+                     backfilled)
+                 VALUES (%(realm)s, %(target)s, %(target)s, 126, %(event_time)s,
+                    jsonb_build_object('1', %(old_version)s::text, '2', %(new_version)s::text), false)",
+                fields,
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn write_role_membership(
         cursor: &Bound<'_, PyAny>,
         realm: i32,
@@ -735,6 +772,7 @@ mod _zulip_backend {
         module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;
+        module.add("USER_TERMS_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;

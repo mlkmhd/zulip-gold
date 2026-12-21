@@ -33,6 +33,7 @@ from zerver.lib.event_types import (
 from zerver.lib.i18n import get_language_name
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.rust_user_email import try_write_delivery_email, try_write_email_change_audit
+from zerver.lib.rust_user_terms import try_write_terms_version
 from zerver.lib.send_email import FromAddress, clear_scheduled_emails, send_email
 from zerver.lib.timezone import canonicalize_timezone
 from zerver.lib.types import UserProfileChangeDict
@@ -323,6 +324,8 @@ def check_change_bot_full_name(
 def do_change_tos_version(user_profile: UserProfile, tos_version: str | None) -> None:
     old_value = user_profile.tos_version
     user_profile.tos_version = tos_version
+    if try_write_terms_version(user_profile, old_value):
+        return
     user_profile.save(update_fields=["tos_version"])
     event_time = timezone_now()
     RealmAuditLog.objects.create(
