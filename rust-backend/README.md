@@ -9764,3 +9764,16 @@ The test creates its schema inside a transaction and rolls it back.
 ```sh
 cargo test --locked --features http billing_permission_resolves_nested_groups_and_denies_guests -- --ignored
 ```
+
+### Stage SCIM resource responses
+
+Set `ZULIP_RUST_SCIM_RESOURCES=1` with an extension exporting
+`SCIM_RESOURCE_API = 1` to build the standard User and Group response objects
+in Rust. Django provides the already selected user or group, metadata,
+ordered members and custom profile fields. SCIM authentication, filters,
+pagination and writes continue through django-scim2 and Django. The split-name
+configuration uses the first literal space, preserving the rest of the name.
+Unset the switch and restart Django to roll back.
+
+Run `./tools/test-backend zerver.tests.test_scim` with the switch set on a
+provisioned test instance to exercise requests through the native adapter.
