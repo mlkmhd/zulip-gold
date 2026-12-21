@@ -13,7 +13,7 @@ use axum::{
     extract::{Path as RoutePath, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use ctutils::CtEq;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,16 @@ const MAX_POLICY_BYTES: u64 = 4096;
 const MAX_GROUP_ROWS: i64 = 10_000;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 100;
+const UNSUPPORTED_ROUTES: &[&str] = &[
+    "/scim/v2/Groups/.search",
+    "/scim/v2/Me",
+    "/scim/v2/ServiceProviderConfig",
+    "/scim/v2/ResourceTypes",
+    "/scim/v2/ResourceTypes/{id}",
+    "/scim/v2/Schemas",
+    "/scim/v2/Schemas/{id}",
+    "/scim/v2/Bulk",
+];
 
 const USER_FIELDS: &str = r#"
     u.id, u.delivery_email::text, u.full_name, u.is_active, u.role,
@@ -224,13 +234,16 @@ async fn router_with_activity(
         group_writes: writes,
         user_name_cache,
     };
-    Ok(Router::new()
+    let mut routes = Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
         .route(GROUPS, groups)
         .route(USER_SEARCH, post(search_users))
         .route("/scim/v2/Users/{id}", user_resource)
-        .route("/scim/v2/Groups/{id}", group_resource)
-        .with_state(Arc::new(state)))
+        .route("/scim/v2/Groups/{id}", group_resource);
+    for path in UNSUPPORTED_ROUTES {
+        routes = routes.route(path, any(unsupported_route));
+    }
+    Ok(routes.with_state(Arc::new(state)))
 }
 
 #[derive(Clone, Copy)]
@@ -272,6 +285,42 @@ async fn group(
     headers: HeaderMap,
 ) -> Response {
     read(state, Resource::Group, id, uri, headers).await
+}
+
+async fn unsupported_route(
+    State(state): State<Arc<Reads>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    // Let Django handle encoded or normalized variants of these resource IDs.
+    if !uri
+        .path()
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.:".contains(&byte))
+    {
+        return fallback();
+    }
+    let Some((policy, db)) = state.authorize(&headers).await else {
+        return fallback();
+    };
+    let current_realm = db
+        .query_opt(
+            "SELECT 1 FROM zulip.zerver_realm
+         WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated",
+            &[
+                &policy.realm_id,
+                &policy.realm_uuid,
+                &policy.realm_subdomain,
+            ],
+        )
+        .await;
+    if !matches!(current_realm, Ok(Some(_))) {
+        return fallback();
+    }
+    log_read(uri.path(), &policy);
+    let mut response = respond(Vec::new(), &headers, "Accept-Language", None);
+    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    response
 }
 
 struct Page {

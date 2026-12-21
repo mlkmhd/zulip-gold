@@ -54,6 +54,7 @@
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
+[پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM](README.md#stage-explicit-scim-501-responses)،
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
@@ -2208,6 +2209,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   آزمون Django برابر ۲۰٫۳۲۰، با Rust و اتصال HTTP محلی ۱۱٫۹۱۵ و از
   طریق nginx روی TLS محلی ۱۴٫۰۸۱ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-profile-name-changes)
+
+## پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM
+
+- Rust پاسخ خالی ۵۰۱ را پس از تطبیق توکن و هویت فعلی سازمان برای
+  `Groups/.search`، `Me`، `ServiceProviderConfig`، `ResourceTypes`،
+  `Schemas` و `Bulk` می‌فرستد. هر ۵۶ پاسخ مرجع برای هفت روش روی HTTP
+  مستقیم و TLS برابر بودند. واگذاری با توکن نامعتبر، کوکی یا سازمان
+  غیرفعال روش، نشانی و بدنهٔ درخواست را حفظ کرد.
+- میانهٔ ۲۰ بازپخش برای کلاینت Django درون فرایند ۵٫۹۹۱، برای Rust
+  روی HTTP محلی ۱٫۴۷۰ و روی TLS محلی از طریق nginx برابر ۱۲٫۳۶۹
+  میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-explicit-scim-501-responses)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

@@ -9907,6 +9907,17 @@ viewers as Django. Changes to active accounts that send a private message,
 unique-name policies and other profile mutations use Django. Remove both
 nginx includes and unset the switch to roll back.
 
+### Stage explicit SCIM 501 responses
+
+With staged reads configured, add `scim-unsupported-map.conf` and
+`scim-unsupported-routes.conf` for the organization's HTTPS host.
+Rust returns Django's empty `application/scim+json` response with status
+501 for `Groups/.search`, `Me`, `ServiceProviderConfig`, `ResourceTypes`,
+`Schemas` and `Bulk` after checking the configured SCIM credentials and
+current organization. The `ResourceTypes` and `Schemas` routes also
+accept canonical resource IDs. Requests outside those conditions use
+Django. Remove the two includes to roll back.
+
 ### Stage public documentation permalinks
 
 The Rust listener can return the fixed redirects for anonymous GET and HEAD
