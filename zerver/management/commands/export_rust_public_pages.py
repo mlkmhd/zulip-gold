@@ -34,7 +34,16 @@ SNAPSHOT_HEADERS = {
 }
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 PLATFORMS = {"Unspecified": None, "Mozilla": "Mozilla/5.0"}
-AUTH_PATHS = ("/login/", "/accounts/login/", "/register/", "/accounts/home/")
+LOGIN_PATHS = ("/login/", "/accounts/login/")
+AUTH_PATHS = (
+    *LOGIN_PATHS,
+    "/register/",
+    "/accounts/home/",
+    "/accounts/password/reset/",
+    "/accounts/find/",
+    "/accounts/go/",
+)
+RECOVERY_STATUS_PATHS = ("/accounts/password/reset/done/", "/accounts/password/done/")
 CSRF_SLOT = b' name="csrfmiddlewaretoken" value="{{ZULIP_CSRF_TOKEN}}"'
 CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"')
 
@@ -49,7 +58,7 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
     head = Client().head(path, secure=True, headers=headers)
     is_auth_page = path in AUTH_PATHS
     dynamic_headers = {"content-length"}
-    if is_auth_page and path in AUTH_PATHS[:2]:
+    if path in LOGIN_PATHS:
         dynamic_headers.add("expires")
     contents = response.content
     repeated = repeat.content
@@ -105,7 +114,7 @@ def response_headers(response: "TestHttpResponse") -> dict[str, str]:
 def auth_page_content(response: "TestHttpResponse", path: str) -> bytes:
     name = settings.CSRF_COOKIE_NAME
     cookie = response.cookies.get(name)
-    login = path in AUTH_PATHS[:2]
+    login = path in LOGIN_PATHS
     expires = response.headers.get("Expires")
     if (
         cookie is None
@@ -205,7 +214,7 @@ class Command(ZulipBaseCommand):
                     "same_site": settings.CSRF_COOKIE_SAMESITE,
                 }
             }
-            paths.extend(AUTH_PATHS)
+            paths.extend((*AUTH_PATHS, *RECOVERY_STATUS_PATHS))
         default = Client().get("/api/", secure=True, headers={"Host": origin.netloc})
         default_language = default.headers.get("Content-Language")
         if default.status_code != 200 or default.cookies or default_language is None:

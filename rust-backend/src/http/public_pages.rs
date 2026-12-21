@@ -29,7 +29,14 @@ const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 const ROOTS: [&str; 3] = ["/api/", "/policies/", "/integrations/"];
 const CATEGORIES: &str = "/integrations/category/";
 const LOGIN: [&str; 2] = ["/login/", "/accounts/login/"];
-const SIGNUP: [&str; 2] = ["/register/", "/accounts/home/"];
+const ACCOUNT_FORMS: [&str; 5] = [
+    "/register/",
+    "/accounts/home/",
+    "/accounts/password/reset/",
+    "/accounts/find/",
+    "/accounts/go/",
+];
+const RECOVERY_STATUS: [&str; 2] = ["/accounts/password/reset/done/", "/accounts/password/done/"];
 const CSRF_FIELD: &str = " name=\"csrfmiddlewaretoken\" value=\"{{ZULIP_CSRF_TOKEN}}\"";
 
 #[derive(Deserialize)]
@@ -121,7 +128,8 @@ pub async fn router_with_browser_redirects(
         pages: PublicPages::from_snapshot(serde_json::from_slice(&raw)?)?,
     });
     let mut paths = ROOTS.to_vec();
-    paths.extend(SIGNUP);
+    paths.extend(ACCOUNT_FORMS);
+    paths.extend(RECOVERY_STATUS);
     if browser_redirects.is_none() {
         paths.extend(LOGIN);
     }
@@ -168,13 +176,14 @@ impl PublicPages {
         };
         for page in snapshot.pages {
             let login = LOGIN.contains(&page.path.as_str());
-            let auth_form = login || SIGNUP.contains(&page.path.as_str());
+            let auth_form = login || ACCOUNT_FORMS.contains(&page.path.as_str());
+            let recovery_status = RECOVERY_STATUS.contains(&page.path.as_str());
             let vary = page.headers.get("vary").map(String::as_str);
             let valid_vary = vary == Some("Accept-Language, Cookie")
                 || (auth_form && vary == Some("Cookie, Accept-Language"));
             if !(ROOTS.contains(&page.path.as_str())
                 || page.path.strip_prefix(CATEGORIES).is_some_and(valid_slug)
-                || (auth_form && pages.auth.is_some()))
+                || ((auth_form || recovery_status) && pages.auth.is_some()))
                 || page.html.matches(CSRF_FIELD).count()
                     != if login { 2 } else { usize::from(auth_form) }
                 || !valid_slug(&page.language)
@@ -352,11 +361,11 @@ async fn serve_login_or_redirect(
 
 async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let page = state.pages.select(uri, headers)?;
-    let auth = page
-        .auth_form
-        .then_some(state.pages.auth.as_ref())
-        .flatten();
-    let revision = auth.map(|auth| auth.realm_revision.as_str());
+    let revision = if page.auth_form || RECOVERY_STATUS.contains(&uri.path()) {
+        Some(state.pages.auth.as_ref()?.realm_revision.as_str())
+    } else {
+        None
+    };
     let db = state.db.client().await.ok()?;
     let pages = &state.pages;
     db.query_opt(
@@ -372,8 +381,12 @@ async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<
     )
     .await
     .ok()??;
-    if let Some(auth) = auth {
-        return auth.render(page, LOGIN.contains(&uri.path()));
+    if page.auth_form {
+        return state
+            .pages
+            .auth
+            .as_ref()?
+            .render(page, LOGIN.contains(&uri.path()));
     }
     Some((page.headers.clone(), page.html.clone()).into_response())
 }

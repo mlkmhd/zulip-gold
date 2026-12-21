@@ -10301,3 +10301,11 @@ or language and browser variants outside the snapshot. Export again and
 restart the listener after organization or deployment settings change.
 Remove the `auth-pages` nginx includes, omit `--auth-pages` and re-export
 to roll back.
+
+### Stage anonymous account recovery pages
+
+The same export and nginx includes cover the anonymous password reset
+form at `/accounts/password/reset/`, account discovery at `/accounts/find/`,
+the organization selector at `/accounts/go/`, and both password reset
+status pages. Rust issues CSRF cookies for the forms. Django processes
+submissions, sends recovery emails and validates password reset links.
