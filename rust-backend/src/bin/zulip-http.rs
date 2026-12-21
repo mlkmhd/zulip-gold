@@ -49,6 +49,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
+    let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -63,6 +64,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?;
             let app = if let Some(host) = logout_host {
                 app.merge(logout_router(&database, &host).await?)
+            } else {
+                app
+            };
+            let app = if let Some(path) = scim_reads_policy {
+                #[cfg(unix)]
+                {
+                    app.merge(
+                        _zulip_backend::http::scim_reads::router(&database, Path::new(&path))
+                            .await?,
+                    )
+                }
+                #[cfg(not(unix))]
+                {
+                    drop(path);
+                    return Err("The SCIM read pilot requires Unix".into());
+                }
             } else {
                 app
             };
@@ -154,6 +171,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Err(env::VarError::NotPresent) => {
+            if scim_reads_policy.is_some() {
+                return Err("SCIM reads require ZULIP_RUST_DATABASE_URL".into());
+            }
             if logout_host.is_some() {
                 return Err("Logout requires ZULIP_RUST_DATABASE_URL".into());
             }

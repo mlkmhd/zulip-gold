@@ -1,11 +1,16 @@
 import copy
 from collections.abc import Iterator
 from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+from stat import S_IMODE
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, TypedDict
 from unittest import mock
 
 import orjson
 from django.conf import settings
+from django.core.management import CommandError, call_command
 from typing_extensions import override
 
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
@@ -83,6 +88,37 @@ class SCIMTestCase(ZulipTestCase):
         config_dict["zulip"]["custom_profile_field_map"] = field_map
         with self.settings(SCIM_CONFIG=config_dict):
             yield
+
+
+class TestRustSCIMReadPolicy(SCIMTestCase):
+    def test_exports_the_canonical_organization_and_a_private_digest(self) -> None:
+        with TemporaryDirectory() as directory, self.settings(EXTERNAL_URI_SCHEME="https://"):
+            path = Path(directory) / "scim.json"
+            call_command("export_rust_scim_reads", str(path), "zulip")
+            self.assertEqual(S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(
+                orjson.loads(path.read_bytes()),
+                {
+                    "origin": "https://zulip.testserver",
+                    "realm_id": self.realm.id,
+                    "realm_uuid": str(self.realm.uuid),
+                    "realm_subdomain": "zulip",
+                    "client_name": "test-scim-client",
+                    "authorization_digest": list(sha256(b"Bearer token1234").digest()),
+                    "name_formatted": True,
+                },
+            )
+
+    def test_custom_resource_fields_keep_the_django_reader(self) -> None:
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(EXTERNAL_URI_SCHEME="https://"),
+            self.mock_custom_profile_field_map({"department": "customDepartment"}),
+        ):
+            path = Path(directory) / "scim.json"
+            with self.assertRaisesMessage(CommandError, "standard resource and host settings"):
+                call_command("export_rust_scim_reads", str(path), "zulip")
+            self.assertFalse(path.exists())
 
 
 class TestNonSCIMAPIAccess(SCIMTestCase):

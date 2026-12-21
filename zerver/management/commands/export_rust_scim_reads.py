@@ -1,0 +1,105 @@
+from hashlib import sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
+
+import orjson
+from django.conf import settings
+from django.core.management.base import CommandError, CommandParser
+from django.http.request import validate_host
+from typing_extensions import override
+
+from zerver.lib.management import ZulipBaseCommand
+from zerver.lib.subdomains import get_subdomain_from_hostname
+from zerver.models import Realm
+
+
+class Command(ZulipBaseCommand):
+    help = "Export the policy for a realm's standalone Rust SCIM reader."
+
+    @override
+    def add_arguments(self, parser: CommandParser) -> None:
+        parser.add_argument("output", type=Path, help="Private destination JSON file")
+        parser.add_argument("realm", help="Organization subdomain")
+
+    @override
+    def handle(self, *args: object, **options: object) -> None:
+        output = options["output"]
+        subdomain = options["realm"]
+        assert isinstance(output, Path)
+        assert isinstance(subdomain, str)
+        realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
+        config = settings.SCIM_CONFIG.get(subdomain)
+        if realm is None or config is None:
+            raise CommandError("An active SCIM organization is required")
+
+        provider = settings.SCIM_SERVICE_PROVIDER
+        expected = {
+            "USER_ADAPTER": "zerver.lib.scim.ZulipSCIMUser",
+            "GROUP_ADAPTER": "zerver.lib.scim.ZulipSCIMGroup",
+            "GROUP_MODEL": "zerver.models.groups.NamedUserGroup",
+            "GET_EXTRA_MODEL_FILTER_KWARGS_GETTER": "zerver.lib.scim.get_extra_model_filter_kwargs_getter",
+            "BASE_LOCATION_GETTER": "zerver.lib.scim.base_scim_location_getter",
+            "AUTH_CHECK_MIDDLEWARE": "zerver.middleware.ZulipSCIMAuthCheckMiddleware",
+        }
+        overrides = {
+            "USER_MODEL_GETTER",
+            "GET_OBJECT_POST_PROCESSOR_GETTER",
+            "GET_EXTRA_MODEL_EXCLUDE_KWARGS_GETTER",
+        }
+        if (
+            any(provider.get(key) != value for key, value in expected.items())
+            or not overrides.isdisjoint(provider)
+            or config.get("custom_profile_field_map")
+            or settings.AUTH_USER_MODEL != "zerver.UserProfile"
+            or settings.USE_X_FORWARDED_HOST
+            or settings.FORCE_SCRIPT_NAME is not None
+            or not settings.USE_TZ
+        ):
+            raise CommandError("Rust SCIM reads require the standard resource and host settings")
+
+        url = urlsplit(realm.url)
+        if (
+            url.scheme != "https"
+            or url.hostname is None
+            or not validate_host(url.hostname, settings.ALLOWED_HOSTS)
+            or get_subdomain_from_hostname(url.netloc) != realm.string_id
+            or realm.string_id
+            in {settings.SOCIAL_AUTH_SUBDOMAIN, settings.SELF_HOSTING_MANAGEMENT_SUBDOMAIN}
+        ):
+            raise CommandError("A canonical HTTPS SCIM organization host is required")
+
+        token = config.get("bearer_token")
+        client = config.get("scim_client_name")
+        formatted = config.get("name_formatted_included")
+        if (
+            not token
+            or not token.isascii()
+            or not token.isprintable()
+            or token.strip() != token
+            or not client
+            or not client.isprintable()
+            or not isinstance(formatted, bool)
+        ):
+            raise CommandError("SCIM requires an ASCII bearer token, client name, and name format")
+
+        policy = {
+            "origin": realm.url,
+            "realm_id": realm.id,
+            "realm_uuid": str(realm.uuid),
+            "realm_subdomain": realm.string_id,
+            "client_name": client,
+            "authorization_digest": list(sha256(f"Bearer {token}".encode("ascii")).digest()),
+            "name_formatted": formatted,
+        }
+        staged: Path | None = None
+        try:
+            with NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
+                staged = Path(temporary.name)
+                temporary.write(orjson.dumps(policy, option=orjson.OPT_APPEND_NEWLINE))
+            staged.replace(output)
+        except OSError as exc:
+            raise CommandError(f"Unable to write the SCIM read policy: {exc}") from exc
+        finally:
+            if staged is not None:
+                staged.unlink(missing_ok=True)

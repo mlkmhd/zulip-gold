@@ -174,6 +174,8 @@ mod scheduled_previews;
 mod scheduled_recipients;
 pub use scheduled_bot_alert::BotAlertConfig;
 mod scheduled_write;
+#[cfg(unix)]
+pub mod scim_reads;
 mod self_hosted_billing;
 mod session;
 pub mod single_presence;

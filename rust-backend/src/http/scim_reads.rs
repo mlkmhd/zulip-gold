@@ -1,0 +1,630 @@
+use std::{
+    error::Error,
+    fs::File,
+    io::{self, Read, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use axum::{
+    Router,
+    extract::{Path as RoutePath, State},
+    http::{HeaderMap, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use ctutils::CtEq;
+use serde::{Deserialize, Serialize};
+use serde_json::ser::{Formatter, Serializer};
+use sha2::{Digest, Sha256};
+use tokio_postgres::GenericClient;
+
+use super::{database::Database, locale::Locales, video_call_create::origin};
+
+const USERS: &str = "/scim/v2/Users";
+const GROUPS: &str = "/scim/v2/Groups";
+const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
+const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
+const MAX_POLICY_BYTES: u64 = 4096;
+const MAX_GROUP_MEMBERS: i64 = 10_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    origin: String,
+    realm_id: i32,
+    realm_uuid: String,
+    realm_subdomain: String,
+    client_name: String,
+    authorization_digest: [u8; 32],
+    name_formatted: bool,
+}
+
+impl Policy {
+    fn load(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.permissions().mode() & 0o077 != 0
+            || metadata.len() > MAX_POLICY_BYTES
+        {
+            return Err(io::Error::other("SCIM requires a private policy file"));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_POLICY_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_POLICY_BYTES {
+            return Err(io::Error::other("SCIM policy file is too large"));
+        }
+        let policy: Self = serde_json::from_slice(&bytes)?;
+        if !policy.origin.starts_with("https://")
+            || origin(&policy.origin).as_deref() != Some(&policy.origin)
+            || policy.realm_id <= 0
+            || policy.realm_uuid.is_empty()
+            || policy.client_name.is_empty()
+            || policy.client_name.chars().any(char::is_control)
+            || policy.authorization_digest == [0; 32]
+        {
+            return Err(io::Error::other("Invalid SCIM read policy"));
+        }
+        Ok(policy)
+    }
+
+    fn allows(&self, headers: &HeaderMap) -> bool {
+        let mut hosts = headers.get_all(header::HOST).iter();
+        let Some(host) = hosts.next() else {
+            return false;
+        };
+        if hosts.next().is_some()
+            || self.origin.strip_prefix("https://").map(str::as_bytes) != Some(host.as_bytes())
+        {
+            return false;
+        }
+        let mut credentials = headers.get_all(header::AUTHORIZATION).iter();
+        let Some(credential) = credentials.next() else {
+            return false;
+        };
+        let actual: [u8; 32] = Sha256::digest(credential.as_bytes()).into();
+        credentials.next().is_none() && bool::from(self.authorization_digest.ct_eq(&actual))
+    }
+}
+
+struct Reads {
+    policy_path: PathBuf,
+    database: Database,
+}
+
+pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dyn Error>> {
+    Policy::load(policy_path)?;
+    let state = Reads {
+        policy_path: policy_path.to_owned(),
+        database: Database::connect(database, true).await?,
+    };
+    Ok(Router::new()
+        .route(
+            "/scim/v2/Users/{id}",
+            get(user).head(|| async { fallback() }),
+        )
+        .route(
+            "/scim/v2/Groups/{id}",
+            get(group).head(|| async { fallback() }),
+        )
+        .with_state(Arc::new(state)))
+}
+
+#[derive(Clone, Copy)]
+enum Resource {
+    User,
+    Group,
+}
+
+impl Resource {
+    fn path(self) -> &'static str {
+        match self {
+            Self::User => USERS,
+            Self::Group => GROUPS,
+        }
+    }
+
+    fn vary(self) -> &'static str {
+        match self {
+            Self::User => "Accept-Language",
+            // Django's group adapter checks request.user when resolving the realm.
+            Self::Group => "Accept-Language, Cookie",
+        }
+    }
+}
+
+async fn user(
+    State(state): State<Arc<Reads>>,
+    RoutePath(id): RoutePath<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read(state, Resource::User, id, uri, headers).await
+}
+
+async fn group(
+    State(state): State<Arc<Reads>>,
+    RoutePath(id): RoutePath<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read(state, Resource::Group, id, uri, headers).await
+}
+
+fn fallback() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", "@zulip_django_scim_reads")],
+    )
+        .into_response()
+}
+
+async fn read(
+    state: Arc<Reads>,
+    resource: Resource,
+    raw_id: String,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(id) = raw_id.parse::<i64>() else {
+        return fallback();
+    };
+    let path = format!("{}/{}", resource.path(), id);
+    if id <= 0
+        || id.to_string() != raw_id
+        || uri.path_and_query().map(|value| value.as_str()) != Some(path.as_str())
+        || headers.contains_key(header::COOKIE)
+        || headers.contains_key(header::TRANSFER_ENCODING)
+        || headers
+            .get(header::CONTENT_LENGTH)
+            .is_some_and(|value| value != "0")
+    {
+        return fallback();
+    }
+
+    let policy_path = state.policy_path.clone();
+    let Ok(Ok(policy)) = tokio::task::spawn_blocking(move || Policy::load(&policy_path)).await
+    else {
+        return fallback();
+    };
+    if !policy.allows(&headers) {
+        return fallback();
+    }
+    let Ok(database) = state.database.client().await else {
+        return fallback();
+    };
+    let location = format!("{}{path}", policy.origin);
+    let body = match resource {
+        Resource::User => {
+            let Ok(user_id) = i32::try_from(id) else {
+                return fallback();
+            };
+            read_user(&*database, &policy, user_id, &location).await
+        }
+        Resource::Group => read_group(&*database, &policy, id, &location).await,
+    };
+    let Ok(Some(body)) = body else {
+        return fallback();
+    };
+    eprintln!(
+        "SCIM read {} {} scim-client:{:?}:realm:{}",
+        resource.path(),
+        id,
+        policy.client_name,
+        policy.realm_id
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::LOCATION, location.as_str()),
+            (header::CONTENT_TYPE, "application/scim+json"),
+            (header::CONTENT_LANGUAGE, Locales::for_request(&headers)),
+            (header::VARY, resource.vary()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Name<'a> {
+    Formatted {
+        formatted: &'a str,
+    },
+    #[serde(rename_all = "camelCase")]
+    Separate {
+        given_name: &'a str,
+        family_name: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct User<'a> {
+    schemas: [&'static str; 1],
+    id: String,
+    user_name: &'a str,
+    name: Name<'a>,
+    display_name: &'a str,
+    active: bool,
+    role: &'static str,
+    meta: UserMeta<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UserMeta<'a> {
+    resource_type: &'static str,
+    created: &'a str,
+    last_modified: &'a str,
+    location: &'a str,
+}
+
+async fn read_user(
+    database: &impl GenericClient,
+    policy: &Policy,
+    id: i32,
+    location: &str,
+) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
+    let Some(row) = database
+        .query_opt(
+            "SELECT u.delivery_email::text, u.full_name, u.is_active, u.role,
+                to_char(u.date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')
+                  || CASE WHEN EXTRACT(MICROSECONDS FROM u.date_joined)::bigint % 1000000 = 0
+                          THEN '' ELSE '.' || to_char(u.date_joined AT TIME ZONE 'UTC', 'US') END
+                  || '+00:00' AS created
+         FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+         WHERE r.id = $1 AND r.uuid::text = $2 AND r.string_id = $3
+               AND NOT r.deactivated AND u.id = $4 AND NOT u.is_bot",
+            &[
+                &policy.realm_id,
+                &policy.realm_uuid,
+                &policy.realm_subdomain,
+                &id,
+            ],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let role = match row.try_get::<_, i16>(3)? {
+        100 => "owner",
+        200 => "administrator",
+        300 => "moderator",
+        400 => "member",
+        600 => "guest",
+        _ => return Ok(None),
+    };
+    let display_name: &str = row.try_get(1)?;
+    let name = if policy.name_formatted {
+        Name::Formatted {
+            formatted: display_name,
+        }
+    } else {
+        let (given_name, family_name) = display_name.split_once(' ').unwrap_or((display_name, ""));
+        Name::Separate {
+            given_name,
+            family_name,
+        }
+    };
+    let created: &str = row.try_get(4)?;
+    Ok(Some(json(&User {
+        schemas: [USER_SCHEMA],
+        id: id.to_string(),
+        user_name: row.try_get(0)?,
+        name,
+        display_name,
+        active: row.try_get(2)?,
+        role,
+        meta: UserMeta {
+            resource_type: "User",
+            created,
+            last_modified: created,
+            location,
+        },
+    })))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Group<'a> {
+    id: String,
+    schemas: [&'static str; 1],
+    display_name: &'a str,
+    members: Vec<Member<'a>>,
+    meta: GroupMeta<'a>,
+}
+
+#[derive(Serialize)]
+struct Member<'a> {
+    value: String,
+    #[serde(rename = "$ref")]
+    reference: String,
+    display: &'a str,
+    #[serde(rename = "type")]
+    resource_type: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupMeta<'a> {
+    resource_type: &'static str,
+    location: &'a str,
+}
+
+async fn read_group(
+    database: &impl GenericClient,
+    policy: &Policy,
+    id: i64,
+    location: &str,
+) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
+    let rows = database
+        .query(
+            "SELECT g.name, member.id, member.full_name
+         FROM zulip.zerver_namedusergroup g
+         JOIN zulip.zerver_usergroup ug ON ug.id = g.usergroup_ptr_id AND ug.realm_id = g.realm_id
+         JOIN zulip.zerver_realm r ON r.id = ug.realm_id
+         LEFT JOIN LATERAL (
+             SELECT u.id, u.full_name
+             FROM zulip.zerver_usergroupmembership m
+             JOIN zulip.zerver_userprofile u ON u.id = m.user_profile_id
+             WHERE m.user_group_id = g.usergroup_ptr_id AND u.realm_id = r.id
+                   AND u.is_active AND NOT u.is_bot
+             ORDER BY u.id LIMIT $5
+         ) member ON TRUE
+         WHERE r.id = $1 AND r.uuid::text = $2 AND r.string_id = $3 AND NOT r.deactivated
+               AND g.usergroup_ptr_id = $4::bigint AND NOT g.deactivated
+         ORDER BY member.id",
+            &[
+                &policy.realm_id,
+                &policy.realm_uuid,
+                &policy.realm_subdomain,
+                &id,
+                &(MAX_GROUP_MEMBERS + 1),
+            ],
+        )
+        .await?;
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    if rows.len() as i64 > MAX_GROUP_MEMBERS {
+        return Ok(None);
+    }
+    let mut members = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let Some(user_id) = row.try_get::<_, Option<i32>>(1)? else {
+            continue;
+        };
+        members.push(Member {
+            value: user_id.to_string(),
+            reference: format!("{}{USERS}/{user_id}", policy.origin),
+            display: row.try_get(2)?,
+            resource_type: "User",
+        });
+    }
+    Ok(Some(json(&Group {
+        id: id.to_string(),
+        schemas: [GROUP_SCHEMA],
+        display_name: first.try_get(0)?,
+        members,
+        meta: GroupMeta {
+            resource_type: "Group",
+            location,
+        },
+    })))
+}
+
+// Match the django-scim2 views' default json.dumps format.
+struct DjangoJson;
+
+impl Formatter for DjangoJson {
+    fn begin_array_value<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        if first {
+            Ok(())
+        } else {
+            writer.write_all(b", ")
+        }
+    }
+
+    fn begin_object_key<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        self.begin_array_value(writer, first)
+    }
+
+    fn begin_object_value<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        writer.write_all(b": ")
+    }
+
+    fn write_string_fragment<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        fragment: &str,
+    ) -> io::Result<()> {
+        if fragment.bytes().all(|byte| byte < 0x7f) {
+            return writer.write_all(fragment.as_bytes());
+        }
+        for unit in fragment.encode_utf16() {
+            if unit < 0x7f {
+                writer.write_all(&[unit as u8])?;
+            } else {
+                write!(writer, "\\u{unit:04x}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn json(value: &impl Serialize) -> Vec<u8> {
+    let mut output = Vec::new();
+    value
+        .serialize(&mut Serializer::with_formatter(&mut output, DjangoJson))
+        .expect("SCIM resources serialize into memory");
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+    use serde_json::{Value, json};
+    use tokio_postgres::NoTls;
+
+    use super::*;
+
+    fn policy() -> Policy {
+        Policy {
+            origin: "https://zulip.testserver".to_owned(),
+            realm_id: 1,
+            realm_uuid: "ab46d97c-4746-4507-890b-4aeb53245699".to_owned(),
+            realm_subdomain: "zulip".to_owned(),
+            client_name: "fixture".to_owned(),
+            authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
+            name_formatted: false,
+        }
+    }
+
+    #[test]
+    fn credentials_are_scoped_to_the_configured_host() {
+        let policy = policy();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("zulip.testserver"));
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer fixture-secret"),
+        );
+        assert!(policy.allows(&headers));
+        headers.insert(header::HOST, HeaderValue::from_static("other.testserver"));
+        assert!(!policy.allows(&headers));
+        headers.insert(header::HOST, HeaderValue::from_static("zulip.testserver"));
+        headers.append(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer different"),
+        );
+        assert!(!policy.allows(&headers));
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer different"),
+        );
+        assert!(!policy.allows(&headers));
+    }
+
+    #[test]
+    fn django_json_uses_ascii_and_spaces() {
+        assert_eq!(
+            super::json(&["نام", "📦", "\u{7f}"].map(|name| json!({"value": name}))),
+            br#"[{"value": "\u0646\u0627\u0645"}, {"value": "\ud83d\udce6"}, {"value": "\u007f"}]"#
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty PostgreSQL database"]
+    async fn scim_reads_scope_users_groups_and_members_to_the_authorized_realm() {
+        let dsn = std::env::var("ZULIP_SCIM_READS_TEST_DATABASE_URL").unwrap();
+        let (mut client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
+        let driver = tokio::spawn(connection);
+        let tx = client.transaction().await.unwrap();
+        tx.batch_execute(
+            "CREATE SCHEMA zulip;
+             CREATE TABLE zulip.zerver_realm
+                 (id integer PRIMARY KEY, uuid uuid, string_id text, deactivated bool);
+             CREATE TABLE zulip.zerver_userprofile
+                 (id integer PRIMARY KEY, realm_id integer, delivery_email text, full_name text,
+                 is_active bool, role smallint, is_bot bool, date_joined timestamptz);
+             CREATE TABLE zulip.zerver_usergroup (id bigint PRIMARY KEY, realm_id integer);
+             CREATE TABLE zulip.zerver_namedusergroup
+                 (usergroup_ptr_id bigint PRIMARY KEY, realm_id integer, name text, deactivated bool);
+             CREATE TABLE zulip.zerver_usergroupmembership (user_group_id bigint, user_profile_id integer);
+             INSERT INTO zulip.zerver_realm VALUES
+                (1, 'ab46d97c-4746-4507-890b-4aeb53245699', 'zulip', false),
+                (2, 'ea7d0f7d-8375-43d6-9dbb-ec0592b67361', 'other', false);
+             INSERT INTO zulip.zerver_userprofile VALUES
+                (1,1,'member@fixture.test','آزاده  احمدی',true,400,false,'2024-01-02T03:04:05.001234Z'),
+                (2,1,'inactive@fixture.test','Inactive',false,400,false,'2024-01-02T03:04:05Z'),
+                (3,1,'bot@fixture.test','Bot',true,400,true,'2024-01-02T03:04:05Z'),
+                (4,2,'other@fixture.test','Another realm',true,400,false,'2024-01-02T03:04:05Z'),
+                (5,1,'guest@fixture.test','Guest',true,600,false,'2024-01-02T03:04:05Z');
+             INSERT INTO zulip.zerver_usergroup VALUES (3000000001,1),(2,2),(3,1),(4,1),(5,2);
+             INSERT INTO zulip.zerver_namedusergroup VALUES
+                (3000000001,1,'Core team',false),(2,2,'Other realm',false),(3,1,'Inactive group',true),
+                (4,1,'Empty',false),(5,1,'Conflicting realm IDs',false);
+             INSERT INTO zulip.zerver_usergroupmembership VALUES
+                (3000000001,5),(3000000001,4),(3000000001,3),(3000000001,2),(3000000001,1);",
+        ).await.unwrap();
+        let mut settings = policy();
+        let location = "https://zulip.testserver/scim/v2/Users/1";
+        let value: Value = serde_json::from_slice(
+            &read_user(&tx, &settings, 1, location)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            value["name"],
+            json!({"givenName": "آزاده", "familyName": " احمدی"})
+        );
+        assert_eq!(value["meta"]["created"], "2024-01-02T03:04:05.001234+00:00");
+        settings.name_formatted = true;
+        let value: Value = serde_json::from_slice(
+            &read_user(&tx, &settings, 2, location)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["active"], false);
+        assert_eq!(value["name"], json!({"formatted": "Inactive"}));
+        assert_eq!(value["meta"]["created"], "2024-01-02T03:04:05+00:00");
+        for id in [3, 4] {
+            assert!(
+                read_user(&tx, &settings, id, location)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let group = "https://zulip.testserver/scim/v2/Groups/3000000001";
+        let value: Value = serde_json::from_slice(
+            &read_group(&tx, &settings, 3_000_000_001, group)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        let members = value["members"].as_array().unwrap();
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0]["value"], "1");
+        assert_eq!(members[1]["value"], "5");
+        let value: Value =
+            serde_json::from_slice(&read_group(&tx, &settings, 4, group).await.unwrap().unwrap())
+                .unwrap();
+        assert_eq!(value["members"], json!([]));
+        for id in [2, 3, 5] {
+            assert!(
+                read_group(&tx, &settings, id, group)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        settings.realm_uuid = "ea7d0f7d-8375-43d6-9dbb-ec0592b67361".to_owned();
+        assert!(
+            read_user(&tx, &settings, 1, location)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.rollback().await.unwrap();
+        drop(client);
+        driver.await.unwrap().unwrap();
+    }
+}

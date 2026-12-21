@@ -9793,6 +9793,35 @@ Unset the switch and restart Django to roll back.
 Run `./tools/test-backend zerver.tests.test_scim` with the switch set on a
 provisioned test instance to exercise requests through the native adapter.
 
+### Stage individual SCIM reads
+
+Run `./manage.py export_rust_scim_reads PATH REALM` for an active
+organization with the standard SCIM settings and a canonical HTTPS host.
+The command writes a private file with a digest of the configured
+`Authorization` header. Set `ZULIP_RUST_SCIM_READS_POLICY=PATH` on `zulip-http`
+and grant its local PostgreSQL role read access to realms, profiles, named
+groups, group records and direct group memberships.
+
+Include `scim-reads-map.conf` and `scim-reads-routes.conf` in the isolated
+staging vhost, matching the realm's host in the map. Rust serves GET on
+`/scim/v2/Users/<id>` and `/scim/v2/Groups/<id>`. It binds the configured
+organization ID, UUID and subdomain in PostgreSQL. Group responses use
+active direct human members of that organization. The Rust listener logs
+successful reads with the configured SCIM client name, realm ID and resource.
+
+Django handles HEAD, writes, list and filtered requests, custom profile
+field mappings, and authentication and lookup errors. Disable the nginx
+includes before changing Django's SCIM configuration, export the updated
+policy, and re-enable the includes. Rust reads atomic policy replacements
+without a restart. Remove both nginx includes to roll back.
+
+Use `ZULIP_SCIM_READS_TEST_DATABASE_URL` with an empty local PostgreSQL
+database to run the tenant-isolation fixture.
+
+```sh
+cargo test --locked --features http scim_reads_scope_users_groups_and_members_to_the_authorized_realm -- --ignored
+```
+
 ### Stage public documentation permalinks
 
 The Rust listener can return the fixed redirects for anonymous GET and HEAD
