@@ -48,6 +48,7 @@
 [ارسال درخواست صورتحساب به سرویس اعلان](README.md#send-mobile-notifications-to-the-push-bouncer-through-rust)،
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
+[تغییرمسیر آغاز ورود از طریق SSO](README.md#stage-the-remote_user-sign-in-redirect)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads) و
@@ -2108,6 +2109,17 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   داخل فرایند Django، ۱٫۱۵۲ میلی‌ثانیه در Rust محلی و ۳٫۵۷۰ میلی‌ثانیه
   از طریق nginx محلی بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-redirects-for-signed-in-browsers)
+
+## آغاز ورود با REMOTE_USER در Rust
+
+- Rust درخواست ناشناس `GET` و `HEAD` روی `/accounts/login/start/sso/`
+  را با همان ترتیب و کدگذاری پارامترهای Django به `/accounts/login/sso/`
+  می‌فرستد. صفحهٔ ورود دسکتاپ و احراز هویت `REMOTE_USER` در Django هستند.
+- ۲۲ پاسخ با Django یکسان بودند. ۹ حالت واگذاری روی nginx و هر ۱۷ تست
+  Django مربوط به REMOTE_USER موفق بودند. میانهٔ ۲۰ تغییرمسیر در کلاینت
+  آزمون Django برابر ۲٫۶۰۷ میلی‌ثانیه، در Rust محلی ۰٫۷۶۶ و از طریق
+  nginx محلی ۳٫۵۹۹ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-the-remote_user-sign-in-redirect)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

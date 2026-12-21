@@ -9898,6 +9898,18 @@ cache operations return 503. Requests with social login state or saved
 Google Meet, Webex or Zoom credentials go to Django, as do unsupported
 requests and sessions. Remove both nginx includes to roll back.
 
+### Stage the REMOTE_USER sign-in redirect
+
+Include `remote-sso-start-map.conf` and `remote-sso-start-routes.conf` in
+the isolated staging vhost, matching the organization's HTTPS host in the
+map. Rust handles anonymous GET and HEAD on `/accounts/login/start/sso/`
+and redirects to `/accounts/login/sso/` with the same query encoding and
+repeated-parameter order as Django.
+
+Django handles the desktop sign-in page, language-prefixed routes and the
+`REMOTE_USER` authentication endpoint. Remove both nginx includes to roll
+back the initial redirect.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with

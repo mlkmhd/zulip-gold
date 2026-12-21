@@ -150,6 +150,7 @@ mod realm_settings_write;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
 mod realm_user_defaults_write;
+mod remote_sso_start;
 mod realm_write;
 mod reminder_write;
 pub mod remote_push_registration;
@@ -2096,5 +2097,6 @@ fn compatibility_router(locales: locale::Locales) -> Router {
     Router::new()
         .route("/compatibility", get(compatibility::get))
         .route(doc_permalinks::PATH, get(doc_permalinks::redirect))
+        .route(remote_sso_start::PATH, get(remote_sso_start::redirect))
         .with_state(locales)
 }
