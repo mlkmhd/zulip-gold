@@ -4,7 +4,7 @@ __revision__ = "$Id: models.py 28 2009-10-22 15:03:02Z jarek.zgoda $"
 import secrets
 from base64 import b32encode
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TypeAlias, Union, cast
 from urllib.parse import urljoin
 
@@ -136,6 +136,10 @@ def get_object_from_key(
     return obj
 
 
+def default_confirmation_expiry_date(confirmation_type: int, date_sent: datetime) -> datetime:
+    return date_sent + timedelta(days=_properties[confirmation_type].validity_in_days)
+
+
 def create_confirmation_object(
     obj: ConfirmationObjT,
     confirmation_type: int,
@@ -166,7 +170,7 @@ def create_confirmation_object(
         else:
             expiry_date = current_time + timedelta(minutes=validity_in_minutes)
     else:
-        expiry_date = current_time + timedelta(days=_properties[confirmation_type].validity_in_days)
+        expiry_date = default_confirmation_expiry_date(confirmation_type, current_time)
 
     return Confirmation.objects.create(
         content_object=obj,
