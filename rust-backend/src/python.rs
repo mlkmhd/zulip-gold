@@ -441,6 +441,33 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_realm_signup_confirmation(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH preregistration AS (
+                    INSERT INTO zulip.zerver_preregistrationrealm
+                        (email, name, string_id, org_type, default_language, data_import_metadata,
+                         status)
+                    VALUES (%(email)s, %(name)s, %(subdomain)s, %(org_type)s, %(language)s,
+                            jsonb_build_object('import_from', %(import_from)s::text), 0)
+                    RETURNING id
+                 )
+                 INSERT INTO zulip.confirmation_confirmation
+                     (content_type_id, object_id, date_sent, confirmation_key, expiry_date,
+                      realm_id, type)
+                 SELECT %(content_type)s, id, %(date_sent)s, %(key)s, %(expiry_date)s,
+                        NULL, %(confirmation_type)s FROM preregistration",
+                fields,
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn consume_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -521,6 +548,7 @@ mod _zulip_backend {
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
+        module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         #[cfg(feature = "password-verification")]

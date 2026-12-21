@@ -10120,7 +10120,10 @@ message. Django validates the form and invitation, generates the key,
 delivers the email and creates the account after confirmation. In that
 account transaction, Rust links the used request to the new user and
 revokes other signup requests for the same email in the organization.
-New organization setup uses the existing Django writes.
+For new organization requests, Rust inserts the pending organization and
+the confirmation together, including the selected language and import
+option. Django validates the form, sends the email and uses the confirmed
+request to create the organization or start an import.
 Unset the switch and restart Django to roll back.
 
 ### Stage redirects for signed-in browsers

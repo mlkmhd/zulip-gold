@@ -14,7 +14,13 @@ from confirmation.models import (
     generate_key,
 )
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
-from zerver.models import MultiuseInvite, PreregistrationUser, Realm, UserProfile
+from zerver.models import (
+    MultiuseInvite,
+    PreregistrationRealm,
+    PreregistrationUser,
+    Realm,
+    UserProfile,
+)
 
 _flag = "ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE"
 _contract = "SIGNUP_CONFIRMATION_WRITE_API"
@@ -27,6 +33,11 @@ _write_native: Callable[[CursorWrapper, dict[str, object]], None] | None = (
 _consume_native: Callable[[CursorWrapper, dict[str, object]], bool] | None = (
     getattr(_module, "consume_signup_confirmation", None)
     if getattr(_module, "SIGNUP_CONFIRMATION_CONSUMPTION_API", None) == 1
+    else None
+)
+_write_realm_native: Callable[[CursorWrapper, dict[str, object]], None] | None = (
+    getattr(_module, "write_realm_signup_confirmation", None)
+    if getattr(_module, "REALM_SIGNUP_CONFIRMATION_WRITE_API", None) == 1
     else None
 )
 
@@ -76,6 +87,47 @@ def try_create_signup_confirmation(
             },
         )
     return confirmation_url(key, realm, confirmation_type)
+
+
+def try_create_realm_signup_confirmation(
+    email: str,
+    name: str,
+    subdomain: str,
+    org_type: int,
+    language: str,
+    import_from: str,
+) -> str | None:
+    if _write_realm_native is None:
+        return None
+    database = router.db_for_write(PreregistrationRealm)
+    if database != router.db_for_write(Confirmation):
+        return None
+    connection = connections[database]
+    if connection.vendor != "postgresql":
+        return None
+
+    key = generate_key()
+    date_sent = timezone_now()
+    confirmation_type = Confirmation.NEW_REALM_USER_REGISTRATION
+    content_type = ContentType.objects.db_manager(database).get_for_model(PreregistrationRealm)
+    with connection.cursor() as cursor:
+        _write_realm_native(
+            cursor,
+            {
+                "email": email,
+                "name": name,
+                "subdomain": subdomain,
+                "org_type": org_type,
+                "language": language,
+                "import_from": import_from,
+                "key": key,
+                "content_type": content_type.id,
+                "date_sent": date_sent,
+                "confirmation_type": confirmation_type,
+                "expiry_date": default_confirmation_expiry_date(confirmation_type, date_sent),
+            },
+        )
+    return confirmation_url(key, None, confirmation_type)
 
 
 def try_consume_signup_confirmation(

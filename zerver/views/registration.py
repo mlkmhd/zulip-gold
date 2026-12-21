@@ -83,7 +83,10 @@ from zerver.lib.pysa import mark_sanitized
 from zerver.lib.queue import high_latency_queue_name, queue_json_publish_rollback_unsafe
 from zerver.lib.rate_limiter import rate_limit_request_by_ip, readable_expiry_string_for_html
 from zerver.lib.response import json_success
-from zerver.lib.rust_signup import try_create_signup_confirmation
+from zerver.lib.rust_signup import (
+    try_create_realm_signup_confirmation,
+    try_create_signup_confirmation,
+)
 from zerver.lib.send_email import EmailNotDeliveredError, FromAddress, send_email
 from zerver.lib.sessions import get_expirable_session_var
 from zerver.lib.subdomains import get_subdomain
@@ -1184,7 +1187,7 @@ def prepare_realm_activation_url(
     default_language: str,
     import_form: str,
 ) -> str:
-    prereg_realm = create_preregistration_realm(
+    activation_url = try_create_realm_signup_confirmation(
         email,
         realm_name,
         string_id,
@@ -1192,9 +1195,13 @@ def prepare_realm_activation_url(
         default_language,
         import_form,
     )
-    activation_url = create_confirmation_link(
-        prereg_realm, Confirmation.NEW_REALM_USER_REGISTRATION, no_associated_realm_object=True
-    )
+    if activation_url is None:
+        prereg_realm = create_preregistration_realm(
+            email, realm_name, string_id, org_type, default_language, import_form
+        )
+        activation_url = create_confirmation_link(
+            prereg_realm, Confirmation.NEW_REALM_USER_REGISTRATION, no_associated_realm_object=True
+        )
 
     if settings.DEVELOPMENT:
         session["confirmation_key"] = {"confirmation_key": activation_url.split("/")[-1]}
