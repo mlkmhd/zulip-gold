@@ -532,6 +532,11 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn encode_oauth_authorization_query(parameters: Vec<(String, String)>) -> String {
+        crate::url_fragments::encode_oauth_authorization_query(&parameters)
+    }
+
+    #[pyfunction]
     fn verify_django_hs256_email(
         token: &Bound<'_, PyString>,
         key: &[u8],
@@ -732,6 +737,7 @@ mod _zulip_backend {
         module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
+        module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;

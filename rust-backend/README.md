@@ -10119,6 +10119,16 @@ identity provider slugs. Django handles the provider handshake, callbacks,
 desktop and mobile cases. Remove the two nginx includes and unset the
 switch to roll back.
 
+### Stage provider OAuth authorization queries
+
+Set `ZULIP_RUST_OAUTH_AUTHORIZATION_QUERY=1` on Django with the `python`
+extension exporting `OAUTH_AUTHORIZATION_QUERY_API`. Rust encodes the
+authorization query for standard GitHub, Google, GitLab and Discord
+redirects. The provider library prepares state, scope, callback URL and
+provider-specific options, and validates callbacks. Custom provider
+implementations, existing authorization query strings and specialized
+option types use the Python serializer. Unset the switch to roll back.
+
 ### Stage public SAML metadata
 
 Run `export_rust_public_settings --saml-metadata` and load the resulting

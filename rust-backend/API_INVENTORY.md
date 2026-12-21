@@ -58,6 +58,7 @@
 [تغییرمسیر دسکتاپ برای بازدید ناشناس](README.md#stage-anonymous-desktop-sign-in)،
 [تغییرمسیر آغاز ورود از طریق SSO](README.md#stage-the-remote_user-sign-in-redirect)،
 [تغییرمسیر آغاز ورود و ثبت‌نام OAuth](README.md#stage-oauth-sign-in-and-signup-redirects)،
+[کدگذاری پرس‌وجوی مجوز ارائه‌دهندگان OAuth](README.md#stage-provider-oauth-authorization-queries)،
 [فرادادهٔ عمومی SAML](README.md#stage-public-saml-metadata)،
 [مصرف وضعیت ورود بین زیردامنه‌ها](README.md#stage-external-login-state-consumption)،
 [بررسی ادعای ایمیل در JWT](README.md#stage-hs256-email-claim-verification)،

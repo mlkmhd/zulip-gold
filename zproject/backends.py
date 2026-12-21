@@ -59,6 +59,7 @@ from social_core.backends.discord import DiscordOAuth2
 from social_core.backends.github import GithubOAuth2, GithubOrganizationOAuth2, GithubTeamOAuth2
 from social_core.backends.gitlab import GitLabOAuth2
 from social_core.backends.google import GoogleOAuth2
+from social_core.backends.oauth import BaseOAuth2
 from social_core.backends.open_id_connect import OpenIdConnectAuth
 from social_core.backends.saml import SAMLAuth, SAMLIdentityProvider
 from social_core.exceptions import (
@@ -95,10 +96,11 @@ from zerver.lib.dev_ldap_directory import init_fakeldap
 from zerver.lib.email_validation import email_allowed_for_realm, validate_email_not_already_in_realm
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.mobile_auth_otp import is_valid_otp
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rate_limiting
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
+from zerver.lib.rust_oauth_start import try_authorization_url
 from zerver.lib.sessions import delete_user_sessions
 from zerver.lib.subdomains import get_subdomain
 from zerver.lib.types import ProfileDataElementUpdateDict
@@ -3046,6 +3048,27 @@ class SocialAuthMixin(ZulipAuthMixin, ExternalAuthMethod, BaseAuth):
     # Thus for readability of code, we want to name this standard_relay_params, as a distinct
     # concept.
     standard_relay_params = [*settings.SOCIAL_AUTH_FIELDS_STORED_IN_SESSION]
+
+    @override
+    def auth_url(self) -> str:
+        provider_auth_url = super().auth_url
+        if (
+            isinstance(self, BaseOAuth2)
+            and getattr(provider_auth_url, "__func__", None) is BaseOAuth2.auth_url
+            and any(
+                is_exact_runtime_type(self, backend)
+                for backend in (
+                    GitHubAuthBackend,
+                    GoogleAuthBackend,
+                    GitLabAuthBackend,
+                    DiscordAuthBackend,
+                )
+            )
+        ):
+            url = try_authorization_url(self)
+            if url is not None:
+                return url
+        return provider_auth_url()
 
     @override
     def auth_complete(

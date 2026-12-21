@@ -1,5 +1,36 @@
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
+#[cfg(feature = "python")]
+pub(crate) fn encode_oauth_authorization_query(parameters: &[(String, String)]) -> String {
+    let mut query = String::new();
+    for (name, value) in parameters {
+        if !query.is_empty() {
+            query.push('&');
+        }
+        push_form_component(&mut query, name);
+        query.push('=');
+        push_form_component(&mut query, value);
+    }
+    query
+}
+
+#[cfg(feature = "python")]
+fn push_form_component(query: &mut String, value: &str) {
+    for byte in value.bytes() {
+        match byte {
+            b' ' => query.push('+'),
+            byte if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') => {
+                query.push(char::from(byte));
+            }
+            byte => {
+                query.push('%');
+                query.push(char::from(HEX[usize::from(byte >> 4)]));
+                query.push(char::from(HEX[usize::from(byte & 0xF)]));
+            }
+        }
+    }
+}
+
 pub(crate) fn encode_hash_component(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -121,6 +152,20 @@ pub(crate) fn encode_user_slug_ascii(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "python")]
+    #[test]
+    fn encodes_oauth_parameters_in_provider_order() {
+        let parameters = [
+            ("state".to_owned(), "fixture-123".to_owned()),
+            ("hint".to_owned(), "a+b ~* سلام".to_owned()),
+            ("scope".to_owned(), String::new()),
+        ];
+        assert_eq!(
+            encode_oauth_authorization_query(&parameters),
+            "state=fixture-123&hint=a%2Bb+~%2A+%D8%B3%D9%84%D8%A7%D9%85&scope="
+        );
+    }
 
     #[test]
     fn formats_group_members_without_slug_decorations() {
