@@ -9819,11 +9819,18 @@ member rows to Django. Rust accepts a single filter comparison for
 (`eq`, `ne`, `co`, `sw`, `ew`, `gt`, `ge`, `lt`, `le`), and for `active`
 with a boolean (`eq`, `ne`). The total and page use the same filter.
 
-Django handles HEAD, writes, other filter expressions, custom profile
-field mappings, and authentication and lookup errors. Disable the nginx
-includes before changing Django's SCIM configuration, export the updated
-policy, and re-enable the includes. Rust reads atomic policy replacements
-without a restart. Remove both nginx includes to roll back.
+The includes also stage `POST /scim/v2/Users/.search` with the same
+user filters. Rust accepts SearchRequest documents up to 4,096 bytes with
+`Content-Type: application/scim+json` or `application/json`. The JSON
+`filter` takes precedence over the query parameter, and pagination comes
+from the query string as it does in Django. The response includes the
+canonical search URL in `Location`.
+
+Django handles HEAD, writes, group search, other filter expressions,
+custom profile field mappings, and authentication and lookup errors.
+Disable the nginx includes before changing Django's SCIM configuration,
+export the updated policy, and re-enable the includes. Rust reads atomic
+policy replacements without a restart. Remove both nginx includes to roll back.
 
 Use `ZULIP_SCIM_READS_TEST_DATABASE_URL` with an empty local PostgreSQL
 database to run the tenant-isolation fixture.

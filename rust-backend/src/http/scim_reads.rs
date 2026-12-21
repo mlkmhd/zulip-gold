@@ -9,10 +9,11 @@ use std::{
 
 use axum::{
     Router,
-    extract::{Path as RoutePath, State},
+    body::to_bytes,
+    extract::{Path as RoutePath, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use ctutils::CtEq;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,9 @@ use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 use super::{database::Database, form::Form, locale::Locales, video_call_create::origin};
 
 const USERS: &str = "/scim/v2/Users";
+const USER_SEARCH: &str = "/scim/v2/Users/.search";
+const SEARCH_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:SearchRequest";
+const MAX_SEARCH_BYTES: usize = 4096;
 const GROUPS: &str = "/scim/v2/Groups";
 const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
 const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
@@ -106,12 +110,7 @@ struct Reads {
 
 impl Reads {
     async fn authorize(&self, headers: &HeaderMap) -> Option<(Policy, Arc<Client>)> {
-        if headers.contains_key(header::COOKIE)
-            || headers.contains_key(header::TRANSFER_ENCODING)
-            || headers
-                .get(header::CONTENT_LENGTH)
-                .is_some_and(|value| value != "0")
-        {
+        if headers.contains_key(header::COOKIE) || headers.contains_key(header::TRANSFER_ENCODING) {
             return None;
         }
         let policy_path = self.policy_path.clone();
@@ -135,6 +134,7 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
     Ok(Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
         .route(GROUPS, get(list_groups).head(|| async { fallback() }))
+        .route(USER_SEARCH, post(search_users))
         .route(
             "/scim/v2/Users/{id}",
             get(user).head(|| async { fallback() }),
@@ -312,19 +312,77 @@ impl Filter {
     }
 }
 
-fn list_query(resource: Resource, query: Option<&str>) -> Option<(Page, Option<Filter>)> {
+fn page_form(query: Option<&str>) -> Option<Form> {
     let form = Form::from_query(query).ok()?;
-    if !form
-        .ignored_parameters(&["startIndex", "count", "filter"])
+    form.ignored_parameters(&["startIndex", "count", "filter"])
         .is_empty()
-    {
-        return None;
-    }
+        .then_some(form)
+}
+
+fn list_query(resource: Resource, query: Option<&str>) -> Option<(Page, Option<Filter>)> {
+    let form = page_form(query)?;
     let filter = match form.value("filter") {
         None | Some("") => None,
         Some(value) => Some(Filter::parse(resource, value)?),
     };
     Some((Page::parse(&form)?, filter))
+}
+
+fn read_body_is_empty(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_LENGTH)
+        .is_none_or(|value| value == "0")
+}
+
+fn search_query(query: Option<&str>, body: &[u8]) -> Option<(Page, Filter)> {
+    let form = page_form(query)?;
+    let data: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let fields = data.as_object()?;
+    if fields
+        .keys()
+        .any(|key| !matches!(key.as_str(), "schemas" | "filter" | "startIndex" | "count"))
+    {
+        return None;
+    }
+    let schemas = fields.get("schemas")?.as_array()?;
+    if schemas.len() != 1 || schemas[0].as_str() != Some(SEARCH_SCHEMA) {
+        return None;
+    }
+    let expression = match fields.get("filter") {
+        Some(expression) => expression.as_str()?,
+        None => form.value("filter")?,
+    };
+    Some((
+        Page::parse(&form)?,
+        Filter::parse(Resource::User, expression)?,
+    ))
+}
+
+async fn search_users(State(state): State<Arc<Reads>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    if parts.uri.path() != USER_SEARCH
+        || !parts
+            .headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|value| value == "application/scim+json" || value == "application/json")
+    {
+        return fallback();
+    }
+    let Some((policy, database)) = state.authorize(&parts.headers).await else {
+        return fallback();
+    };
+    let Ok(body) = to_bytes(body, MAX_SEARCH_BYTES).await else {
+        return fallback();
+    };
+    let Some((page, filter)) = search_query(parts.uri.query(), &body) else {
+        return fallback();
+    };
+    let Ok(Some(body)) = read_users(&*database, &policy, &page, Some(&filter)).await else {
+        return fallback();
+    };
+    let location = format!("{}{USER_SEARCH}", policy.origin);
+    log_read(USER_SEARCH, &policy);
+    respond(body, &parts.headers, Resource::User.vary(), Some(location))
 }
 
 async fn list_users(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderMap) -> Response {
@@ -336,7 +394,7 @@ async fn list_groups(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderM
 }
 
 async fn list(state: Arc<Reads>, resource: Resource, uri: Uri, headers: HeaderMap) -> Response {
-    if uri.path() != resource.path() {
+    if uri.path() != resource.path() || !read_body_is_empty(&headers) {
         return fallback();
     }
     let Some((page, filter)) = list_query(resource, uri.query()) else {
@@ -354,13 +412,15 @@ async fn list(state: Arc<Reads>, resource: Resource, uri: Uri, headers: HeaderMa
     let Ok(Some((body, vary))) = response else {
         return fallback();
     };
-    eprintln!(
-        "SCIM read {} scim-client:{:?}:realm:{}",
-        resource.path(),
-        policy.client_name,
-        policy.realm_id
-    );
+    log_read(resource.path(), &policy);
     respond(body, &headers, vary, None)
+}
+
+fn log_read(path: &str, policy: &Policy) {
+    eprintln!(
+        "SCIM read {path} scim-client:{:?}:realm:{}",
+        policy.client_name, policy.realm_id
+    );
 }
 
 fn fallback() -> Response {
@@ -384,6 +444,7 @@ async fn read(
     let path = format!("{}/{}", resource.path(), id);
     if id <= 0
         || id.to_string() != raw_id
+        || !read_body_is_empty(&headers)
         || uri.path_and_query().map(|value| value.as_str()) != Some(path.as_str())
     {
         return fallback();
@@ -916,6 +977,30 @@ mod tests {
                 "{unsupported}"
             );
         }
+    }
+
+    #[test]
+    fn search_uses_the_body_filter_and_query_pagination() {
+        let document = format!(
+            r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":"active eq true","startIndex":7,"count":23}}"#
+        );
+        let (page, filter) = search_query(
+            Some("filter=active+eq+false&startIndex=2&count=4"),
+            document.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!((page.start, page.count), (2, 4));
+        assert!(matches!(filter.value, FilterValue::Boolean(true)));
+
+        let document = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"]}}"#);
+        assert!(search_query(None, document.as_bytes()).is_none());
+        let (_, filter) =
+            search_query(Some("filter=active+eq+false"), document.as_bytes()).unwrap();
+        assert!(matches!(filter.value, FilterValue::Boolean(false)));
+
+        let invalid = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":null}}"#);
+        assert!(search_query(Some("filter=active+eq+false"), invalid.as_bytes()).is_none());
+        assert!(search_query(None, br#"{"schemas":[],"filter":"active eq false"}"#).is_none());
     }
 
     #[tokio::test]
