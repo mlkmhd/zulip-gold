@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio_postgres::{Client, Error, Transaction};
+use tokio_postgres::{Client, Error, Row, Transaction};
 
 use super::{
     api_key_write::CacheManifest,
@@ -44,6 +44,11 @@ pub(super) struct Prepared<'a> {
     pub events: Vec<(Vec<i32>, Value)>,
 }
 
+pub(super) struct DeactivatedUser {
+    pub cache: UserCache,
+    pub events: Vec<(Vec<i32>, Value)>,
+}
+
 pub(super) async fn prepare<'tx>(
     transaction: Transaction<'tx>,
     actor: i32,
@@ -62,7 +67,7 @@ pub(super) async fn prepare<'tx>(
     };
     let is_bot = matches!(target, Target::Bot(_));
     let Some(row) = tx.query_opt(
-        "SELECT u.email,u.delivery_email,u.api_key,u.role,g.name AS workplace_role,
+        "SELECT u.id,u.is_bot,u.email,u.delivery_email,u.api_key,u.role,g.name AS workplace_role,
                 r.workplace_users_group_id
          FROM zulip.zerver_userprofile u
          JOIN zulip.zerver_realm r ON r.id=u.realm_id
@@ -78,14 +83,6 @@ pub(super) async fn prepare<'tx>(
          FOR NO KEY UPDATE OF u",
         &[&id,&realm,&actor,&is_bot,&write.is_administrator(),&write.is_owner()],
     ).await? else { return Ok(None); };
-    let email: &str = row.try_get("email")?;
-    if manifest.is_cross_realm_bot(email) {
-        return Ok(None);
-    }
-    if row.try_get::<_, i16>("role")? == 100 {
-        // Deactivation of owners involves ownership and last-owner restrictions.
-        return Ok(None);
-    }
     if matches!(target, Target::Own)
         && tx
             .query_one(
@@ -96,6 +93,34 @@ pub(super) async fn prepare<'tx>(
             .try_get::<_, i64>(0)?
             <= 1
     {
+        return Ok(None);
+    }
+    let Some(update) = apply(tx, realm, Some(actor), &row, manifest).await? else {
+        return Ok(None);
+    };
+    Ok(Some(Prepared {
+        transaction: write.transaction,
+        cache: update.cache,
+        id,
+        events: update.events,
+    }))
+}
+
+async fn apply(
+    tx: &Transaction<'_>,
+    realm: i32,
+    actor: Option<i32>,
+    row: &Row,
+    manifest: &CacheManifest,
+) -> Result<Option<DeactivatedUser>, Error> {
+    let id: i32 = row.try_get("id")?;
+    let is_bot: bool = row.try_get("is_bot")?;
+    let email: &str = row.try_get("email")?;
+    if manifest.is_cross_realm_bot(email) {
+        return Ok(None);
+    }
+    if row.try_get::<_, i16>("role")? == 100 {
+        // Deactivation of owners involves ownership and last-owner restrictions.
         return Ok(None);
     }
     let channels = user_reactivate::channels(tx, realm, id).await?;
@@ -121,7 +146,7 @@ pub(super) async fn prepare<'tx>(
                     WHERE i.id=c.object_id AND i.referred_by_id=$1))",
         &[&id],
     ).await?;
-    user_reactivate::record_audit(tx, realm, Some(write.actor), id, &row, change).await?;
+    user_reactivate::record_audit(tx, realm, actor, id, row, change).await?;
     let active_users = user_reactivate::active_users(tx, realm).await?;
     let mut events = Vec::new();
     if revoked > 0 {
@@ -148,10 +173,8 @@ pub(super) async fn prepare<'tx>(
     if is_bot {
         cache.push(format!("bot_dicts_in_realm:{realm}"));
     }
-    Ok(Some(Prepared {
-        transaction: write.transaction,
+    Ok(Some(DeactivatedUser {
         cache: UserCache::from_keys(cache),
-        id,
         events,
     }))
 }
