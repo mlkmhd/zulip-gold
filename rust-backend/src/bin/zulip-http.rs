@@ -544,6 +544,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Err(error) => return Err(error.into()),
     };
+    let app = if let Some(origin) = optional_env("ZULIP_RUST_CSP_REPORT_ORIGIN")? {
+        app.merge(_zulip_backend::http::csp_report::router(&origin)?)
+    } else {
+        app
+    };
     let listener = TcpListener::bind(address).await?;
     eprintln!("Zulip HTTP listening on {}", listener.local_addr()?);
     axum::serve(

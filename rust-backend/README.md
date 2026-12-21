@@ -10351,3 +10351,13 @@ Django's SCIM responses for empty `DELETE /scim/v2/Groups/{id}` requests.
 It returns 501 for ordinary active groups, 400 for system groups and
 404 for absent, deactivated or foreign groups. Requests with a body,
 cookies or a query string go through Django. No group changes are made.
+
+### Stage browser CSP reports
+
+Set `ZULIP_RUST_CSP_REPORT_ORIGIN` to the canonical HTTPS origin and
+enable `csp-report-map.conf` and `csp-report-routes.conf` in staging nginx.
+Rust accepts ordinary anonymous JSON `POST` requests at
+`/report/csp_violations`, logs the existing fields with the 200-character
+limit and replaces non-printable characters before logging. It delegates
+unrecognized or oversized reports to Django. Remove both includes and
+unset the switch to roll back.

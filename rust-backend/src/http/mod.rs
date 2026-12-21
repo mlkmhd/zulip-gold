@@ -46,6 +46,7 @@ mod channel_metadata;
 mod channel_send;
 mod channel_topics;
 mod compatibility;
+pub mod csp_report;
 mod doc_permalinks;
 mod csrf;
 mod custom_profile_fields;
