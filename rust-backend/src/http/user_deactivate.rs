@@ -106,6 +106,36 @@ pub(super) async fn prepare<'tx>(
     }))
 }
 
+pub(super) async fn apply_scim(
+    tx: &Transaction<'_>,
+    realm: i32,
+    id: i32,
+    manifest: &CacheManifest,
+) -> Result<Option<DeactivatedUser>, Error> {
+    let Some(row) = tx
+        .query_opt(
+            "SELECT u.id,u.is_bot,u.email,u.delivery_email,u.api_key,u.role,g.name AS workplace_role,
+                    r.workplace_users_group_id
+             FROM zulip.zerver_userprofile u
+             JOIN zulip.zerver_realm r ON r.id=u.realm_id
+             JOIN zulip.zerver_namedusergroup p ON p.usergroup_ptr_id=r.can_access_all_users_group_id
+               AND p.realm_id=r.id AND p.is_system_group AND p.name='role:everyone'
+             LEFT JOIN zulip.zerver_namedusergroup g ON g.usergroup_ptr_id=r.workplace_users_group_id
+               AND g.realm_id=r.id AND g.is_system_group
+             WHERE u.id=$1 AND r.id=$2 AND u.is_active AND NOT u.is_bot
+               AND NOT u.is_deleted AND NOT u.is_mirror_dummy
+               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile bot
+                               WHERE bot.bot_owner_id=u.id AND bot.is_bot AND bot.is_active)
+             FOR NO KEY UPDATE OF u",
+            &[&id, &realm],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    apply(tx, realm, None, &row, manifest).await
+}
+
 async fn apply(
     tx: &Transaction<'_>,
     realm: i32,

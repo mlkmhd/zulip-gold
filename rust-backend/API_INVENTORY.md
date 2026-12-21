@@ -62,6 +62,7 @@
 [پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM](README.md#stage-explicit-scim-501-responses)،
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
 [فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
+[غیرفعال‌سازی حساب SCIM](README.md#stage-scim-user-deactivation)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
@@ -2241,6 +2242,16 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   میانهٔ کاتالوگ در Django درون فرایند ۹٫۰۶۷، در Rust با HTTP محلی
   ۰٫۸۲۷ و از nginx روی TLS محلی ۶٫۵۹۴ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-anonymous-documentation-pages)
+
+## غیرفعال‌سازی حساب SCIM
+
+- Rust درخواست `PATCH` با یک عملیات `replace active` و مقدار بولی
+  `false` را برای حساب واجد شرایط اجرا می‌کند. حالت حساب و اشتراک‌ها،
+  ممیزی، نشست، دعوت، ایمیل زمان‌بندی‌شده و اعلان‌ها بررسی شدند.
+- بازپخش روی HTTP و TLS گذشت. نبود مسیر اعلان، نوشتن‌ها را قبل از
+  تغییر کش و نشست برگرداند. میانه در Django درون فرایند ۵۹٫۲۶۵، در Rust
+  روی HTTP محلی ۴۴٫۶۷۵ و روی TLS محلی ۷۱٫۳۹۵ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-user-deactivation)
 
 ## پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM
 

@@ -22,8 +22,8 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 
 use super::{
-    ActivityConfig, activity::ActivityPublisher, api_key_write::CacheManifest, database::Database,
-    form::Form, locale::Locales, video_call_create::origin,
+    ActivityConfig, SessionConfig, activity::ActivityPublisher, api_key_write::CacheManifest,
+    database::Database, form::Form, locale::Locales, session::Sessions, video_call_create::origin,
 };
 
 mod group_create;
@@ -74,6 +74,14 @@ struct Policy {
     name_formatted: bool,
     #[serde(default)]
     user_reactivation: bool,
+    #[serde(default)]
+    user_deactivation: Option<UserDeactivationPolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UserDeactivationPolicy {
+    session_cache_key_prefix: Option<String>,
 }
 
 impl Policy {
@@ -129,8 +137,19 @@ struct Reads {
     database: Database,
     write_activity: Option<ActivityPublisher>,
     group_writes: GroupWrites,
-    user_name_cache: Option<CacheManifest>,
-    user_reactivation_cache: Option<CacheManifest>,
+    users: UserWriteState,
+}
+
+#[derive(Default)]
+struct UserWriteState {
+    name_cache: Option<CacheManifest>,
+    reactivation_cache: Option<CacheManifest>,
+    deactivation: Option<UserDeactivation>,
+}
+
+struct UserDeactivation {
+    cache: CacheManifest,
+    sessions: Sessions,
 }
 
 impl Reads {
@@ -158,8 +177,7 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
         policy_path,
         None,
         GroupWrites::default(),
-        None,
-        None,
+        UserWriteState::default(),
     )
     .await
 }
@@ -169,6 +187,13 @@ pub struct GroupWrites {
     pub create: bool,
     pub rename: bool,
     pub membership: bool,
+}
+
+#[derive(Default)]
+pub struct UserWrites<'a> {
+    pub name_cache: Option<&'a Path>,
+    pub reactivation_cache: Option<&'a Path>,
+    pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
 }
 
 pub async fn router_with_group_create(
@@ -223,22 +248,47 @@ pub async fn router_with_user_writes(
     user_name_cache_path: Option<&Path>,
     user_reactivation_cache_path: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
-    let user_name_cache = user_name_cache_path.map(CacheManifest::load).transpose()?;
-    let user_reactivation_cache = user_reactivation_cache_path
-        .map(CacheManifest::load)
-        .transpose()?;
+    router_with_account_writes(
+        database,
+        policy_path,
+        activity,
+        group_writes,
+        UserWrites {
+            name_cache: user_name_cache_path,
+            reactivation_cache: user_reactivation_cache_path,
+            deactivation: None,
+        },
+    )
+    .await
+}
+
+pub async fn router_with_account_writes(
+    database: &str,
+    policy_path: &Path,
+    activity: ActivityConfig<'_>,
+    group_writes: GroupWrites,
+    users: UserWrites<'_>,
+) -> Result<Router, Box<dyn Error>> {
+    let users = UserWriteState {
+        name_cache: users.name_cache.map(CacheManifest::load).transpose()?,
+        reactivation_cache: users
+            .reactivation_cache
+            .map(CacheManifest::load)
+            .transpose()?,
+        deactivation: users
+            .deactivation
+            .map(|(cache, config)| -> Result<_, Box<dyn Error>> {
+                Ok(UserDeactivation {
+                    cache: CacheManifest::load(cache)?,
+                    sessions: Sessions::new(config)?,
+                })
+            })
+            .transpose()?,
+    };
     let activity =
         ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
             .await?;
-    router_with_activity(
-        database,
-        policy_path,
-        Some(activity),
-        group_writes,
-        user_name_cache,
-        user_reactivation_cache,
-    )
-    .await
+    router_with_activity(database, policy_path, Some(activity), group_writes, users).await
 }
 
 async fn router_with_activity(
@@ -246,13 +296,17 @@ async fn router_with_activity(
     policy_path: &Path,
     write_activity: Option<ActivityPublisher>,
     writes: GroupWrites,
-    user_name_cache: Option<CacheManifest>,
-    user_reactivation_cache: Option<CacheManifest>,
+    users: UserWriteState,
 ) -> Result<Router, Box<dyn Error>> {
     let policy = Policy::load(policy_path)?;
-    if user_reactivation_cache.is_some() && !policy.user_reactivation {
+    if users.reactivation_cache.is_some() && !policy.user_reactivation {
         return Err(
             "Export the SCIM user reactivation policy before enabling account writes".into(),
+        );
+    }
+    if users.deactivation.is_some() && policy.user_deactivation.is_none() {
+        return Err(
+            "Export the SCIM user deactivation policy before enabling account writes".into(),
         );
     }
     let mut groups = get(list_groups).head(|| async { fallback() });
@@ -264,7 +318,10 @@ async fn router_with_activity(
         group_resource = group_resource.patch(group_write::patch);
     }
     let mut user_resource = get(user).head(|| async { fallback() });
-    if user_name_cache.is_some() || user_reactivation_cache.is_some() {
+    if users.name_cache.is_some()
+        || users.reactivation_cache.is_some()
+        || users.deactivation.is_some()
+    {
         user_resource = user_resource.patch(user_patch::patch);
     }
     let state = Reads {
@@ -272,8 +329,7 @@ async fn router_with_activity(
         database: Database::connect(database, write_activity.is_none()).await?,
         write_activity,
         group_writes: writes,
-        user_name_cache,
-        user_reactivation_cache,
+        users,
     };
     let mut routes = Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
@@ -1200,6 +1256,7 @@ mod tests {
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
             user_reactivation: false,
+            user_deactivation: None,
         }
     }
 

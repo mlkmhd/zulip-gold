@@ -9922,8 +9922,27 @@ eligible human account and its subscriptions, updates subscriber counts,
 records an audit entry, invalidates the profile caches, and publishes
 notifications. An already active account returns its current SCIM
 representation. Requests involving private subscriptions, anonymous group
-membership, mirrored or deleted accounts, deactivation, and other patch
-documents follow Django. Unset the switch to roll back reactivation.
+membership, mirrored or deleted accounts, and unsupported patch documents
+follow Django. Unset the switch to roll back reactivation.
+
+### Stage SCIM user deactivation
+
+Export the staging policy with `export_rust_scim_reads --user-deactivation`
+and set `ZULIP_RUST_SCIM_USER_DEACTIVATION_CACHE_MANIFEST` to the exported
+user-profile cache manifest. Configure the Django signing key, backend
+list and cookie names as for browser logout. This stage uses standard
+database-backed sessions with one signing key, and requires billing and
+the notification bouncer to be disabled. Use `scim-user-patch-map.conf`
+and `scim-user-patch-routes.conf` before general SCIM read locations.
+
+A single `replace active` operation with boolean `false` deactivates an
+eligible account, updates subscriber counts, clears scheduled email for
+the account, expires outstanding invitation links, records an audit
+entry and clears sessions and cache entries. RabbitMQ receives the
+invitation, subscription and profile events for the supported audiences.
+Owners, users with active owned bots, accounts with private subscriptions,
+and organizations with restricted profile visibility use Django. Remove
+the switch to roll back deactivation.
 
 ### Stage explicit SCIM 501 responses
 

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use axum::{
     body::to_bytes,
@@ -14,6 +14,7 @@ use super::{
     read_user, respond,
 };
 use crate::http::{
+    user_deactivate,
     user_name_write::{supported_name, write_name},
     user_reactivate,
 };
@@ -22,7 +23,7 @@ const MAX_BODY_BYTES: usize = 4096;
 
 enum Change<'a> {
     Name(&'a str),
-    Reactivate,
+    Active(bool),
 }
 
 impl<'a> Change<'a> {
@@ -37,7 +38,7 @@ impl<'a> Change<'a> {
                 let name = supported_name(raw_name)?;
                 (raw_name.is_empty() || !name.is_empty()).then_some(Self::Name(name))
             }
-            "active" if value.as_bool() == Some(true) => Some(Self::Reactivate),
+            "active" => Some(Self::Active(value.as_bool()?)),
             _ => None,
         }
     }
@@ -77,10 +78,16 @@ pub(super) async fn patch(
     let Some(change) = Change::parse(&operation) else {
         return fallback();
     };
+    let deactivation = state
+        .users
+        .deactivation
+        .as_ref()
+        .zip(policy.user_deactivation.as_ref());
     let cache = match &change {
-        Change::Name(_) => state.user_name_cache.as_ref(),
-        Change::Reactivate if policy.user_reactivation => state.user_reactivation_cache.as_ref(),
-        Change::Reactivate => None,
+        Change::Name(_) => state.users.name_cache.as_ref(),
+        Change::Active(true) if policy.user_reactivation => state.users.reactivation_cache.as_ref(),
+        Change::Active(false) => deactivation.map(|(config, _)| &config.cache),
+        Change::Active(true) => None,
     };
     let Some(cache) = cache else {
         return fallback();
@@ -100,6 +107,7 @@ pub(super) async fn patch(
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
         return unavailable();
     };
+    let deactivating = active && matches!(change, Change::Active(false));
     let update = match change {
         Change::Name(name) => {
             let Ok(unique_names) = profile.try_get::<_, bool>("require_unique_names") else {
@@ -126,9 +134,16 @@ pub(super) async fn patch(
                 Some((keys, vec![(recipients, event)]))
             }
         }
-        Change::Reactivate if active => None,
-        Change::Reactivate => {
+        Change::Active(next) if next == active => None,
+        Change::Active(true) => {
             match user_reactivate::apply(&tx, policy.realm_id, None, id, cache).await {
+                Ok(Some(update)) => Some((update.cache, update.events)),
+                Ok(None) => return rollback(tx).await,
+                Err(_) => return unavailable(),
+            }
+        }
+        Change::Active(false) => {
+            match user_deactivate::apply_scim(&tx, policy.realm_id, id, cache).await {
                 Ok(Some(update)) => Some((update.cache, update.events)),
                 Ok(None) => return rollback(tx).await,
                 Err(_) => return unavailable(),
@@ -142,6 +157,17 @@ pub(super) async fn patch(
         Err(_) => return unavailable(),
     };
     if let Some((keys, events)) = update {
+        let session_cleanup = if deactivating {
+            let Some((config, policy)) = deactivation else {
+                return unavailable();
+            };
+            let Ok(database) = state.database.independent_client().await else {
+                return unavailable();
+            };
+            Some((database, config, policy.session_cache_key_prefix.as_deref()))
+        } else {
+            None
+        };
         let mut notifications = Vec::new();
         for (recipients, event) in events {
             if recipients.is_empty() {
@@ -159,6 +185,19 @@ pub(super) async fn patch(
             || tx.commit().await.is_err()
             || cache.invalidate(&keys).await.is_err()
         {
+            return unavailable();
+        }
+        if let Some((database, config, prefix)) = session_cleanup
+            && let Err(error) = user_deactivate::delete_sessions(
+                &database,
+                &config.sessions,
+                cache,
+                &HashSet::from([id]),
+                prefix,
+            )
+            .await
+        {
+            eprintln!("Could not clear sessions after SCIM deactivation for user {id}: {error}");
             return unavailable();
         }
         // Keep the writer guard until publication so local writes emit events in commit order.

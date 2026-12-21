@@ -67,11 +67,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
     let scim_user_reactivation_cache =
         env::var_os("ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST");
+    let scim_user_deactivation_cache =
+        env::var_os("ZULIP_RUST_SCIM_USER_DEACTIVATION_CACHE_MANIFEST");
     let scim_writes = scim_group_create
         || scim_group_rename
         || scim_group_membership
         || scim_user_name_cache.is_some()
-        || scim_user_reactivation_cache.is_some();
+        || scim_user_reactivation_cache.is_some()
+        || scim_user_deactivation_cache.is_some();
     if scim_writes && scim_reads_policy.is_none() {
         return Err("SCIM writes require ZULIP_RUST_SCIM_READS_POLICY".into());
     }
@@ -124,6 +127,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             },
                             scim_user_name_cache.as_deref().map(Path::new),
                             scim_user_reactivation_cache.as_deref().map(Path::new),
+                            scim_user_deactivation_cache.as_deref().map(Path::new),
                         )
                         .await?
                     } else {
@@ -601,6 +605,7 @@ async fn scim_write_router(
     writes: _zulip_backend::http::scim_reads::GroupWrites,
     user_name_cache: Option<&Path>,
     user_reactivation_cache: Option<&Path>,
+    user_deactivation_cache: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     use _zulip_backend::http::scim_reads;
 
@@ -608,7 +613,31 @@ async fn scim_write_router(
     let shards =
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
-    scim_reads::router_with_user_writes(
+    let mut users = scim_reads::UserWrites {
+        name_cache: user_name_cache,
+        reactivation_cache: user_reactivation_cache,
+        deactivation: None,
+    };
+    let (secret, backends, cookie_name, csrf_cookie_name);
+    if let Some(cache) = user_deactivation_cache {
+        secret = PathBuf::from(
+            env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
+                .ok_or("SCIM user deactivation requires the Django signing key")?,
+        );
+        backends = env::var("ZULIP_RUST_DJANGO_AUTH_BACKENDS")?;
+        cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
+        csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+        users.deactivation = Some((
+            cache,
+            SessionConfig {
+                secret_file: &secret,
+                backends: &backends,
+                cookie_name: &cookie_name,
+                csrf_cookie_name: &csrf_cookie_name,
+            },
+        ));
+    }
+    scim_reads::router_with_account_writes(
         database,
         policy,
         ActivityConfig {
@@ -617,8 +646,7 @@ async fn scim_write_router(
             tornado_routing_file: tornado_routing_file.as_deref(),
         },
         writes,
-        user_name_cache,
-        user_reactivation_cache,
+        users,
     )
     .await
 }

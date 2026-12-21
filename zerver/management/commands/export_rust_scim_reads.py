@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 import orjson
 from django.conf import settings
+from django.contrib.sessions.backends.cached_db import KEY_PREFIX
 from django.core.management.base import CommandError, CommandParser
 from django.http.request import validate_host
 from typing_extensions import override
@@ -26,6 +27,11 @@ class Command(ZulipBaseCommand):
             "--user-reactivation",
             action="store_true",
             help="Include the policy for staged account reactivation.",
+        )
+        parser.add_argument(
+            "--user-deactivation",
+            action="store_true",
+            help="Include the policy for staged account deactivation.",
         )
 
     @override
@@ -104,6 +110,26 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM user reactivation requires billing and the notification bouncer to be disabled"
                 )
             policy["user_reactivation"] = True
+        if options["user_deactivation"]:
+            cached_sessions = settings.SESSION_ENGINE == "zerver.lib.safe_session_cached_db"
+            if (
+                settings.BILLING_ENABLED
+                or uses_notification_bouncer()
+                or not (
+                    cached_sessions
+                    or settings.SESSION_ENGINE == "django.contrib.sessions.backends.db"
+                )
+                or settings.SESSION_SERIALIZER
+                != "django.contrib.sessions.serializers.JSONSerializer"
+                or settings.SECRET_KEY_FALLBACKS
+            ):
+                raise CommandError(
+                    "Rust SCIM user deactivation requires standard database sessions, a single signing key, "
+                    "and billing and the notification bouncer to be disabled"
+                )
+            policy["user_deactivation"] = {
+                "session_cache_key_prefix": KEY_PREFIX if cached_sessions else None,
+            }
         staged: Path | None = None
         try:
             with NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
