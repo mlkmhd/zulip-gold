@@ -138,40 +138,53 @@ impl Change {
         if eligible != ids {
             return Ok(None);
         }
-        let (op, event_type): (_, i16) = if self.add {
-            transaction
-                .execute(
-                    "INSERT INTO zulip.zerver_usergroupmembership(user_group_id, user_profile_id)
-                 SELECT $1, id FROM unnest($2::integer[]) AS id",
-                    &[&self.group, &ids],
-                )
+        let event =
+            change_direct_members(&transaction, realm, self.group, Some(actor), &ids, self.add)
                 .await?;
-            ("add_members", 703)
-        } else {
-            transaction.execute(
-                "DELETE FROM zulip.zerver_usergroupmembership WHERE user_group_id=$1 AND user_profile_id=ANY($2)",
-                &[&self.group, &ids],
-            ).await?;
-            ("remove_members", 704)
-        };
-        transaction.execute(
-            "WITH event_time AS (SELECT clock_timestamp() AS ts)
-             INSERT INTO zulip.zerver_realmauditlog
-               (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled, modified_user_group_id, modified_user_id)
-             SELECT $1, $2, $3, ts, '{}'::jsonb, false, $4, id FROM event_time CROSS JOIN unnest($5::integer[]) AS id",
-            &[&realm, &actor, &event_type, &self.group, &ids],
-        ).await?;
         let recipients = transaction.query(
             "SELECT id FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active ORDER BY id",
             &[&realm],
         ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
-        let event = json!({"type":"user_group", "op":op, "group_id":self.group, "user_ids":ids});
         Ok(Some(Prepared {
             transaction,
             event,
             recipients,
         }))
     }
+}
+
+pub(super) async fn change_direct_members(
+    transaction: &Transaction<'_>,
+    realm: i32,
+    group: i64,
+    actor: Option<i32>,
+    ids: &[i32],
+    add: bool,
+) -> Result<Value, Error> {
+    let (op, event_type): (_, i16) = if add {
+        transaction
+            .execute(
+                "INSERT INTO zulip.zerver_usergroupmembership(user_group_id, user_profile_id)
+             SELECT $1, id FROM unnest($2::integer[]) AS id",
+                &[&group, &ids],
+            )
+            .await?;
+        ("add_members", 703)
+    } else {
+        transaction.execute(
+            "DELETE FROM zulip.zerver_usergroupmembership WHERE user_group_id=$1 AND user_profile_id=ANY($2)",
+            &[&group, &ids],
+        ).await?;
+        ("remove_members", 704)
+    };
+    transaction.execute(
+        "WITH event_time AS (SELECT clock_timestamp() AS ts)
+         INSERT INTO zulip.zerver_realmauditlog
+           (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled, modified_user_group_id, modified_user_id)
+         SELECT $1, $2, $3, ts, '{}'::jsonb, false, $4, id FROM event_time CROSS JOIN unnest($5::integer[]) AS id",
+        &[&realm, &actor, &event_type, &group, &ids],
+    ).await?;
+    Ok(json!({"type":"user_group", "op":op, "group_id":group, "user_ids":ids}))
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
