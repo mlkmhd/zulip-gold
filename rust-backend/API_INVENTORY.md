@@ -82,6 +82,7 @@
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
 [تغییر نام و عضویت در یک درخواست PUT گروه SCIM](README.md#stage-scim-group-replacement)،
 [صفحات عمومی مستندات](README.md#stage-anonymous-documentation-pages)،
+[صفحه‌های منفرد API، سیاست‌ها و ادغام](README.md#stage-individual-documentation-articles)،
 [دریافت گزارش‌های سیاست امنیت محتوا از مرورگر](README.md#stage-browser-csp-reports)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)

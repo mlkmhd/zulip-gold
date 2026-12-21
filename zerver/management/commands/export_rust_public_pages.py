@@ -44,6 +44,7 @@ AUTH_PATHS = (
     "/accounts/go/",
 )
 RECOVERY_STATUS_PATHS = ("/accounts/password/reset/done/", "/accounts/password/done/")
+ARTICLE_PATH = re.compile(r"/(?:api|policies|integrations)/[A-Za-z0-9_-]{1,100}")
 CSRF_SLOT = b' name="csrfmiddlewaretoken" value="{{ZULIP_CSRF_TOKEN}}"'
 CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"')
 
@@ -152,6 +153,9 @@ class Command(ZulipBaseCommand):
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument("--language", action="append", help="Language to export (repeatable)")
         parser.add_argument(
+            "--article", action="append", help="Public article path to export (repeatable)"
+        )
+        parser.add_argument(
             "--auth-pages", action="store_true", help="Include anonymous login and signup forms"
         )
 
@@ -160,9 +164,11 @@ class Command(ZulipBaseCommand):
         output = options["output"]
         subdomain = options["realm"]
         requested_languages = options["language"]
+        requested_articles = options["article"]
         assert isinstance(output, Path)
         assert isinstance(subdomain, str)
         assert requested_languages is None or isinstance(requested_languages, list)
+        assert requested_articles is None or isinstance(requested_articles, list)
         languages = list(dict.fromkeys(requested_languages or [settings.LANGUAGE_CODE]))
         realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
         if realm is None:
@@ -184,6 +190,10 @@ class Command(ZulipBaseCommand):
 
         paths = ["/api/", "/policies/", "/integrations/"]
         paths += [f"/integrations/category/{slug}" for slug in sorted(CATEGORIES)]
+        articles = list(dict.fromkeys(requested_articles or []))
+        if any(ARTICLE_PATH.fullmatch(article) is None for article in articles):
+            raise CommandError("Each article requires a public API, policy or integration path")
+        paths.extend(articles)
         auth = {}
         if options["auth_pages"]:
             name = settings.CSRF_COOKIE_NAME
@@ -238,7 +248,7 @@ class Command(ZulipBaseCommand):
             option=orjson.OPT_APPEND_NEWLINE,
         )
         if len(snapshot) > MAX_SNAPSHOT_BYTES:
-            raise CommandError("The page snapshot is too large; export fewer languages")
+            raise CommandError("The page snapshot is too large; export fewer languages or articles")
 
         staged: Path | None = None
         try:

@@ -136,12 +136,14 @@ pub async fn router_with_browser_redirects(
     let routes = paths.into_iter().fold(Router::new(), |router, path| {
         router.route(path, get(serve).fallback(fallback))
     });
-    let routes = routes
-        .route(
-            &format!("{CATEGORIES}{{slug}}"),
-            get(serve).fallback(fallback),
-        )
-        .with_state(Arc::clone(&state));
+    let routes = routes.route(
+        &format!("{CATEGORIES}{{slug}}"),
+        get(serve).fallback(fallback),
+    );
+    let routes = ROOTS.into_iter().fold(routes, |router, root| {
+        router.route(&format!("{root}{{article}}"), get(serve).fallback(fallback))
+    });
+    let routes = routes.with_state(Arc::clone(&state));
     Ok(match browser_redirects {
         Some(browser) if state.pages.auth.is_some() => routes.merge(browser.route_layer(
             middleware::from_fn_with_state(state, serve_login_or_redirect),
@@ -183,6 +185,7 @@ impl PublicPages {
                 || (auth_form && vary == Some("Cookie, Accept-Language"));
             if !(ROOTS.contains(&page.path.as_str())
                 || page.path.strip_prefix(CATEGORIES).is_some_and(valid_slug)
+                || valid_article(&page.path)
                 || ((auth_form || recovery_status) && pages.auth.is_some()))
                 || page.html.matches(CSRF_FIELD).count()
                     != if login { 2 } else { usize::from(auth_form) }
@@ -332,6 +335,17 @@ fn valid_slug(slug: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         })
+}
+
+fn valid_article(path: &str) -> bool {
+    ROOTS.into_iter().any(|root| {
+        path.strip_prefix(root).is_some_and(|article| {
+            (1..=100).contains(&article.len())
+                && article
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+    })
 }
 
 async fn serve(State(state): State<Arc<StateData>>, uri: Uri, headers: HeaderMap) -> Response {

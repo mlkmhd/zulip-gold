@@ -10018,6 +10018,16 @@ Export again and restart the listener when deploying new frontend assets,
 documentation, or settings used by the pages. Remove both nginx includes
 to roll back.
 
+### Stage individual documentation articles
+
+Add one `--article` argument per public API, policy or integration path
+when running `export_rust_public_pages`, for example `--article
+/api/changelog` or `--article /integrations/github`. Enable the
+`public-articles` nginx includes alongside the public pages includes.
+Rust serves the exported anonymous variants. Unexported articles,
+customized requests and authenticated visits go to Django. Remove both
+`public-articles` includes to roll back.
+
 ### Stage legacy documentation redirects
 
 Django and Rust share `zerver/lib/documentation_redirects.json` for the
