@@ -39,6 +39,7 @@ from zerver.actions.users import (
     do_delete_user,
     do_delete_user_preserving_messages,
 )
+from zerver.lib import rust_account_creation, rust_signup
 from zerver.lib.avatar import avatar_url, get_avatar_field, get_gravatar_url
 from zerver.lib.bulk_create import create_users
 from zerver.lib.create_user import copy_default_settings
@@ -1153,8 +1154,18 @@ class QueryCountTest(ZulipTestCase):
 
         prereg_user = PreregistrationUser.objects.get(email="fred@zulip.com")
 
+        expected_queries = 95
+        if (
+            rust_account_creation._write_memberships is not None
+            and rust_account_creation._write_audit is not None
+        ):
+            # Two membership inserts and three audit inserts become two statements.
+            expected_queries -= 3
+        if rust_signup._consume_native is not None:
+            # Claiming the signup and revoking the other requests share one statement.
+            expected_queries -= 1
         with (
-            self.assert_database_query_count(95),
+            self.assert_database_query_count(expected_queries),
             self.assert_memcached_count(22),
             self.capture_send_event_calls(expected_num_events=11) as events,
         ):
