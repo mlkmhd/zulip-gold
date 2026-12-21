@@ -24,6 +24,11 @@ class Command(ZulipBaseCommand):
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument(
+            "--user-creation",
+            action="store_true",
+            help="Include the policy for staged account creation.",
+        )
+        parser.add_argument(
             "--user-reactivation",
             action="store_true",
             help="Include the policy for staged account reactivation.",
@@ -104,6 +109,16 @@ class Command(ZulipBaseCommand):
             "authorization_digest": list(sha256(f"Bearer {token}".encode("ascii")).digest()),
             "name_formatted": formatted,
         }
+        if options["user_creation"]:
+            if (
+                settings.BILLING_ENABLED
+                or uses_notification_bouncer()
+                or set(settings.EXTRA_INSTALLED_APPS) - {"analytics", "corporate", "zilencer"}
+            ):
+                raise CommandError(
+                    "Rust SCIM user creation requires standard application, billing, and notification settings"
+                )
+            policy["user_creation"] = True
         if options["user_reactivation"]:
             if settings.BILLING_ENABLED or uses_notification_bouncer():
                 raise CommandError(

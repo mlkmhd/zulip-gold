@@ -68,6 +68,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
     let scim_group_rename = enabled("ZULIP_RUST_SCIM_GROUP_RENAME")?;
     let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
+    let scim_user_create_config = env::var_os("ZULIP_RUST_SCIM_USER_CREATE_CONFIG");
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
     let scim_user_reactivation_cache =
         env::var_os("ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST");
@@ -76,6 +77,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_writes = scim_group_create
         || scim_group_rename
         || scim_group_membership
+        || scim_user_create_config.is_some()
         || scim_user_name_cache.is_some()
         || scim_user_reactivation_cache.is_some()
         || scim_user_deactivation_cache.is_some();
@@ -141,6 +143,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             scim_user_name_cache.as_deref().map(Path::new),
                             scim_user_reactivation_cache.as_deref().map(Path::new),
                             scim_user_deactivation_cache.as_deref().map(Path::new),
+                            scim_user_create_config.as_deref().map(Path::new),
                         )
                         .await?
                     } else {
@@ -658,6 +661,7 @@ async fn scim_write_router(
     user_name_cache: Option<&Path>,
     user_reactivation_cache: Option<&Path>,
     user_deactivation_cache: Option<&Path>,
+    user_creation_config: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     use _zulip_backend::http::scim_reads;
 
@@ -666,10 +670,17 @@ async fn scim_write_router(
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
     let mut users = scim_reads::UserWrites {
+        creation: None,
         name_cache: user_name_cache,
         reactivation_cache: user_reactivation_cache,
         deactivation: None,
     };
+    if let Some(path) = user_creation_config {
+        let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
+        let messages = scheduled_write_config(emoji_url_base.as_deref())?
+            .ok_or("SCIM user creation requires the welcome-message settings")?;
+        users.creation = Some(scim_reads::UserCreation::from_file(path, messages)?);
+    }
     let (secret, backends, cookie_name, csrf_cookie_name);
     if let Some(cache) = user_deactivation_cache {
         secret = PathBuf::from(

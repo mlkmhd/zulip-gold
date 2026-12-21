@@ -71,6 +71,7 @@
 [ثبت و به‌روزرسانی نشست مرورگر](README.md#stage-cached-session-persistence)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
+[ساخت مستقیم حساب‌های عضو در SCIM](README.md#stage-scim-user-creation)،
 [پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM](README.md#stage-explicit-scim-501-responses)،
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
 [تغییر نام نمایشی کاربران SCIM با PUT](README.md#stage-scim-profile-names-through-put)،

@@ -198,7 +198,7 @@ impl Prepared<'_> {
         let owner = self.write.actor;
         let tx = &self.write.transaction;
         let api_key = Alphanumeric.sample_string(&mut rand::rng(), 32);
-        let password = format!("!{}", Alphanumeric.sample_string(&mut rand::rng(), 40));
+        let password = user_create_profile::unusable_password();
         let profile = user_create_profile::insert(
             tx,
             NewProfile {

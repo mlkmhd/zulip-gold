@@ -52,6 +52,10 @@ pub(super) fn hash_password(password: &str) -> Option<String> {
     crate::password_verification::encode_current(password, salt.as_bytes())
 }
 
+pub(super) fn unusable_password() -> String {
+    format!("!{}", Alphanumeric.sample_string(&mut rand::rng(), 40))
+}
+
 pub(super) struct BotProfile<'a> {
     pub model_defaults: &'a serde_json::Map<String, Value>,
     pub owner: i32,
@@ -123,7 +127,11 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
         )
         INSERT INTO zulip.zerver_userprofile
         SELECT (profile).* FROM pending
-        RETURNING id, realm_id, full_name, delivery_email, api_key, date_joined,
+        RETURNING id, realm_id, full_name, delivery_email, api_key, date_joined, role, is_active,
+            to_char(date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')
+              || CASE WHEN EXTRACT(MICROSECONDS FROM date_joined)::bigint % 1000000 = 0
+                 THEN '' ELSE '.' || to_char(date_joined AT TIME ZONE 'UTC', 'US') END
+              || '+00:00' AS created,
             to_char(date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') || '+00:00' AS date_joined_api",
         &[&input.realm, &input.email, &input.full_name, &input.password_hash, &input.api_key,
           &defaults, &bot_fields.to_string()],

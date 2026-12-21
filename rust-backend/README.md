@@ -9929,6 +9929,23 @@ name and reactivate the account in one transaction. The new name is
 recorded and its event is published before reactivation. Requests to
 rename an already active account use Django's private notification path.
 
+### Stage SCIM user creation
+
+Export the organization policy with `export_rust_scim_reads --user-creation`.
+Set `ZULIP_RUST_SCIM_USER_CREATE_CONFIG` to the private
+account creation policy used by the ordinary user-create pilot. Use the
+same message-send cache, welcome bot, realm origin and video preview
+settings. Enable `scim-user-create-map.conf` and
+`scim-user-create-routes.conf` alongside the ordinary SCIM read includes.
+
+The listener creates an ordinary member via `POST /scim/v2/Users` in a
+realm with public profile email addresses, standard defaults, and no
+initial channel subscriptions. It uses the scoped bearer policy, inserts
+a profile with an unusable password, records membership and audit as the
+created account, stores the welcome message, and queues the account email.
+Other roles, profile values, invitation state and onboarding configurations
+use Django. Remove both nginx includes and unset the switch to roll back.
+
 ### Stage SCIM user reactivation
 
 Export the staging policy with `export_rust_scim_reads --user-reactivation`

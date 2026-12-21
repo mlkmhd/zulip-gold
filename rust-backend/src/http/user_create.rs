@@ -12,8 +12,8 @@ use axum::{
 use rand::distr::{Alphanumeric, SampleString};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
-use tokio_postgres::{Error, Transaction};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
     ScheduledWriteConfig,
@@ -83,12 +83,15 @@ impl Policy {
         })
     }
 
+    fn enabled(&self) -> bool {
+        !self.settings.billing_enabled
+            && !self.settings.ldap_enabled
+            && !self.settings.development_log_emails
+            && self.settings.standard_password_hasher
+    }
+
     pub(super) fn input(&self, form: &super::form::Form) -> Option<Identity> {
-        if self.settings.billing_enabled
-            || self.settings.ldap_enabled
-            || self.settings.development_log_emails
-            || !self.settings.standard_password_hasher
-        {
+        if !self.enabled() {
             return None;
         }
         Identity::parse(
@@ -102,9 +105,10 @@ impl Policy {
 pub(super) struct Prepared<'a> {
     transaction: Transaction<'a>,
     realm: i32,
-    actor: i32,
-    identity: Identity,
-    slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    actor: Option<i32>,
+    email: String,
+    full_name: String,
+    password: Option<(String, OwnedSemaphorePermit)>,
     realm_name: String,
     origin: String,
     group_ids: [i64; 2],
@@ -120,53 +124,19 @@ pub(super) async fn prepare<'a>(
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
-    let (Some(origin), Some(bot_emails)) = (
-        config.realm_urls.get(&realm),
-        config.cross_realm_bot_emails.as_deref(),
-    ) else {
-        return Ok(None);
-    };
-    if !is_cross_realm_bot(&policy.settings.welcome_bot_email, bot_emails) {
-        return Ok(None);
-    }
     let write = RealmWrite::lock(transaction, actor, realm).await?;
     if !write.is_administrator() {
         return Ok(None);
     }
-    let Some(row) = write.transaction.query_opt(
-        "SELECT r.name, members.usergroup_ptr_id, full_members.usergroup_ptr_id,
-             workplace.name, bot.id, internal.id
-         FROM zulip.zerver_realm r
-         JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
-         JOIN zulip.zerver_userprofile admin ON admin.id=$1 AND admin.can_create_users AND NOT admin.is_bot
-         JOIN zulip.zerver_namedusergroup members ON members.realm_id=r.id
-            AND members.name='role:members' AND members.is_system_group
-         JOIN zulip.zerver_namedusergroup full_members ON full_members.realm_id=r.id
-            AND full_members.name='role:fullmembers' AND full_members.is_system_group
-         JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
-            AND workplace.realm_id=r.id AND workplace.is_system_group
-            AND workplace.name IN ('role:members','role:everyone')
-         JOIN zulip.zerver_namedusergroup user_access ON user_access.usergroup_ptr_id=r.can_access_all_users_group_id
-            AND user_access.is_system_group AND user_access.name='role:everyone'
-         JOIN zulip.zerver_userprofile bot ON upper(bot.email::text)=upper($4::text)
-            AND bot.is_bot AND bot.is_active
-         JOIN zulip.zerver_client internal ON internal.name='Internal'
-         WHERE r.id=$2 AND r.default_language='en' AND r.default_avatar_source='G'
-           AND r.waiting_period_threshold=0 AND NOT r.emails_restricted_to_domains
-           AND NOT r.disallow_disposable_email_addresses AND NOT r.require_unique_names
-           AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
-           AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
-           AND r.org_type NOT IN (30,35) AND defaults.email_address_visibility=1
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=$2)
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=$2)
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
-              upper(u.delivery_email::text)=upper($3::text))
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
-                WHERE upper(i.email::text)=upper($3::text))
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
-                WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
-        &[&actor, &realm, &identity.email, &policy.settings.welcome_bot_email],
-    ).await? else {
+    let Some(mut prepared) = prepare_locked(
+        write.transaction,
+        (Some(actor), realm),
+        (&identity.email, &identity.full_name),
+        config,
+        policy,
+    )
+    .await?
+    else {
         return Ok(None);
     };
     let Ok(slot) = policy.slots.clone().try_acquire_owned() else {
@@ -180,16 +150,80 @@ pub(super) async fn prepare<'a>(
     else {
         return Ok(None);
     };
+    prepared.password = Some((identity.password.clone(), slot));
+    Ok(Some(prepared))
+}
+
+pub(super) async fn prepare_scim<'a>(
+    transaction: Transaction<'a>,
+    realm: i32,
+    identity: (&str, &str),
+    config: &ScheduledWriteConfig,
+    policy: &Policy,
+) -> Result<Option<Prepared<'a>>, Error> {
+    prepare_locked(transaction, (None, realm), identity, config, policy).await
+}
+
+async fn prepare_locked<'a>(
+    transaction: Transaction<'a>,
+    (actor, realm): (Option<i32>, i32),
+    (email, full_name): (&str, &str),
+    config: &ScheduledWriteConfig,
+    policy: &Policy,
+) -> Result<Option<Prepared<'a>>, Error> {
+    let (Some(origin), Some(bot_emails)) = (
+        config.realm_urls.get(&realm),
+        config.cross_realm_bot_emails.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    if !policy.enabled() || !is_cross_realm_bot(&policy.settings.welcome_bot_email, bot_emails) {
+        return Ok(None);
+    }
+    let Some(row) = transaction.query_opt(
+        "SELECT r.name, members.usergroup_ptr_id, full_members.usergroup_ptr_id,
+             workplace.name, bot.id, internal.id
+         FROM zulip.zerver_realm r
+         JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
+         JOIN zulip.zerver_namedusergroup members ON members.realm_id=r.id
+            AND members.name='role:members' AND members.is_system_group
+         JOIN zulip.zerver_namedusergroup full_members ON full_members.realm_id=r.id
+            AND full_members.name='role:fullmembers' AND full_members.is_system_group
+         JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
+            AND workplace.realm_id=r.id AND workplace.is_system_group
+            AND workplace.name IN ('role:members','role:everyone')
+         JOIN zulip.zerver_namedusergroup user_access ON user_access.usergroup_ptr_id=r.can_access_all_users_group_id
+            AND user_access.is_system_group AND user_access.name='role:everyone'
+         JOIN zulip.zerver_userprofile bot ON upper(bot.email::text)=upper($4::text)
+            AND bot.is_bot AND bot.is_active
+         JOIN zulip.zerver_client internal ON internal.name='Internal'
+         WHERE r.id=$2 AND r.default_language='en' AND r.default_avatar_source='G'
+           AND ($1::integer IS NULL OR EXISTS (SELECT 1 FROM zulip.zerver_userprofile admin
+                WHERE admin.id=$1 AND admin.realm_id=r.id AND admin.can_create_users AND NOT admin.is_bot))
+           AND r.waiting_period_threshold=0 AND NOT r.emails_restricted_to_domains
+           AND NOT r.disallow_disposable_email_addresses AND NOT r.require_unique_names
+           AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
+           AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
+           AND r.org_type NOT IN (30,35) AND defaults.email_address_visibility=1
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=$2)
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=$2)
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
+              upper(u.delivery_email::text)=upper($3::text))
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
+                WHERE upper(i.email::text)=upper($3::text))
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
+                WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
+        &[&actor, &realm, &email, &policy.settings.welcome_bot_email],
+    ).await? else {
+        return Ok(None);
+    };
     Ok(Some(Prepared {
-        transaction: write.transaction,
+        transaction,
         realm,
         actor,
-        identity: Identity {
-            email: identity.email.clone(),
-            full_name: identity.full_name.clone(),
-            password: identity.password.clone(),
-        },
-        slot: Some(slot),
+        email: email.to_owned(),
+        full_name: full_name.to_owned(),
+        password: None,
         realm_name: row.try_get(0)?,
         origin: origin.clone(),
         group_ids: [row.try_get(1)?, row.try_get(2)?],
@@ -244,10 +278,10 @@ impl Prepared<'_> {
                 "root_domain_url":settings.root_url,
                 "external_url_scheme":settings.external_url_scheme,
                 "external_host":settings.external_host,
-                "user_name":self.identity.full_name,
+            "user_name":self.full_name,
                 "corporate_enabled":settings.corporate_enabled,
                 "realm_creation":false,
-                "email":self.identity.email,
+            "email":self.email,
                 "is_realm_admin":false,
                 "getting_organization_started_link":format!("{}/help/moving-to-zulip",self.origin),
                 "getting_user_started_link":format!("{}/help/getting-started-with-zulip",self.origin),
@@ -267,31 +301,37 @@ pub(super) struct CreatedEffects {
     pub cache_manifest: PathBuf,
 }
 
+pub(super) struct CreatedAccount {
+    pub id: i32,
+    pub profile: Row,
+}
+
 impl Prepared<'_> {
     pub(super) async fn create(
         mut self,
         policy: &Policy,
         config: &ScheduledWriteConfig,
         activity: &ActivityPublisher,
-    ) -> Result<i32, Box<dyn std::error::Error + Send + Sync>> {
-        let password = std::mem::take(&mut self.identity.password);
-        let slot = self.slot.take().expect("reserved credential hasher");
-        let password_hash = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            user_create_profile::hash_password(&password)
-        })
-        .await?
-        .ok_or("could not hash new account password")?;
+    ) -> Result<CreatedAccount, Box<dyn std::error::Error + Send + Sync>> {
+        let password_hash = if let Some((password, slot)) = self.password.take() {
+            tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                user_create_profile::hash_password(&password)
+            })
+            .await?
+            .ok_or("could not hash new account password")?
+        } else {
+            user_create_profile::unusable_password()
+        };
         let api_key = Alphanumeric.sample_string(&mut rand::rng(), 32);
         let tx = &self.transaction;
         let realm = self.realm;
-        let actor = self.actor;
         let profile = user_create_profile::insert(
             tx,
             NewProfile {
                 realm,
-                email: &self.identity.email,
-                full_name: &self.identity.full_name,
+                email: &self.email,
+                full_name: &self.full_name,
                 password_hash: &password_hash,
                 api_key: &api_key,
                 bot: None,
@@ -299,6 +339,7 @@ impl Prepared<'_> {
         )
         .await?;
         let target: i32 = profile.try_get("id")?;
+        let actor = self.actor.unwrap_or(target);
         let date_joined: std::time::SystemTime = profile.try_get("date_joined")?;
         let formatted_joined: &str = profile.try_get("date_joined_api")?;
         user_create_profile::insert_memberships(tx, target, &self.group_ids).await?;
@@ -323,12 +364,12 @@ impl Prepared<'_> {
             gravatar_realm_overrides: &settings.gravatar_realm_overrides,
             default_avatar_uri: Some(&settings.default_avatar_uri),
         }
-        .resolve(realm, 1, &self.identity.email, str::to_lowercase, |_| None)
+        .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
         .ok_or("invalid default avatar URL")?;
         let data = user_create_profile::person_add_event(
             target,
-            &self.identity.email,
-            &self.identity.full_name,
+            &self.email,
+            &self.full_name,
             &avatar,
             formatted_joined,
             None,
@@ -342,8 +383,8 @@ impl Prepared<'_> {
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,
-            &self.identity.email,
-            &self.identity.email,
+            &self.email,
+            &self.email,
             &api_key,
         ));
         cache.invalidate(&settings.profile_cache_manifest).await?;
@@ -395,7 +436,10 @@ impl Prepared<'_> {
                 activity,
             )
             .await?;
-        Ok(target)
+        Ok(CreatedAccount {
+            id: target,
+            profile,
+        })
     }
 }
 

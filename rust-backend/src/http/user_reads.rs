@@ -9050,10 +9050,11 @@ async fn respond_with_target(
                 let config = state.scheduled_writes.as_ref().expect("account creation configured");
                 let policy = state.user_create_policy.as_ref().expect("account creation policy configured");
                 let activity = state.activity.as_ref().expect("account creation requires RabbitMQ");
-                let target = prepared.create(policy, config, activity).await.map_err(|error| {
+                let account = prepared.create(policy, config, activity).await.map_err(|error| {
                     eprintln!("Account creation failed for actor {user_id}: {error}");
                     ApiError::NotificationUnavailable
                 })?;
+                let target = account.id;
                 let extra = ignored_parameters(&form, user_create::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"user_id\":{target}{extra}}}\n"));
             }

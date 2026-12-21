@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
 use axum::{
     body::to_bytes,
@@ -38,10 +38,21 @@ struct Put {
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-struct PutName {
+pub(super) struct PutName {
     formatted: String,
     given_name: String,
     family_name: String,
+}
+
+impl PutName {
+    pub(super) fn format(&self, name_formatted: bool) -> Cow<'_, str> {
+        if name_formatted {
+            Cow::Borrowed(&self.formatted)
+        } else {
+            let full = format!("{} {}", self.given_name, self.family_name);
+            Cow::Owned(full.trim_matches(is_python_whitespace).to_owned())
+        }
+    }
 }
 
 fn deserialize_name<'de, D: Deserializer<'de>>(
@@ -69,11 +80,7 @@ impl Put {
     fn change(&self, name_formatted: bool) -> Option<Change> {
         let name = match &self.name {
             None => None,
-            Some(name) if name_formatted => Some(Change::name(&name.formatted)?),
-            Some(name) => {
-                let full = format!("{} {}", name.given_name, name.family_name);
-                Some(Change::name(full.trim_matches(is_python_whitespace))?)
-            }
+            Some(name) => Some(Change::name(&name.format(name_formatted))?),
         };
         (name.is_some() || self.active.is_some()).then_some(Change {
             name,

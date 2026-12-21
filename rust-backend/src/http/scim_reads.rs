@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 
 use super::{
-    ActivityConfig, SessionConfig, activity::ActivityPublisher, api_key_write::CacheManifest,
+    ActivityConfig, ScheduledWriteConfig, SessionConfig, activity::ActivityPublisher, api_key_write::CacheManifest,
     database::Database, form::Form, locale::Locales, session::Sessions, video_call_create::origin,
 };
 
@@ -30,6 +30,7 @@ mod group_create;
 mod group_membership;
 mod group_rename;
 mod group_write;
+mod user_provision;
 mod user_patch;
 
 const USERS: &str = "/scim/v2/Users";
@@ -77,6 +78,8 @@ struct Policy {
     client_name: String,
     authorization_digest: [u8; 32],
     name_formatted: bool,
+    #[serde(default)]
+    user_creation: bool,
     #[serde(default)]
     user_reactivation: bool,
     #[serde(default)]
@@ -147,6 +150,7 @@ struct Reads {
 
 #[derive(Default)]
 struct UserWriteState {
+    creation: Option<UserCreation>,
     name_cache: Option<CacheManifest>,
     reactivation_cache: Option<CacheManifest>,
     deactivation: Option<UserDeactivation>,
@@ -196,9 +200,28 @@ pub struct GroupWrites {
 
 #[derive(Default)]
 pub struct UserWrites<'a> {
+    pub creation: Option<UserCreation>,
     pub name_cache: Option<&'a Path>,
     pub reactivation_cache: Option<&'a Path>,
     pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
+}
+
+pub struct UserCreation {
+    policy: super::user_create::Policy,
+    messages: ScheduledWriteConfig,
+}
+
+impl UserCreation {
+    pub fn from_file(path: &Path, messages: ScheduledWriteConfig) -> Result<Self, Box<dyn Error>> {
+        messages.validate()?;
+        if messages.send_cache.is_none() || messages.cross_realm_bot_emails.is_none() {
+            return Err("SCIM user creation requires the welcome-message configuration".into());
+        }
+        Ok(Self {
+            policy: super::user_create::Policy::from_file(path)?,
+            messages,
+        })
+    }
 }
 
 pub async fn router_with_group_create(
@@ -259,6 +282,7 @@ pub async fn router_with_user_writes(
         activity,
         group_writes,
         UserWrites {
+            creation: None,
             name_cache: user_name_cache_path,
             reactivation_cache: user_reactivation_cache_path,
             deactivation: None,
@@ -275,6 +299,7 @@ pub async fn router_with_account_writes(
     users: UserWrites<'_>,
 ) -> Result<Router, Box<dyn Error>> {
     let users = UserWriteState {
+        creation: users.creation,
         name_cache: users.name_cache.map(CacheManifest::load).transpose()?,
         reactivation_cache: users
             .reactivation_cache
@@ -290,9 +315,16 @@ pub async fn router_with_account_writes(
             })
             .transpose()?,
     };
-    let activity =
-        ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
-            .await?;
+    let activity = ActivityPublisher::connect(
+        activity,
+        true,
+        false,
+        false,
+        None,
+        None,
+        (false, users.creation.is_some()),
+    )
+    .await?;
     router_with_activity(database, policy_path, Some(activity), group_writes, users).await
 }
 
@@ -304,6 +336,9 @@ async fn router_with_activity(
     users: UserWriteState,
 ) -> Result<Router, Box<dyn Error>> {
     let policy = Policy::load(policy_path)?;
+    if users.creation.is_some() && !policy.user_creation {
+        return Err("Export the SCIM user creation policy before enabling account writes".into());
+    }
     if users.reactivation_cache.is_some() && !policy.user_reactivation {
         return Err(
             "Export the SCIM user reactivation policy before enabling account writes".into(),
@@ -336,6 +371,10 @@ async fn router_with_activity(
             .patch(user_patch::update)
             .put(user_patch::update);
     }
+    let mut users_route = get(list_users).head(|| async { fallback() });
+    if users.creation.is_some() {
+        users_route = users_route.post(user_provision::create);
+    }
     let state = Reads {
         policy_path: policy_path.to_owned(),
         database: Database::connect(database, write_activity.is_none()).await?,
@@ -344,7 +383,7 @@ async fn router_with_activity(
         users,
     };
     let mut routes = Router::new()
-        .route(USERS, get(list_users).head(|| async { fallback() }))
+        .route(USERS, users_route)
         .route(GROUPS, groups)
         .route(USER_SEARCH, post(search_users))
         .route("/scim/v2/Users/{id}", user_resource)
@@ -1362,6 +1401,7 @@ mod tests {
             client_name: "fixture".to_owned(),
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
+            user_creation: false,
             user_reactivation: false,
             user_deactivation: None,
         }
