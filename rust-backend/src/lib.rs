@@ -557,6 +557,9 @@ mod python_push_text;
 mod python_realm_subdomain;
 
 #[cfg(feature = "python")]
+mod python_antispam;
+
+#[cfg(feature = "python")]
 mod python_topic_history;
 
 #[cfg(feature = "python")]
