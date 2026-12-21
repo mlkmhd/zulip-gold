@@ -72,6 +72,8 @@ mod group_subgroups_write;
 pub mod invitation_reads;
 mod invitation_write;
 mod linkifiers;
+#[cfg(unix)]
+mod llms_txt;
 mod locale;
 mod message_access;
 mod message_alert_words;

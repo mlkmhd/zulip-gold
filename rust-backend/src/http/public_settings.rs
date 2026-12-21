@@ -597,7 +597,75 @@ pub async fn pilot_router(
     });
     Ok(Router::new()
         .route("/api/v1/server_settings", any(serve_settings))
+        .route("/llms.txt", axum::routing::get(serve_llms_txt))
         .with_state(pilot))
+}
+
+#[cfg(unix)]
+async fn serve_llms_txt(
+    axum::extract::State(pilot): axum::extract::State<std::sync::Arc<SettingsPilot>>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use super::llms_txt::Document;
+    use axum::{
+        http::{StatusCode, header},
+        response::IntoResponse,
+    };
+
+    let fallback = || {
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            [("x-accel-redirect", "@zulip_django_llms_txt")],
+        )
+            .into_response()
+    };
+    if uri.path() != "/llms.txt"
+        || headers.contains_key(header::COOKIE)
+        || headers.contains_key(header::AUTHORIZATION)
+    {
+        return fallback();
+    }
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|value| value.to_str().ok()) else {
+        return fallback();
+    };
+    let Some(subdomain) = host_subdomain(host, &pilot.policy) else {
+        return fallback();
+    };
+    let branding = &pilot.policy.branding;
+    let realm_url = branding.realm_url(subdomain);
+    if hosts.next().is_some()
+        || branding.realm_hosts.contains_key(subdomain)
+        || branding.realm_hosts.values().any(|mapped_host| mapped_host == host)
+        || realm_url.strip_prefix(&branding.external_uri_scheme) != Some(host)
+    {
+        return fallback();
+    }
+    let Ok(db) = pilot.db.client().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let (status, content_type, body) =
+        match super::llms_txt::read(db.as_ref(), subdomain, branding).await {
+            Ok(Document::Text(text)) => (StatusCode::OK, "text/plain; charset=utf-8", text),
+            Ok(Document::NoPublicChannels) => (
+                StatusCode::NOT_FOUND,
+                "text/html; charset=utf-8",
+                String::new(),
+            ),
+            Ok(Document::Delegate) => return fallback(),
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_LANGUAGE, super::locale::Locales::for_request(&headers)),
+            (header::VARY, "Accept-Language, Cookie"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 #[cfg(unix)]
