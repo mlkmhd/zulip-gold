@@ -26,6 +26,7 @@ mod attachments;
 pub mod bot_create;
 mod bot_reads;
 mod bot_storage;
+pub mod browser_redirect;
 mod channel_create_write;
 pub mod channel_details;
 mod channel_email;

@@ -49,6 +49,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
+    let browser_redirect_origin = optional_env("ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA")?;
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
@@ -64,6 +65,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?;
             let app = if let Some(host) = logout_host {
                 app.merge(logout_router(&database, &host).await?)
+            } else {
+                app
+            };
+            let app = if let Some(origin) = browser_redirect_origin {
+                app.merge(browser_redirect_router(&database, &origin).await?)
             } else {
                 app
             };
@@ -176,6 +182,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             if logout_host.is_some() {
                 return Err("Logout requires ZULIP_RUST_DATABASE_URL".into());
+            }
+            if browser_redirect_origin.is_some() {
+                return Err("Browser redirects require ZULIP_RUST_DATABASE_URL".into());
             }
             if remote_push_registration.is_some() {
                 return Err("Remote device registration requires ZULIP_RUST_DATABASE_URL".into());
@@ -492,6 +501,28 @@ async fn logout_router(database: &str, host: &str) -> Result<Router, Box<dyn Err
             cache_manifest: &cache_manifest,
             scheme: WebPostScheme::Https,
         },
+    )
+    .await
+}
+
+async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router, Box<dyn Error>> {
+    let secret = PathBuf::from(
+        env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
+            .ok_or("Browser redirects require a Django signing key")?,
+    );
+    let subdomain = env::var("ZULIP_RUST_BROWSER_REDIRECT_REALM")?;
+    let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
+    let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+    _zulip_backend::http::browser_redirect::router(
+        database,
+        SessionConfig {
+            secret_file: &secret,
+            backends: r#"["zproject.backends.EmailAuthBackend"]"#,
+            cookie_name: &cookie_name,
+            csrf_cookie_name: &csrf_cookie_name,
+        },
+        origin,
+        &subdomain,
     )
     .await
 }

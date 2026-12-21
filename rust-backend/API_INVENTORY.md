@@ -47,6 +47,7 @@
 [تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
 [ارسال درخواست صورتحساب به سرویس اعلان](README.md#send-mobile-notifications-to-the-push-bouncer-through-rust)،
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
+[تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads) و
@@ -2095,6 +2096,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   میانهٔ ۲۰ جست‌وجو در Django با کلاینت آزمون داخل فرایند ۸٫۴۷۵ و در
   Rust محلی ۱٫۷۸۹ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-individual-scim-reads)
+
+## تغییرمسیر ورود و دسکتاپ با نشست فعال
+
+- Rust درخواست‌های `GET` و `HEAD` روی `/accounts/login/` و `/desktop_home/`
+  را برای نشست ورود ایمیلی کاربر فعال در سازمان تنظیم‌شده بررسی می‌کند.
+  این مسیر آزمایشی به استقرار بدون 2FA محدود است.
+- ۱۲ پاسخ با Django از نظر وضعیت، مقصد، هدر و بدنه یکسان بودند. ۲۸ حالت
+  واگذاری در nginx روی TLS بررسی شدند. نشست‌های PostgreSQL قبل و بعد
+  یکسان بودند. میانهٔ ۲۰ تغییرمسیر ورود ۶٫۶۶۴ میلی‌ثانیه در کلاینت آزمون
+  داخل فرایند Django، ۱٫۱۵۲ میلی‌ثانیه در Rust محلی و ۳٫۵۷۰ میلی‌ثانیه
+  از طریق nginx محلی بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-redirects-for-signed-in-browsers)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

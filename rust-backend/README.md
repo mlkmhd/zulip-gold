@@ -9898,6 +9898,27 @@ cache operations return 503. Requests with social login state or saved
 Google Meet, Webex or Zoom credentials go to Django, as do unsupported
 requests and sessions. Remove both nginx includes to roll back.
 
+### Stage redirects for signed-in browsers
+
+On an isolated staging organization using `EmailAuthBackend` with
+`TWO_FACTOR_AUTHENTICATION_ENABLED=False`, set
+`ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA` to the canonical HTTPS
+organization origin and `ZULIP_RUST_BROWSER_REDIRECT_REALM` to its subdomain.
+Configure `ZULIP_RUST_DATABASE_URL`, `ZULIP_RUST_DJANGO_SECRET_KEY_FILE`,
+`ZULIP_RUST_SESSION_COOKIE_NAME` and `ZULIP_RUST_CSRF_COOKIE_NAME` as for
+browser logout.
+
+Include `browser-redirect-map.conf` and `browser-redirect-routes.conf` in
+nginx and set the matching organization host in the map. Rust handles
+GET and HEAD on `/accounts/login/` and `/desktop_home/` for an active
+human user with a matching read-only session lookup. The sign-in page
+redirect supports an omitted or empty `next`, simple local paths, query
+strings and app fragments. Django handles other values, unauthenticated
+requests and localized path prefixes.
+
+Remove the two nginx includes to roll back or before enabling 2FA or
+changing the organization's authentication configuration.
+
 ### Stage cached session encoding
 
 Set `ZULIP_RUST_SESSION_ENCODING=1` on Django with the `python` extension
