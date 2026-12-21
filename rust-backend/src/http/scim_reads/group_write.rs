@@ -96,7 +96,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     {
         return fallback();
     }
-    let Some(activity) = &state.group_activity else {
+    let Some(activity) = &state.write_activity else {
         return fallback();
     };
     let Some(policy) = state.authorized_policy(&parts.headers).await else {

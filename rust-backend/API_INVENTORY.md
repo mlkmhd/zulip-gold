@@ -54,6 +54,7 @@
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
+[تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
@@ -2193,6 +2194,20 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   آزمون Django با ثبت رویداد ۳۱٫۱۶۴، در Rust محلی با RabbitMQ برابر
   ۸٫۸۹۰ و از طریق nginx محلی ۹٫۰۹۶ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-membership-changes)
+
+## تغییر نام نمایشی کاربر در SCIM
+
+- Rust درخواست `PATCH` با یک عملیات `replace name.formatted` را برای
+  حساب انسانی غیرفعال همان سازمان اجرا می‌کند. پاسخ، ثبت ممیزی بدون
+  کاربر عامل، حذف کلیدهای Memcached و گیرندگان اعلان با Django تطبیق
+  داده شدند. تغییر نام کاربر فعال که پیام خصوصی لازم دارد به Django
+  واگذار می‌شود.
+- هشت حالت مرجع روی HTTP مستقیم و TLS بررسی شدند. دو تغییرنام هم‌زمان
+  اعلان‌ها را به ترتیب ممیزی فرستادند. نبود مسیر اعلان، نوشتن نام و
+  ممیزی را پیش از پاک‌سازی کش برگرداند. میانهٔ ۲۰ تغییر در کلاینت
+  آزمون Django برابر ۲۰٫۳۲۰، با Rust و اتصال HTTP محلی ۱۱٫۹۱۵ و از
+  طریق nginx روی TLS محلی ۱۴٫۰۸۱ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-profile-name-changes)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

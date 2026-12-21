@@ -9892,6 +9892,21 @@ and updates that affect workplace billing or channel metadata access.
 Unset the switch to roll back membership changes. Remove the group patch
 includes when both group patch switches are disabled.
 
+### Stage SCIM profile name changes
+
+With staged reads and RabbitMQ configured, set
+`ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST` to the exported user-profile
+cache manifest. Include `scim-user-name-map.conf` and
+`scim-user-name-routes.conf` before the general SCIM read locations.
+
+Rust stages one `replace name.formatted` operation on
+`/scim/v2/Users/<id>`. It writes a new name for an inactive human account
+in the configured organization and records an audit entry with no acting
+user. It invalidates the profile caches and sends the update to the same
+viewers as Django. Changes to active accounts that send a private message,
+unique-name policies and other profile mutations use Django. Remove both
+nginx includes and unset the switch to roll back.
+
 ### Stage public documentation permalinks
 
 The Rust listener can return the fixed redirects for anonymous GET and HEAD

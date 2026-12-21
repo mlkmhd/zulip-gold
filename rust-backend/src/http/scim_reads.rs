@@ -22,14 +22,15 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 
 use super::{
-    ActivityConfig, activity::ActivityPublisher, database::Database, form::Form, locale::Locales,
-    video_call_create::origin,
+    ActivityConfig, activity::ActivityPublisher, api_key_write::CacheManifest, database::Database,
+    form::Form, locale::Locales, video_call_create::origin,
 };
 
 mod group_create;
 mod group_membership;
 mod group_rename;
 mod group_write;
+mod user_name;
 
 const USERS: &str = "/scim/v2/Users";
 const USER_SEARCH: &str = "/scim/v2/Users/.search";
@@ -114,8 +115,9 @@ impl Policy {
 struct Reads {
     policy_path: PathBuf,
     database: Database,
-    group_activity: Option<ActivityPublisher>,
+    write_activity: Option<ActivityPublisher>,
     group_writes: GroupWrites,
+    user_name_cache: Option<CacheManifest>,
 }
 
 impl Reads {
@@ -138,7 +140,7 @@ impl Reads {
 }
 
 pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dyn Error>> {
-    router_with_activity(database, policy_path, None, GroupWrites::default()).await
+    router_with_activity(database, policy_path, None, GroupWrites::default(), None).await
 }
 
 #[derive(Clone, Copy, Default)]
@@ -171,17 +173,36 @@ pub async fn router_with_group_writes(
     activity: ActivityConfig<'_>,
     writes: GroupWrites,
 ) -> Result<Router, Box<dyn Error>> {
+    router_with_writes(database, policy_path, activity, writes, None).await
+}
+
+pub async fn router_with_writes(
+    database: &str,
+    policy_path: &Path,
+    activity: ActivityConfig<'_>,
+    group_writes: GroupWrites,
+    user_name_cache_path: Option<&Path>,
+) -> Result<Router, Box<dyn Error>> {
+    let user_name_cache = user_name_cache_path.map(CacheManifest::load).transpose()?;
     let activity =
         ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
             .await?;
-    router_with_activity(database, policy_path, Some(activity), writes).await
+    router_with_activity(
+        database,
+        policy_path,
+        Some(activity),
+        group_writes,
+        user_name_cache,
+    )
+    .await
 }
 
 async fn router_with_activity(
     database: &str,
     policy_path: &Path,
-    group_activity: Option<ActivityPublisher>,
+    write_activity: Option<ActivityPublisher>,
     writes: GroupWrites,
+    user_name_cache: Option<CacheManifest>,
 ) -> Result<Router, Box<dyn Error>> {
     Policy::load(policy_path)?;
     let mut groups = get(list_groups).head(|| async { fallback() });
@@ -192,20 +213,22 @@ async fn router_with_activity(
     if writes.rename || writes.membership {
         group_resource = group_resource.patch(group_write::patch);
     }
+    let mut user_resource = get(user).head(|| async { fallback() });
+    if user_name_cache.is_some() {
+        user_resource = user_resource.patch(user_name::patch);
+    }
     let state = Reads {
         policy_path: policy_path.to_owned(),
-        database: Database::connect(database, group_activity.is_none()).await?,
-        group_activity,
+        database: Database::connect(database, write_activity.is_none()).await?,
+        write_activity,
         group_writes: writes,
+        user_name_cache,
     };
     Ok(Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
         .route(GROUPS, groups)
         .route(USER_SEARCH, post(search_users))
-        .route(
-            "/scim/v2/Users/{id}",
-            get(user).head(|| async { fallback() }),
-        )
+        .route("/scim/v2/Users/{id}", user_resource)
         .route("/scim/v2/Groups/{id}", group_resource)
         .with_state(Arc::new(state)))
 }
