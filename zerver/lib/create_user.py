@@ -13,15 +13,13 @@ from zerver.models import Realm, RealmUserDefault, Stream, UserBaseSettings, Use
 from zerver.models.realms import get_fake_email_domain
 
 
-def copy_default_settings(
+def _apply_default_settings(
     settings_source: UserProfile | RealmUserDefault, target_profile: UserProfile
 ) -> None:
     # Important note: Code run from here to configure the user's
     # settings should not send events, as that would cause clients
     # to throw an exception (we haven't sent the realm_user/add event
     # yet, so that event will include the updated details of target_profile).
-    #
-    # Note that this function will do at least one save() on target_profile.
     for settings_name in UserBaseSettings.property_types:
         if settings_name in ["default_language", "enable_login_emails"] and isinstance(
             settings_source, RealmUserDefault
@@ -36,6 +34,11 @@ def copy_default_settings(
         value = getattr(settings_source, settings_name)
         setattr(target_profile, settings_name, value)
 
+
+def copy_default_settings(
+    settings_source: UserProfile | RealmUserDefault, target_profile: UserProfile
+) -> None:
+    _apply_default_settings(settings_source, target_profile)
     if isinstance(settings_source, RealmUserDefault):
         target_profile.save()
         return
