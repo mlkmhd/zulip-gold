@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::{
     body::to_bytes,
     extract::{Path, Request, State},
-    http::{StatusCode, header},
+    http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio_postgres::Transaction;
 
 use super::{
-    GROUPS, Policy, Reads, Resource, fallback, group_create, group_create::NewGroup,
+    GROUP_SCHEMA, GROUPS, Policy, Reads, Resource, fallback, group_create, group_create::NewGroup,
     group_membership, group_membership::MembershipChange, group_rename, group_rename::RenameGroup,
     respond,
 };
@@ -35,6 +35,42 @@ enum Change {
     Create(NewGroup),
     Rename(i64, RenameGroup),
     Members(i64, MembershipChange),
+    Replace(i64, RenameGroup, MembershipChange),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Put {
+    schemas: [String; 1],
+    id: Option<Value>,
+    display_name: String,
+    members: Option<Vec<Value>>,
+}
+
+impl Put {
+    fn parse(body: &[u8], id: i64) -> Option<Change> {
+        let document: Self = serde_json::from_slice(body).ok()?;
+        if document.schemas[0] != GROUP_SCHEMA
+            || document.id.as_ref().is_some_and(|value| {
+                value.as_i64() != Some(id)
+                    && value.as_str().is_none_or(|value| value != id.to_string())
+            })
+        {
+            return None;
+        }
+        let rename = RenameGroup::from_name(&document.display_name)?;
+        let members = document.members.as_deref().unwrap_or_default();
+        // The Django group adapter retains membership for omitted and empty arrays.
+        if members.is_empty() {
+            Some(Change::Rename(id, rename))
+        } else {
+            Some(Change::Replace(
+                id,
+                rename,
+                MembershipChange::replacement(members)?,
+            ))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -71,7 +107,7 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     write(state, request, None).await
 }
 
-pub(super) async fn patch(
+pub(super) async fn update(
     State(state): State<Arc<Reads>>,
     Path(raw_id): Path<String>,
     request: Request,
@@ -106,6 +142,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         return fallback();
     };
     let change = match id {
+        Some(id) if parts.method == Method::PUT => Put::parse(&body, id),
         Some(id) => match PatchOperation::parse(&body) {
             Some(operation) if operation.path == "displayName" && state.group_writes.rename => {
                 RenameGroup::parse(operation).map(|rename| Change::Rename(id, rename))
@@ -129,6 +166,9 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     let prepared = match change {
         Change::Rename(id, rename) => group_rename::prepare(&tx, &policy, id, &rename).await,
         Change::Members(id, change) => group_membership::prepare(&tx, &policy, id, &change).await,
+        Change::Replace(id, rename, members) => {
+            prepare_replacement(&tx, &policy, id, &rename, &members).await
+        }
         Change::Create(group) => group_create::prepare(&tx, &policy, &group).await,
     };
     let prepared = match prepared {
@@ -182,6 +222,31 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         *response.status_mut() = StatusCode::CREATED;
     }
     response
+}
+
+async fn prepare_replacement(
+    tx: &Transaction<'_>,
+    policy: &Policy,
+    id: i64,
+    rename: &RenameGroup,
+    members: &MembershipChange,
+) -> Result<Option<Prepared>, tokio_postgres::Error> {
+    let Some(renamed) = group_rename::prepare(tx, policy, id, rename).await? else {
+        return Ok(None);
+    };
+    let Some(mut changed) = group_membership::prepare(tx, policy, id, members).await? else {
+        return Ok(None);
+    };
+    if let Some(mut first) = renamed.notification {
+        if let Some(last) = changed.notification {
+            if first.recipients != last.recipients {
+                return Ok(None);
+            }
+            first.events.extend(last.events);
+        }
+        changed.notification = Some(first);
+    }
+    Ok(Some(changed))
 }
 
 pub(super) async fn lock_realm(

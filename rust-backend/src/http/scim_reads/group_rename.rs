@@ -11,15 +11,15 @@ use super::{
 pub(super) struct RenameGroup(String);
 
 impl RenameGroup {
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        supported_name(name).then(|| Self(name.to_owned()))
+    }
+
     pub(super) fn parse(operation: PatchOperation) -> Option<Self> {
-        let name = operation.value.as_ref()?.as_str()?;
-        if !operation.op.eq_ignore_ascii_case("replace")
-            || operation.path != "displayName"
-            || !supported_name(name)
-        {
+        if !operation.op.eq_ignore_ascii_case("replace") || operation.path != "displayName" {
             return None;
         }
-        Some(Self(name.to_owned()))
+        Self::from_name(operation.value.as_ref()?.as_str()?)
     }
 }
 

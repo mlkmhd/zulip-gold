@@ -320,8 +320,13 @@ async fn router_with_activity(
     }
     let mut group_resource = get(group).head(|| async { fallback() }).delete(group);
     if writes.rename || writes.membership {
-        group_resource = group_resource.patch(group_write::patch);
+        group_resource = group_resource.patch(group_write::update);
     }
+    group_resource = if writes.rename && writes.membership {
+        group_resource.put(group_write::update)
+    } else {
+        group_resource.put(|| async { fallback() })
+    };
     let mut user_resource = get(user).head(|| async { fallback() }).delete(user);
     if users.name_cache.is_some()
         || users.reactivation_cache.is_some()

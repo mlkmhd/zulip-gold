@@ -26,6 +26,13 @@ pub(super) struct MembershipChange {
 }
 
 impl MembershipChange {
+    pub(super) fn replacement(members: &[serde_json::Value]) -> Option<Self> {
+        Some(Self {
+            operation: Operation::Replace,
+            members: member_ids(members)?,
+        })
+    }
+
     pub(super) fn parse(patch: PatchOperation) -> Option<Self> {
         let operation = match patch.op.to_ascii_lowercase().as_str() {
             "add" => Operation::Add,

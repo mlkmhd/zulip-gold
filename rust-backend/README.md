@@ -9892,6 +9892,17 @@ and updates that affect workplace billing or channel metadata access.
 Unset the switch to roll back membership changes. Remove the group patch
 includes when both group patch switches are disabled.
 
+### Stage SCIM group replacement
+
+Enable both `ZULIP_RUST_SCIM_GROUP_RENAME=1` and
+`ZULIP_RUST_SCIM_GROUP_MEMBERSHIP=1` with the group patch nginx includes.
+Rust accepts ordinary `PUT /scim/v2/Groups/{id}` requests with the group
+schema, a display name and up to 100 member IDs. It writes the rename,
+membership changes and audit in one transaction. It publishes the rename
+before member removal and addition. Omitted or empty member lists preserve
+membership as in Django. Requests that affect billing or channel metadata
+access use Django. Unset either switch to roll back replacement.
+
 ### Stage SCIM profile name changes
 
 With staged reads and RabbitMQ configured, set

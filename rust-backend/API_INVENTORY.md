@@ -78,6 +78,7 @@
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
+[تغییر نام و عضویت در یک درخواست PUT گروه SCIM](README.md#stage-scim-group-replacement)،
 [صفحات عمومی مستندات](README.md#stage-anonymous-documentation-pages)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
