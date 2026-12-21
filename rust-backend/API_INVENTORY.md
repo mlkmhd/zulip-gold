@@ -54,6 +54,7 @@
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
+[تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
@@ -2178,6 +2179,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   با ثبت رویداد ۱۸٫۷۲۵، در Rust محلی با RabbitMQ برابر ۸٫۵۳۵ و از طریق
   nginx محلی ۱۱٫۷۰۹ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-renames)
+
+## تغییر عضویت گروه در SCIM
+
+- Rust اضافه‌کردن، حذف و جایگزینی اعضا را شامل حذف تک‌عضو Okta اجرا
+  می‌کند. ترتیب اعلان حذف و سپس اضافه، عضویت کاربر غیرفعال و حسابرسی با
+  Django تطبیق داده شدند. تغییرهای مؤثر بر صورتحساب یا دسترسی به اطلاعات
+  کانال به Django واگذار می‌شوند.
+- هفت حالت Django، واگذاری nginx، بازگردانی تراکنش هنگام نبود مسیر
+  اعلان و رگرسیون تغییرنام گذشتند. میانهٔ ۲۰ تغییر عضویت در کلاینت
+  آزمون Django با ثبت رویداد ۳۱٫۱۶۴، در Rust محلی با RabbitMQ برابر
+  ۸٫۸۹۰ و از طریق nginx محلی ۹٫۰۹۶ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-membership-changes)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

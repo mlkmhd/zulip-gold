@@ -5,11 +5,12 @@ use tokio_postgres::Transaction;
 use super::super::group_metadata_write::supported_name;
 use super::{
     GROUP_SCHEMA, Policy,
-    group_write::{Notification, Prepared, active_recipients, lock_realm},
+    group_write::{
+        Notification, Prepared, active_recipients, lock_realm, member_ids, members_in_realm,
+    },
     read_group,
 };
 
-const MAX_INITIAL_MEMBERS: usize = 100;
 const DESCRIPTION: &str = "Created from SCIM";
 
 #[derive(Deserialize)]
@@ -28,25 +29,15 @@ pub(super) struct NewGroup {
 impl NewGroup {
     pub(super) fn parse(body: &[u8]) -> Option<Self> {
         let input: GroupDocument = serde_json::from_slice(body).ok()?;
-        let members = input.members.unwrap_or_default();
+        let members = member_ids(input.members.as_deref().unwrap_or_default())?;
         if input
             .schemas
             .as_ref()
             .is_some_and(|schemas| schemas[0] != GROUP_SCHEMA)
             || !supported_name(&input.display_name)
-            || members.len() > MAX_INITIAL_MEMBERS
         {
             return None;
         }
-        let mut members = members
-            .iter()
-            .map(|member| {
-                let id = member.get("value")?.as_str()?.parse().ok()?;
-                (id > 0).then_some(id)
-            })
-            .collect::<Option<Vec<i32>>>()?;
-        members.sort_unstable();
-        members.dedup();
         Some(Self {
             display_name: input.display_name,
             members,
@@ -81,19 +72,7 @@ pub(super) async fn prepare(
     if recipients.is_empty() {
         return Ok(None);
     }
-    let members: Vec<i32> = if group.members.is_empty() {
-        Vec::new()
-    } else {
-        tx.query(
-            "SELECT id FROM zulip.zerver_userprofile
-             WHERE realm_id = $1 AND id = ANY($2::integer[]) FOR SHARE",
-            &[&realm, &group.members],
-        )
-        .await?
-        .iter()
-        .map(|row| row.try_get(0))
-        .collect::<Result<_, _>>()?
-    };
+    let members = members_in_realm(tx, realm, &group.members).await?;
     if members.len() != group.members.len() {
         return Ok(None);
     }
@@ -153,7 +132,10 @@ pub(super) async fn prepare(
     Ok(Some(Prepared {
         id,
         response,
-        notification: Some(Notification { event, recipients }),
+        notification: Some(Notification {
+            events: vec![event],
+            recipients,
+        }),
     }))
 }
 

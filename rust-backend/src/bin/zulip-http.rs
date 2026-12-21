@@ -53,7 +53,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
     let scim_group_rename = enabled("ZULIP_RUST_SCIM_GROUP_RENAME")?;
-    if (scim_group_create || scim_group_rename) && scim_reads_policy.is_none() {
+    let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
+    let scim_writes = scim_group_create || scim_group_rename || scim_group_membership;
+    if scim_writes && scim_reads_policy.is_none() {
         return Err("SCIM group writes require ZULIP_RUST_SCIM_READS_POLICY".into());
     }
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
@@ -82,12 +84,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 #[cfg(unix)]
                 {
                     let path = Path::new(&path);
-                    let scim = if scim_group_create || scim_group_rename {
+                    let scim = if scim_writes {
                         scim_group_write_router(
                             &database,
                             path,
-                            scim_group_create,
-                            scim_group_rename,
+                            _zulip_backend::http::scim_reads::GroupWrites {
+                                create: scim_group_create,
+                                rename: scim_group_rename,
+                                membership: scim_group_membership,
+                            },
                         )
                         .await?
                     } else {
@@ -545,8 +550,7 @@ async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router,
 async fn scim_group_write_router(
     database: &str,
     policy: &Path,
-    create: bool,
-    rename: bool,
+    writes: _zulip_backend::http::scim_reads::GroupWrites,
 ) -> Result<Router, Box<dyn Error>> {
     use _zulip_backend::http::scim_reads;
 
@@ -562,7 +566,7 @@ async fn scim_group_write_router(
             shards,
             tornado_routing_file: tornado_routing_file.as_deref(),
         },
-        scim_reads::GroupWrites { create, rename },
+        writes,
     )
     .await
 }

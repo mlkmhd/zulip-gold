@@ -6,15 +6,19 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use serde::Deserialize;
 use serde_json::Value;
 use tokio_postgres::Transaction;
 
 use super::{
-    GROUPS, Policy, Reads, Resource, fallback, group_create, group_create::NewGroup, group_rename,
-    group_rename::RenameGroup, respond,
+    GROUPS, Policy, Reads, Resource, fallback, group_create, group_create::NewGroup,
+    group_membership, group_membership::MembershipChange, group_rename, group_rename::RenameGroup,
+    respond,
 };
 
 const MAX_BODY_BYTES: usize = 4096;
+const MAX_MEMBER_IDS: usize = 100;
+const PATCH_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
 
 pub(super) struct Prepared {
     pub(super) id: i64,
@@ -23,20 +27,51 @@ pub(super) struct Prepared {
 }
 
 pub(super) struct Notification {
-    pub(super) event: Value,
+    pub(super) events: Vec<Value>,
     pub(super) recipients: Vec<i32>,
 }
 
 enum Change {
     Create(NewGroup),
     Rename(i64, RenameGroup),
+    Members(i64, MembershipChange),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    schemas: Option<[String; 1]>,
+    #[serde(rename = "Operations")]
+    operations: [PatchOperation; 1],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PatchOperation {
+    pub(super) op: String,
+    pub(super) path: String,
+    pub(super) value: Option<Value>,
+}
+
+impl PatchOperation {
+    pub(super) fn parse(body: &[u8]) -> Option<Self> {
+        let patch: Patch = serde_json::from_slice(body).ok()?;
+        let [operation] = patch.operations;
+        if patch
+            .schemas
+            .is_some_and(|schemas| schemas[0] != PATCH_SCHEMA)
+        {
+            return None;
+        }
+        Some(operation)
+    }
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
     write(state, request, None).await
 }
 
-pub(super) async fn rename(
+pub(super) async fn patch(
     State(state): State<Arc<Reads>>,
     Path(raw_id): Path<String>,
     request: Request,
@@ -71,7 +106,15 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         return fallback();
     };
     let change = match id {
-        Some(id) => RenameGroup::parse(&body).map(|rename| Change::Rename(id, rename)),
+        Some(id) => match PatchOperation::parse(&body) {
+            Some(operation) if operation.path == "displayName" && state.group_writes.rename => {
+                RenameGroup::parse(operation).map(|rename| Change::Rename(id, rename))
+            }
+            Some(operation) if state.group_writes.membership => {
+                MembershipChange::parse(operation).map(|change| Change::Members(id, change))
+            }
+            _ => None,
+        },
         None => NewGroup::parse(&body).map(Change::Create),
     };
     let Some(change) = change else {
@@ -85,6 +128,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     };
     let prepared = match change {
         Change::Rename(id, rename) => group_rename::prepare(&tx, &policy, id, &rename).await,
+        Change::Members(id, change) => group_membership::prepare(&tx, &policy, id, &change).await,
         Change::Create(group) => group_create::prepare(&tx, &policy, &group).await,
     };
     let prepared = match prepared {
@@ -104,7 +148,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
-        Some((queues, notification.event))
+        Some((queues, notification.events))
     } else {
         None
     };
@@ -112,14 +156,16 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     // Keep the writer guard until publication so local writes emit events in commit order.
-    if let Some((queues, event)) = publication
-        && let Err(error) = activity.notify_queues(queues, event).await
-    {
-        eprintln!(
-            "Could not confirm SCIM group write {} in realm {}: {error}",
-            prepared.id, policy.realm_id
-        );
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    if let Some((queues, events)) = publication {
+        for event in events {
+            if let Err(error) = activity.notify_queues(queues.clone(), event).await {
+                eprintln!(
+                    "Could not confirm SCIM group write {} in realm {}: {error}",
+                    prepared.id, policy.realm_id
+                );
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+        }
     }
     eprintln!(
         "SCIM {} group {} scim-client:{:?}:realm:{}",
@@ -164,6 +210,41 @@ pub(super) async fn active_recipients(
     tx.query(
         "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
         &[&realm],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
+}
+
+pub(super) fn member_ids(members: &[Value]) -> Option<Vec<i32>> {
+    if members.len() > MAX_MEMBER_IDS {
+        return None;
+    }
+    let mut ids = members
+        .iter()
+        .map(|member| {
+            let id = member.get("value")?.as_str()?.parse().ok()?;
+            (id > 0).then_some(id)
+        })
+        .collect::<Option<Vec<i32>>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids)
+}
+
+pub(super) async fn members_in_realm(
+    tx: &Transaction<'_>,
+    realm: i32,
+    ids: &[i32],
+) -> Result<Vec<i32>, tokio_postgres::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    tx.query(
+        "SELECT id FROM zulip.zerver_userprofile
+         WHERE realm_id = $1 AND id = ANY($2::integer[]) FOR SHARE",
+        &[&realm, &ids],
     )
     .await?
     .iter()

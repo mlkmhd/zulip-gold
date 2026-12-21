@@ -9875,6 +9875,23 @@ and the event use the staged group write path. Django handles other patch
 operations, conflicting names and system groups. Remove the two rename
 includes and unset the switch to roll back.
 
+### Stage SCIM group membership changes
+
+With staged reads and RabbitMQ configured, set
+`ZULIP_RUST_SCIM_GROUP_MEMBERSHIP=1` and use the same group patch nginx
+includes as for renames. Grant the listener's PostgreSQL role permission
+to insert and delete membership rows and to create audit records.
+
+Rust stages one `add`, `remove` or `replace` operation for `members`,
+including the single-member removal path sent by Okta. It validates up to
+100 supplied user IDs in the configured realm, writes the changes and
+audit records in one transaction, and confirms removal events before
+addition events. A replacement preserves the existing memberships of
+inactive users, as in Django. Django handles unsupported patch documents
+and updates that affect workplace billing or channel metadata access.
+Unset the switch to roll back membership changes. Remove the group patch
+includes when both group patch switches are disabled.
+
 ### Stage public documentation permalinks
 
 The Rust listener can return the fixed redirects for anonymous GET and HEAD

@@ -27,6 +27,7 @@ use super::{
 };
 
 mod group_create;
+mod group_membership;
 mod group_rename;
 mod group_write;
 
@@ -114,6 +115,7 @@ struct Reads {
     policy_path: PathBuf,
     database: Database,
     group_activity: Option<ActivityPublisher>,
+    group_writes: GroupWrites,
 }
 
 impl Reads {
@@ -139,10 +141,11 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
     router_with_activity(database, policy_path, None, GroupWrites::default()).await
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct GroupWrites {
     pub create: bool,
     pub rename: bool,
+    pub membership: bool,
 }
 
 pub async fn router_with_group_create(
@@ -156,7 +159,7 @@ pub async fn router_with_group_create(
         activity,
         GroupWrites {
             create: true,
-            rename: false,
+            ..GroupWrites::default()
         },
     )
     .await
@@ -186,13 +189,14 @@ async fn router_with_activity(
         groups = groups.post(group_write::create);
     }
     let mut group_resource = get(group).head(|| async { fallback() });
-    if writes.rename {
-        group_resource = group_resource.patch(group_write::rename);
+    if writes.rename || writes.membership {
+        group_resource = group_resource.patch(group_write::patch);
     }
     let state = Reads {
         policy_path: policy_path.to_owned(),
         database: Database::connect(database, group_activity.is_none()).await?,
         group_activity,
+        group_writes: writes,
     };
     Ok(Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
@@ -1421,6 +1425,40 @@ mod tests {
                 "{expression}"
             );
         }
+        tx.batch_execute(
+            "ALTER TABLE zulip.zerver_realm ADD workplace_users_group_id bigint DEFAULT 0;
+             ALTER TABLE zulip.zerver_namedusergroup ADD is_system_group bool DEFAULT false;
+             CREATE TABLE zulip.zerver_groupgroupmembership (subgroup_id bigint, supergroup_id bigint);
+             CREATE TABLE zulip.zerver_stream
+                (realm_id integer, can_add_subscribers_group_id bigint,
+                 can_administer_channel_group_id bigint, can_subscribe_group_id bigint);
+             CREATE TABLE zulip.zerver_realmauditlog
+                (realm_id integer, acting_user_id integer, event_type smallint, event_time timestamptz,
+                 extra_data jsonb, backfilled bool, modified_user_group_id bigint, modified_user_id integer);
+             INSERT INTO zulip.zerver_usergroupmembership VALUES (4,1),(4,2),(4,5);",
+        ).await.unwrap();
+        let replacement = group_write::PatchOperation::parse(
+            br#"{"Operations":[{"op":"replace","path":"members","value":[{"value":"1"}]}]}"#,
+        )
+        .and_then(group_membership::MembershipChange::parse)
+        .unwrap();
+        let prepared = group_membership::prepare(&tx, &settings, 4, &replacement)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            prepared.notification.unwrap().events,
+            [json!({"type":"user_group", "op":"remove_members", "group_id":4, "user_ids":[5]})]
+        );
+        let row = tx
+            .query_one(
+                "SELECT array_agg(user_profile_id ORDER BY user_profile_id) AS members
+             FROM zulip.zerver_usergroupmembership WHERE user_group_id = 4",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, Vec<i32>>("members"), [1, 2]);
         settings.realm_uuid = "ea7d0f7d-8375-43d6-9dbb-ec0592b67361".to_owned();
         assert!(
             read_user(&tx, &settings, 1, location)

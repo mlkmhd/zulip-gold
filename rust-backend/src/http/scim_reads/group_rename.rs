@@ -1,48 +1,25 @@
-use serde::Deserialize;
 use serde_json::json;
 use tokio_postgres::{Transaction, error::SqlState};
 
 use super::super::group_metadata_write::supported_name;
 use super::{
     Policy,
-    group_write::{Notification, Prepared, active_recipients, lock_realm},
+    group_write::{Notification, PatchOperation, Prepared, active_recipients, lock_realm},
     read_group,
 };
-
-const PATCH_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Patch {
-    schemas: Option<[String; 1]>,
-    #[serde(rename = "Operations")]
-    operations: [Operation; 1],
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Operation {
-    op: String,
-    path: String,
-    value: String,
-}
 
 pub(super) struct RenameGroup(String);
 
 impl RenameGroup {
-    pub(super) fn parse(body: &[u8]) -> Option<Self> {
-        let patch: Patch = serde_json::from_slice(body).ok()?;
-        let [operation] = patch.operations;
-        if patch
-            .schemas
-            .is_some_and(|schemas| schemas[0] != PATCH_SCHEMA)
-            || !operation.op.eq_ignore_ascii_case("replace")
+    pub(super) fn parse(operation: PatchOperation) -> Option<Self> {
+        let name = operation.value.as_ref()?.as_str()?;
+        if !operation.op.eq_ignore_ascii_case("replace")
             || operation.path != "displayName"
-            || !supported_name(&operation.value)
+            || !supported_name(name)
         {
             return None;
         }
-        Some(Self(operation.value))
+        Some(Self(name.to_owned()))
     }
 }
 
@@ -93,10 +70,10 @@ pub(super) async fn prepare(
         )
         .await?;
         Some(Notification {
-            event: json!({
+            events: vec![json!({
                 "type": "user_group", "op": "update", "group_id": id,
                 "data": {"name": change.0}, "deactivated": false,
-            }),
+            })],
             recipients,
         })
     };
@@ -116,12 +93,11 @@ mod tests {
 
     #[test]
     fn limits_native_patches_to_a_single_display_name_replacement() {
+        let parse =
+            |value: &str| PatchOperation::parse(value.as_bytes()).and_then(RenameGroup::parse);
         assert!(
-            RenameGroup::parse(
-                r#"{"Operations":[{"op":"REPLACE","path":"displayName","value":"Core 📦"}]}"#
-                    .as_bytes()
-            )
-            .is_some()
+            parse(r#"{"Operations":[{"op":"REPLACE","path":"displayName","value":"Core 📦"}]}"#)
+                .is_some()
         );
         for unsupported in [
             r#"{"Operations":[{"op":"replace","path":"members","value":"Core group"}]}"#,
@@ -129,7 +105,7 @@ mod tests {
             r#"{"Operations":[{"op":"replace","path":"displayName","value":""}]}"#,
             r#"{"Operations":[{"op":"replace","path":"displayName","value":"role:internal"}]}"#,
         ] {
-            assert!(RenameGroup::parse(unsupported.as_bytes()).is_none());
+            assert!(parse(unsupported).is_none());
         }
     }
 }
