@@ -1,4 +1,3 @@
-use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version, password_hash::SaltString};
 use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Value, json};
 use std::time::SystemTime;
@@ -49,13 +48,7 @@ pub(super) fn standard_full_name(full_name: &str) -> bool {
 
 pub(super) fn hash_password(password: &str) -> Option<String> {
     let salt = Alphanumeric.sample_string(&mut rand::rng(), 22);
-    let salt = SaltString::encode_b64(salt.as_bytes()).ok()?;
-    let params = Params::new(102_400, 2, 8, Some(32)).ok()?;
-    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    argon
-        .hash_password(password.as_bytes(), &salt)
-        .ok()
-        .map(|hash| format!("argon2{hash}"))
+    crate::password_verification::encode_current(password, salt.as_bytes())
 }
 
 pub(super) struct BotProfile<'a> {

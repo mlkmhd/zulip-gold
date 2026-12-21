@@ -1,4 +1,7 @@
-use argon2::{Argon2, PasswordHash, PasswordVerifier};
+use argon2::{
+    Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
+    password_hash::SaltString,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 
 const PARAMETERS: &str = "$argon2id$v=19$m=102400,t=2,p=8$";
@@ -25,4 +28,14 @@ pub(crate) fn verify(password: &str, hash: &str) -> bool {
             .verify_password(password.as_bytes(), &hash)
             .is_ok()
     })
+}
+
+pub(crate) fn encode_current(password: &str, salt: &[u8]) -> Option<String> {
+    let salt = SaltString::encode_b64(salt).ok()?;
+    let params = Params::new(102_400, 2, 8, Some(32)).ok()?;
+    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    argon
+        .hash_password(password.as_bytes(), &salt)
+        .ok()
+        .map(|hash| format!("argon2{hash}"))
 }
