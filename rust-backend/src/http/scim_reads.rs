@@ -72,6 +72,8 @@ struct Policy {
     client_name: String,
     authorization_digest: [u8; 32],
     name_formatted: bool,
+    #[serde(default)]
+    user_reactivation: bool,
 }
 
 impl Policy {
@@ -128,6 +130,7 @@ struct Reads {
     write_activity: Option<ActivityPublisher>,
     group_writes: GroupWrites,
     user_name_cache: Option<CacheManifest>,
+    user_reactivation_cache: Option<CacheManifest>,
 }
 
 impl Reads {
@@ -150,7 +153,15 @@ impl Reads {
 }
 
 pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dyn Error>> {
-    router_with_activity(database, policy_path, None, GroupWrites::default(), None).await
+    router_with_activity(
+        database,
+        policy_path,
+        None,
+        GroupWrites::default(),
+        None,
+        None,
+    )
+    .await
 }
 
 #[derive(Clone, Copy, Default)]
@@ -193,7 +204,29 @@ pub async fn router_with_writes(
     group_writes: GroupWrites,
     user_name_cache_path: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
+    router_with_user_writes(
+        database,
+        policy_path,
+        activity,
+        group_writes,
+        user_name_cache_path,
+        None,
+    )
+    .await
+}
+
+pub async fn router_with_user_writes(
+    database: &str,
+    policy_path: &Path,
+    activity: ActivityConfig<'_>,
+    group_writes: GroupWrites,
+    user_name_cache_path: Option<&Path>,
+    user_reactivation_cache_path: Option<&Path>,
+) -> Result<Router, Box<dyn Error>> {
     let user_name_cache = user_name_cache_path.map(CacheManifest::load).transpose()?;
+    let user_reactivation_cache = user_reactivation_cache_path
+        .map(CacheManifest::load)
+        .transpose()?;
     let activity =
         ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
             .await?;
@@ -203,6 +236,7 @@ pub async fn router_with_writes(
         Some(activity),
         group_writes,
         user_name_cache,
+        user_reactivation_cache,
     )
     .await
 }
@@ -213,8 +247,14 @@ async fn router_with_activity(
     write_activity: Option<ActivityPublisher>,
     writes: GroupWrites,
     user_name_cache: Option<CacheManifest>,
+    user_reactivation_cache: Option<CacheManifest>,
 ) -> Result<Router, Box<dyn Error>> {
-    Policy::load(policy_path)?;
+    let policy = Policy::load(policy_path)?;
+    if user_reactivation_cache.is_some() && !policy.user_reactivation {
+        return Err(
+            "Export the SCIM user reactivation policy before enabling account writes".into(),
+        );
+    }
     let mut groups = get(list_groups).head(|| async { fallback() });
     if writes.create {
         groups = groups.post(group_write::create);
@@ -224,7 +264,7 @@ async fn router_with_activity(
         group_resource = group_resource.patch(group_write::patch);
     }
     let mut user_resource = get(user).head(|| async { fallback() });
-    if user_name_cache.is_some() {
+    if user_name_cache.is_some() || user_reactivation_cache.is_some() {
         user_resource = user_resource.patch(user_patch::patch);
     }
     let state = Reads {
@@ -233,6 +273,7 @@ async fn router_with_activity(
         write_activity,
         group_writes: writes,
         user_name_cache,
+        user_reactivation_cache,
     };
     let mut routes = Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
@@ -1158,6 +1199,7 @@ mod tests {
             client_name: "fixture".to_owned(),
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
+            user_reactivation: false,
         }
     }
 

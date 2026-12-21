@@ -60,6 +60,7 @@
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM](README.md#stage-explicit-scim-501-responses)،
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
+[فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
@@ -2213,6 +2214,19 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   آزمون Django برابر ۲۰٫۳۲۰، با Rust و اتصال HTTP محلی ۱۱٫۹۱۵ و از
   طریق nginx روی TLS محلی ۱۴٫۰۸۱ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-profile-name-changes)
+
+## فعال‌سازی دوبارهٔ حساب SCIM
+
+- Rust درخواست `PATCH` با یک عملیات `replace active` و مقدار بولی
+  `true` را برای حساب‌های انسانی واجد شرایط اجرا می‌کند. وضعیت حساب و
+  عضویت کانال‌ها، تعداد مشترکان، ممیزی بدون عامل و اعلان‌ها با Django
+  تطبیق داده شدند. کانال خصوصی، گروه ناشناس و استقرار دارای صورتحساب
+  یا گذرگاه اعلان از مسیر Django استفاده می‌کنند.
+- پنج حالت مرجع روی HTTP مستقیم و TLS بررسی شدند. نبود مسیر اعلان
+  وضعیت حساب، اشتراک‌ها، شمار مشترکان و ممیزی را برگرداند. میانهٔ
+  اجرای Django درون فرایند ۵۱٫۹۵۰ و Rust روی HTTP محلی ۳۴٫۲۳۱ و
+  روی TLS محلی ۳۹٫۷۹۱ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-user-reactivation)
 
 ## پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM
 

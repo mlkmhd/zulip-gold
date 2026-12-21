@@ -10,6 +10,7 @@ from django.http.request import validate_host
 from typing_extensions import override
 
 from zerver.lib.management import ZulipBaseCommand
+from zerver.lib.push_notifications import uses_notification_bouncer
 from zerver.lib.subdomains import get_subdomain_from_hostname
 from zerver.models import Realm
 
@@ -21,6 +22,11 @@ class Command(ZulipBaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
+        parser.add_argument(
+            "--user-reactivation",
+            action="store_true",
+            help="Include the policy for staged account reactivation.",
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
@@ -83,7 +89,7 @@ class Command(ZulipBaseCommand):
         ):
             raise CommandError("SCIM requires an ASCII bearer token, client name, and name format")
 
-        policy = {
+        policy: dict[str, object] = {
             "origin": realm.url,
             "realm_id": realm.id,
             "realm_uuid": str(realm.uuid),
@@ -92,6 +98,12 @@ class Command(ZulipBaseCommand):
             "authorization_digest": list(sha256(f"Bearer {token}".encode("ascii")).digest()),
             "name_formatted": formatted,
         }
+        if options["user_reactivation"]:
+            if settings.BILLING_ENABLED or uses_notification_bouncer():
+                raise CommandError(
+                    "Rust SCIM user reactivation requires billing and the notification bouncer to be disabled"
+                )
+            policy["user_reactivation"] = True
         staged: Path | None = None
         try:
             with NamedTemporaryFile(dir=output.parent, delete=False) as temporary:

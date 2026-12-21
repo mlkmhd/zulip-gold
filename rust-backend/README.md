@@ -9907,6 +9907,24 @@ viewers as Django. Changes to active accounts that send a private message,
 unique-name policies and other profile mutations use Django. Remove both
 nginx includes and unset the switch to roll back.
 
+### Stage SCIM user reactivation
+
+Export the staging policy with `export_rust_scim_reads --user-reactivation`
+on an installation with billing and the notification bouncer disabled.
+Set `ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST` to the exported
+user-profile cache manifest. Configure the SCIM read listener with RabbitMQ
+and include `scim-user-patch-map.conf` and `scim-user-patch-routes.conf`
+before the general SCIM read locations. Use those includes in place of the
+profile-name routing includes if both switches are enabled.
+
+A single `replace active` operation with boolean `true` reactivates an
+eligible human account and its subscriptions, updates subscriber counts,
+records an audit entry, invalidates the profile caches, and publishes
+notifications. An already active account returns its current SCIM
+representation. Requests involving private subscriptions, anonymous group
+membership, mirrored or deleted accounts, deactivation, and other patch
+documents follow Django. Unset the switch to roll back reactivation.
+
 ### Stage explicit SCIM 501 responses
 
 With staged reads configured, add `scim-unsupported-map.conf` and
