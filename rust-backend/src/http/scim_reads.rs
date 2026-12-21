@@ -27,6 +27,7 @@ use super::{
 };
 
 mod group_create;
+mod group_write;
 
 const USERS: &str = "/scim/v2/Users";
 const USER_SEARCH: &str = "/scim/v2/Users/.search";
@@ -156,7 +157,7 @@ async fn router_with_activity(
     Policy::load(policy_path)?;
     let mut groups = get(list_groups).head(|| async { fallback() });
     if group_activity.is_some() {
-        groups = groups.post(group_create::create);
+        groups = groups.post(group_write::create);
     }
     let state = Reads {
         policy_path: policy_path.to_owned(),

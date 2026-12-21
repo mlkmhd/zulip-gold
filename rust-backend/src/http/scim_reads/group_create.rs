@@ -1,19 +1,10 @@
-use std::sync::Arc;
-
-use axum::{
-    body::to_bytes,
-    extract::{Request, State},
-    http::{StatusCode, header},
-    response::{IntoResponse, Response},
-};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
 use super::super::group_metadata_write::supported_name;
-use super::{GROUP_SCHEMA, GROUPS, Policy, Reads, Resource, fallback, read_group, respond};
+use super::{GROUP_SCHEMA, Policy, group_write::Prepared, read_group};
 
-const MAX_CREATE_BYTES: usize = 4096;
 const MAX_INITIAL_MEMBERS: usize = 100;
 const DESCRIPTION: &str = "Created from SCIM";
 
@@ -25,13 +16,13 @@ struct GroupDocument {
     members: Option<Vec<Value>>,
 }
 
-struct NewGroup {
+pub(super) struct NewGroup {
     display_name: String,
     members: Vec<i32>,
 }
 
 impl NewGroup {
-    fn parse(body: &[u8]) -> Option<Self> {
+    pub(super) fn parse(body: &[u8]) -> Option<Self> {
         let input: GroupDocument = serde_json::from_slice(body).ok()?;
         let members = input.members.unwrap_or_default();
         if input
@@ -59,14 +50,7 @@ impl NewGroup {
     }
 }
 
-struct Prepared {
-    id: i64,
-    response: Vec<u8>,
-    event: Value,
-    recipients: Vec<i32>,
-}
-
-async fn prepare(
+pub(super) async fn prepare(
     tx: &Transaction<'_>,
     policy: &Policy,
     group: &NewGroup,
@@ -184,76 +168,6 @@ async fn prepare(
         event,
         recipients,
     }))
-}
-
-pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    if parts.uri.path_and_query().map(|value| value.as_str()) != Some(GROUPS)
-        || !parts
-            .headers
-            .get(header::CONTENT_TYPE)
-            .is_some_and(|value| value == "application/scim+json" || value == "application/json")
-    {
-        return fallback();
-    }
-    let Some(activity) = &state.group_activity else {
-        return fallback();
-    };
-    let Some(policy) = state.authorized_policy(&parts.headers).await else {
-        return fallback();
-    };
-    let Ok(body) = to_bytes(body, MAX_CREATE_BYTES).await else {
-        return fallback();
-    };
-    let Some(group) = NewGroup::parse(&body) else {
-        return fallback();
-    };
-    let Ok(mut writer) = state.database.writer().await else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    let Ok(tx) = writer.transaction().await else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    let prepared = match prepare(&tx, &policy, &group).await {
-        Ok(Some(prepared)) => prepared,
-        Ok(None) => {
-            if tx.rollback().await.is_err() {
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            }
-            return fallback();
-        }
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    };
-    let Some(queues) = activity
-        .notification_queues(policy.realm_id, &prepared.recipients)
-        .await
-    else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    if tx.commit().await.is_err() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    drop(writer);
-    if let Err(error) = activity.notify_queues(queues, prepared.event).await {
-        eprintln!(
-            "Could not confirm SCIM group creation {} in realm {}: {error}",
-            prepared.id, policy.realm_id
-        );
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    eprintln!(
-        "SCIM created group {} scim-client:{:?}:realm:{}",
-        prepared.id, policy.client_name, policy.realm_id
-    );
-    let location = format!("{}{GROUPS}/{}", policy.origin, prepared.id);
-    let mut response = respond(
-        prepared.response,
-        &parts.headers,
-        Resource::Group.vary(),
-        Some(location),
-    );
-    *response.status_mut() = StatusCode::CREATED;
-    response
 }
 
 #[cfg(test)]
