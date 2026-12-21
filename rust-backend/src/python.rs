@@ -485,6 +485,37 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_account_profile<'py>(
+        cursor: &Bound<'py, PyAny>,
+        columns: Vec<String>,
+        values: &Bound<'py, PyTuple>,
+        returning: Vec<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if columns.is_empty()
+            || returning.is_empty()
+            || columns.len() != values.len()
+            || columns.iter().chain(&returning).any(|column| {
+                column.is_empty()
+                    || !column.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
+            })
+        {
+            return Err(PyValueError::new_err("Invalid account profile columns"));
+        }
+        let placeholders = std::iter::repeat_n("%s", columns.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "INSERT INTO zulip.zerver_userprofile (\"{}\") VALUES ({placeholders}) RETURNING \"{}\"",
+            columns.join("\", \""),
+            returning.join("\", \""),
+        );
+        cursor.call_method1("execute", (sql, values))?;
+        cursor.call_method0("fetchone")
+    }
+
+    #[pyfunction]
     fn write_user_terms_version(
         cursor: &Bound<'_, PyAny>,
         target: i32,
@@ -799,6 +830,7 @@ mod _zulip_backend {
         module.add("SESSION_DECODING_API", 1)?;
         module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
+        module.add("ACCOUNT_PROFILE_INSERT_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("USER_TERMS_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;

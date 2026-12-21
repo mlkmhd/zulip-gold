@@ -47,6 +47,7 @@
 [تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
 [ثبت درخواست و پیوند تأیید حساب یا سازمان](README.md#stage-signup-confirmation-writes)،
 [عضویت و ممیزی اولیه هنگام ساخت حساب](README.md#stage-initial-account-membership-and-audit-writes)،
+[درج پروفایل هنگام ساخت حساب](README.md#stage-initial-account-profile-inserts)،
 [ارسال درخواست صورتحساب به سرویس اعلان](README.md#send-mobile-notifications-to-the-push-bouncer-through-rust)،
 [تأیید انتقال ثبت سرور](README.md#stage-registration-transfer-verification)،
 [تغییرمسیر صفحهٔ اصلی برای بازدید ناشناس](README.md#stage-the-anonymous-home-login-redirect)،

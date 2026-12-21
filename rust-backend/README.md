@@ -10257,6 +10257,17 @@ and applies billing, subscriptions, email and notification policy.
 Save signal handlers and mismatched database routing use Django. Unset
 the switch and restart Django to roll back.
 
+### Stage initial account profile inserts
+
+Set `ZULIP_RUST_ACCOUNT_PROFILE_INSERT=1` on Django with the `python`
+extension exporting `ACCOUNT_PROFILE_INSERT_API`. For new human accounts
+using organization defaults, Rust inserts the prepared profile into the
+current PostgreSQL transaction. Django prepares field values, handles
+email visibility, runs cache and password callbacks, and processes
+onboarding. Imported profile settings, bots, custom pre-save hooks and
+other databases use the existing Django insert. Unset the flag and
+restart Django to roll back.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with

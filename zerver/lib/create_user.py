@@ -7,6 +7,7 @@ from django.utils.timezone import now as timezone_now
 
 from zerver.lib.i18n import get_default_language_for_new_user
 from zerver.lib.onboarding_steps import copy_onboarding_steps
+from zerver.lib.rust_account_profile import try_insert_account_profile
 from zerver.lib.timezone import canonicalize_timezone
 from zerver.lib.upload import copy_avatar
 from zerver.models import Realm, RealmUserDefault, Stream, UserBaseSettings, UserProfile
@@ -228,7 +229,9 @@ def create_user(
         # save is not required.
         copy_default_settings(source_profile, user_profile)
     elif bot_type is None:
-        copy_default_settings(realm_user_default, user_profile)
+        _apply_default_settings(realm_user_default, user_profile)
+        if not try_insert_account_profile(user_profile):
+            user_profile.save()
     else:
         # This will be executed only for bots.
         user_profile.save()
