@@ -387,6 +387,42 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_account_creation_memberships(
+        cursor: &Bound<'_, PyAny>,
+        target: i32,
+        groups: &Bound<'_, PyList>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                crate::account_creation_writes::INSERT_MEMBERSHIPS,
+                (target, groups),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn insert_account_creation_audit(
+        cursor: &Bound<'_, PyAny>,
+        realm: i32,
+        actor: i32,
+        target: i32,
+        joined: &Bound<'_, PyAny>,
+        counts: &str,
+        groups: &Bound<'_, PyList>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                crate::account_creation_writes::INSERT_AUDIT,
+                (realm, actor, target, joined, counts, groups),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn verify_django_hs256_email(
         token: &Bound<'_, PyString>,
         key: &[u8],
@@ -582,6 +618,7 @@ mod _zulip_backend {
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SESSION_PERSISTENCE_API", 1)?;
+        module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;

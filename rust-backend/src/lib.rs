@@ -52,7 +52,7 @@ mod postgres_connection;
 #[cfg(any(feature = "http", feature = "python"))]
 mod api_jwt_token;
 
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod account_creation_writes;
 
 #[cfg(any(feature = "python", feature = "http"))]

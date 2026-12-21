@@ -42,6 +42,7 @@ from zerver.lib.exceptions import JsonableError
 from zerver.lib.internal_event_types import InternalRealmUserAddEvent
 from zerver.lib.invites import notify_invites_changed
 from zerver.lib.mention import silent_mention_syntax_for_user
+from zerver.lib.rust_account_creation import try_write_account_creation
 from zerver.lib.rust_signup import try_consume_signup_confirmation
 from zerver.lib.send_email import clear_scheduled_invitation_emails
 from zerver.lib.streams import can_access_stream_history
@@ -576,7 +577,7 @@ def do_create_user(
         realm_creation_audit_log.save(update_fields=["acting_user"])
 
     system_user_group = get_system_user_group_for_user(user_profile)
-    UserGroupMembership.objects.create(user_profile=user_profile, user_group=system_user_group)
+    initial_groups = [system_user_group]
     is_new_full_member = (
         user_profile.role == UserProfile.ROLE_MEMBER and not user_profile.is_provisional_member
     )
@@ -586,41 +587,34 @@ def do_create_user(
             realm_for_sharding=user_profile.realm,
             is_system_group=True,
         )
-        UserGroupMembership.objects.create(
-            user_profile=user_profile, user_group=full_members_system_group
-        )
+        initial_groups.append(full_members_system_group)
 
     # These are recorded only once the system group memberships above
     # have been created, because realm_user_count_by_role counts the
     # workplace users from memberships of realm.workplace_users_group,
     # for cases where we cannot compute it directly from role counts.
-    RealmAuditLog.objects.create(
-        realm=user_profile.realm,
-        acting_user=acting_user,
-        modified_user=user_profile,
-        event_type=AuditLogEventType.USER_CREATED,
-        event_time=event_time,
-        extra_data={
-            RealmAuditLog.ROLE_COUNT: realm_user_count_by_role(user_profile.realm),
-        },
-    )
-    RealmAuditLog.objects.create(
-        realm=user_profile.realm,
-        modified_user=user_profile,
-        modified_user_group=system_user_group,
-        event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
-        event_time=event_time,
-        acting_user=acting_user,
-    )
-    if is_new_full_member:
+    if not try_write_account_creation(user_profile, acting_user, initial_groups):
+        for group in initial_groups:
+            UserGroupMembership.objects.create(user_profile=user_profile, user_group=group)
         RealmAuditLog.objects.create(
             realm=user_profile.realm,
-            modified_user=user_profile,
-            modified_user_group=full_members_system_group,
-            event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
-            event_time=event_time,
             acting_user=acting_user,
+            modified_user=user_profile,
+            event_type=AuditLogEventType.USER_CREATED,
+            event_time=event_time,
+            extra_data={
+                RealmAuditLog.ROLE_COUNT: realm_user_count_by_role(user_profile.realm),
+            },
         )
+        for group in initial_groups:
+            RealmAuditLog.objects.create(
+                realm=user_profile.realm,
+                modified_user=user_profile,
+                modified_user_group=group,
+                event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+                event_time=event_time,
+                acting_user=acting_user,
+            )
     update_billing_records_if_needed(user_profile.realm, user=user_profile, event_time=event_time)
 
     # Note that for bots, the caller will send an additional event

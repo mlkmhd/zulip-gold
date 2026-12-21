@@ -10189,6 +10189,19 @@ option. Django validates the form, sends the email and uses the confirmed
 request to create the organization or start an import.
 Unset the switch and restart Django to roll back.
 
+### Stage initial account membership and audit writes
+
+Set `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` on Django with the `python`
+extension exporting `ACCOUNT_CREATION_WRITE_API`. The shared account
+creation action uses Rust to insert initial system-group memberships and
+the account and membership audit entries in the existing PostgreSQL
+transaction. This applies to signup and SCIM provisioning. Django sets
+the profile defaults, computes role counts with the new memberships,
+and applies billing, subscriptions, email and notification policy.
+
+Save signal handlers and mismatched database routing use Django. Unset
+the switch and restart Django to roll back.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with
