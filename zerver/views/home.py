@@ -1,5 +1,7 @@
+import json
 import logging
 import secrets
+from pathlib import Path
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
@@ -24,6 +26,10 @@ from zerver.lib.request import RequestNotes
 from zerver.lib.streams import access_stream_by_name
 from zerver.lib.subdomains import get_subdomain
 from zerver.models import Realm, RealmUserDefault, Stream, UserProfile
+
+DOC_PERMALINK_MAP: dict[str, str] = json.loads(
+    (Path(__file__).parent.parent / "lib" / "doc_permalinks.json").read_text(encoding="utf-8")
+)
 
 
 def need_accept_tos(user_profile: UserProfile | None) -> bool:
@@ -289,13 +295,6 @@ def desktop_home(request: HttpRequest) -> HttpResponse:
 
 
 def doc_permalinks_view(request: HttpRequest, doc_id: str) -> HttpResponse:
-    DOC_PERMALINK_MAP: dict[str, str] = {
-        "usage-statistics": "https://zulip.readthedocs.io/en/stable/production/mobile-push-notifications.html#uploading-usage-statistics",
-        "basic-metadata": "https://zulip.readthedocs.io/en/stable/production/mobile-push-notifications.html#uploading-basic-metadata",
-        "why-service": "https://zulip.readthedocs.io/en/stable/production/mobile-push-notifications.html#why-a-push-notification-service-is-necessary",
-        "registration-transfer": "https://zulip.readthedocs.io/en/stable/production/mobile-push-notifications.html#moving-your-registration-to-a-new-server",
-    }
-
     redirect_url = DOC_PERMALINK_MAP.get(doc_id)
     if redirect_url is None:
         return render(request, "404.html", status=404)

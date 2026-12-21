@@ -46,6 +46,7 @@ mod channel_metadata;
 mod channel_send;
 mod channel_topics;
 mod compatibility;
+mod doc_permalinks;
 mod csrf;
 mod custom_profile_fields;
 mod database;
@@ -2075,5 +2076,6 @@ pub async fn router_with_user_reads(
 fn compatibility_router(locales: locale::Locales) -> Router {
     Router::new()
         .route("/compatibility", get(compatibility::get))
+        .route(doc_permalinks::PATH, get(doc_permalinks::redirect))
         .with_state(locales)
 }
