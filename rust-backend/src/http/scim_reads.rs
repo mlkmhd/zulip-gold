@@ -326,7 +326,9 @@ async fn router_with_activity(
         || users.reactivation_cache.is_some()
         || users.deactivation.is_some()
     {
-        user_resource = user_resource.patch(user_patch::patch);
+        user_resource = user_resource
+            .patch(user_patch::update)
+            .put(user_patch::update);
     }
     let state = Reads {
         policy_path: policy_path.to_owned(),

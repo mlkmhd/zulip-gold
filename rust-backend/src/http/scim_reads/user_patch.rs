@@ -3,23 +3,52 @@ use std::{collections::HashSet, sync::Arc};
 use axum::{
     body::to_bytes,
     extract::{Path, Request, State},
-    http::{StatusCode, header},
+    http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use serde::Deserialize;
+use serde_json::Value;
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
-    Policy, Reads, Resource, USERS, fallback,
+    Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
     group_write::{PatchOperation, lock_realm},
     read_user, respond,
 };
 use crate::http::{
+    password_api_key::standard_email,
     user_deactivate,
     user_name_write::{supported_name, write_name},
     user_reactivate,
 };
 
 const MAX_BODY_BYTES: usize = 4096;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PutActive {
+    schemas: [String; 1],
+    id: Option<Value>,
+    user_name: String,
+    active: bool,
+}
+
+impl PutActive {
+    fn parse(body: &[u8], id: i32) -> Option<Self> {
+        let document: Self = serde_json::from_slice(body).ok()?;
+        if document.schemas[0] != USER_SCHEMA
+            || document.user_name.len() > 254
+            || !standard_email(&document.user_name)
+            || document.id.as_ref().is_some_and(|value| {
+                value.as_i64() != Some(i64::from(id))
+                    && value.as_str().is_none_or(|value| value != id.to_string())
+            })
+        {
+            return None;
+        }
+        Some(document)
+    }
+}
 
 enum Change<'a> {
     Name(&'a str),
@@ -44,7 +73,7 @@ impl<'a> Change<'a> {
     }
 }
 
-pub(super) async fn patch(
+pub(super) async fn update(
     State(state): State<Arc<Reads>>,
     Path(raw_id): Path<String>,
     request: Request,
@@ -72,11 +101,21 @@ pub(super) async fn patch(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let Some(operation) = PatchOperation::parse(&body) else {
-        return fallback();
-    };
-    let Some(change) = Change::parse(&operation) else {
-        return fallback();
+    let operation;
+    let (change, existing_email) = if parts.method == Method::PUT {
+        let Some(document) = PutActive::parse(&body, id) else {
+            return fallback();
+        };
+        (Change::Active(document.active), Some(document.user_name))
+    } else {
+        let Some(patch) = PatchOperation::parse(&body) else {
+            return fallback();
+        };
+        operation = patch;
+        let Some(change) = Change::parse(&operation) else {
+            return fallback();
+        };
+        (change, None)
     };
     let deactivation = state
         .users
@@ -104,6 +143,14 @@ pub(super) async fn patch(
         Ok(None) => return rollback(tx).await,
         Err(_) => return unavailable(),
     };
+    if let Some(email) = existing_email {
+        let Ok(current) = profile.try_get::<_, &str>("delivery_email") else {
+            return unavailable();
+        };
+        if email != current {
+            return rollback(tx).await;
+        }
+    }
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
         return unavailable();
     };
@@ -211,8 +258,8 @@ pub(super) async fn patch(
         return unavailable();
     }
     eprintln!(
-        "SCIM PATCH user {id} scim-client:{:?}:realm:{}",
-        policy.client_name, policy.realm_id
+        "SCIM {} user {id} scim-client:{:?}:realm:{}",
+        parts.method, policy.client_name, policy.realm_id
     );
     respond(
         response,

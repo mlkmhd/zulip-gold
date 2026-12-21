@@ -9944,6 +9944,15 @@ Owners, users with active owned bots, accounts with private subscriptions,
 and organizations with restricted profile visibility use Django. Remove
 the switch to roll back deactivation.
 
+### Stage SCIM active updates with PUT
+
+The account reactivation and deactivation switches also support a SCIM
+`PUT` containing the User schema, `userName`, `active`, and an optional
+matching `id`. Rust compares `userName` with the stored delivery address
+inside the transaction and uses the same writers, audit, cache cleanup
+and events as the corresponding PATCH. Django handles username changes,
+additional fields and unsupported accounts.
+
 ### Stage the SCIM user DELETE response
 
 With staged reads enabled, the SCIM read includes also route an empty
