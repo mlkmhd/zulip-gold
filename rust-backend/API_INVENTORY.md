@@ -44,7 +44,9 @@
 | صفحات و مسیرهای وابسته به استقرار | صفحهٔ اصلی، صفحهٔ دسکتاپ، کاتالوگ ادغام، `/api/`، `/policies/`، صورتحساب HTML، مسیرهای شرکتی، احراز هویت دومرحله‌ای و `EXTRA_INSTALLED_APPS` | ترتیب resolver، پیشوند زبان، هدرها، قالب‌ها، تغییرمسیرها و مسیرهای شرطی در هر تنظیم استقرار |
 
 عبور آزمون‌های یک خانواده فقط همان دامنهٔ پشتیبانی‌شده را پوشش می‌دهد.
-[تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)
+[تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
+[ساخت پاسخ SCIM](README.md#stage-scim-resource-responses) و
+[تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
 در listener مستقل و با بازپخش در محیط کامل Zulip تأیید شدند.

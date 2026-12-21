@@ -9777,3 +9777,13 @@ Unset the switch and restart Django to roll back.
 
 Run `./tools/test-backend zerver.tests.test_scim` with the switch set on a
 provisioned test instance to exercise requests through the native adapter.
+
+### Stage public documentation permalinks
+
+The Rust listener can return the fixed redirects for anonymous GET and HEAD
+requests to `/doc-permalinks/<id>`. Both implementations read the checked-in
+permalink map. Use `doc-permalinks-map.conf` and `doc-permalinks-routes.conf`
+in an isolated nginx vhost, matching the Django-allowed root host in the map.
+Unknown IDs use Django's HTML 404 page. Cookie-bearing requests, other HTTP
+methods, and normalized paths follow Django routing. Remove the two nginx
+includes to roll back.
