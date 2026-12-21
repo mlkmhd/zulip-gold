@@ -49,7 +49,7 @@
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
-[خواندن مستقیم کاربر و گروه و صفحه‌بندی فهرست کاربران SCIM](README.md#stage-individual-scim-reads) و
+[خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب
@@ -2061,6 +2061,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   OpenAPI، ۲۸/۱۹۰ وب و صفر فایل Python بازنشسته.
   [قرارداد](README.md#apply-cumulative-inline-checkpoints-to-python-objects)
   [شواهد و گام بعد](MIGRATION_HANDOFF.md)
+
+## صفحه‌بندی فهرست گروه‌های SCIM در Rust
+
+- مسیر مرحله‌ای `GET /scim/v2/Groups` شمار کل، صفحهٔ گروه‌های فعال و
+  اعضای انسانی فعال و مستقیم را در یک دستور PostgreSQL می‌خواند. ترتیب
+  گروه‌ها و اعضا بر اساس شناسه است. صفحه‌ای که بیش از ۱۰٬۰۰۰ ردیف گروه
+  و عضو دارد به Django واگذار می‌شود.
+- پاسخ خام و سرآیندهای پنج حالت فهرست گروه با Django یکسان بودند؛ ۲۷
+  درخواست بازپخش، ۱۵ درخواست TLS از nginx و سه تست PostgreSQL موفق
+  بودند. میانهٔ ۲۰ درخواست در دادهٔ آزمایشی برای Django داخل فرایند
+  ۴۰٫۶۸۷ میلی‌ثانیه و برای Rust محلی ۲٫۷۲۱ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-individual-scim-reads)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

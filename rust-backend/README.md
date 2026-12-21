@@ -9809,12 +9809,14 @@ organization ID, UUID and subdomain in PostgreSQL. Group responses use
 active direct human members of that organization. The Rust listener logs
 successful reads with the configured SCIM client name, realm ID and resource.
 
-The same nginx includes route unfiltered GET `/scim/v2/Users` to Rust for
-pages with `startIndex` and `count`, up to 100 users per page. Rust counts
-and selects users in the same PostgreSQL statement and orders the page by
-user ID.
+The same nginx includes route unfiltered GET `/scim/v2/Users` and
+`/scim/v2/Groups` to Rust. Both use `startIndex` and `count`, with up to
+100 resources per page. Rust counts and selects resources in the same
+PostgreSQL statement and orders each page by resource ID. Group members
+are ordered by user ID. Rust delegates pages that exceed 10,000 group and
+member rows to Django.
 
-Django handles HEAD, writes, group lists, user filters, custom profile
+Django handles HEAD, writes, filters, custom profile
 field mappings, and authentication and lookup errors. Disable the nginx
 includes before changing Django's SCIM configuration, export the updated
 policy, and re-enable the includes. Rust reads atomic policy replacements

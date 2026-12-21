@@ -28,7 +28,7 @@ const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
 const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
 const LIST_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
 const MAX_POLICY_BYTES: u64 = 4096;
-const MAX_GROUP_MEMBERS: i64 = 10_000;
+const MAX_GROUP_ROWS: i64 = 10_000;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 100;
 
@@ -134,6 +134,7 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
     };
     Ok(Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
+        .route(GROUPS, get(list_groups).head(|| async { fallback() }))
         .route(
             "/scim/v2/Users/{id}",
             get(user).head(|| async { fallback() }),
@@ -214,7 +215,15 @@ impl Page {
 }
 
 async fn list_users(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderMap) -> Response {
-    if uri.path() != USERS {
+    list(state, Resource::User, uri, headers).await
+}
+
+async fn list_groups(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderMap) -> Response {
+    list(state, Resource::Group, uri, headers).await
+}
+
+async fn list(state: Arc<Reads>, resource: Resource, uri: Uri, headers: HeaderMap) -> Response {
+    if uri.path() != resource.path() {
         return fallback();
     }
     let Some(page) = Page::parse(uri.query()) else {
@@ -223,14 +232,22 @@ async fn list_users(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderMa
     let Some((policy, database)) = state.authorize(&headers).await else {
         return fallback();
     };
-    let Ok(Some(body)) = read_users(&*database, &policy, &page).await else {
+    let response = match resource {
+        Resource::User => read_users(&*database, &policy, &page)
+            .await
+            .map(|body| body.map(|body| (body, resource.vary()))),
+        Resource::Group => read_groups(&*database, &policy, &page).await,
+    };
+    let Ok(Some((body, vary))) = response else {
         return fallback();
     };
     eprintln!(
-        "SCIM read {USERS} scim-client:{:?}:realm:{}",
-        policy.client_name, policy.realm_id
+        "SCIM read {} scim-client:{:?}:realm:{}",
+        resource.path(),
+        policy.client_name,
+        policy.realm_id
     );
-    respond(body, &headers, Resource::User, None)
+    respond(body, &headers, vary, None)
 }
 
 fn fallback() -> Response {
@@ -270,7 +287,7 @@ async fn read(
             };
             read_user(&*database, &policy, user_id, &location).await
         }
-        Resource::Group => read_group(&*database, &policy, id, &location).await,
+        Resource::Group => read_group(&*database, &policy, id).await,
     };
     let Ok(Some(body)) = body else {
         return fallback();
@@ -282,21 +299,16 @@ async fn read(
         policy.client_name,
         policy.realm_id
     );
-    respond(body, &headers, resource, Some(location))
+    respond(body, &headers, resource.vary(), Some(location))
 }
 
-fn respond(
-    body: Vec<u8>,
-    headers: &HeaderMap,
-    resource: Resource,
-    location: Option<String>,
-) -> Response {
+fn respond(body: Vec<u8>, headers: &HeaderMap, vary: &str, location: Option<String>) -> Response {
     let mut response = (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/scim+json"),
             (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
-            (header::VARY, resource.vary()),
+            (header::VARY, vary),
         ],
         body,
     )
@@ -420,13 +432,13 @@ fn user_from_row<'a>(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct UserList<'a> {
+struct ResourceList<T> {
     schemas: [&'static str; 1],
     total_results: i64,
     items_per_page: usize,
     start_index: i64,
     #[serde(rename = "Resources")]
-    resources: Vec<User<'a>>,
+    resources: Vec<T>,
 }
 
 async fn read_users(
@@ -472,7 +484,7 @@ async fn read_users(
         };
         users.push(user);
     }
-    Ok(Some(json(&UserList {
+    Ok(Some(json(&ResourceList {
         schemas: [LIST_SCHEMA],
         total_results: first.try_get("total")?,
         items_per_page: users.len(),
@@ -488,7 +500,7 @@ struct Group<'a> {
     schemas: [&'static str; 1],
     display_name: &'a str,
     members: Vec<Member<'a>>,
-    meta: GroupMeta<'a>,
+    meta: GroupMeta,
 }
 
 #[derive(Serialize)]
@@ -503,71 +515,139 @@ struct Member<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct GroupMeta<'a> {
+struct GroupMeta {
     resource_type: &'static str,
-    location: &'a str,
+    location: String,
 }
 
 async fn read_group(
     database: &impl GenericClient,
     policy: &Policy,
     id: i64,
-    location: &str,
 ) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
+    let page = Page { start: 1, count: 1 };
+    let Some(rows) = group_rows(database, policy, Some(id), &page).await? else {
+        return Ok(None);
+    };
+    Ok(groups_from_rows(&rows, policy)?.first().map(json))
+}
+
+async fn read_groups(
+    database: &impl GenericClient,
+    policy: &Policy,
+    page: &Page,
+) -> Result<Option<(Vec<u8>, &'static str)>, tokio_postgres::Error> {
+    let Some(rows) = group_rows(database, policy, None, page).await? else {
+        return Ok(None);
+    };
+    let groups = groups_from_rows(&rows, policy)?;
+    let vary = if groups.is_empty() {
+        "Accept-Language"
+    } else {
+        Resource::Group.vary()
+    };
+    Ok(Some((
+        json(&ResourceList {
+            schemas: [LIST_SCHEMA],
+            total_results: rows[0].try_get("total")?,
+            items_per_page: groups.len(),
+            start_index: page.start,
+            resources: groups,
+        }),
+        vary,
+    )))
+}
+
+async fn group_rows(
+    database: &impl GenericClient,
+    policy: &Policy,
+    id: Option<i64>,
+    page: &Page,
+) -> Result<Option<Vec<Row>>, tokio_postgres::Error> {
     let rows = database
         .query(
-            "SELECT g.name, member.id, member.full_name
-         FROM zulip.zerver_namedusergroup g
-         JOIN zulip.zerver_usergroup ug ON ug.id = g.usergroup_ptr_id AND ug.realm_id = g.realm_id
-         JOIN zulip.zerver_realm r ON r.id = ug.realm_id
-         LEFT JOIN LATERAL (
-             SELECT u.id, u.full_name
-             FROM zulip.zerver_usergroupmembership m
-             JOIN zulip.zerver_userprofile u ON u.id = m.user_profile_id
-             WHERE m.user_group_id = g.usergroup_ptr_id AND u.realm_id = r.id
-                   AND u.is_active AND NOT u.is_bot
-             ORDER BY u.id LIMIT $5
-         ) member ON TRUE
-         WHERE r.id = $1 AND r.uuid::text = $2 AND r.string_id = $3 AND NOT r.deactivated
-               AND g.usergroup_ptr_id = $4::bigint AND NOT g.deactivated
-         ORDER BY member.id",
+            "WITH realm AS (
+                 SELECT id FROM zulip.zerver_realm
+                 WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated
+             ), eligible AS NOT MATERIALIZED (
+                 SELECT g.usergroup_ptr_id AS group_id, g.name, r.id AS realm_id
+                 FROM zulip.zerver_namedusergroup g
+                 JOIN zulip.zerver_usergroup ug
+                      ON ug.id = g.usergroup_ptr_id AND ug.realm_id = g.realm_id
+                 JOIN realm r ON r.id = ug.realm_id
+                 WHERE NOT g.deactivated AND ($4::bigint IS NULL OR ug.id = $4)
+             ), paged AS (
+                 SELECT * FROM eligible ORDER BY group_id LIMIT $5 OFFSET $6
+             ), resources AS (
+                 SELECT g.group_id, g.name, member.id AS user_id, member.full_name
+                 FROM paged g
+                 LEFT JOIN LATERAL (
+                     SELECT u.id, u.full_name
+                     FROM zulip.zerver_usergroupmembership m
+                     JOIN zulip.zerver_userprofile u ON u.id = m.user_profile_id
+                     WHERE m.user_group_id = g.group_id AND u.realm_id = g.realm_id
+                           AND u.is_active AND NOT u.is_bot
+                     ORDER BY u.id LIMIT $7
+                 ) member ON TRUE
+                 ORDER BY g.group_id, member.id LIMIT $7
+             )
+             SELECT counts.total, resources.*
+             FROM (SELECT count(*) AS total FROM eligible) counts
+             LEFT JOIN resources ON TRUE
+             WHERE EXISTS(SELECT 1 FROM realm)
+             ORDER BY resources.group_id, resources.user_id",
             &[
                 &policy.realm_id,
                 &policy.realm_uuid,
                 &policy.realm_subdomain,
                 &id,
-                &(MAX_GROUP_MEMBERS + 1),
+                &page.count,
+                &(page.start - 1),
+                &(MAX_GROUP_ROWS + 1),
             ],
         )
         .await?;
-    let Some(first) = rows.first() else {
-        return Ok(None);
-    };
-    if rows.len() as i64 > MAX_GROUP_MEMBERS {
-        return Ok(None);
-    }
-    let mut members = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let Some(user_id) = row.try_get::<_, Option<i32>>(1)? else {
+    // Let Django handle larger responses. The extra row detects truncation.
+    Ok((!rows.is_empty() && rows.len() as i64 <= MAX_GROUP_ROWS).then_some(rows))
+}
+
+fn groups_from_rows<'a>(
+    rows: &'a [Row],
+    policy: &Policy,
+) -> Result<Vec<Group<'a>>, tokio_postgres::Error> {
+    let mut groups = Vec::<Group<'a>>::new();
+    let mut current_id = None;
+    for row in rows {
+        let Some(id) = row.try_get::<_, Option<i64>>("group_id")? else {
             continue;
         };
-        members.push(Member {
-            value: user_id.to_string(),
-            reference: format!("{}{USERS}/{user_id}", policy.origin),
-            display: row.try_get(2)?,
-            resource_type: "User",
-        });
+        if current_id != Some(id) {
+            groups.push(Group {
+                id: id.to_string(),
+                schemas: [GROUP_SCHEMA],
+                display_name: row.try_get("name")?,
+                members: Vec::new(),
+                meta: GroupMeta {
+                    resource_type: "Group",
+                    location: format!("{}{GROUPS}/{id}", policy.origin),
+                },
+            });
+            current_id = Some(id);
+        }
+        if let Some(user_id) = row.try_get::<_, Option<i32>>("user_id")? {
+            groups
+                .last_mut()
+                .expect("group for the current row")
+                .members
+                .push(Member {
+                    value: user_id.to_string(),
+                    reference: format!("{}{USERS}/{user_id}", policy.origin),
+                    display: row.try_get("full_name")?,
+                    resource_type: "User",
+                });
+        }
     }
-    Ok(Some(json(&Group {
-        id: id.to_string(),
-        schemas: [GROUP_SCHEMA],
-        display_name: first.try_get(0)?,
-        members,
-        meta: GroupMeta {
-            resource_type: "Group",
-            location,
-        },
-    })))
+    Ok(groups)
 }
 
 // Match the django-scim2 views' default json.dumps format.
@@ -785,9 +865,8 @@ mod tests {
             assert_eq!(page["itemsPerPage"], 0);
             assert_eq!(page["Resources"], json!([]));
         }
-        let group = "https://zulip.testserver/scim/v2/Groups/3000000001";
         let value: Value = serde_json::from_slice(
-            &read_group(&tx, &settings, 3_000_000_001, group)
+            &read_group(&tx, &settings, 3_000_000_001)
                 .await
                 .unwrap()
                 .unwrap(),
@@ -798,16 +877,33 @@ mod tests {
         assert_eq!(members[0]["value"], "1");
         assert_eq!(members[1]["value"], "5");
         let value: Value =
-            serde_json::from_slice(&read_group(&tx, &settings, 4, group).await.unwrap().unwrap())
-                .unwrap();
+            serde_json::from_slice(&read_group(&tx, &settings, 4).await.unwrap().unwrap()).unwrap();
         assert_eq!(value["members"], json!([]));
         for id in [2, 3, 5] {
-            assert!(
-                read_group(&tx, &settings, id, group)
-                    .await
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(read_group(&tx, &settings, id).await.unwrap().is_none());
+        }
+        let (body, vary) = read_groups(&tx, &settings, &Page { start: 1, count: 2 })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(vary, "Accept-Language, Cookie");
+        let page: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(page["totalResults"], 2);
+        assert_eq!(page["itemsPerPage"], 2);
+        assert_eq!(page["Resources"][0]["id"], "4");
+        assert_eq!(page["Resources"][0]["members"], json!([]));
+        assert_eq!(page["Resources"][1]["id"], "3000000001");
+        assert_eq!(page["Resources"][1]["members"].as_array().unwrap().len(), 2);
+        for options in [Page { start: 1, count: 0 }, Page { start: 3, count: 2 }] {
+            let (body, vary) = read_groups(&tx, &settings, &options)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(vary, "Accept-Language");
+            let page: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(page["totalResults"], 2);
+            assert_eq!(page["itemsPerPage"], 0);
+            assert_eq!(page["Resources"], json!([]));
         }
         settings.realm_uuid = "ea7d0f7d-8375-43d6-9dbb-ec0592b67361".to_owned();
         assert!(
