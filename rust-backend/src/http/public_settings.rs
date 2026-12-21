@@ -1,6 +1,9 @@
 //! Request-time realm and legacy login flags for public server settings.
 
-use std::{collections::HashSet, io};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
 
 use serde::Deserialize;
 use tokio_postgres::GenericClient;
@@ -320,6 +323,8 @@ pub fn external_provider_advertisements<'a>(
 pub struct SocialAuthStartPolicy {
     pub origin: String,
     pub providers: HashSet<String>,
+    #[serde(default)]
+    pub idps: HashMap<String, HashSet<String>>,
 }
 
 #[derive(Debug, Deserialize)]

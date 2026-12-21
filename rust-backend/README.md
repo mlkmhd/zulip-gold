@@ -10090,11 +10090,13 @@ organization's ordinary subdomain. Match its HTTPS host in
 `social-auth-start-map.conf` and include `social-auth-start-routes.conf`.
 
 Rust redirects anonymous browser GET and HEAD requests for configured
-GitHub, Google, GitLab and Discord login and signup, including the legacy
-Google URL. The policy contains the root or dedicated authentication
-origin and the enabled provider names. Django handles the provider
-handshake, callbacks, desktop and mobile cases. Remove the two nginx
-includes and unset the switch to roll back.
+GitHub, Google, GitLab, Discord and Apple login and signup, including the
+legacy Google URL. It also redirects SAML and OIDC starts for identity
+providers named in the policy. The export contains the root or dedicated
+authentication origin, enabled provider names and configured public
+identity provider slugs. Django handles the provider handshake, callbacks,
+desktop and mobile cases. Remove the two nginx includes and unset the
+switch to roll back.
 
 ### Stage public SAML metadata
 

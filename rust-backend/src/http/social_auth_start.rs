@@ -18,7 +18,8 @@ use super::{
 const LOGIN: &str = "/accounts/login/social/";
 const SIGNUP: &str = "/accounts/register/social/";
 const LEGACY_GOOGLE: &str = "/accounts/login/google/";
-const PROVIDERS: &[&str] = &["github", "google", "gitlab", "discord"];
+const PROVIDERS: &[&str] = &["github", "google", "gitlab", "discord", "apple"];
+const IDP_BACKENDS: &[&str] = &["saml", "oidc"];
 
 struct SocialAuthStart {
     host: HeaderValue,
@@ -36,11 +37,21 @@ pub fn router(policy_file: &Path, subdomain: &str) -> Result<Router, Box<dyn Err
     };
     if !policy.origin.starts_with("https://")
         || origin(&policy.origin).as_deref() != Some(&policy.origin)
-        || policy.providers.is_empty()
+        || (policy.providers.is_empty() && policy.idps.is_empty())
         || policy
             .providers
             .iter()
             .any(|name| !PROVIDERS.contains(&name.as_str()))
+        || policy.idps.iter().any(|(backend, names)| {
+            !IDP_BACKENDS.contains(&backend.as_str())
+                || names.is_empty()
+                || names.iter().any(|name| {
+                    name.is_empty()
+                        || !name
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                })
+        })
     {
         return Err(
             "Social authentication redirects require an HTTPS origin and configured providers"
@@ -49,7 +60,9 @@ pub fn router(policy_file: &Path, subdomain: &str) -> Result<Router, Box<dyn Err
     }
     Ok(Router::new()
         .route(&format!("{LOGIN}{{provider}}"), get(redirect))
+        .route(&format!("{LOGIN}{{provider}}/{{idp}}"), get(redirect))
         .route(&format!("{SIGNUP}{{provider}}"), get(redirect))
+        .route(&format!("{SIGNUP}{{provider}}/{{idp}}"), get(redirect))
         .route(LEGACY_GOOGLE, get(redirect))
         .with_state(Arc::new(SocialAuthStart {
             host: HeaderValue::from_str(&host)?,
@@ -86,9 +99,14 @@ impl SocialAuthStart {
         } else {
             return None;
         };
-        if !self.policy.providers.contains(provider)
-            || uri.query().is_some_and(|query| query.len() > 8192)
-        {
+        let (provider, idp) = match provider.split_once('/') {
+            Some((backend, idp)) if self.policy.idps.get(backend)?.contains(idp) => {
+                (backend, Some(idp))
+            }
+            None if self.policy.providers.contains(provider) => (provider, None),
+            _ => return None,
+        };
+        if uri.query().is_some_and(|query| query.len() > 8192) {
             return None;
         }
         let form = Form::from_query(uri.query()).ok()?;
@@ -96,6 +114,9 @@ impl SocialAuthStart {
             return None;
         }
         let mut query = form_urlencoded::Serializer::new(String::new());
+        if let Some(idp) = idp {
+            query.append_pair("idp", idp);
+        }
         query
             .append_pair("subdomain", &self.subdomain)
             .append_pair("is_signup", signup)
@@ -134,6 +155,7 @@ mod tests {
             policy: SocialAuthStartPolicy {
                 origin: "https://auth.testserver".into(),
                 providers: ["github".into()].into(),
+                idps: [("saml".into(), ["fixture-idp".into()].into())].into(),
             },
         };
         let path =
@@ -144,8 +166,22 @@ mod tests {
                 "https://auth.testserver/login/github/?subdomain=zulip&is_signup=1&multiuse_object_key=%2B&next=%2Fa+b%2A~"
             ),
         );
+        assert_eq!(
+            state
+                .destination(
+                    &"/accounts/login/social/saml/fixture-idp?idp=ignored"
+                        .parse()
+                        .unwrap()
+                )
+                .as_deref(),
+            Some(
+                "https://auth.testserver/login/saml/?idp=fixture-idp&subdomain=zulip&is_signup=0&multiuse_object_key="
+            ),
+        );
         for path in [
             LEGACY_GOOGLE,
+            "/accounts/login/social/saml",
+            "/accounts/login/social/saml/unknown",
             "/accounts/login/social/github?desktop_flow_otp=fixture",
             "/accounts/login/social/github?mobile_flow_otp=fixture",
         ] {

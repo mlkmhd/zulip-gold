@@ -1,5 +1,6 @@
 """Public identity-provider metadata for the standalone settings reader."""
 
+import re
 from typing import TypedDict
 from urllib.parse import urlsplit
 
@@ -14,6 +15,7 @@ from zerver.models import Realm
 from zerver.models.realms import supported_auth_backends
 from zproject.backends import (
     EXTERNAL_AUTH_METHODS,
+    AppleAuthBackend,
     ExternalAuthMethodDictT,
     GenericOpenIdConnectBackend,
     SAMLAuthBackend,
@@ -98,7 +100,28 @@ def export_social_auth_start_policy() -> dict[str, object]:
         prefix = f"SOCIAL_AUTH_{backend.upper()}"
         if getattr(settings, f"{prefix}_KEY") and getattr(settings, f"{prefix}_SECRET"):
             providers.append(backend)
-    return {"origin": origin, "providers": providers}
+    if AppleAuthBackend.check_config():
+        providers.append("apple")
+    idps = {}
+    for backend, configured in (
+        (
+            "saml",
+            settings.SOCIAL_AUTH_SAML_ENABLED_IDPS if SAMLAuthBackend.check_config() else {},
+        ),
+        (
+            "oidc",
+            settings.SOCIAL_AUTH_OIDC_ENABLED_IDPS
+            if GenericOpenIdConnectBackend.check_config()
+            else {},
+        ),
+    ):
+        names = [name for name in configured if re.fullmatch(r"[A-Za-z0-9._-]+", name)]
+        if names:
+            idps[backend] = names
+    result: dict[str, object] = {"origin": origin, "providers": providers}
+    if idps:
+        result["idps"] = idps
+    return result
 
 
 def export_saml_metadata_policy() -> list[dict[str, str]]:
