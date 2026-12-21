@@ -278,9 +278,9 @@ class TestSCIMUser(SCIMTestCase):
         format and values.
         """
         hamlet = self.example_user("hamlet")
-        self.set_full_name(hamlet, "Firstname Lastname")
+        self.set_full_name(hamlet, "آزاده  احمدی")
         expected_response_schema = self.generate_user_schema(hamlet)
-        expected_response_schema["name"] = {"givenName": "Firstname", "familyName": "Lastname"}
+        expected_response_schema["name"] = {"givenName": "آزاده", "familyName": " احمدی"}
 
         with self.mock_name_formatted_included(False):
             result = self.client_get(f"/scim/v2/Users/{hamlet.id}", {}, **self.scim_headers())

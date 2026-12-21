@@ -560,6 +560,9 @@ mod python_realm_subdomain;
 mod python_antispam;
 
 #[cfg(feature = "python")]
+mod python_scim;
+
+#[cfg(feature = "python")]
 mod python_topic_history;
 
 #[cfg(feature = "python")]

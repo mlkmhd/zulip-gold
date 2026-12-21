@@ -1,7 +1,8 @@
 import logging
 import re
 from collections.abc import Callable
-from typing import Any
+from os import environ
+from typing import Any, cast
 
 import django_scim.constants as scim_constants
 import django_scim.exceptions as scim_exceptions
@@ -27,6 +28,7 @@ from zerver.actions.users import do_change_user_role, do_deactivate_user
 from zerver.context_processors import get_realm_from_request
 from zerver.lib.email_validation import email_allowed_for_realm, validate_email_not_already_in_realm
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.request import RequestNotes
 from zerver.lib.subdomains import get_subdomain
 from zerver.lib.user_groups import (
@@ -49,6 +51,15 @@ from zerver.models.realms import (
 from zproject.backends import SyncUserError, validate_custom_profile_field_data_for_sync
 
 logger = logging.getLogger(__name__)
+
+_native_flag = "ZULIP_RUST_SCIM_RESOURCES"
+_native_backend = (
+    load_native_contract(_native_flag, "SCIM_RESOURCE_API")
+    if environ.get(_native_flag) == "1"
+    else None
+)
+_build_native_user = getattr(_native_backend, "build_scim_user", None)
+_build_native_group = getattr(_native_backend, "build_scim_group", None)
 
 
 class ZulipSCIMUser(SCIMUser):
@@ -107,42 +118,52 @@ class ZulipSCIMUser(SCIMUser):
         The attribute names appearing in the dict are those defined in the SCIM User Schema:
         https://datatracker.ietf.org/doc/html/rfc7643#section-4.1
         """
-        if self.config["name_formatted_included"]:
-            name = {
-                "formatted": self.obj.full_name,
-            }
-        else:
-            # Some clients (e.g. Okta) operate with a first_name,
-            # last_name model and don't support a full name field.
-            # While we strive never to do this in the project because
-            # not every culture has the first/last name structure,
-            # Okta's design means we have to convert our full_name
-            # into a first_name/last_name pair to provide to the
-            # client.  We do naive conversion with `split`.
-            if " " in self.obj.full_name:
-                first_name, last_name = self.obj.full_name.split(" ", 1)
+        formatted = bool(self.config["name_formatted_included"])
+        user_id = str(self.obj.id)
+        full_name = self.obj.full_name
+        email = self.obj.delivery_email
+        display_name = self.display_name
+        active = self.obj.is_active
+        role = UserProfile.ROLE_ID_TO_API_NAME[self.obj.role]
+        # django-scim2 uses date_joined as lastModified. Changing that requires
+        # tracking a separate modification timestamp.
+        meta = self.meta
+        d = None
+        if _build_native_user is not None:
+            d = cast(
+                "dict[str, Any] | None",
+                _build_native_user(
+                    scim_constants.SchemaURI.USER,
+                    user_id,
+                    email,
+                    full_name,
+                    display_name,
+                    formatted,
+                    active,
+                    role,
+                    meta,
+                ),
+            )
+        if d is None:
+            if formatted:
+                name = {"formatted": full_name}
             else:
-                first_name, last_name = self.obj.full_name, ""
-            name = {
-                "givenName": first_name,
-                "familyName": last_name,
+                # Some clients (e.g. Okta) require separate first and last names.
+                if " " in full_name:
+                    first_name, last_name = full_name.split(" ", 1)
+                else:
+                    first_name, last_name = full_name, ""
+                name = {"givenName": first_name, "familyName": last_name}
+            d = {
+                "schemas": [scim_constants.SchemaURI.USER],
+                "id": user_id,
+                "userName": email,
+                "name": name,
+                "displayName": display_name,
+                "active": active,
+                "role": role,
+                "meta": meta,
             }
-
-        d = {
-            "schemas": [scim_constants.SchemaURI.USER],
-            "id": str(self.obj.id),
-            "userName": self.obj.delivery_email,
-            "name": name,
-            "displayName": self.display_name,
-            "active": self.obj.is_active,
-            "role": UserProfile.ROLE_ID_TO_API_NAME[self.obj.role],
-            # meta is a property implemented in the superclass
-            # TODO: The upstream implementation uses `user_profile.date_joined`
-            # as the value of the lastModified meta attribute, which is not
-            # a correct simplification. We should add proper tracking
-            # of this value.
-            "meta": self.meta,
-        }
 
         custom_profile_field_map = self.config.get("custom_profile_field_map", {})
         if custom_profile_field_map:
@@ -545,13 +566,22 @@ class ZulipSCIMGroup(SCIMGroup):
         return not bool(self.obj.id)
 
     def to_dict(self) -> dict[str, object]:
+        group_id = str(self.obj.id)
+        name = self.display_name
+        # Groups in the process of being created don't have members.
+        members = self.members if not self.is_new_group() else []
+        meta = self.meta
+        if _build_native_group is not None:
+            return cast(
+                "dict[str, object]",
+                _build_native_group(scim_constants.SchemaURI.GROUP, group_id, name, members, meta),
+            )
         return {
-            "id": str(self.obj.id),
+            "id": group_id,
             "schemas": [scim_constants.SchemaURI.GROUP],
-            "displayName": self.display_name,
-            # Groups in the process of being created don't have members.
-            "members": self.members if not self.is_new_group() else [],
-            "meta": self.meta,
+            "displayName": name,
+            "members": members,
+            "meta": meta,
         }
 
     def from_dict(self, d: dict[str, Any]) -> None:
