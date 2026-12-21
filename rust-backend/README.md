@@ -10400,6 +10400,16 @@ limit and replaces non-printable characters before logging. It delegates
 unrecognized or oversized reports to Django. Remove both includes and
 unset the switch to roll back.
 
+### Stage Sentry envelope rewriting
+
+Set `ZULIP_RUST_SENTRY_ENVELOPE=1` on Django with the `python` extension
+exporting `SENTRY_ENVELOPE_API`. The configured `/error_tracing` view
+validates the envelope destination and uses Rust to rewrite the client IP
+on bounded newline-delimited event and transaction items. Django uses the
+existing outgoing session and circuit breaker. Envelopes with explicit
+item lengths or unsupported payloads use the Django rewriter. Unset the
+flag and restart Django to roll back.
+
 ### Stage registration transfer verification
 
 Set `ZULIP_RUST_REGISTRATION_TRANSFER_ORIGIN` to the canonical HTTPS

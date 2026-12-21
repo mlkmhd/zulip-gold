@@ -574,6 +574,18 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn rewrite_sentry_envelope<'py>(
+        py: Python<'py>,
+        header: &[u8],
+        items: &[u8],
+        remote_address: Option<&str>,
+        loads: &Bound<'py, PyAny>,
+        dumps: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        crate::python_sentry_envelope::rewrite(py, header, items, remote_address, loads, dumps)
+    }
+
+    #[pyfunction]
     fn verify_django_hs256_email(
         token: &Bound<'_, PyString>,
         key: &[u8],
@@ -776,6 +788,7 @@ mod _zulip_backend {
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
+        module.add("SENTRY_ENVELOPE_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;

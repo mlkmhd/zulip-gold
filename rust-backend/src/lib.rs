@@ -320,6 +320,9 @@ mod python_compose_quote;
 mod python_report_preview;
 
 #[cfg(feature = "python")]
+mod python_sentry_envelope;
+
+#[cfg(feature = "python")]
 mod python_content_truncation;
 
 #[cfg(feature = "python")]

@@ -1,5 +1,8 @@
 import logging
+from collections.abc import Callable
 from contextlib import suppress
+from os import environ
+from typing import Any
 from urllib.parse import urlsplit
 
 import orjson
@@ -12,6 +15,7 @@ from requests.exceptions import HTTPError, ProxyError, RequestException, Timeout
 from sentry_sdk.integrations.logging import ignore_logger
 
 from zerver.lib.exceptions import JsonableError
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.outgoing_http import OutgoingSession
 from zerver.lib.validator import check_url, to_wild_value
 
@@ -19,6 +23,20 @@ from zerver.lib.validator import check_url, to_wild_value
 # Sentry to ignore exceptions that we have when talking to Sentry.
 logger = logging.getLogger(__name__)
 ignore_logger(logger.name)
+
+_flag = "ZULIP_RUST_SENTRY_ENVELOPE"
+_contract = "SENTRY_ENVELOPE_API"
+_module = load_native_contract(_flag, _contract) if environ.get(_flag) == "1" else None
+_rewrite_native: (
+    Callable[
+        [bytes, bytes, str | None, Callable[[bytes], Any], Callable[[Any], bytes]], bytes | None
+    ]
+    | None
+) = (
+    getattr(_module, "rewrite_sentry_envelope", None)
+    if getattr(_module, _contract, None) == 1
+    else None
+)
 
 
 class SentryTunnelSession(OutgoingSession):
@@ -69,6 +87,14 @@ def sentry_tunnel(
 def rewrite_envelope(
     envelope_header_line: bytes, envelope_items: bytes, remote_address: str | None
 ) -> bytes:
+    if _rewrite_native is not None:
+        with suppress(TypeError, ValueError):
+            rewritten = _rewrite_native(
+                envelope_header_line, envelope_items, remote_address, orjson.loads, orjson.dumps
+            )
+            if rewritten is not None:
+                return rewritten
+
     # This parses the Sentry ingestion format, known as an
     # Envelope.  See https://develop.sentry.dev/sdk/envelopes/ for
     # spec.

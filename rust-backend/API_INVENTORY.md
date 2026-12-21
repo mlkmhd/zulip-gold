@@ -2291,6 +2291,13 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   تراکنش PostgreSQL می‌نویسد.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-terms-of-service-consent-writes)
 
+## تونل Sentry مرورگر
+
+- `POST /error_tracing` در استقرار دارای DSN از Django مقصد را اعتبارسنجی
+  می‌کند. بازنویسی IP در پاکت‌های معمول به‌صورت اختیاری در Rust اجرا
+  می‌شود و Django درخواست خروجی را می‌فرستد.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-sentry-envelope-rewriting)
+
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 
 - `27c615d986` تاریخچهٔ محدودِ فهرست‌های بازنشستهٔ ancestor را به
