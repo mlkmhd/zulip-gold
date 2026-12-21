@@ -1,4 +1,6 @@
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass
@@ -7,40 +9,22 @@ class URLRedirect:
     new_url: str
 
 
-# If redirecting to the help center, we no longer test the old URL
-# in the backend test suite, so it should be added to this list
-# even if it was originally in the API or policies documentation.
-REDIRECTED_TO_HELP_DOCUMENTATION: list[URLRedirect] = [
-    URLRedirect("/api/outgoing-webhooks", "/help/outgoing-webhooks"),
-    URLRedirect("/api/deploying-bots", "/help/deploying-bots"),
-    URLRedirect("/api/running-bots", "/help/running-bots"),
-    URLRedirect(
-        "/api/writing-tests-for-interactive-bots", "/help/writing-tests-for-interactive-bots"
-    ),
-    URLRedirect("/api/interactive-bots-api", "/help/interactive-bots-api"),
-    URLRedirect("/api/writing-bots", "/help/writing-bots"),
-    URLRedirect("/api/non-webhook-integrations", "/help/non-webhook-integrations"),
-    URLRedirect("/api/integrations-overview", "/help/integrations-overview"),
-]
+_documentation_redirects = json.loads(
+    Path(__file__).with_name("documentation_redirects.json").read_text(encoding="utf-8")
+)
 
-API_DOCUMENTATION_REDIRECTS: list[URLRedirect] = [
-    # Add URL redirects for REST API documentation here:
-    URLRedirect("/api/delete-stream", "/api/archive-stream"),
-    URLRedirect(
-        "/api/incoming-webhooks-overview",
-        "https://zulip.readthedocs.io/en/latest/webhooks/incoming-webhooks-overview.html",
-    ),
-    URLRedirect(
-        "/api/incoming-webhooks-walkthrough",
-        "https://zulip.readthedocs.io/en/latest/webhooks/incoming-webhooks-walkthrough.html",
-    ),
-]
 
-POLICY_DOCUMENTATION_REDIRECTS: list[URLRedirect] = [
-    # Add URL redirects for policy documentation here:
-    URLRedirect("/privacy/", "/policies/privacy"),
-    URLRedirect("/terms/", "/policies/terms"),
-]
+def _get_documentation_redirects(category: str) -> list[URLRedirect]:
+    return [
+        URLRedirect(old_url, new_url)
+        for old_url, new_url in _documentation_redirects[category].items()
+    ]
+
+
+API_DOCUMENTATION_REDIRECTS = _get_documentation_redirects("api")
+POLICY_DOCUMENTATION_REDIRECTS = _get_documentation_redirects("policies")
+# Help center destinations are tested separately from the API and policies.
+REDIRECTED_TO_HELP_DOCUMENTATION = _get_documentation_redirects("help")
 
 LANDING_PAGE_REDIRECTS = [
     # Add URL redirects for corporate landing pages here.

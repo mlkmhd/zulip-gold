@@ -1,0 +1,21 @@
+{
+    "api": {
+        "/api/delete-stream": "/api/archive-stream",
+        "/api/incoming-webhooks-overview": "https://zulip.readthedocs.io/en/latest/webhooks/incoming-webhooks-overview.html",
+        "/api/incoming-webhooks-walkthrough": "https://zulip.readthedocs.io/en/latest/webhooks/incoming-webhooks-walkthrough.html"
+    },
+    "policies": {
+        "/privacy/": "/policies/privacy",
+        "/terms/": "/policies/terms"
+    },
+    "help": {
+        "/api/outgoing-webhooks": "/help/outgoing-webhooks",
+        "/api/deploying-bots": "/help/deploying-bots",
+        "/api/running-bots": "/help/running-bots",
+        "/api/writing-tests-for-interactive-bots": "/help/writing-tests-for-interactive-bots",
+        "/api/interactive-bots-api": "/help/interactive-bots-api",
+        "/api/writing-bots": "/help/writing-bots",
+        "/api/non-webhook-integrations": "/help/non-webhook-integrations",
+        "/api/integrations-overview": "/help/integrations-overview"
+    }
+}

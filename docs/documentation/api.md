@@ -389,19 +389,18 @@ in published Zulip blog posts, links in other branches of the
 repository that haven't been rebased, and more importantly links from
 previous versions of Zulip.
 
-To fix these broken links, you can easily add a URL redirect in:
-`zerver/lib/url_redirects.py`.
-
 For REST API documentation, you will either need to rename the file,
 or you will need to update the endpoint's `operationId` in
-`zerver/openapi/zulip.yaml`. Then, you need to add a new `URLRedirect`
-to the `API_DOCUMENTATION_REDIRECTS` list in `url_redirects.py`:
+`zerver/openapi/zulip.yaml`. Then add the old path and its destination to
+the `api` section of `zerver/lib/documentation_redirects.json`. Use the
+`help` section for redirects to the Help Center.
 
-```python
-API_DOCUMENTATION_REDIRECTS: List[URLRedirect] = [
-    # Add URL redirects for REST API documentation here:
-    URLRedirect("/api/delete-stream", "/api/archive-stream"),
-    ...
+```json
+{
+    "api": {
+        "/api/delete-stream": "/api/archive-stream"
+    }
+}
 ```
 
 You should still check for references to the old URL in your branch
@@ -415,14 +414,14 @@ not be replaced with the new URL.
 
 If you have the Zulip development environment set up, you can manually
 test your changes by loading the old URL in your browser (e.g.,
-`http://localhost:9991/api/foo`), and confirming that it redirects to
-the new url (e.g., `http://localhost:9991/api`/bar`).
+`http://localhost:9991/api/foo`) and confirming that it redirects to
+the new URL (e.g., `http://localhost:9991/api/bar`).
 
 There is also an automated test in `zerver/tests/test_urls.py` that
 checks all the URL redirects, which you can run from the command line:
 
 ```console
-./tools/test-backend zerver.tests.test_urls.URLRedirectTest
+./tools/test-backend zerver.tests.test_urls.RedirectURLTest
 ```
 
 [zulip-updates]: https://zulip.com/help/configure-automated-notices#zulip-update-announcements
