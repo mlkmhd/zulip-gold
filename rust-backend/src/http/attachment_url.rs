@@ -8,6 +8,7 @@ use axum::{
 use tokio_postgres::{Error, Transaction};
 
 use crate::attachment_access::{MESSAGE_ACCESS_SQL, REFRESH_SCHEDULED_UPLOADS_SQL};
+use crate::django_signing::base62;
 
 use super::{database::postgres_sql, session::Sessions};
 
@@ -97,18 +98,6 @@ impl Selection {
         }
         let filename = self.path_id.rsplit('/').next().expect("validated path");
         Some(format!("/user_uploads/temporary/{token}/{filename}"))
-    }
-}
-
-pub(super) fn base62(mut timestamp: u64) -> String {
-    const ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let mut reversed = Vec::new();
-    loop {
-        reversed.push(char::from(ALPHABET[(timestamp % 62) as usize]));
-        timestamp /= 62;
-        if timestamp == 0 {
-            return reversed.into_iter().rev().collect();
-        }
     }
 }
 

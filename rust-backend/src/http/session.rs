@@ -10,11 +10,12 @@ use std::{
 use axum::http::{HeaderMap, HeaderValue, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use flate2::read::ZlibDecoder;
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::Mac;
 use rand::distr::{Alphanumeric, SampleString};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, Transaction};
+
+use crate::django_signing::{SESSION_SALT, derive_key, mac, sign_session_payload};
 
 use super::{SessionConfig, csrf, database::Database};
 
@@ -27,12 +28,10 @@ fn session_user_id(session: &Value) -> Option<i32> {
 
 const BIGBLUEBUTTON_SALT: &[u8] = b"django.core.signing.Signersigner";
 const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
-const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
 const MAX_SESSION_BYTES: usize = 1024 * 1024;
 const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
 const CSRF_COOKIE_AGE: u64 = 31_449_600;
-type Sha256Mac = Hmac<Sha256>;
 
 pub(super) struct Sessions {
     signing_key: [u8; 32],
@@ -297,7 +296,6 @@ impl Sessions {
         backend: &str,
         age: u32,
     ) -> Result<Option<[HeaderValue; 2]>, tokio_postgres::Error> {
-        use super::attachment_url::base62;
         use std::fmt::Write as _;
 
         const SESSION_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
@@ -319,17 +317,7 @@ impl Sessions {
             "_auth_user_hash": auth,
         }))
         .expect("session fields serialize");
-        let text = format!(
-            "{}:{}",
-            URL_SAFE_NO_PAD.encode(data),
-            base62(timestamp.as_secs())
-        );
-        let signature = URL_SAFE_NO_PAD.encode(
-            mac(&self.signing_key, text.as_bytes())
-                .finalize()
-                .into_bytes(),
-        );
-        let data = format!("{text}:{signature}");
+        let data = sign_session_payload(&self.signing_key, &data, timestamp.as_secs());
         let expiry = now + Duration::from_secs(u64::from(age));
         for _ in 0..8 {
             let key: String = (0..32)
@@ -416,19 +404,6 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 fn valid_session_key(key: &str) -> bool {
     (8..=40).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_alphanumeric())
-}
-
-fn derive_key(salt: &[u8], secret: &str) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(salt);
-    hash.update(secret.as_bytes());
-    hash.finalize().into()
-}
-
-fn mac(key: &[u8; 32], value: &[u8]) -> Sha256Mac {
-    let mut mac = Sha256Mac::new_from_slice(key).expect("SHA-256 key");
-    mac.update(value);
-    mac
 }
 
 fn hex_digest(value: &str) -> Option<[u8; 32]> {
