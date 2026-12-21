@@ -3,7 +3,11 @@ use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
 use super::super::group_metadata_write::supported_name;
-use super::{GROUP_SCHEMA, Policy, group_write::Prepared, read_group};
+use super::{
+    GROUP_SCHEMA, Policy,
+    group_write::{Notification, Prepared, active_recipients, lock_realm},
+    read_group,
+};
 
 const MAX_INITIAL_MEMBERS: usize = 100;
 const DESCRIPTION: &str = "Created from SCIM";
@@ -56,17 +60,9 @@ pub(super) async fn prepare(
     group: &NewGroup,
 ) -> Result<Option<Prepared>, tokio_postgres::Error> {
     let realm = policy.realm_id;
-    let Some(_) = tx
-        .query_opt(
-            "SELECT id FROM zulip.zerver_realm
-         WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated
-         FOR NO KEY UPDATE",
-            &[&realm, &policy.realm_uuid, &policy.realm_subdomain],
-        )
-        .await?
-    else {
+    if !lock_realm(tx, policy).await? {
         return Ok(None);
-    };
+    }
     let Some(settings) = tx.query_opt(
         "SELECT n.usergroup_ptr_id, e.usergroup_ptr_id
          FROM zulip.zerver_namedusergroup n JOIN zulip.zerver_namedusergroup e ON e.realm_id = n.realm_id
@@ -81,15 +77,7 @@ pub(super) async fn prepare(
     };
     let nobody: i64 = settings.try_get(0)?;
     let everyone: i64 = settings.try_get(1)?;
-    let recipients: Vec<i32> = tx
-        .query(
-            "SELECT id FROM zulip.zerver_userprofile WHERE realm_id = $1 AND is_active ORDER BY id",
-            &[&realm],
-        )
-        .await?
-        .iter()
-        .map(|row| row.try_get(0))
-        .collect::<Result<_, _>>()?;
+    let recipients = active_recipients(tx, realm).await?;
     if recipients.is_empty() {
         return Ok(None);
     }
@@ -165,8 +153,7 @@ pub(super) async fn prepare(
     Ok(Some(Prepared {
         id,
         response,
-        event,
-        recipients,
+        notification: Some(Notification { event, recipients }),
     }))
 }
 

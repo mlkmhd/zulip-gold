@@ -52,8 +52,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let browser_redirect_origin = optional_env("ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA")?;
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
-    if scim_group_create && scim_reads_policy.is_none() {
-        return Err("SCIM group creation requires ZULIP_RUST_SCIM_READS_POLICY".into());
+    let scim_group_rename = enabled("ZULIP_RUST_SCIM_GROUP_RENAME")?;
+    if (scim_group_create || scim_group_rename) && scim_reads_policy.is_none() {
+        return Err("SCIM group writes require ZULIP_RUST_SCIM_READS_POLICY".into());
     }
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
@@ -81,8 +82,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 #[cfg(unix)]
                 {
                     let path = Path::new(&path);
-                    let scim = if scim_group_create {
-                        scim_group_create_router(&database, path).await?
+                    let scim = if scim_group_create || scim_group_rename {
+                        scim_group_write_router(
+                            &database,
+                            path,
+                            scim_group_create,
+                            scim_group_rename,
+                        )
+                        .await?
                     } else {
                         _zulip_backend::http::scim_reads::router(&database, path).await?
                     };
@@ -535,12 +542,19 @@ async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router,
 }
 
 #[cfg(unix)]
-async fn scim_group_create_router(database: &str, policy: &Path) -> Result<Router, Box<dyn Error>> {
+async fn scim_group_write_router(
+    database: &str,
+    policy: &Path,
+    create: bool,
+    rename: bool,
+) -> Result<Router, Box<dyn Error>> {
+    use _zulip_backend::http::scim_reads;
+
     let url = env::var("ZULIP_RUST_AMQP_URL")?;
     let shards =
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
-    _zulip_backend::http::scim_reads::router_with_group_create(
+    scim_reads::router_with_group_writes(
         database,
         policy,
         ActivityConfig {
@@ -548,6 +562,7 @@ async fn scim_group_create_router(database: &str, policy: &Path) -> Result<Route
             shards,
             tornado_routing_file: tornado_routing_file.as_deref(),
         },
+        scim_reads::GroupWrites { create, rename },
     )
     .await
 }

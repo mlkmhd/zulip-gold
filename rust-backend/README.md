@@ -9860,6 +9860,21 @@ Django handles unsupported create documents, conflicts and other SCIM writes.
 Remove the two group creation includes and unset the switch to roll back
 group creation.
 
+### Stage SCIM group renames
+
+With staged reads and RabbitMQ configured, set
+`ZULIP_RUST_SCIM_GROUP_RENAME=1`. Include `scim-group-patch-map.conf`
+and place `scim-group-patch-routes.conf` before `scim-reads-routes.conf`.
+Grant the listener's PostgreSQL role permission to update group names and
+create audit rows.
+
+Rust accepts `PATCH /scim/v2/Groups/<id>` with one `replace` operation for
+`displayName` on an active named group in the configured realm. Sending the
+current name returns the existing group. A changed name, its audit record
+and the event use the staged group write path. Django handles other patch
+operations, conflicting names and system groups. Remove the two rename
+includes and unset the switch to roll back.
+
 ### Stage public documentation permalinks
 
 The Rust listener can return the fixed redirects for anonymous GET and HEAD

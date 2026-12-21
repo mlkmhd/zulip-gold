@@ -53,6 +53,7 @@
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
+[تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
@@ -2165,6 +2166,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   اعضای اولیه در Django با ثبت رویداد ۲۲٫۱۶۶، در Rust محلی با RabbitMQ
   برابر ۷٫۱۳۸ و از طریق nginx محلی ۱۲٫۲۴۰ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-creation)
+
+## تغییرنام گروه SCIM
+
+- Rust درخواست `PATCH` با یک عملیات `replace displayName` را برای گروه
+  فعال سازمان تنظیم‌شده اجرا می‌کند. نام فعلی بدون ثبت تغییر یا اعلان
+  برمی‌گردد. تغییر واقعی همراه با حسابرسی و اعلان RabbitMQ انجام می‌شود.
+- هفت حالت Django در بازپخش مستقیم و nginx بررسی شدند. دو تغییرنام
+  هم‌زمان رویدادها را به ترتیب ثبت حسابرسی منتشر کردند. نبود مسیر اعلان
+  نام و حسابرسی را برگرداند. میانهٔ ۲۰ تغییرنام در کلاینت آزمون Django
+  با ثبت رویداد ۱۸٫۷۲۵، در Rust محلی با RabbitMQ برابر ۸٫۵۳۵ و از طریق
+  nginx محلی ۱۱٫۷۰۹ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-renames)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 

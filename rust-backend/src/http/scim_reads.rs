@@ -27,6 +27,7 @@ use super::{
 };
 
 mod group_create;
+mod group_rename;
 mod group_write;
 
 const USERS: &str = "/scim/v2/Users";
@@ -135,7 +136,13 @@ impl Reads {
 }
 
 pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dyn Error>> {
-    router_with_activity(database, policy_path, None).await
+    router_with_activity(database, policy_path, None, GroupWrites::default()).await
+}
+
+#[derive(Default)]
+pub struct GroupWrites {
+    pub create: bool,
+    pub rename: bool,
 }
 
 pub async fn router_with_group_create(
@@ -143,21 +150,44 @@ pub async fn router_with_group_create(
     policy_path: &Path,
     activity: ActivityConfig<'_>,
 ) -> Result<Router, Box<dyn Error>> {
+    router_with_group_writes(
+        database,
+        policy_path,
+        activity,
+        GroupWrites {
+            create: true,
+            rename: false,
+        },
+    )
+    .await
+}
+
+pub async fn router_with_group_writes(
+    database: &str,
+    policy_path: &Path,
+    activity: ActivityConfig<'_>,
+    writes: GroupWrites,
+) -> Result<Router, Box<dyn Error>> {
     let activity =
         ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
             .await?;
-    router_with_activity(database, policy_path, Some(activity)).await
+    router_with_activity(database, policy_path, Some(activity), writes).await
 }
 
 async fn router_with_activity(
     database: &str,
     policy_path: &Path,
     group_activity: Option<ActivityPublisher>,
+    writes: GroupWrites,
 ) -> Result<Router, Box<dyn Error>> {
     Policy::load(policy_path)?;
     let mut groups = get(list_groups).head(|| async { fallback() });
-    if group_activity.is_some() {
+    if writes.create {
         groups = groups.post(group_write::create);
+    }
+    let mut group_resource = get(group).head(|| async { fallback() });
+    if writes.rename {
+        group_resource = group_resource.patch(group_write::rename);
     }
     let state = Reads {
         policy_path: policy_path.to_owned(),
@@ -172,10 +202,7 @@ async fn router_with_activity(
             "/scim/v2/Users/{id}",
             get(user).head(|| async { fallback() }),
         )
-        .route(
-            "/scim/v2/Groups/{id}",
-            get(group).head(|| async { fallback() }),
-        )
+        .route("/scim/v2/Groups/{id}", group_resource)
         .with_state(Arc::new(state)))
 }
 
