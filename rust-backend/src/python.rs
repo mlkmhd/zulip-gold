@@ -5,7 +5,7 @@ use jiter::NumberInt;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyConnectionError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyInt, PyList, PySet, PyString, PyTuple};
 
 use crate::draft_fields::{DraftFields, Recipients};
 use crate::draft_input::{self, DraftInput, Location, ParseError, Timestamp};
@@ -468,6 +468,44 @@ mod _zulip_backend {
         Ok(claimed)
     }
 
+    #[pyfunction]
+    fn take_external_login_state<'py>(
+        redis: &Bound<'py, PyAny>,
+        token: &str,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        if token.len() != 32 || !token.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Ok(None);
+        }
+        let key = format!("login_key_{token}");
+        let Ok(raw) = redis.call_method1("get", (&key,))?.cast_into::<PyBytes>() else {
+            return Ok(None);
+        };
+        let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(raw.as_bytes()) else {
+            return Ok(None);
+        };
+        if ["email", "subdomain"]
+            .iter()
+            .any(|field| fields.get(*field).is_none_or(serde_json::Value::is_null))
+        {
+            return Ok(None);
+        }
+        let deleted: u32 = redis
+            .call_method1(
+                "eval",
+                (
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then
+                         return redis.call('DEL', KEYS[1])
+                     end
+                     return 0",
+                    1,
+                    &key,
+                    &raw,
+                ),
+            )?
+            .extract()?;
+        Ok((deleted == 1).then_some(raw))
+    }
+
     #[pymodule_init]
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
@@ -484,6 +522,7 @@ mod _zulip_backend {
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
+        module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         #[cfg(feature = "password-verification")]
         module.add("ARGON2_VERIFICATION_API", 1)?;
         #[cfg(feature = "password-verification")]

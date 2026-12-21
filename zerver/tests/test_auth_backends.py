@@ -8,6 +8,7 @@ import secrets
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from email.headerregistry import Address
@@ -123,6 +124,7 @@ from zerver.models.realms import clear_supported_auth_backends_cache, get_realm
 from zerver.models.users import ExternalAuthID, PasswordTooWeakError, get_user_by_delivery_email
 from zerver.signals import JUST_CREATED_THRESHOLD
 from zerver.views.auth import log_into_subdomain, maybe_send_to_registration
+from zproject import backends as auth_backends
 from zproject.backends import (
     AUTH_BACKEND_NAME_MAP,
     EMAIL_WITH_ENCODED_DISCORD_ID,
@@ -6502,6 +6504,32 @@ class GoogleAuthBackendTest(SocialAuthBase):
             token = force_token
         url_path = reverse(log_into_subdomain, args=[token])
         return self.client_get(url_path, subdomain=subdomain)
+
+    def test_native_social_login_state_can_only_be_taken_once(self) -> None:
+        native_take = auth_backends._take_external_login_state
+        if native_take is None:
+            self.skipTest("Rust external login state is disabled")
+        user = self.example_user("hamlet")
+        data: ExternalAuthDataDict = {
+            "email": user.delivery_email,
+            "subdomain": user.realm.subdomain,
+            "redirect_to": "/#narrow/topic/سلام",
+        }
+        token = ExternalAuthResult(data_dict=data).store_data()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(
+                workers.map(lambda _: native_take(auth_backends.redis_client, token), range(2))
+            )
+        [payload] = [result for result in results if result is not None]
+        self.assertEqual(orjson.loads(payload), data)
+
+        with mock.patch.object(
+            auth_backends, "_take_external_login_state", wraps=native_take
+        ) as take:
+            response = self.get_log_into_subdomain(data)
+            self.assertEqual(response.status_code, 302)
+            take.assert_called_once()
+        self.assert_logged_in_user_id(user.id)
 
     def test_redirect_to_next_url_for_log_into_subdomain(self) -> None:
         def test_redirect_to_next_url(next: str = "") -> "TestHttpResponse":

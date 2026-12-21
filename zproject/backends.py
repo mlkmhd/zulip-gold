@@ -20,6 +20,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from email.headerregistry import Address
+from os import environ
 from typing import TYPE_CHECKING, Any, TypedDict, TypeVar, cast
 
 import ldap
@@ -94,6 +95,7 @@ from zerver.lib.dev_ldap_directory import init_fakeldap
 from zerver.lib.email_validation import email_allowed_for_realm, validate_email_not_already_in_realm
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.mobile_auth_otp import is_valid_otp
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rate_limiting
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
@@ -102,7 +104,7 @@ from zerver.lib.subdomains import get_subdomain
 from zerver.lib.types import ProfileDataElementUpdateDict
 from zerver.lib.user_groups import check_user_group_name, get_role_based_system_groups_dict
 from zerver.lib.users import check_full_name, validate_user_custom_profile_field
-from zerver.lib.utils import assert_is_not_none
+from zerver.lib.utils import assert_is_not_none, has_api_key_format
 from zerver.lib.validator import LONG_STRING_MAX_LENGTH, SHORT_STRING_MAX_LENGTH
 from zerver.models import (
     CustomProfileField,
@@ -136,6 +138,18 @@ if TYPE_CHECKING:
     from django.http.request import _ImmutableQueryDict
 
 redis_client = get_redis_client()
+_external_login_flag = "ZULIP_RUST_EXTERNAL_LOGIN_STATE"
+_external_login_contract = "EXTERNAL_LOGIN_STATE_API"
+_external_login_module = (
+    load_native_contract(_external_login_flag, _external_login_contract)
+    if environ.get(_external_login_flag) == "1"
+    else None
+)
+_take_external_login_state: Callable[[object, str], bytes | None] | None = (
+    getattr(_external_login_module, "take_external_login_state", None)
+    if getattr(_external_login_module, _external_login_contract, None) == 1
+    else None
+)
 
 EMAIL_WITH_ENCODED_DISCORD_ID = "{discord_user_id}@discordexport.zulip.com"
 
@@ -1988,11 +2002,22 @@ class ExternalAuthResult:
         self, request: HttpRequest, token: str, delete_stored_data: bool = True
     ) -> None:
         key = self.LOGIN_KEY_FORMAT.format(token=token)
-        data = get_dict_from_redis(redis_client, self.LOGIN_KEY_FORMAT, key)
+        read_native = False
+        if (
+            delete_stored_data
+            and _take_external_login_state is not None
+            and self.LOGIN_KEY_FORMAT == "login_key_{token}"
+            and has_api_key_format(token)
+        ):
+            read_native = True
+            raw = _take_external_login_state(redis_client, token)
+            data = orjson.loads(raw) if raw is not None else None
+        else:
+            data = get_dict_from_redis(redis_client, self.LOGIN_KEY_FORMAT, key)
         if data is None or None in [data.get("email"), data.get("subdomain")]:
             raise self.InvalidTokenError
 
-        if delete_stored_data:
+        if delete_stored_data and not read_native:
             redis_client.delete(key)
 
         self.data_dict = cast(ExternalAuthDataDict, data)

@@ -10017,6 +10017,17 @@ origin and the enabled provider names. Django handles the provider
 handshake, callbacks, desktop and mobile cases. Remove the two nginx
 includes and unset the switch to roll back.
 
+### Stage external login state consumption
+
+Build the Python extension with the `python` feature and set
+`ZULIP_RUST_EXTERNAL_LOGIN_STATE=1`. For the login handoff between the
+authentication host and an organization, Rust reads the stored Redis
+state and uses a Redis script to delete the same value atomically before
+returning it. Only one request receives that state. Django checks the
+organization and account and creates the session. Read-only inspection
+of login state uses the existing Django path.
+Unset the switch and restart Django to roll back.
+
 ### Stage Argon2 verification for email sign-in
 
 Build the Python extension with the `password-verification` Cargo feature
