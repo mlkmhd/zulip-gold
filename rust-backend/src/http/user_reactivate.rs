@@ -19,6 +19,11 @@ pub(super) struct Prepared<'a> {
     pub events: Vec<(Vec<i32>, Value)>,
 }
 
+pub(super) struct ReactivatedUser {
+    pub cache: UserCache,
+    pub events: Vec<(Vec<i32>, Value)>,
+}
+
 pub(super) async fn prepare<'tx>(
     transaction: Transaction<'tx>,
     actor: i32,
@@ -30,7 +35,24 @@ pub(super) async fn prepare<'tx>(
     if !write.is_administrator() {
         return Ok(None);
     }
-    let tx = &write.transaction;
+    let Some(update) = apply(&write.transaction, realm, Some(actor), target, manifest).await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Prepared {
+        transaction: write.transaction,
+        cache: update.cache,
+        events: update.events,
+    }))
+}
+
+pub(super) async fn apply(
+    tx: &Transaction<'_>,
+    realm: i32,
+    actor: Option<i32>,
+    target: i32,
+    manifest: &CacheManifest,
+) -> Result<Option<ReactivatedUser>, Error> {
     let Some(row) = tx.query_opt(
         "SELECT u.email,u.delivery_email,u.api_key,u.allow_private_data_export,
                 r.workplace_users_group_id,g.name AS workplace_role,
@@ -69,7 +91,7 @@ pub(super) async fn prepare<'tx>(
 
     let change = LifecycleChange::Reactivate;
     set_active(tx, target, &channels, change).await?;
-    record_audit(&write, target, &row, change).await?;
+    record_audit(tx, realm, actor, target, &row, change).await?;
     let viewer_ids =
         visible_target::event_viewers(tx, realm, target, row.try_get("public_profiles")?).await?;
     let active_users = active_users(tx, realm).await?;
@@ -113,8 +135,7 @@ pub(super) async fn prepare<'tx>(
         row.try_get("delivery_email")?,
         row.try_get("api_key")?,
     );
-    Ok(Some(Prepared {
-        transaction: write.transaction,
+    Ok(Some(ReactivatedUser {
         cache: UserCache::from_keys(keys),
         events,
     }))
@@ -193,14 +214,14 @@ pub(super) async fn set_active(
 }
 
 pub(super) async fn record_audit(
-    write: &RealmWrite<'_>,
+    tx: &Transaction<'_>,
+    realm: i32,
+    actor: Option<i32>,
     target: i32,
     row: &Row,
     change: LifecycleChange,
 ) -> Result<(), Error> {
-    let tx = &write.transaction;
-    let (realm, actor) = (write.realm, write.actor);
-    let roles = json!({"10":role_count(write, row).await?});
+    let roles = json!({"10":role_count_for_realm(tx, realm, row).await?});
     tx.execute(
         "INSERT INTO zulip.zerver_realmauditlog
             (realm_id,acting_user_id,event_type,event_time,extra_data,backfilled,modified_user_id)
@@ -212,8 +233,10 @@ pub(super) async fn record_audit(
 }
 
 pub(super) async fn role_count(write: &RealmWrite<'_>, row: &Row) -> Result<Value, Error> {
-    let tx = &write.transaction;
-    let realm = write.realm;
+    role_count_for_realm(&write.transaction, write.realm, row).await
+}
+
+async fn role_count_for_realm(tx: &Transaction<'_>, realm: i32, row: &Row) -> Result<Value, Error> {
     let roles = tx
         .query_one(
             "SELECT count(*) FILTER (WHERE NOT is_bot AND role=100),

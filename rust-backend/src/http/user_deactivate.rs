@@ -121,7 +121,7 @@ pub(super) async fn prepare<'tx>(
                     WHERE i.id=c.object_id AND i.referred_by_id=$1))",
         &[&id],
     ).await?;
-    user_reactivate::record_audit(&write, id, &row, change).await?;
+    user_reactivate::record_audit(tx, realm, Some(write.actor), id, &row, change).await?;
     let active_users = user_reactivate::active_users(tx, realm).await?;
     let mut events = Vec::new();
     if revoked > 0 {
