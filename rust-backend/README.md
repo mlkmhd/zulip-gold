@@ -9842,20 +9842,21 @@ database to run the tenant-isolation fixture.
 cargo test --locked --features http scim_reads_scope_users_groups_and_members_to_the_authorized_realm -- --ignored
 ```
 
-### Stage SCIM creation of empty groups
+### Stage SCIM group creation
 
 With the staged SCIM reads enabled, set `ZULIP_RUST_SCIM_GROUP_CREATE=1`
 and configure `ZULIP_RUST_AMQP_URL` and the deployment's Tornado routing.
-Grant the listener's PostgreSQL role permission to create group and audit
-rows. Include `scim-group-create-map.conf` and
+Grant the listener's PostgreSQL role permission to create group,
+membership and audit rows. Include `scim-group-create-map.conf` and
 `scim-group-create-routes.conf` alongside the read includes, with the
 same HTTPS organization host in the map.
 
-For `POST /scim/v2/Groups` with an ordinary name and no members, Rust
-creates the group and audit record together and confirms the event to
-RabbitMQ. It uses the configured realm's system permissions and active
-recipients. Notification routing is checked before the database commit.
-Django handles creation with members, conflicts and other SCIM writes.
+For `POST /scim/v2/Groups`, Rust accepts ordinary group names and up to
+100 initial members identified by positive string user IDs. It verifies
+the members belong to the configured realm and writes the group,
+memberships and audit records in one transaction. It checks notification
+routing before commit and confirms the event to RabbitMQ afterward.
+Django handles unsupported create documents, conflicts and other SCIM writes.
 Remove the two group creation includes and unset the switch to roll back
 group creation.
 

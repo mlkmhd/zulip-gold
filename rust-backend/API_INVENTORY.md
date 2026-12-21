@@ -52,7 +52,7 @@
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
-[ایجاد گروه‌های بدون عضو در SCIM](README.md#stage-scim-creation-of-empty-groups)،
+[ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
@@ -2153,7 +2153,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   پایه و حسابرسی را برگرداند. میانهٔ ۲۰ ساخت گروه در کلاینت آزمون
   Django با ثبت رویداد به‌جای ارسال واقعی ۱۳٫۰۵۸، در Rust محلی با
   RabbitMQ برابر ۷٫۳۷۷ و از طریق nginx محلی ۱۰٫۳۴۷ میلی‌ثانیه بود.
-  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-creation-of-empty-groups)
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-creation)
+
+## ایجاد گروه SCIM با اعضای اولیه
+
+- Rust تا ۱۰۰ شناسهٔ اولیه را بررسی می‌کند، تکراری‌ها را حذف می‌کند و
+  گروه، عضویت و حسابرسی را در یک تراکنش می‌نویسد. عضو سازمان دیگر یا
+  شناسهٔ ناشناخته قبل از تغییر داده به Django واگذار می‌شود.
+- بازپخش PostgreSQL، RabbitMQ و nginx، ترتیب اعضای اعلان Django و
+  برابری پاسخ، مجوزها و حسابرسی را تأیید کرد. میانهٔ ۲۰ ساخت گروه با
+  اعضای اولیه در Django با ثبت رویداد ۲۲٫۱۶۶، در Rust محلی با RabbitMQ
+  برابر ۷٫۱۳۸ و از طریق nginx محلی ۱۲٫۲۴۰ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-creation)
 
 ## حفظ هویت ancestorها در checkpoint — ۲۰۲۶-۱۱-۲۱
 
