@@ -4,6 +4,9 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 
+#[cfg(feature = "http")]
+const MAX_SESSION_BYTES: usize = 1024 * 1024;
+
 pub(crate) fn derive_key(salt: &[u8], secret: &str) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(salt);
@@ -43,6 +46,34 @@ pub(crate) fn sign_session_payload(
     );
     let signature = URL_SAFE_NO_PAD.encode(mac(key, text.as_bytes()).finalize().into_bytes());
     format!("{text}:{signature}")
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn decode_session_payload(key: &[u8; 32], signed: &str) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+
+    use flate2::read::ZlibDecoder;
+
+    if signed.len() > MAX_SESSION_BYTES {
+        return None;
+    }
+    let (value, signature) = signed.rsplit_once(':')?;
+    let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
+    mac(key, value.as_bytes()).verify_slice(&signature).ok()?;
+    let (payload, timestamp) = value.rsplit_once(':')?;
+    if timestamp.is_empty() || !timestamp.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let Some(payload) = payload.strip_prefix('.') else {
+        return URL_SAFE_NO_PAD.decode(payload).ok();
+    };
+    let compressed = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let mut json = Vec::new();
+    ZlibDecoder::new(&compressed[..])
+        .take(MAX_SESSION_BYTES as u64 + 1)
+        .read_to_end(&mut json)
+        .ok()?;
+    (json.len() <= MAX_SESSION_BYTES).then_some(json)
 }
 
 #[cfg(feature = "python")]

@@ -2,20 +2,20 @@ use std::{
     collections::HashSet,
     error::Error,
     fs,
-    io::Read,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use axum::http::{HeaderMap, HeaderValue, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use flate2::read::ZlibDecoder;
 use hmac::Mac;
 use rand::distr::{Alphanumeric, SampleString};
 use serde_json::Value;
 use tokio_postgres::{Client, Transaction};
 
-use crate::django_signing::{SESSION_SALT, derive_key, mac, sign_session_payload};
+use crate::django_signing::{
+    SESSION_SALT, decode_session_payload, derive_key, mac, sign_session_payload,
+};
 
 use super::{SessionConfig, csrf, database::Database};
 
@@ -29,7 +29,6 @@ fn session_user_id(session: &Value) -> Option<i32> {
 const BIGBLUEBUTTON_SALT: &[u8] = b"django.core.signing.Signersigner";
 const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
-const MAX_SESSION_BYTES: usize = 1024 * 1024;
 const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
 const CSRF_COOKIE_AGE: u64 = 31_449_600;
 
@@ -255,32 +254,7 @@ impl Sessions {
     }
 
     fn decode(&self, signed: &str) -> Option<Value> {
-        if signed.len() > MAX_SESSION_BYTES {
-            return None;
-        }
-        let (value, signature) = signed.rsplit_once(':')?;
-        let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
-        mac(&self.signing_key, value.as_bytes())
-            .verify_slice(&signature)
-            .ok()?;
-        let (payload, timestamp) = value.rsplit_once(':')?;
-        if timestamp.is_empty() || !timestamp.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            return None;
-        }
-        let json = if let Some(payload) = payload.strip_prefix('.') {
-            let compressed = URL_SAFE_NO_PAD.decode(payload).ok()?;
-            let mut json = Vec::new();
-            ZlibDecoder::new(&compressed[..])
-                .take(MAX_SESSION_BYTES as u64 + 1)
-                .read_to_end(&mut json)
-                .ok()?;
-            if json.len() > MAX_SESSION_BYTES {
-                return None;
-            }
-            json
-        } else {
-            URL_SAFE_NO_PAD.decode(payload).ok()?
-        };
+        let json = decode_session_payload(&self.signing_key, signed)?;
         serde_json::from_slice(&json).ok()
     }
 
