@@ -39,6 +39,7 @@ const MAX_SEARCH_BYTES: usize = 4096;
 const GROUPS: &str = "/scim/v2/Groups";
 const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
 const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
+const ERROR_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
 const USER_DELETE_ERROR: &str = concat!(
     r#"{"schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"], "detail": "DELETE operation not supported. "#,
     r#"Use PUT or PATCH to modify the \"active\" attribute instead.", "status": 400}"#,
@@ -317,7 +318,7 @@ async fn router_with_activity(
     if writes.create {
         groups = groups.post(group_write::create);
     }
-    let mut group_resource = get(group).head(|| async { fallback() });
+    let mut group_resource = get(group).head(|| async { fallback() }).delete(group);
     if writes.rename || writes.membership {
         group_resource = group_resource.patch(group_write::patch);
     }
@@ -385,10 +386,11 @@ async fn user(
 async fn group(
     State(state): State<Arc<Reads>>,
     RoutePath(id): RoutePath<String>,
+    method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    read(state, Resource::Group, id, Method::GET, uri, headers).await
+    read(state, Resource::Group, id, method, uri, headers).await
 }
 
 async fn unsupported_route(
@@ -810,6 +812,9 @@ async fn read(
     let Some((policy, database)) = state.authorize(&headers).await else {
         return fallback();
     };
+    if matches!(resource, Resource::Group) && method == Method::DELETE {
+        return reject_group_delete(&database, &policy, id, &path, &headers).await;
+    }
     let location = format!("{}{path}", policy.origin);
     let body = match resource {
         Resource::User => {
@@ -845,6 +850,81 @@ async fn read(
         policy.realm_id
     );
     respond(body, &headers, resource.vary(), Some(location))
+}
+
+#[derive(Serialize)]
+struct ScimError {
+    schemas: [&'static str; 1],
+    detail: String,
+    status: u16,
+}
+
+async fn reject_group_delete(
+    database: &Client,
+    policy: &Policy,
+    id: i64,
+    path: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let group = database
+        .query_opt(
+            "SELECT matching.name, matching.is_system_group
+             FROM zulip.zerver_realm AS realm
+             LEFT JOIN LATERAL (
+                 SELECT group_row.name, group_row.is_system_group
+                 FROM zulip.zerver_namedusergroup AS group_row
+                 JOIN zulip.zerver_usergroup AS base
+                      ON base.id = group_row.usergroup_ptr_id AND base.realm_id = group_row.realm_id
+                 WHERE group_row.usergroup_ptr_id = $4 AND group_row.realm_id = realm.id
+                       AND NOT group_row.deactivated
+             ) AS matching ON TRUE
+             WHERE realm.id = $1 AND realm.uuid::text = $2 AND realm.string_id = $3
+                   AND NOT realm.deactivated",
+            &[
+                &policy.realm_id,
+                &policy.realm_uuid,
+                &policy.realm_subdomain,
+                &id,
+            ],
+        )
+        .await;
+    let Ok(Some(row)) = group else {
+        return fallback();
+    };
+    let (status, detail, vary) = match (row.try_get::<_, Option<&str>>(0), row.try_get(1)) {
+        (Ok(Some(name)), Ok(Some(true))) => (
+            StatusCode::BAD_REQUEST,
+            format!("Group {name} can't be managed by SCIM."),
+            Resource::Group.vary(),
+        ),
+        (Ok(Some(_)), Ok(Some(false))) => (
+            StatusCode::NOT_IMPLEMENTED,
+            String::new(),
+            Resource::Group.vary(),
+        ),
+        (Ok(None), Ok(None)) => (
+            StatusCode::NOT_FOUND,
+            format!("Resource {id} not found"),
+            "Accept-Language",
+        ),
+        _ => return fallback(),
+    };
+    eprintln!(
+        "SCIM rejected DELETE {path} scim-client:{:?}:realm:{}",
+        policy.client_name, policy.realm_id
+    );
+    let mut response = respond(
+        json(&ScimError {
+            schemas: [ERROR_SCHEMA],
+            detail,
+            status: status.as_u16(),
+        }),
+        headers,
+        vary,
+        None,
+    );
+    *response.status_mut() = status;
+    response
 }
 
 fn respond(body: Vec<u8>, headers: &HeaderMap, vary: &str, location: Option<String>) -> Response {

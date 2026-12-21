@@ -10309,3 +10309,12 @@ form at `/accounts/password/reset/`, account discovery at `/accounts/find/`,
 the organization selector at `/accounts/go/`, and both password reset
 status pages. Rust issues CSRF cookies for the forms. Django processes
 submissions, sends recovery emails and validates password reset links.
+
+### Stage the SCIM group DELETE response
+
+Use the [SCIM reads policy](#stage-individual-scim-reads) and its nginx
+includes. Rust checks the token and current organization before returning
+Django's SCIM responses for empty `DELETE /scim/v2/Groups/{id}` requests.
+It returns 501 for ordinary active groups, 400 for system groups and
+404 for absent, deactivated or foreign groups. Requests with a body,
+cookies or a query string go through Django. No group changes are made.
