@@ -11,7 +11,7 @@ use axum::{
     Router,
     body::to_bytes,
     extract::{Path as RoutePath, Request, State},
-    http::{HeaderMap, StatusCode, Uri, header},
+    http::{HeaderMap, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
@@ -39,6 +39,10 @@ const MAX_SEARCH_BYTES: usize = 4096;
 const GROUPS: &str = "/scim/v2/Groups";
 const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
 const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
+const USER_DELETE_ERROR: &str = concat!(
+    r#"{"schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"], "detail": "DELETE operation not supported. "#,
+    r#"Use PUT or PATCH to modify the \"active\" attribute instead.", "status": 400}"#,
+);
 const LIST_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
 const MAX_POLICY_BYTES: u64 = 4096;
 const MAX_GROUP_ROWS: i64 = 10_000;
@@ -317,7 +321,7 @@ async fn router_with_activity(
     if writes.rename || writes.membership {
         group_resource = group_resource.patch(group_write::patch);
     }
-    let mut user_resource = get(user).head(|| async { fallback() });
+    let mut user_resource = get(user).head(|| async { fallback() }).delete(user);
     if users.name_cache.is_some()
         || users.reactivation_cache.is_some()
         || users.deactivation.is_some()
@@ -369,10 +373,11 @@ impl Resource {
 async fn user(
     State(state): State<Arc<Reads>>,
     RoutePath(id): RoutePath<String>,
+    method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    read(state, Resource::User, id, uri, headers).await
+    read(state, Resource::User, id, method, uri, headers).await
 }
 
 async fn group(
@@ -381,7 +386,7 @@ async fn group(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    read(state, Resource::Group, id, uri, headers).await
+    read(state, Resource::Group, id, Method::GET, uri, headers).await
 }
 
 async fn unsupported_route(
@@ -784,6 +789,7 @@ async fn read(
     state: Arc<Reads>,
     resource: Resource,
     raw_id: String,
+    method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
@@ -815,6 +821,20 @@ async fn read(
     let Ok(Some(body)) = body else {
         return fallback();
     };
+    if method == Method::DELETE {
+        eprintln!(
+            "SCIM rejected DELETE {path} scim-client:{:?}:realm:{}",
+            policy.client_name, policy.realm_id
+        );
+        let mut response = respond(
+            USER_DELETE_ERROR.as_bytes().to_vec(),
+            &headers,
+            resource.vary(),
+            None,
+        );
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+        return response;
+    }
     eprintln!(
         "SCIM read {} {} scim-client:{:?}:realm:{}",
         resource.path(),

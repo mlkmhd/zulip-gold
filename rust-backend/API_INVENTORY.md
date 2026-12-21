@@ -64,6 +64,7 @@
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
 [فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
 [غیرفعال‌سازی حساب SCIM](README.md#stage-scim-user-deactivation)،
+[پاسخ رد DELETE کاربر SCIM](README.md#stage-the-scim-user-delete-response)،
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،

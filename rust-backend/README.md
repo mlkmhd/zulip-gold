@@ -9944,6 +9944,14 @@ Owners, users with active owned bots, accounts with private subscriptions,
 and organizations with restricted profile visibility use Django. Remove
 the switch to roll back deactivation.
 
+### Stage the SCIM user DELETE response
+
+With staged reads enabled, the SCIM read includes also route an empty
+`DELETE /scim/v2/Users/<id>` request. Once the token, organization and
+user match, Rust returns Django's SCIM 400 response directing clients to
+set the `active` attribute through PUT or PATCH. Django handles other
+request shapes and unknown resources.
+
 ### Stage explicit SCIM 501 responses
 
 With staged reads configured, add `scim-unsupported-map.conf` and
