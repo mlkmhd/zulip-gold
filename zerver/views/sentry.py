@@ -52,36 +52,9 @@ def sentry_tunnel(
     # If we fail to update the body for any reason, leave it as-is; it
     # is better to misreport the IP than to drop the report entirely.
     with suppress(Exception):
-        # This parses the Sentry ingestion format, known as an
-        # Envelope.  See https://develop.sentry.dev/sdk/envelopes/ for
-        # spec.
-        parts = [envelope_header_line, b"\n"]
-        while envelope_items != b"":
-            item_header_line, rest = envelope_items.split(b"\n", 1)
-            parts.append(item_header_line)
-            parts.append(b"\n")
-            item_header = orjson.loads(item_header_line.decode("utf-8"))
-            length = item_header.get("length")
-            if length is None:
-                item_body, envelope_items = [*rest.split(b"\n", 1), b""][:2]
-            else:
-                item_body, envelope_items = rest[0:length], rest[length:]
-            if item_header.get("type") in ("transaction", "event"):
-                # Event schema:
-                # https://develop.sentry.dev/sdk/event-payloads/#core-interfaces
-                # https://develop.sentry.dev/sdk/event-payloads/user/
-                #
-                # Transaction schema:
-                # https://develop.sentry.dev/sdk/event-payloads/transaction/#anatomy
-                # Note that "Transactions are Events enriched with Span data."
-                payload_data = orjson.loads(item_body)
-                if "user" in payload_data:
-                    payload_data["user"]["ip_address"] = request.META.get("REMOTE_ADDR")
-                    item_body = orjson.dumps(payload_data)
-            parts.append(item_body)
-            if length is None:
-                parts.append(b"\n")
-        updated_body = b"".join(parts)
+        updated_body = rewrite_envelope(
+            envelope_header_line, envelope_items, request.META.get("REMOTE_ADDR")
+        )
 
     try:
         sentry_request(url, updated_body)
@@ -91,6 +64,41 @@ def sentry_tunnel(
         # This logger has been configured, above, to not report to Sentry
         logger.exception("Error while reporting to Sentry")
     return HttpResponse(status=200)
+
+
+def rewrite_envelope(
+    envelope_header_line: bytes, envelope_items: bytes, remote_address: str | None
+) -> bytes:
+    # This parses the Sentry ingestion format, known as an
+    # Envelope.  See https://develop.sentry.dev/sdk/envelopes/ for
+    # spec.
+    parts = [envelope_header_line, b"\n"]
+    while envelope_items != b"":
+        item_header_line, rest = envelope_items.split(b"\n", 1)
+        parts.append(item_header_line)
+        parts.append(b"\n")
+        item_header = orjson.loads(item_header_line.decode("utf-8"))
+        length = item_header.get("length")
+        if length is None:
+            item_body, envelope_items = [*rest.split(b"\n", 1), b""][:2]
+        else:
+            item_body, envelope_items = rest[0:length], rest[length:]
+        if item_header.get("type") in ("transaction", "event"):
+            # Event schema:
+            # https://develop.sentry.dev/sdk/event-payloads/#core-interfaces
+            # https://develop.sentry.dev/sdk/event-payloads/user/
+            #
+            # Transaction schema:
+            # https://develop.sentry.dev/sdk/event-payloads/transaction/#anatomy
+            # Note that "Transactions are Events enriched with Span data."
+            payload_data = orjson.loads(item_body)
+            if "user" in payload_data:
+                payload_data["user"]["ip_address"] = remote_address
+                item_body = orjson.dumps(payload_data)
+        parts.append(item_body)
+        if length is None:
+            parts.append(b"\n")
+    return b"".join(parts)
 
 
 # Circuit-break and temporarily stop trying to report to
