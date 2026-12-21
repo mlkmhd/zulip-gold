@@ -9829,8 +9829,8 @@ user filters. Rust accepts SearchRequest documents up to 4,096 bytes with
 from the query string as it does in Django. The response includes the
 canonical search URL in `Location`.
 
-Django handles HEAD, writes, group search, other filter expressions,
-custom profile field mappings, and authentication and lookup errors.
+Django handles HEAD, group search, other filter expressions, custom
+profile field mappings, and authentication and lookup errors.
 Disable the nginx includes before changing Django's SCIM configuration,
 export the updated policy, and re-enable the includes. Rust reads atomic
 policy replacements without a restart. Remove both nginx includes to roll back.
@@ -9841,6 +9841,23 @@ database to run the tenant-isolation fixture.
 ```sh
 cargo test --locked --features http scim_reads_scope_users_groups_and_members_to_the_authorized_realm -- --ignored
 ```
+
+### Stage SCIM creation of empty groups
+
+With the staged SCIM reads enabled, set `ZULIP_RUST_SCIM_GROUP_CREATE=1`
+and configure `ZULIP_RUST_AMQP_URL` and the deployment's Tornado routing.
+Grant the listener's PostgreSQL role permission to create group and audit
+rows. Include `scim-group-create-map.conf` and
+`scim-group-create-routes.conf` alongside the read includes, with the
+same HTTPS organization host in the map.
+
+For `POST /scim/v2/Groups` with an ordinary name and no members, Rust
+creates the group and audit record together and confirms the event to
+RabbitMQ. It uses the configured realm's system permissions and active
+recipients. Notification routing is checked before the database commit.
+Django handles creation with members, conflicts and other SCIM writes.
+Remove the two group creation includes and unset the switch to roll back
+group creation.
 
 ### Stage public documentation permalinks
 

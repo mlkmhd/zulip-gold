@@ -21,7 +21,12 @@ use serde_json::ser::{Formatter, Serializer};
 use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 
-use super::{database::Database, form::Form, locale::Locales, video_call_create::origin};
+use super::{
+    ActivityConfig, activity::ActivityPublisher, database::Database, form::Form, locale::Locales,
+    video_call_create::origin,
+};
+
+mod group_create;
 
 const USERS: &str = "/scim/v2/Users";
 const USER_SEARCH: &str = "/scim/v2/Users/.search";
@@ -106,10 +111,11 @@ impl Policy {
 struct Reads {
     policy_path: PathBuf,
     database: Database,
+    group_activity: Option<ActivityPublisher>,
 }
 
 impl Reads {
-    async fn authorize(&self, headers: &HeaderMap) -> Option<(Policy, Arc<Client>)> {
+    async fn authorized_policy(&self, headers: &HeaderMap) -> Option<Policy> {
         if headers.contains_key(header::COOKIE) || headers.contains_key(header::TRANSFER_ENCODING) {
             return None;
         }
@@ -118,22 +124,48 @@ impl Reads {
             .await
             .ok()?
             .ok()?;
-        if !policy.allows(headers) {
-            return None;
-        }
+        policy.allows(headers).then_some(policy)
+    }
+
+    async fn authorize(&self, headers: &HeaderMap) -> Option<(Policy, Arc<Client>)> {
+        let policy = self.authorized_policy(headers).await?;
         Some((policy, self.database.client().await.ok()?))
     }
 }
 
 pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dyn Error>> {
+    router_with_activity(database, policy_path, None).await
+}
+
+pub async fn router_with_group_create(
+    database: &str,
+    policy_path: &Path,
+    activity: ActivityConfig<'_>,
+) -> Result<Router, Box<dyn Error>> {
+    let activity =
+        ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
+            .await?;
+    router_with_activity(database, policy_path, Some(activity)).await
+}
+
+async fn router_with_activity(
+    database: &str,
+    policy_path: &Path,
+    group_activity: Option<ActivityPublisher>,
+) -> Result<Router, Box<dyn Error>> {
     Policy::load(policy_path)?;
+    let mut groups = get(list_groups).head(|| async { fallback() });
+    if group_activity.is_some() {
+        groups = groups.post(group_create::create);
+    }
     let state = Reads {
         policy_path: policy_path.to_owned(),
-        database: Database::connect(database, true).await?,
+        database: Database::connect(database, group_activity.is_none()).await?,
+        group_activity,
     };
     Ok(Router::new()
         .route(USERS, get(list_users).head(|| async { fallback() }))
-        .route(GROUPS, get(list_groups).head(|| async { fallback() }))
+        .route(GROUPS, groups)
         .route(USER_SEARCH, post(search_users))
         .route(
             "/scim/v2/Users/{id}",

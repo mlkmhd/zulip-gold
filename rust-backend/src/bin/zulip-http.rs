@@ -51,6 +51,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
     let browser_redirect_origin = optional_env("ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA")?;
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
+    let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
+    if scim_group_create && scim_reads_policy.is_none() {
+        return Err("SCIM group creation requires ZULIP_RUST_SCIM_READS_POLICY".into());
+    }
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -76,10 +80,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let app = if let Some(path) = scim_reads_policy {
                 #[cfg(unix)]
                 {
-                    app.merge(
-                        _zulip_backend::http::scim_reads::router(&database, Path::new(&path))
-                            .await?,
-                    )
+                    let path = Path::new(&path);
+                    let scim = if scim_group_create {
+                        scim_group_create_router(&database, path).await?
+                    } else {
+                        _zulip_backend::http::scim_reads::router(&database, path).await?
+                    };
+                    app.merge(scim)
                 }
                 #[cfg(not(unix))]
                 {
@@ -523,6 +530,24 @@ async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router,
         },
         origin,
         &subdomain,
+    )
+    .await
+}
+
+#[cfg(unix)]
+async fn scim_group_create_router(database: &str, policy: &Path) -> Result<Router, Box<dyn Error>> {
+    let url = env::var("ZULIP_RUST_AMQP_URL")?;
+    let shards =
+        optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
+    let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
+    _zulip_backend::http::scim_reads::router_with_group_create(
+        database,
+        policy,
+        ActivityConfig {
+            url: &url,
+            shards,
+            tornado_routing_file: tornado_routing_file.as_deref(),
+        },
     )
     .await
 }
