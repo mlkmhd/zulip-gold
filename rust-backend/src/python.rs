@@ -394,10 +394,24 @@ mod _zulip_backend {
                     INSERT INTO zulip.zerver_preregistrationuser
                         (email, full_name_validated, notify_referrer_on_join, invited_at,
                          realm_creation, password_required, status, realm_id, invited_as,
-                         include_realm_default_subscriptions, is_realm_importer)
+                         include_realm_default_subscriptions, is_realm_importer,
+                         multiuse_invite_id, welcome_message_custom_text)
                     VALUES (%(email)s, false, true, %(invited_at)s,
-                            false, true, 0, %(realm)s, %(role)s, true, false)
+                            false, true, 0, %(realm)s, %(role)s, %(include_defaults)s, false,
+                            %(invite)s, %(welcome_text)s)
                     RETURNING id
+                 ), channels AS (
+                    INSERT INTO zulip.zerver_preregistrationuser_streams
+                        (preregistrationuser_id, stream_id)
+                    SELECT preregistration.id, source.stream_id
+                    FROM preregistration CROSS JOIN zulip.zerver_multiuseinvite_streams AS source
+                    WHERE source.multiuseinvite_id = %(invite)s
+                 ), user_groups AS (
+                    INSERT INTO zulip.zerver_preregistrationuser_groups
+                        (preregistrationuser_id, namedusergroup_id)
+                    SELECT preregistration.id, source.namedusergroup_id
+                    FROM preregistration CROSS JOIN zulip.zerver_multiuseinvite_groups AS source
+                    WHERE source.multiuseinvite_id = %(invite)s
                  )
                  INSERT INTO zulip.confirmation_confirmation
                      (content_type_id, object_id, date_sent, confirmation_key, expiry_date,
@@ -424,7 +438,7 @@ mod _zulip_backend {
         module.add("ANTISPAM_CHALLENGE_API", 1)?;
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
-        module.add("SIGNUP_CONFIRMATION_WRITE_API", 1)?;
+        module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         #[cfg(feature = "password-verification")]
         module.add("ARGON2_VERIFICATION_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;

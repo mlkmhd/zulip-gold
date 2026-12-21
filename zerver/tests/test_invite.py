@@ -49,6 +49,7 @@ from zerver.actions.streams import do_change_stream_group_based_setting
 from zerver.actions.user_groups import check_add_user_group, do_change_user_group_permission_setting
 from zerver.actions.user_settings import do_change_full_name
 from zerver.actions.users import change_user_is_active
+from zerver.lib import rust_signup
 from zerver.lib.create_user import create_user
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.send_email import queue_scheduled_emails
@@ -3101,6 +3102,32 @@ class MultiuseInviteTest(ZulipTestCase):
         self.assertEqual(prereg_user.multiuse_invite, multiuse_invite)
 
         mail.outbox.pop()
+
+    def test_native_multiuse_signup_preserves_invitation_options(self) -> None:
+        native_write = rust_signup._write_native
+        if native_write is None:
+            self.skipTest("Rust signup confirmation writes are disabled")
+        owner = self.example_user("iago")
+        stream = get_stream("Rome", self.realm)
+        group = check_add_user_group(self.realm, "Welcome group", [], acting_user=owner)
+        invite_link = self.generate_multiuse_invite_link(streams=[stream], user_groups=[group])
+        invite = MultiuseInvite.objects.get(realm=self.realm, groups=group)
+        invite.welcome_message_custom_text = "Welcome from the multiuse test invitation."
+        invite.save(update_fields=["welcome_message_custom_text"])
+
+        email = self.nonreg_email("bob")
+        with patch.object(rust_signup, "_write_native", wraps=native_write) as write:
+            self.check_user_able_to_register(email, invite_link)
+            write.assert_called_once()
+        preregistration = PreregistrationUser.objects.get(email=email)
+        self.assertEqual(preregistration.multiuse_invite_id, invite.id)
+        self.assertEqual(preregistration.invited_as, invite.invited_as)
+        self.assertFalse(preregistration.include_realm_default_subscriptions)
+        self.assertEqual(
+            preregistration.welcome_message_custom_text, invite.welcome_message_custom_text
+        )
+        self.assertEqual(list(preregistration.streams.all()), [stream])
+        self.assertEqual(list(preregistration.groups.all()), [group])
 
     def test_multiuse_invite_welcome_bot_custom_message_from_admin(self) -> None:
         self.login("iago")

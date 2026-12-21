@@ -1933,9 +1933,7 @@ def accounts_home(
             except ValidationError:
                 return redirect_to_email_login_url(email)
 
-            activation_url = (
-                try_create_signup_confirmation(email, realm) if multiuse_object is None else None
-            )
+            activation_url = try_create_signup_confirmation(email, realm, multiuse_object)
             if activation_url is None:
                 activation_url = prepare_activation_url(
                     email,
