@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 from os import environ
+from typing import cast
 
 from altcha.v1 import ChallengeOptions, create_challenge
 from django.conf import settings
@@ -34,7 +35,8 @@ def get_challenge(
     expires = now + timedelta(minutes=1)
     try:
         expires_timestamp = expires.timestamp()
-        key = settings.ALTCHA_HMAC_KEY
+        # ALTCHA accepts a byte string in custom settings as well as a text key.
+        key = cast("str | bytes", settings.ALTCHA_HMAC_KEY)
         if _create_native_challenge is None:
             data = create_challenge(
                 ChallengeOptions(hmac_key=key, max_number=500000, expires=expires)
