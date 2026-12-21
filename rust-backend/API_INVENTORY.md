@@ -49,7 +49,7 @@
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
-[خواندن مستقیم کاربر و گروه SCIM](README.md#stage-individual-scim-reads) و
+[خواندن مستقیم کاربر و گروه و صفحه‌بندی فهرست کاربران SCIM](README.md#stage-individual-scim-reads) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب

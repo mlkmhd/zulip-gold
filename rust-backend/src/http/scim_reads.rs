@@ -18,16 +18,26 @@ use ctutils::CtEq;
 use serde::{Deserialize, Serialize};
 use serde_json::ser::{Formatter, Serializer};
 use sha2::{Digest, Sha256};
-use tokio_postgres::GenericClient;
+use tokio_postgres::{Client, GenericClient, Row};
 
-use super::{database::Database, locale::Locales, video_call_create::origin};
+use super::{database::Database, form::Form, locale::Locales, video_call_create::origin};
 
 const USERS: &str = "/scim/v2/Users";
 const GROUPS: &str = "/scim/v2/Groups";
 const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
 const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
+const LIST_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
 const MAX_POLICY_BYTES: u64 = 4096;
 const MAX_GROUP_MEMBERS: i64 = 10_000;
+const DEFAULT_PAGE_SIZE: i64 = 50;
+const MAX_PAGE_SIZE: i64 = 100;
+
+const USER_FIELDS: &str = r#"
+    u.id, u.delivery_email::text, u.full_name, u.is_active, u.role,
+    to_char(u.date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')
+      || CASE WHEN EXTRACT(MICROSECONDS FROM u.date_joined)::bigint % 1000000 = 0
+              THEN '' ELSE '.' || to_char(u.date_joined AT TIME ZONE 'UTC', 'US') END
+      || '+00:00' AS created"#;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,6 +104,28 @@ struct Reads {
     database: Database,
 }
 
+impl Reads {
+    async fn authorize(&self, headers: &HeaderMap) -> Option<(Policy, Arc<Client>)> {
+        if headers.contains_key(header::COOKIE)
+            || headers.contains_key(header::TRANSFER_ENCODING)
+            || headers
+                .get(header::CONTENT_LENGTH)
+                .is_some_and(|value| value != "0")
+        {
+            return None;
+        }
+        let policy_path = self.policy_path.clone();
+        let policy = tokio::task::spawn_blocking(move || Policy::load(&policy_path))
+            .await
+            .ok()?
+            .ok()?;
+        if !policy.allows(headers) {
+            return None;
+        }
+        Some((policy, self.database.client().await.ok()?))
+    }
+}
+
 pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dyn Error>> {
     Policy::load(policy_path)?;
     let state = Reads {
@@ -101,6 +133,7 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
         database: Database::connect(database, true).await?,
     };
     Ok(Router::new()
+        .route(USERS, get(list_users).head(|| async { fallback() }))
         .route(
             "/scim/v2/Users/{id}",
             get(user).head(|| async { fallback() }),
@@ -153,6 +186,53 @@ async fn group(
     read(state, Resource::Group, id, uri, headers).await
 }
 
+struct Page {
+    start: i64,
+    count: i64,
+}
+
+impl Page {
+    fn parse(query: Option<&str>) -> Option<Self> {
+        let form = Form::from_query(query).ok()?;
+        if !form.ignored_parameters(&["startIndex", "count"]).is_empty() {
+            return None;
+        }
+        let start = form
+            .value("startIndex")
+            .map(|value| value.parse())
+            .transpose()
+            .ok()?
+            .unwrap_or(1);
+        let count = form
+            .value("count")
+            .map(|value| value.parse())
+            .transpose()
+            .ok()?
+            .unwrap_or(DEFAULT_PAGE_SIZE);
+        (start >= 1 && (0..=MAX_PAGE_SIZE).contains(&count)).then_some(Self { start, count })
+    }
+}
+
+async fn list_users(State(state): State<Arc<Reads>>, uri: Uri, headers: HeaderMap) -> Response {
+    if uri.path() != USERS {
+        return fallback();
+    }
+    let Some(page) = Page::parse(uri.query()) else {
+        return fallback();
+    };
+    let Some((policy, database)) = state.authorize(&headers).await else {
+        return fallback();
+    };
+    let Ok(Some(body)) = read_users(&*database, &policy, &page).await else {
+        return fallback();
+    };
+    eprintln!(
+        "SCIM read {USERS} scim-client:{:?}:realm:{}",
+        policy.client_name, policy.realm_id
+    );
+    respond(body, &headers, Resource::User, None)
+}
+
 fn fallback() -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -175,24 +255,11 @@ async fn read(
     if id <= 0
         || id.to_string() != raw_id
         || uri.path_and_query().map(|value| value.as_str()) != Some(path.as_str())
-        || headers.contains_key(header::COOKIE)
-        || headers.contains_key(header::TRANSFER_ENCODING)
-        || headers
-            .get(header::CONTENT_LENGTH)
-            .is_some_and(|value| value != "0")
     {
         return fallback();
     }
 
-    let policy_path = state.policy_path.clone();
-    let Ok(Ok(policy)) = tokio::task::spawn_blocking(move || Policy::load(&policy_path)).await
-    else {
-        return fallback();
-    };
-    if !policy.allows(&headers) {
-        return fallback();
-    }
-    let Ok(database) = state.database.client().await else {
+    let Some((policy, database)) = state.authorize(&headers).await else {
         return fallback();
     };
     let location = format!("{}{path}", policy.origin);
@@ -215,17 +282,32 @@ async fn read(
         policy.client_name,
         policy.realm_id
     );
-    (
+    respond(body, &headers, resource, Some(location))
+}
+
+fn respond(
+    body: Vec<u8>,
+    headers: &HeaderMap,
+    resource: Resource,
+    location: Option<String>,
+) -> Response {
+    let mut response = (
         StatusCode::OK,
         [
-            (header::LOCATION, location.as_str()),
             (header::CONTENT_TYPE, "application/scim+json"),
-            (header::CONTENT_LANGUAGE, Locales::for_request(&headers)),
+            (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
             (header::VARY, resource.vary()),
         ],
         body,
     )
-        .into_response()
+        .into_response();
+    if let Some(location) = location {
+        response.headers_mut().insert(
+            header::LOCATION,
+            location.parse().expect("validated SCIM resource URL"),
+        );
+    }
+    response
 }
 
 #[derive(Serialize)]
@@ -260,7 +342,7 @@ struct UserMeta<'a> {
     resource_type: &'static str,
     created: &'a str,
     last_modified: &'a str,
-    location: &'a str,
+    location: String,
 }
 
 async fn read_user(
@@ -269,16 +351,15 @@ async fn read_user(
     id: i32,
     location: &str,
 ) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
-    let Some(row) = database
-        .query_opt(
-            "SELECT u.delivery_email::text, u.full_name, u.is_active, u.role,
-                to_char(u.date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')
-                  || CASE WHEN EXTRACT(MICROSECONDS FROM u.date_joined)::bigint % 1000000 = 0
-                          THEN '' ELSE '.' || to_char(u.date_joined AT TIME ZONE 'UTC', 'US') END
-                  || '+00:00' AS created
+    let sql = format!(
+        "SELECT {USER_FIELDS}
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
          WHERE r.id = $1 AND r.uuid::text = $2 AND r.string_id = $3
-               AND NOT r.deactivated AND u.id = $4 AND NOT u.is_bot",
+               AND NOT r.deactivated AND u.id = $4 AND NOT u.is_bot"
+    );
+    let Some(row) = database
+        .query_opt(
+            &sql,
             &[
                 &policy.realm_id,
                 &policy.realm_uuid,
@@ -290,7 +371,16 @@ async fn read_user(
     else {
         return Ok(None);
     };
-    let role = match row.try_get::<_, i16>(3)? {
+    Ok(user_from_row(&row, policy, id, location.to_owned())?.map(|user| json(&user)))
+}
+
+fn user_from_row<'a>(
+    row: &'a Row,
+    policy: &Policy,
+    id: i32,
+    location: String,
+) -> Result<Option<User<'a>>, tokio_postgres::Error> {
+    let role = match row.try_get::<_, i16>("role")? {
         100 => "owner",
         200 => "administrator",
         300 => "moderator",
@@ -298,7 +388,7 @@ async fn read_user(
         600 => "guest",
         _ => return Ok(None),
     };
-    let display_name: &str = row.try_get(1)?;
+    let display_name: &str = row.try_get("full_name")?;
     let name = if policy.name_formatted {
         Name::Formatted {
             formatted: display_name,
@@ -310,14 +400,14 @@ async fn read_user(
             family_name,
         }
     };
-    let created: &str = row.try_get(4)?;
-    Ok(Some(json(&User {
+    let created: &str = row.try_get("created")?;
+    Ok(Some(User {
         schemas: [USER_SCHEMA],
         id: id.to_string(),
-        user_name: row.try_get(0)?,
+        user_name: row.try_get("delivery_email")?,
         name,
         display_name,
-        active: row.try_get(2)?,
+        active: row.try_get("is_active")?,
         role,
         meta: UserMeta {
             resource_type: "User",
@@ -325,6 +415,69 @@ async fn read_user(
             last_modified: created,
             location,
         },
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UserList<'a> {
+    schemas: [&'static str; 1],
+    total_results: i64,
+    items_per_page: usize,
+    start_index: i64,
+    #[serde(rename = "Resources")]
+    resources: Vec<User<'a>>,
+}
+
+async fn read_users(
+    database: &impl GenericClient,
+    policy: &Policy,
+    page: &Page,
+) -> Result<Option<Vec<u8>>, tokio_postgres::Error> {
+    let sql = format!(
+        "SELECT (SELECT count(*) FROM zulip.zerver_userprofile u
+                 WHERE u.realm_id = r.id AND NOT u.is_bot) AS total, page.*
+         FROM zulip.zerver_realm r
+         LEFT JOIN LATERAL (
+             SELECT {USER_FIELDS} FROM zulip.zerver_userprofile u
+             WHERE u.realm_id = r.id AND NOT u.is_bot
+             ORDER BY u.id LIMIT $4 OFFSET $5
+         ) AS page ON TRUE
+         WHERE r.id = $1 AND r.uuid::text = $2 AND r.string_id = $3 AND NOT r.deactivated
+         ORDER BY page.id"
+    );
+    let rows = database
+        .query(
+            &sql,
+            &[
+                &policy.realm_id,
+                &policy.realm_uuid,
+                &policy.realm_subdomain,
+                &page.count,
+                &(page.start - 1),
+            ],
+        )
+        .await?;
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    let mut users = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let Some(id) = row.try_get::<_, Option<i32>>("id")? else {
+            continue;
+        };
+        let location = format!("{}{USERS}/{id}", policy.origin);
+        let Some(user) = user_from_row(row, policy, id, location)? else {
+            return Ok(None);
+        };
+        users.push(user);
+    }
+    Ok(Some(json(&UserList {
+        schemas: [LIST_SCHEMA],
+        total_results: first.try_get("total")?,
+        items_per_page: users.len(),
+        start_index: page.start,
+        resources: users,
     })))
 }
 
@@ -525,6 +678,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pagination_accepts_bounded_unfiltered_user_pages() {
+        let defaults = Page::parse(None).unwrap();
+        assert_eq!((defaults.start, defaults.count), (1, 50));
+        let empty = Page::parse(Some("startIndex=99&count=0")).unwrap();
+        assert_eq!((empty.start, empty.count), (99, 0));
+        for unsupported in [
+            "startIndex=0",
+            "count=101",
+            "count=-1",
+            "count=all",
+            "filter=active+eq+true",
+            "attributes=id",
+        ] {
+            assert!(Page::parse(Some(unsupported)).is_none(), "{unsupported}");
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires an empty PostgreSQL database"]
     async fn scim_reads_scope_users_groups_and_members_to_the_authorized_realm() {
@@ -592,6 +763,28 @@ mod tests {
                     .is_none()
             );
         }
+        let page: Value = serde_json::from_slice(
+            &read_users(&tx, &settings, &Page { start: 2, count: 2 })
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page["totalResults"], 3);
+        assert_eq!(page["startIndex"], 2);
+        assert_eq!(page["itemsPerPage"], 2);
+        assert_eq!(page["Resources"][0]["id"], "2");
+        assert_eq!(page["Resources"][0]["active"], false);
+        assert_eq!(page["Resources"][1]["id"], "5");
+        for options in [Page { start: 1, count: 0 }, Page { start: 4, count: 3 }] {
+            let page: Value = serde_json::from_slice(
+                &read_users(&tx, &settings, &options).await.unwrap().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(page["totalResults"], 3);
+            assert_eq!(page["itemsPerPage"], 0);
+            assert_eq!(page["Resources"], json!([]));
+        }
         let group = "https://zulip.testserver/scim/v2/Groups/3000000001";
         let value: Value = serde_json::from_slice(
             &read_group(&tx, &settings, 3_000_000_001, group)
@@ -622,6 +815,19 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+        assert!(
+            read_users(
+                &tx,
+                &settings,
+                &Page {
+                    start: 1,
+                    count: 10
+                }
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
         tx.rollback().await.unwrap();
         drop(client);
