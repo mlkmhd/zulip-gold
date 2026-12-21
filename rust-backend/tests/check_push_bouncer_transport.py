@@ -28,6 +28,7 @@ import pika
 import requests.adapters
 from check_user_activity_worker import worker_process
 from django.test.utils import override_settings
+from django.urls import resolve
 from read_proxy_fixture import (
     validate_fixture,
     validate_local_root,
@@ -315,6 +316,9 @@ def check_transport(server: FixtureProxy, cert: Path) -> None:
 
     extension = native_outbound_http._post_push_bouncer
     assert extension is not None
+    # URL modules configure logging on import. Load them before the proxy test
+    # overrides DEVELOPMENT to enable the Smokescreen adapter.
+    resolve("/self-hosted-billing/")
     native_paths: list[str] = []
 
     def trace(url: str, *args: Any) -> Any:
