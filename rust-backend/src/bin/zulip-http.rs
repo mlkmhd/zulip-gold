@@ -46,6 +46,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let subdomain_policy = env::var_os("ZULIP_RUST_REALM_SUBDOMAIN_POLICY").map(PathBuf::from);
     let public_settings_policy =
         env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").map(PathBuf::from);
+    let anonymous_home = optional_env("ZULIP_RUST_ANONYMOUS_HOME_REALM")?;
+    if anonymous_home.is_some() && public_settings_policy.is_none() {
+        return Err("Anonymous home requires ZULIP_RUST_PUBLIC_SETTINGS_POLICY".into());
+    }
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
@@ -183,6 +187,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             &policy,
                             &locale_dir,
                             session,
+                            anonymous_home
+                                .as_deref()
+                                .map(|realm| {
+                                    env::var("ZULIP_RUST_ANONYMOUS_HOME_LOGIN_PATH")
+                                        .map(|path| (realm, path))
+                                })
+                                .transpose()?,
                         )
                         .await?;
                         app.merge(pilot)

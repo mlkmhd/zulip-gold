@@ -46,6 +46,7 @@
 عبور آزمون‌های یک خانواده فقط همان دامنهٔ پشتیبانی‌شده را پوشش می‌دهد.
 [تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
 [ارسال درخواست صورتحساب به سرویس اعلان](README.md#send-mobile-notifications-to-the-push-bouncer-through-rust)،
+[تغییرمسیر صفحهٔ اصلی برای بازدید ناشناس](README.md#stage-the-anonymous-home-login-redirect)،
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
 [تغییرمسیر آغاز ورود از طریق SSO](README.md#stage-the-remote_user-sign-in-redirect)،

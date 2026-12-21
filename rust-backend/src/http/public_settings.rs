@@ -563,6 +563,14 @@ struct SettingsPilot {
     responses: SettingsResponses,
     policy: SettingsPolicy,
     sessions: Option<super::session::Sessions>,
+    anonymous_home: Option<AnonymousHome>,
+}
+
+#[cfg(unix)]
+struct AnonymousHome {
+    subdomain: String,
+    host: String,
+    login_path: String,
 }
 
 #[cfg(unix)]
@@ -571,6 +579,7 @@ pub async fn pilot_router(
     policy_file: &std::path::Path,
     locale_dir: &std::path::Path,
     session: Option<super::SessionConfig<'_>>,
+    anonymous_home: Option<(&str, String)>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     use axum::{Router, routing::any};
     use std::sync::Arc;
@@ -589,16 +598,188 @@ pub async fn pilot_router(
     {
         return Err("server settings pilot requires canonical custom hosts without ports".into());
     }
+    let anonymous_home = if let Some((subdomain, login_path)) = anonymous_home {
+        let host = format!("{subdomain}.{}", policy.branding.external_host);
+        if host_subdomain(&host, &policy) != Some(subdomain)
+            || policy.branding.realm_hosts.contains_key(subdomain)
+            || policy
+                .branding
+                .realm_hosts
+                .values()
+                .any(|mapped| mapped == &host)
+            || !anonymous_home_login_path(&login_path)
+        {
+            return Err(
+                "Anonymous home requires an ordinary subdomain and a local login path".into(),
+            );
+        }
+        Some(AnonymousHome {
+            subdomain: subdomain.to_owned(),
+            host,
+            login_path,
+        })
+    } else {
+        None
+    };
     let pilot = Arc::new(SettingsPilot {
         db: super::database::Database::connect(database, false).await?,
         policy,
         responses: SettingsResponses::from_catalogs(locale_dir)?,
         sessions: session.map(super::session::Sessions::new).transpose()?,
+        anonymous_home,
     });
-    Ok(Router::new()
+    let routes = Router::new()
         .route("/api/v1/server_settings", any(serve_settings))
-        .route("/llms.txt", axum::routing::get(serve_llms_txt))
-        .with_state(pilot))
+        .route("/llms.txt", axum::routing::get(serve_llms_txt));
+    let routes = if pilot.anonymous_home.is_some() {
+        routes.route("/", axum::routing::get(serve_anonymous_home))
+    } else {
+        routes
+    };
+    Ok(routes.with_state(pilot))
+}
+
+#[cfg(unix)]
+fn anonymous_home_login_path(path: &str) -> bool {
+    path.len() <= 128
+        && path.starts_with('/')
+        && path.ends_with('/')
+        && path.len() > 2
+        && path[1..path.len() - 1].split('/').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        })
+}
+
+#[cfg(unix)]
+fn anonymous_home_destination(path: &str, query: Option<&str>) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let Some(query) = query.filter(|query| !query.is_empty()) else {
+        return Some(path.to_owned());
+    };
+    // Keep the original query bytes Django's get_full_path preserves, then
+    // quote them in the next field with a slash as an extra safe character.
+    if query.len() > 2048
+        || !query
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.~/%[]=:;$&()+,!?*@'".contains(&byte))
+    {
+        return None;
+    }
+    let mut location = format!("{path}?next=/%3F");
+    for byte in query.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~/".contains(&byte) {
+            location.push(char::from(byte));
+        } else {
+            write!(location, "%{byte:02X}").expect("writing to String is infallible");
+        }
+    }
+    Some(location)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn anonymous_home_preserves_query_bytes_and_requires_a_local_login_path() {
+    let path = "/accounts/login/sso/";
+    assert!(anonymous_home_login_path(path));
+    for rejected in [
+        "/",
+        "//elsewhere/",
+        "/login/?next=/",
+        "/login/../",
+        "/login//",
+    ] {
+        assert!(!anonymous_home_login_path(rejected));
+    }
+    assert_eq!(
+        anonymous_home_destination(path, Some("")).as_deref(),
+        Some(path)
+    );
+    assert_eq!(
+        anonymous_home_destination(path, Some("next=/a+b%20&topic=x&topic=y")).as_deref(),
+        Some("/accounts/login/sso/?next=/%3Fnext%3D/a%2Bb%2520%26topic%3Dx%26topic%3Dy"),
+    );
+    assert_eq!(anonymous_home_destination(path, Some("topic=سلام")), None);
+}
+
+#[cfg(unix)]
+async fn serve_anonymous_home(
+    axum::extract::State(pilot): axum::extract::State<std::sync::Arc<SettingsPilot>>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::{
+        http::{StatusCode, header},
+        response::IntoResponse,
+    };
+
+    let fallback = || {
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            [("x-accel-redirect", "@zulip_django_anonymous_home")],
+        )
+            .into_response()
+    };
+    let Some(home) = &pilot.anonymous_home else {
+        return fallback();
+    };
+    if uri.path() != "/"
+        || !headers
+            .get(header::HOST)
+            .is_some_and(|host| host == home.host.as_str())
+        || headers.get_all(header::HOST).iter().nth(1).is_some()
+        || headers.contains_key(header::COOKIE)
+        || headers.contains_key(header::AUTHORIZATION)
+        || headers.contains_key(header::TRANSFER_ENCODING)
+        || headers
+            .get(header::CONTENT_LENGTH)
+            .is_some_and(|value| value != "0")
+    {
+        return fallback();
+    }
+    let Some(location) = anonymous_home_destination(&home.login_path, uri.query()) else {
+        return fallback();
+    };
+    let branding = &pilot.policy.branding;
+    let Ok(db) = pilot.db.client().await else {
+        return fallback();
+    };
+    let outcome = db
+        .query_opt(
+            "SELECT 1 FROM zulip.zerver_realm AS realm
+         WHERE realm.string_id = $1 AND NOT realm.deactivated
+           AND NOT ($2 AND realm.plan_type::integer <> $3 AND realm.enable_spectator_access
+               AND EXISTS (
+                   SELECT 1 FROM zulip.zerver_stream AS stream
+                   WHERE stream.realm_id = realm.id AND stream.is_web_public
+                     AND NOT stream.invite_only AND stream.history_public_to_subscribers
+               ))",
+            &[
+                &home.subdomain,
+                &branding.web_public_streams_enabled,
+                &branding.limited_plan,
+            ],
+        )
+        .await;
+    if !matches!(outcome, Ok(Some(_))) {
+        return fallback();
+    }
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, location.as_str()),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (
+                header::CONTENT_LANGUAGE,
+                super::locale::Locales::for_request(&headers),
+            ),
+            (header::VARY, "Accept-Language, Cookie"),
+        ],
+    )
+        .into_response()
 }
 
 #[cfg(unix)]

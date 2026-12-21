@@ -9987,6 +9987,22 @@ hashes, and create the session. Older hashes and wheels use Django's
 existing verifier. Local measurements found higher verification latency
 with the Rust extension. Unset the switch and restart Django to roll back.
 
+### Stage the anonymous home login redirect
+
+Use the public server settings policy for the isolated staging deployment
+and set `ZULIP_RUST_ANONYMOUS_HOME_REALM` to an ordinary organization's
+subdomain. Set `ZULIP_RUST_ANONYMOUS_HOME_LOGIN_PATH` to the local path in
+Django's `HOME_NOT_LOGGED_IN` setting, such as `/login/`.
+Choose a subdomain outside the reserved social authentication and
+self-hosting management hosts.
+
+Include `anonymous-home-map.conf` and `anonymous-home-routes.conf` with
+the corresponding HTTPS host. Rust looks up the realm and redirects
+anonymous GET and HEAD requests on `/`, preserving Django's `next`
+encoding. Visits with cookies or credentials, spectator access, and
+alternate host or path configurations use Django. Remove both nginx
+includes to roll back routing.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with
