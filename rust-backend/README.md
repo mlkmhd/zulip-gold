@@ -10177,7 +10177,7 @@ browser logout.
 
 Include `browser-redirect-map.conf` and `browser-redirect-routes.conf` in
 nginx and set the matching organization host in the map. Rust handles
-GET and HEAD on `/accounts/login/` and `/desktop_home/` for an active
+GET and HEAD on `/login/`, `/accounts/login/` and `/desktop_home/` for an active
 human user with a matching read-only session lookup. The sign-in page
 redirect supports an omitted or empty `next`, simple local paths, query
 strings and app fragments. Django handles other values, unauthenticated
@@ -10185,6 +10185,17 @@ requests and localized path prefixes.
 
 Remove the two nginx includes to roll back or before enabling 2FA or
 changing the organization's authentication configuration.
+
+### Stage anonymous desktop sign-in
+
+With browser redirects configured, set
+`ZULIP_RUST_ANONYMOUS_DESKTOP_LOGIN_PATH` to Django's local
+`HOME_NOT_LOGGED_IN` path. Rust redirects anonymous GET and HEAD requests
+on `/desktop_home/` to that path with the original target in `next`.
+It checks the organization's current status and uses the same nginx
+includes. Cookie-bearing requests still use the signed session lookup
+or Django. Unset the switch and restart the listener to roll back the
+anonymous route.
 
 ### Stage cached session encoding
 

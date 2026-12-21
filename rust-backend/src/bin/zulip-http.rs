@@ -60,6 +60,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
     let browser_redirect_origin = optional_env("ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA")?;
+    let desktop_login_path = optional_env("ZULIP_RUST_ANONYMOUS_DESKTOP_LOGIN_PATH")?;
+    if desktop_login_path.is_some() && browser_redirect_origin.is_none() {
+        return Err("Anonymous desktop redirects require the browser redirect origin".into());
+    }
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
     let scim_group_rename = enabled("ZULIP_RUST_SCIM_GROUP_RENAME")?;
@@ -108,7 +112,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 app
             };
             let app = if let Some(origin) = browser_redirect_origin {
-                app.merge(browser_redirect_router(&database, &origin).await?)
+                app.merge(
+                    browser_redirect_router(&database, &origin, desktop_login_path.as_deref())
+                        .await?,
+                )
             } else {
                 app
             };
@@ -576,7 +583,11 @@ async fn logout_router(database: &str, host: &str) -> Result<Router, Box<dyn Err
     .await
 }
 
-async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router, Box<dyn Error>> {
+async fn browser_redirect_router(
+    database: &str,
+    origin: &str,
+    desktop_login_path: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
     let secret = PathBuf::from(
         env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
             .ok_or("Browser redirects require a Django signing key")?,
@@ -584,7 +595,7 @@ async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router,
     let subdomain = env::var("ZULIP_RUST_BROWSER_REDIRECT_REALM")?;
     let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
-    _zulip_backend::http::browser_redirect::router(
+    _zulip_backend::http::browser_redirect::router_with_anonymous_desktop(
         database,
         SessionConfig {
             secret_file: &secret,
@@ -594,6 +605,7 @@ async fn browser_redirect_router(database: &str, origin: &str) -> Result<Router,
         },
         origin,
         &subdomain,
+        desktop_login_path,
     )
     .await
 }

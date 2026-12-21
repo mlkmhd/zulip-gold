@@ -640,8 +640,7 @@ pub async fn pilot_router(
     Ok(routes.with_state(pilot))
 }
 
-#[cfg(unix)]
-fn anonymous_home_login_path(path: &str) -> bool {
+pub(super) fn anonymous_home_login_path(path: &str) -> bool {
     path.len() <= 128
         && path.starts_with('/')
         && path.ends_with('/')
