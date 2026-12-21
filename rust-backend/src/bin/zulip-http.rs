@@ -267,6 +267,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if enabled("ZULIP_RUST_MESSAGE_FETCH_READ")? {
                 return Err("Message fetch requires ZULIP_RUST_DATABASE_URL".into());
             }
+            if enabled("ZULIP_RUST_SELF_HOSTED_BILLING_WITHOUT_BOUNCER")? {
+                return Err("Self-hosted billing requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if env::var_os("ZULIP_RUST_SUMMARY_CONFIG").is_some() {
                 return Err("Message summary requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -787,6 +790,9 @@ async fn user_read_router(
                     )?)
                 })
                 .transpose()?,
+            self_hosted_billing_without_bouncer: enabled(
+                "ZULIP_RUST_SELF_HOSTED_BILLING_WITHOUT_BOUNCER",
+            )?,
             bot_read_pilot: enabled("ZULIP_RUST_BOT_READS")?,
             export_consents_read_pilot: enabled("ZULIP_RUST_EXPORT_CONSENTS_READ_PILOT")?,
             attachment_upload: env::var_os("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")

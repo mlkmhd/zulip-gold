@@ -170,6 +170,7 @@ mod scheduled_previews;
 mod scheduled_recipients;
 pub use scheduled_bot_alert::BotAlertConfig;
 mod scheduled_write;
+mod self_hosted_billing;
 mod session;
 pub mod single_presence;
 mod subscribed_channels;
@@ -230,6 +231,7 @@ pub struct UserReadConfig<'a> {
     pub message_narrow_matches: bool,
     pub message_fetch_read: bool,
     pub message_summary: Option<message_summary::Policy>,
+    pub self_hosted_billing_without_bouncer: bool,
     pub bot_read_pilot: bool,
     pub export_consents_read_pilot: bool,
     pub local_export_origins: HashMap<i32, String>,
@@ -398,6 +400,12 @@ pub async fn router_with_user_reads(
 ) -> Result<Router, Box<dyn Error>> {
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
+    let local_billing = config.self_hosted_billing_without_bouncer;
+    if local_billing
+        && (!browser_enabled || config.activity.is_none() || config.rate_limit.is_none())
+    {
+        return Err("Self-hosted billing requires Django sessions, RabbitMQ and Redis".into());
+    }
     let bigbluebutton_links = config.bigbluebutton_links;
     let video_call_writes = config.video_call_policy.is_some();
     let oauth_video_call_writes = config.oauth_video_call_policy.is_some();
@@ -1320,6 +1328,12 @@ pub async fn router_with_user_reads(
         if browser_enabled {
             routes = routes.route(message_summary::SESSION_PATH, summary);
         }
+    }
+    if local_billing {
+        routes = routes.route(
+            self_hosted_billing::PATH,
+            get(user_reads::get_self_hosted_billing),
+        );
     }
     if message_narrow_matches {
         let matches = get(user_reads::get_message_matches);

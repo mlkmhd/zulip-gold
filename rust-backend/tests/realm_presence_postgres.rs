@@ -167,6 +167,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
         message_narrow_matches: false,
         message_fetch_read: false,
         message_summary: None,
+        self_hosted_billing_without_bouncer: false,
         bot_read_pilot: false,
         export_consents_read_pilot: false,
         local_export_origins: Default::default(),

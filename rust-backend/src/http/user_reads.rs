@@ -31,6 +31,7 @@ use super::realm_asset_write::{self, Change as RealmAssetChange};
 use super::realm_assets::{self, Asset};
 use super::realm_emoji_upload;
 use super::realm_settings_write::{self, Change as RealmSettingsChange};
+use super::self_hosted_billing;
 use super::user_create;
 use super::user_create_profile::Identity as NewAccount;
 use super::user_deactivate::{self, Target as DeactivationTarget};
@@ -243,6 +244,7 @@ enum Endpoint {
     NarrowMatches,
     FetchMessages,
     MessageSummary,
+    SelfHostedBilling,
     ExportConsents,
     RealmExports,
     RealmExportWrite,
@@ -557,6 +559,7 @@ impl Endpoint {
             Self::NarrowMatches => "messages_in_narrow_backend",
             Self::FetchMessages => "get_messages_backend",
             Self::MessageSummary => "get_messages_summary",
+            Self::SelfHostedBilling => "self_hosting_auth_json_endpoint",
             Self::ExportConsents => "get_users_export_consents",
             Self::RealmExports => "get_realm_exports",
             Self::RealmExportWrite => "export_realm",
@@ -602,6 +605,17 @@ impl Endpoint {
                 "saved_snippets",
                 serde_json::to_string(&saved_snippets::list(database, user_id).await?),
             ),
+            Self::SelfHostedBilling => {
+                let form = Form::from_query(query).map_err(ApiError::Form)?;
+                if !self_hosted_billing::may_manage(database, user_id, realm_id).await? {
+                    return Err(ApiError::BadRequest(
+                        "You do not have permission to manage plans and billing.",
+                    ));
+                }
+                let location = serde_json::json!(self_hosted_billing::NOT_CONFIGURED_URL);
+                let extra = ignored_parameters(&form, &["client", "next_page"]);
+                return Ok(format!("\"billing_access_url\":{location}{extra}"));
+            }
             Self::Linkifiers => (
                 "linkifiers",
                 serde_json::to_string(&linkifiers::list(database, realm_id).await?),
@@ -3930,6 +3944,26 @@ pub(super) async fn get_message_matches(
     .await
 }
 
+pub(super) async fn get_self_hosted_billing(
+    State(state): State<UserReads>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if Form::from_query(uri.query()).is_err() {
+        return self_hosted_billing::django_fallback();
+    }
+    respond(
+        state,
+        peer,
+        uri,
+        headers,
+        None,
+        Some(Endpoint::SelfHostedBilling),
+    )
+    .await
+}
+
 pub(super) async fn get_message(
     State(state): State<UserReads>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -7055,7 +7089,15 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
-                    if matches!(endpoint, Endpoint::ReadMessage(_) | Endpoint::FetchMessages | Endpoint::MessageSummary | Endpoint::ChannelTopics(_) | Endpoint::SessionApiKey) {
+                    if matches!(
+                        endpoint,
+                        Endpoint::ReadMessage(_)
+                            | Endpoint::FetchMessages
+                            | Endpoint::MessageSummary
+                            | Endpoint::ChannelTopics(_)
+                            | Endpoint::SessionApiKey
+                            | Endpoint::SelfHostedBilling
+                    ) {
                         delegate = true;
                         return Ok(String::new());
                     }
@@ -10098,6 +10140,7 @@ async fn respond_with_target(
                 message_fetch_read::django_fallback(browser)
             }
             Endpoint::MessageSummary => message_summary::django_fallback(browser),
+            Endpoint::SelfHostedBilling => self_hosted_billing::django_fallback(),
             Endpoint::MessageFlagsNarrow => message_flag_write::django_fallback(browser),
             Endpoint::Bots | Endpoint::BotKey(_) | Endpoint::BotCreate => {
                 bot_reads::django_fallback(browser)
@@ -10546,6 +10589,7 @@ fn error_response(
             | Endpoint::NarrowMatches
             | Endpoint::FetchMessages
             | Endpoint::MessageSummary
+            | Endpoint::SelfHostedBilling
             | Endpoint::ExportConsents
             | Endpoint::RealmExports
             | Endpoint::InvitationList
