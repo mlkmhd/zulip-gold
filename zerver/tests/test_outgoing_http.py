@@ -11,6 +11,7 @@ from typing_extensions import override
 from urllib3.util import Retry
 
 from zerver.apps import skip_smokescreen_proxy_for_boto3
+from zerver.lib import native_outbound_http
 from zerver.lib.outgoing_http import OutgoingSession
 from zerver.lib.test_classes import ZulipTestCase
 
@@ -51,6 +52,36 @@ class RequestMockWithTimeoutAsHeader(responses.RequestsMock):
 # when DEVELOPMENT=False
 @override_settings(DEVELOPMENT=False)
 class TestOutgoingHttp(ZulipTestCase):
+    def test_native_bouncer_billing_accepts_only_the_https_form_post(self) -> None:
+        proxy = "http://proxy.test:4750"
+        for scheme, endpoint, content_type, expected in (
+            ("https", "billing", "application/x-www-form-urlencoded", True),
+            ("https", "billing", "application/json", False),
+            ("https", "analytics", "application/x-www-form-urlencoded", False),
+            ("http", "billing", "application/x-www-form-urlencoded", False),
+        ):
+            with self.subTest(scheme=scheme, endpoint=endpoint, content_type=content_type):
+                url = f"{scheme}://bouncer.test/api/v1/remotes/server/{endpoint}"
+                request = requests.Request(
+                    "POST", url, headers={"Content-Type": content_type}, data="next_page=plans"
+                ).prepare()
+                with mock.patch.object(
+                    native_outbound_http,
+                    "_post_push_bouncer",
+                    return_value=(200, b"OK", [], b"{}"),
+                ) as post:
+                    result = native_outbound_http.send_proxied_request(
+                        "push_bouncer", proxy, request, timeout=15, proxies={scheme: proxy}
+                    )
+                    if expected:
+                        assert result is not None
+                        self.assertEqual(result.status, 200)
+                        post.assert_called_once()
+                        self.assertEqual(post.call_args.args[2], b"next_page=plans")
+                    else:
+                        self.assertIsNone(result)
+                        post.assert_not_called()
+
     def test_headers(self) -> None:
         with RequestMockWithProxySupport() as mock_requests:
             mock_requests.add(responses.GET, "http://example.com/")

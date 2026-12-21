@@ -19,12 +19,13 @@ from threading import Thread
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 import django
 import orjson
 import pika
+import requests.adapters
 from check_user_activity_worker import worker_process
 from django.test.utils import override_settings
 from read_proxy_fixture import (
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
 
 HOST = "push-bouncer.example.test"
 AUTHORIZATION = "Basic " + b64encode(b"fixture-installation:fixture-secret").decode("ascii")
+BILLING_PATH = "/api/v1/remotes/server/billing"
+BILLING_URL = f"https://{HOST}/remote-billing-login/fixture/"
 
 
 class FixtureProxy(ThreadingTCPServer):
@@ -49,6 +52,8 @@ class FixtureProxy(ThreadingTCPServer):
         self.tls = tls
         self.requests = []
         self.startup_requests: list[str] = []
+        self.billing_requests: list[bytes] = []
+        self.billing_registered = False
         self.reject_removal = False
         super().__init__(("127.0.0.1", 0), FixtureHandler)
 
@@ -90,6 +95,24 @@ class FixtureHandler(StreamRequestHandler):
                 assert headers["Content-Type"] == "application/x-www-form-urlencoded"
                 self.server.startup_requests.append(path)
                 status, reply = "200 OK", {"realms": {}}
+                self.server.billing_registered = True
+            elif path == BILLING_PATH:
+                assert method == "POST"
+                assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+                self.server.billing_requests.append(body)
+                if self.server.billing_registered:
+                    status, reply = (
+                        "200 OK",
+                        {"result": "success", "billing_access_url": BILLING_URL},
+                    )
+                else:
+                    status, reply = (
+                        "400 Bad Request",
+                        {
+                            "code": "MISSING_REMOTE_REALM",
+                            "msg": "Fixture realm is missing",
+                        },
+                    )
             else:
                 assert method == "POST"
                 assert headers["Content-Type"] == "application/json"
@@ -234,6 +257,53 @@ def check_worker(server: FixtureProxy) -> None:
     assert len(server.requests) == request_count + 1
 
 
+def replay_billing(server: FixtureProxy) -> list[bytes]:
+    from django.test import Client
+
+    from zerver.lib.types import AnalyticsDataUploadLevel
+    from zerver.models import UserProfile
+
+    owner = UserProfile.objects.filter(
+        realm__string_id="zulip", is_active=True, role=UserProfile.ROLE_REALM_OWNER
+    ).first()
+    assert owner is not None and owner.has_billing_access
+    server.billing_registered = False
+    startup = len(server.startup_requests)
+    sent = len(server.billing_requests)
+    client = Client()
+    with override_settings(SEND_LOGIN_EMAILS=False):
+        client.force_login(owner, backend="zproject.backends.EmailAuthBackend")
+    session = client.session
+    try:
+        with override_settings(ANALYTICS_DATA_UPLOAD_LEVEL=AnalyticsDataUploadLevel.BILLING):
+            redirect = client.get(
+                "/self-hosted-billing/", {"next_page": "plans"}, headers={"Host": owner.realm.host}
+            )
+            assert redirect.status_code == 302 and redirect["Location"] == BILLING_URL
+            response = client.get(
+                "/json/self-hosted-billing",
+                {"next_page": "plans"},
+                headers={"Host": owner.realm.host},
+            )
+            assert (
+                response.status_code == 200 and response.json()["billing_access_url"] == BILLING_URL
+            )
+    finally:
+        session.delete(session.session_key)
+
+    assert server.startup_requests[startup:] == [
+        "/api/v1/remotes/server/analytics/status",
+        "/api/v1/remotes/server/analytics",
+    ]
+    calls = server.billing_requests[sent:]
+    assert len(calls) == 3 and calls[0] == calls[1] == calls[2]
+    form = parse_qs(calls[0].decode("ascii"))
+    assert form["next_page"] == ["plans"]
+    assert orjson.loads(form["user"][0])["uuid"] == str(owner.uuid)
+    assert orjson.loads(form["realm"][0])["uuid"] == str(owner.realm.uuid)
+    return calls
+
+
 def check_transport(server: FixtureProxy, cert: Path) -> None:
     from zerver.lib import native_outbound_http
     from zerver.lib.exceptions import MissingRemoteRealmError
@@ -308,6 +378,7 @@ def check_transport(server: FixtureProxy, cert: Path) -> None:
             patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": str(cert)}),
         ):
             check_results()
+            expected_billing = replay_billing(server)
         expected = list(server.requests)
         with patch.object(native_outbound_http, "_post_push_bouncer", trace):
             try:
@@ -322,6 +393,18 @@ def check_transport(server: FixtureProxy, cert: Path) -> None:
                 assert len(native_paths) == 5
                 check_worker(server)
                 assert len(native_paths) == 6
+                # The analytics refresh uses Requests while the billing POST uses Rust.
+                with (
+                    patch.object(requests.adapters, "DEFAULT_CA_BUNDLE_PATH", str(cert)),
+                    patch.object(
+                        requests.adapters,
+                        "_preloaded_ssl_context",
+                        ssl.create_default_context(cafile=str(cert)),
+                        create=True,
+                    ),
+                ):
+                    assert replay_billing(server) == expected_billing
+                assert native_paths[6:] == [f"https://{HOST}{BILLING_PATH}"] * 3
 
         payload = {"mode": "success", "content": "پیام"}
         times: dict[str, list[float]] = {"Requests": [], "Rust": []}

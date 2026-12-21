@@ -27,6 +27,11 @@ _push_bouncer_backend = (
     else None
 )
 _post_push_bouncer = getattr(_push_bouncer_backend, "post_push_bouncer_request", None)
+_PUSH_BOUNCER_CONTENT_TYPES = {
+    "/api/v1/remotes/push/notify": "application/json",
+    "/api/v1/remotes/push/e2ee/notify": "application/json",
+    "/api/v1/remotes/server/billing": "application/x-www-form-urlencoded",
+}
 
 
 class _ResponseHeaders:
@@ -90,13 +95,14 @@ def send_proxied_request(
             or target.username is not None
         ):
             return None
-        if role == "push_bouncer" and (
-            target.scheme != "https"
-            or target.path
-            not in ("/api/v1/remotes/push/notify", "/api/v1/remotes/push/e2ee/notify")
-            or request.headers.get("Content-Type") != "application/json"
-        ):
-            return None
+        if role == "push_bouncer":
+            content_type = _PUSH_BOUNCER_CONTENT_TYPES.get(target.path)
+            if (
+                target.scheme != "https"
+                or content_type is None
+                or request.headers.get("Content-Type") != content_type
+            ):
+                return None
         body = request.body.encode("ascii") if isinstance(request.body, str) else request.body
         prepared_headers = cast("Mapping[str, str | bytes]", request.headers)
         headers = [

@@ -7539,10 +7539,16 @@ role on CONNECT. The tunneled HTTPS connection carries the credentials
 and notification payload. Django retains response handling, retry policy,
 device state and notification accounting.
 
+The browser and JSON self-hosted billing views can also send their
+`server/billing` form POSTs through Rust. Set the same flag in the Django
+processes serving those views. Django retains billing permissions and the
+organization registration and retry after `MISSING_REMOTE_REALM`.
+
 Other bouncer endpoints and custom proxy or trust settings use the existing
 Requests transport. Unset the flag to restore Requests for delivery.
 [`tests/check_push_bouncer_transport.py`](tests/check_push_bouncer_transport.py)
-replays the HTTPS requests through a private loopback CONNECT proxy.
+replays notification and billing HTTPS requests through a private loopback
+CONNECT proxy.
 
 ## Consume mobile notification jobs through Rust
 
