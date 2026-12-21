@@ -48,6 +48,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").map(PathBuf::from);
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
+    let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -60,6 +61,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 navigation_view_writes,
             )
             .await?;
+            let app = if let Some(host) = logout_host {
+                app.merge(logout_router(&database, &host).await?)
+            } else {
+                app
+            };
             let app = if let Some(path) = dev_user_list {
                 app.merge(
                     _zulip_backend::http::dev_user_list::router(
@@ -148,6 +154,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Err(env::VarError::NotPresent) => {
+            if logout_host.is_some() {
+                return Err("Logout requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if remote_push_registration.is_some() {
                 return Err("Remote device registration requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -428,6 +437,41 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )
     .await?;
     Ok(())
+}
+
+async fn logout_router(database: &str, host: &str) -> Result<Router, Box<dyn Error>> {
+    use _zulip_backend::http::logout;
+
+    let secret = PathBuf::from(
+        env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
+            .ok_or("Logout requires a Django signing key")?,
+    );
+    let backends = env::var("ZULIP_RUST_DJANGO_AUTH_BACKENDS")?;
+    let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
+    let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+    let realm = env::var("ZULIP_RUST_LOGOUT_REALM")?;
+    let login_path = env::var("ZULIP_RUST_LOGOUT_LOGIN_PATH")?;
+    let cache_manifest = PathBuf::from(
+        env::var_os("ZULIP_RUST_LOGOUT_CACHE_MANIFEST")
+            .ok_or("Logout requires a Django session cache manifest")?,
+    );
+    logout::router(
+        database,
+        SessionConfig {
+            secret_file: &secret,
+            backends: &backends,
+            cookie_name: &cookie_name,
+            csrf_cookie_name: &csrf_cookie_name,
+        },
+        logout::Config {
+            host,
+            realm: &realm,
+            login_path: &login_path,
+            cache_manifest: &cache_manifest,
+            scheme: WebPostScheme::Https,
+        },
+    )
+    .await
 }
 
 async fn user_read_router(

@@ -9808,3 +9808,31 @@ Run the PostgreSQL fixture from `rust-backend` with
 ```sh
 cargo test --locked --features http only_channels_in_the_selected_realm_with_web_public_history_are_listed -- --ignored
 ```
+
+### Stage browser logout
+
+In an isolated HTTPS vhost, include `logout-map.conf` and
+`logout-routes.conf`. Set `ZULIP_RUST_LOGOUT_HOST` and the map to the same
+canonical host, and set `ZULIP_RUST_LOGOUT_REALM` to that realm's `string_id`.
+Set `ZULIP_RUST_LOGOUT_LOGIN_PATH` to Django's local `LOGIN_URL` and use the
+values for `ZULIP_RUST_SESSION_COOKIE_NAME`, `ZULIP_RUST_CSRF_COOKIE_NAME`,
+`ZULIP_RUST_DJANGO_AUTH_BACKENDS`, and `ZULIP_RUST_DJANGO_SECRET_KEY_FILE`
+that match Django. The database role needs read
+access to the session, user and realm tables, row-lock permissions on the
+session and user tables, and delete permission on the session table.
+
+This route uses Zulip's `safe_session_cached_db` engine, a cookie-based CSRF
+secret, and the standard host-only session cookie with `Path=/` and
+`SameSite=Lax`. Set `ZULIP_RUST_LOGOUT_CACHE_MANIFEST` to a JSON file with the
+session cache's loopback Memcached `address`, the wire `key_prefixes` that
+precede `django.contrib.sessions.cached_db`, and an empty
+`cross_realm_bot_emails` array. Use the same Memcached instance and include
+the wire prefixes of every deployment that serves these sessions. Use the
+pilot on hosts with the stock logout signal handlers.
+
+Rust validates the same-origin CSRF token and the active local email session,
+then deletes that session in PostgreSQL. It invalidates the session cache
+before returning the login redirect and expired cookie. Failed database or
+cache operations return 503. Requests with social login state or saved
+Google Meet, Webex or Zoom credentials go to Django, as do unsupported
+requests and sessions. Remove both nginx includes to roll back.

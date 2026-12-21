@@ -75,6 +75,7 @@ mod linkifiers;
 #[cfg(unix)]
 mod llms_txt;
 mod locale;
+pub mod logout;
 mod message_access;
 mod message_alert_words;
 mod message_content_write;

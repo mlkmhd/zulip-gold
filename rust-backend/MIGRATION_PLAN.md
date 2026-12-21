@@ -10,7 +10,7 @@ the corresponding behavior and side effects have been verified.
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases |
 | 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff |
-| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | In progress. See [registration and billing](README.md#stage-registration-and-self-hosted-billing), [SCIM](README.md#stage-scim-resource-responses), and [documentation permalinks](README.md#stage-public-documentation-permalinks) |
+| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | In progress. See [registration and billing](README.md#stage-registration-and-self-hosted-billing), [browser logout](README.md#stage-browser-logout), [SCIM](README.md#stage-scim-resource-responses), and [documentation permalinks](README.md#stage-public-documentation-permalinks) |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                  |
 
 For each supported unit, record the Python reference with error messages,

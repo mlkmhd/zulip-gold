@@ -45,6 +45,7 @@
 
 عبور آزمون‌های یک خانواده فقط همان دامنهٔ پشتیبانی‌شده را پوشش می‌دهد.
 [تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
+[خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 

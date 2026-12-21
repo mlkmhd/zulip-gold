@@ -14,7 +14,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use rand::distr::{Alphanumeric, SampleString};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio_postgres::Client;
+use tokio_postgres::{Client, Transaction};
 
 use super::{SessionConfig, csrf, database::Database};
 
@@ -30,6 +30,7 @@ const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const SESSION_SALT: &[u8] = b"django.contrib.sessions.SessionStoresigner";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
 const MAX_SESSION_BYTES: usize = 1024 * 1024;
+const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
 const CSRF_COOKIE_AGE: u64 = 31_449_600;
 type Sha256Mac = Hmac<Sha256>;
 
@@ -120,7 +121,7 @@ impl Sessions {
         let Some(key) = cookie(headers, &self.cookie_name) else {
             return Ok(anonymous);
         };
-        if !(8..=40).contains(&key.len()) || !key.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        if !valid_session_key(key) {
             return Ok(expired);
         }
         let db = database.client().await?;
@@ -158,15 +159,7 @@ impl Sessions {
             return Ok(anonymous);
         };
         let password: &str = row.try_get("password")?;
-        let auth_hash = session
-            .get("_auth_user_hash")
-            .and_then(Value::as_str)
-            .and_then(hex_digest);
-        if !auth_hash.is_some_and(|hash| {
-            mac(&self.auth_key, password.as_bytes())
-                .verify_slice(&hash)
-                .is_ok()
-        }) {
+        if !self.matches_user_hash(&session, password) {
             return Ok(expired);
         }
         Ok(SessionLookup::User(
@@ -186,6 +179,80 @@ impl Sessions {
 
     pub(super) fn signed_user_id(&self, signed: &str) -> Option<i32> {
         session_user_id(&self.decode(signed)?)
+    }
+
+    fn matches_user_hash(&self, session: &Value, password: &str) -> bool {
+        session
+            .get("_auth_user_hash")
+            .and_then(Value::as_str)
+            .and_then(hex_digest)
+            .is_some_and(|hash| {
+                mac(&self.auth_key, password.as_bytes())
+                    .verify_slice(&hash)
+                    .is_ok()
+            })
+    }
+
+    pub(super) async fn revoke_email_session(
+        &self,
+        tx: &Transaction<'_>,
+        headers: &HeaderMap,
+        realm: &str,
+    ) -> Result<Option<String>, tokio_postgres::Error> {
+        let Some(key) = cookie(headers, &self.cookie_name).filter(|key| valid_session_key(key))
+        else {
+            return Ok(None);
+        };
+        let Some(row) = tx
+            .query_opt(
+                "SELECT session_data FROM zulip.django_session
+                 WHERE session_key = $1 AND expire_date > statement_timestamp() FOR UPDATE",
+                &[&key],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some(session) = self.decode(row.try_get("session_data")?) else {
+            return Ok(None);
+        };
+        if !self.allows_backend(EMAIL_BACKEND)
+            || session.get("_auth_user_backend").and_then(Value::as_str) != Some(EMAIL_BACKEND)
+            || session.get("social_auth_backend").is_some()
+        {
+            return Ok(None);
+        }
+        let Some(id) = session_user_id(&session) else {
+            return Ok(None);
+        };
+        // Django's logout signal clears saved video-call credentials. Only
+        // take over sessions where that signal would have no such work.
+        let Some(actor) = tx
+            .query_opt(
+                "SELECT u.password
+                 FROM zulip.zerver_userprofile u
+                 JOIN zulip.zerver_realm r ON r.id = u.realm_id
+                 WHERE u.id = $1 AND r.string_id = $2 AND u.is_active AND NOT u.is_bot
+                   AND NOT r.deactivated
+                   AND u.third_party_api_state ->> 'google_meet' IS NULL
+                   AND u.third_party_api_state ->> 'webex' IS NULL
+                   AND u.third_party_api_state ->> 'zoom' IS NULL
+                 FOR UPDATE OF u",
+                &[&id, &realm],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !self.matches_user_hash(&session, actor.try_get("password")?) {
+            return Ok(None);
+        }
+        tx.execute(
+            "DELETE FROM zulip.django_session WHERE session_key = $1",
+            &[&key],
+        )
+        .await?;
+        Ok(Some(key.to_owned()))
     }
 
     fn decode(&self, signed: &str) -> Option<Value> {
@@ -345,6 +412,10 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
                 .unwrap_or(value)
         })
         .next_back()
+}
+
+fn valid_session_key(key: &str) -> bool {
+    (8..=40).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn derive_key(salt: &[u8], secret: &str) -> [u8; 32] {
