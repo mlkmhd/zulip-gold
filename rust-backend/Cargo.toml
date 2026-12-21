@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 native-markdown = ["dep:libc", "dep:regex"]
-python = ["dep:aho-corasick", "dep:base64", "dep:flate2", "dep:hmac", "dep:jiter", "dep:pyo3", "dep:rand", "dep:serde", "dep:serde_json", "dep:sha2", "native-markdown"]
+python = ["dep:aho-corasick", "dep:base64", "dep:ctutils", "dep:flate2", "dep:hmac", "dep:jiter", "dep:pyo3", "dep:rand", "dep:serde", "dep:serde_json", "dep:sha2", "native-markdown"]
 summary-provider = ["python", "dep:curl"]
 outgoing-webhook = ["python", "dep:curl"]
 push-bouncer-transport = ["python", "dep:curl"]

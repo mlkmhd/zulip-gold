@@ -101,6 +101,7 @@ from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rat
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
 from zerver.lib.rust_oauth_start import try_authorization_url
+from zerver.lib.rust_oauth_state import try_generate_state, try_validate_state
 from zerver.lib.sessions import delete_user_sessions
 from zerver.lib.subdomains import get_subdomain
 from zerver.lib.types import ProfileDataElementUpdateDict
@@ -3024,6 +3025,37 @@ def social_auth_exception_guard(logger: logging.Logger) -> Generator[AbortFlag, 
 DEFAULT_REDIS_EXPIRATION_SECONDS_FOR_TRANSIENT_STATE = 60 * 15
 
 
+def _is_standard_oauth_backend(backend: BaseOAuth2) -> bool:
+    return any(
+        is_exact_runtime_type(backend, known)
+        for known in (GitHubAuthBackend, GoogleAuthBackend, GitLabAuthBackend, DiscordAuthBackend)
+    )
+
+
+class SessionOAuthStateMixin(BaseOAuth2):
+    @override
+    def state_token(self) -> str:
+        provider_state_token = super().state_token
+        if getattr(
+            provider_state_token, "__func__", None
+        ) is BaseOAuth2.state_token and _is_standard_oauth_backend(self):
+            state = try_generate_state(self)
+            if state is not None:
+                return state
+        return provider_state_token()
+
+    @override
+    def validate_state(self) -> str | None:
+        provider_validate_state = super().validate_state
+        if getattr(
+            provider_validate_state, "__func__", None
+        ) is BaseOAuth2.validate_state and _is_standard_oauth_backend(self):
+            state = try_validate_state(self)
+            if state is not None:
+                return state
+        return provider_validate_state()
+
+
 class SocialAuthMixin(ZulipAuthMixin, ExternalAuthMethod, BaseAuth):
     # Whether we expect that the full_name value obtained by the
     # social backend is definitely how the user should be referred to
@@ -3055,15 +3087,7 @@ class SocialAuthMixin(ZulipAuthMixin, ExternalAuthMethod, BaseAuth):
         if (
             isinstance(self, BaseOAuth2)
             and getattr(provider_auth_url, "__func__", None) is BaseOAuth2.auth_url
-            and any(
-                is_exact_runtime_type(self, backend)
-                for backend in (
-                    GitHubAuthBackend,
-                    GoogleAuthBackend,
-                    GitLabAuthBackend,
-                    DiscordAuthBackend,
-                )
-            )
+            and _is_standard_oauth_backend(self)
         ):
             url = try_authorization_url(self)
             if url is not None:
@@ -3121,7 +3145,7 @@ class SocialAuthMixin(ZulipAuthMixin, ExternalAuthMethod, BaseAuth):
 
 
 @external_auth_method
-class GitHubAuthBackend(SocialAuthMixin, GithubOAuth2):
+class GitHubAuthBackend(SocialAuthMixin, SessionOAuthStateMixin, GithubOAuth2):
     name = "github"
     auth_backend_name = "GitHub"
     sort_order = 100
@@ -3245,7 +3269,7 @@ class AzureADAuthBackend(SocialAuthMixin, AzureADOAuth2V2):
 
 
 @external_auth_method
-class DiscordAuthBackend(SocialAuthMixin, DiscordOAuth2):
+class DiscordAuthBackend(SocialAuthMixin, SessionOAuthStateMixin, DiscordOAuth2):
     sort_order = 60
     name = "discord"
     auth_backend_name = "Discord"
@@ -3302,7 +3326,7 @@ class DiscordAuthBackend(SocialAuthMixin, DiscordOAuth2):
 
 
 @external_auth_method
-class GitLabAuthBackend(SocialAuthMixin, GitLabOAuth2):
+class GitLabAuthBackend(SocialAuthMixin, SessionOAuthStateMixin, GitLabOAuth2):
     sort_order = 75
     name = "gitlab"
     auth_backend_name = "GitLab"
@@ -3322,7 +3346,7 @@ class GitLabAuthBackend(SocialAuthMixin, GitLabOAuth2):
 
 
 @external_auth_method
-class GoogleAuthBackend(SocialAuthMixin, GoogleOAuth2):
+class GoogleAuthBackend(SocialAuthMixin, SessionOAuthStateMixin, GoogleOAuth2):
     sort_order = 150
     auth_backend_name = "Google"
     name = "google"

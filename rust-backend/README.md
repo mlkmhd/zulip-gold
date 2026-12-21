@@ -10140,6 +10140,16 @@ provider-specific options, and validates callbacks. Custom provider
 implementations, existing authorization query strings and specialized
 option types use the Python serializer. Unset the switch to roll back.
 
+### Stage provider OAuth session state
+
+Set `ZULIP_RUST_OAUTH_SESSION_STATE=1` on Django with the `python`
+extension exporting `OAUTH_SESSION_STATE_API`. GitHub, Google, GitLab and
+Discord generate ordinary session state in Rust and compare it with the
+callback using a constant-time comparison. The existing provider library
+selects and persists session state, and continues handling authorization
+codes and user details. The switch works independently of authorization
+query encoding. Unset the flag and restart Django to roll back.
+
 ### Stage public SAML metadata
 
 Run `export_rust_public_settings --saml-metadata` and load the resulting

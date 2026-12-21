@@ -574,6 +574,22 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn generate_oauth_state() -> PyResult<String> {
+        use rand::{SeedableRng, distr::Alphanumeric, distr::SampleString, rngs::SysRng};
+
+        let mut rng = rand::rngs::StdRng::try_from_rng(&mut SysRng)
+            .map_err(|_| pyo3::exceptions::PyOSError::new_err("Could not generate OAuth state"))?;
+        Ok(Alphanumeric.sample_string(&mut rng, 32))
+    }
+
+    #[pyfunction]
+    fn oauth_states_match(requested: &[u8], stored: &[u8]) -> bool {
+        use ctutils::CtEq;
+
+        bool::from(requested.ct_eq(stored))
+    }
+
+    #[pyfunction]
     fn rewrite_sentry_envelope<'py>(
         py: Python<'py>,
         header: &[u8],
@@ -788,6 +804,7 @@ mod _zulip_backend {
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
+        module.add("OAUTH_SESSION_STATE_API", 1)?;
         module.add("SENTRY_ENVELOPE_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
