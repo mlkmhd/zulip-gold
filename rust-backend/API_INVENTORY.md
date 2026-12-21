@@ -64,6 +64,7 @@
 [ایجاد گروه‌ها در SCIM](README.md#stage-scim-group-creation)،
 [تغییرنام گروه‌های SCIM](README.md#stage-scim-group-renames)،
 [تغییر عضویت گروه‌های SCIM](README.md#stage-scim-group-membership-changes)،
+[صفحات عمومی مستندات](README.md#stage-anonymous-documentation-pages)،
 [تغییرمسیر نشانی‌های قدیمی مستندات](README.md#stage-legacy-documentation-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
@@ -2227,6 +2228,18 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   اجرای Django درون فرایند ۵۱٫۹۵۰ و Rust روی HTTP محلی ۳۴٫۲۳۱ و
   روی TLS محلی ۳۹٫۷۹۱ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-user-reactivation)
+
+## صفحات عمومی مستندات
+
+- Rust درخواست‌های ناشناس `GET` و `HEAD` به `/api/`، `/policies/` و
+  کاتالوگ ادغام و دسته‌های آن را با خروجی همان استقرار Django پاسخ
+  می‌دهد. سازمان فعلی در PostgreSQL بررسی می‌شود. نشست مرورگر، پارامتر
+  پرس‌وجو و گونه‌های زبانی یا مرورگری خارج از خروجی از Django می‌گذرند.
+- ۲۲۸ پاسخ مرجع برای انگلیسی و فرانسوی با و بدون User-Agent، هم از
+  HTTP مستقیم و هم از nginx روی TLS، از نظر بدنه و هدر برابر بودند.
+  میانهٔ کاتالوگ در Django درون فرایند ۹٫۰۶۷، در Rust با HTTP محلی
+  ۰٫۸۲۷ و از nginx روی TLS محلی ۶٫۵۹۴ میلی‌ثانیه بود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-anonymous-documentation-pages)
 
 ## پاسخ ۵۰۱ مسیرهای تعریف‌شدهٔ SCIM
 

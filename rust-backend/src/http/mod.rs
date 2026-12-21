@@ -122,6 +122,8 @@ pub mod onboarding_write;
 pub mod password_api_key;
 mod profile_field_write;
 #[doc(hidden)]
+#[cfg(unix)]
+pub mod public_pages;
 pub mod public_settings;
 pub mod push_e2ee_test;
 mod push_secret_box;

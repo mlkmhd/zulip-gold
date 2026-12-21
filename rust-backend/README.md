@@ -9946,6 +9946,31 @@ Unknown IDs use Django's HTML 404 page. Cookie-bearing requests, other HTTP
 methods, and normalized paths follow Django routing. Remove the two nginx
 includes to roll back.
 
+### Stage anonymous documentation pages
+
+Export the pages from the Django deployment after building its frontend
+assets. The command renders `/api/`, `/policies/`, `/integrations/`, and
+the integration categories for each configured language. It captures
+variants for anonymous requests with a Mozilla browser and without a
+User-Agent. The file is private and is replaced atomically.
+
+```bash
+./manage.py export_rust_public_pages /srv/zulip/rust-public-pages.json zulip --language en --language fr
+```
+
+Set `ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT` to that file and configure
+`ZULIP_RUST_DATABASE_URL` so the listener can check the realm's current
+identity and activity. Include `public-pages-map.conf` and
+`public-pages-routes.conf` in the isolated nginx HTTPS vhost and set the
+map host to the exported origin. The listener serves exact anonymous GET
+and HEAD requests for exported variants. Django handles authenticated
+requests, cookie-bearing requests, negotiated language lists, unsupported
+browser variants and query strings.
+
+Export again and restart the listener when deploying new frontend assets,
+documentation, or settings used by the pages. Remove both nginx includes
+to roll back.
+
 ### Stage legacy documentation redirects
 
 Django and Rust share `zerver/lib/documentation_redirects.json` for the
