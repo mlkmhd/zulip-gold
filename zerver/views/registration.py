@@ -86,6 +86,7 @@ from zerver.lib.response import json_success
 from zerver.lib.rust_signup import (
     try_create_realm_signup_confirmation,
     try_create_signup_confirmation,
+    try_read_signup_confirmation,
 )
 from zerver.lib.send_email import EmailNotDeliveredError, FromAddress, send_email
 from zerver.lib.sessions import get_expirable_session_var
@@ -220,13 +221,16 @@ def check_prereg_key(
         Confirmation.NEW_REALM_USER_REGISTRATION,
     ]
 
-    prereg_object = get_object_from_key(
-        confirmation_key, confirmation_types, mark_object_used=False
-    )
-    assert isinstance(prereg_object, PreregistrationRealm | PreregistrationUser)
-
-    confirmation_obj = prereg_object.confirmation.get()
-    realm_creation = confirmation_obj.type == Confirmation.NEW_REALM_USER_REGISTRATION
+    native = try_read_signup_confirmation(confirmation_key, confirmation_types)
+    if native is None:
+        prereg_object = get_object_from_key(
+            confirmation_key, confirmation_types, mark_object_used=False
+        )
+        assert isinstance(prereg_object, PreregistrationRealm | PreregistrationUser)
+        confirmation_obj = prereg_object.confirmation.get()
+        realm_creation = confirmation_obj.type == Confirmation.NEW_REALM_USER_REGISTRATION
+    else:
+        prereg_object, realm_creation = native
 
     if realm_creation:
         assert isinstance(prereg_object, PreregistrationRealm)

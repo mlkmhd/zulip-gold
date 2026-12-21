@@ -748,6 +748,35 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_signup_confirmation<'py>(
+        cursor: &Bound<'py, PyAny>,
+        key: &str,
+        confirmation_types: Vec<i16>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH matching AS (
+                    SELECT id, object_id, type, expiry_date, content_type_id
+                    FROM zulip.confirmation_confirmation
+                    WHERE confirmation_key = %s AND type = ANY(%s::smallint[])
+                 )
+                 SELECT m.object_id, m.type, m.expiry_date, content_type.model
+                 FROM matching m
+                 JOIN zulip.django_content_type content_type ON content_type.id = m.content_type_id
+                 WHERE content_type.app_label = 'zerver' AND (SELECT count(*) FROM matching) = 1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM zulip.confirmation_confirmation other
+                       WHERE other.content_type_id = m.content_type_id
+                         AND other.object_id = m.object_id AND other.id <> m.id
+                   )",
+                (key, confirmation_types),
+            ),
+        )?;
+        cursor.call_method0("fetchone")
+    }
+
+    #[pyfunction]
     fn consume_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -840,6 +869,7 @@ mod _zulip_backend {
         module.add("SENTRY_ENVELOPE_API", 1)?;
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
+        module.add("SIGNUP_CONFIRMATION_READ_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
