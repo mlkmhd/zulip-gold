@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Error, Row, Transaction};
 
 use crate::{draft_text::is_python_whitespace, message_topic::validate_topic};
 
@@ -66,16 +66,7 @@ impl Change {
         {
             return None;
         }
-        let name = form.value("full_name")?.trim_matches(is_python_whitespace);
-        if name.chars().count() > 100
-            || validate_topic(name).is_err()
-            || name.contains(['*', '`', '\\', '>', '"', '@'])
-            || name.rsplit_once('|').is_some_and(|(_, suffix)| {
-                !suffix.is_empty() && suffix.chars().all(char::is_numeric)
-            })
-        {
-            return None;
-        }
+        let name = supported_name(form.value("full_name")?)?;
         Some(Self {
             target,
             name: name.to_owned(),
@@ -131,54 +122,85 @@ impl Change {
         if (active && !bot && id != actor) || (bot && cache.is_cross_realm_bot(email)) {
             return Ok(None);
         }
-        let mut keys = UserCache::profile_keys(
-            id,
-            realm,
-            email,
-            row.try_get("delivery_email")?,
-            row.try_get("api_key")?,
-        );
-        keys.push(format!("realm_user_dicts:{realm}"));
-        keys.push(format!("single_user_display_recipient:{id}"));
-        if bot {
-            keys.push(format!("bot_dicts_in_realm:{realm}"));
-        }
-        for sub in tx
-            .query(
-                "SELECT recipient_id FROM zulip.zerver_subscription WHERE user_profile_id=$1",
-                &[&id],
-            )
-            .await?
-        {
-            keys.push(format!(
-                "display_recipient_dict:{}",
-                sub.try_get::<_, i32>(0)?
-            ));
-        }
-        let public = bot || row.try_get("public_profiles")?;
-        let mut recipients = visible_target::event_viewers(tx, realm, id, public).await?;
-        if !public && !active && !recipients.contains(&id) {
-            recipients.push(id);
-            recipients.sort_unstable();
-        }
-        tx.execute(
-            "UPDATE zulip.zerver_userprofile SET full_name=$1 WHERE id=$2",
-            &[&self.name, &id],
-        )
-        .await?;
-        let audit = json!({"1":old, "2":self.name});
-        tx.execute(
-            "INSERT INTO zulip.zerver_realmauditlog
-                (realm_id,acting_user_id,event_type,event_time,extra_data,backfilled,modified_user_id)
-             VALUES ($1,$2,124,clock_timestamp(),CAST($3 AS text)::jsonb,false,$4)",
-            &[&realm, &actor, &audit.to_string(), &id],
-        ).await?;
-        let event = json!({"type":"realm_user", "op":"update", "person":{"user_id":id,"full_name":self.name}});
+        let update = write_name(tx, &row, realm, Some(actor), &self.name).await?;
         Ok(Some(Prepared {
             transaction: write.transaction,
-            update: Some((UserCache::from_keys(keys), recipients, event)),
+            update: Some(update),
         }))
     }
+}
+
+pub(super) fn supported_name(raw_name: &str) -> Option<&str> {
+    let name = raw_name.trim_matches(is_python_whitespace);
+    if name.chars().count() > 100
+        || validate_topic(name).is_err()
+        || name.contains(['*', '`', '\\', '>', '"', '@'])
+        || name
+            .rsplit_once('|')
+            .is_some_and(|(_, suffix)| !suffix.is_empty() && suffix.chars().all(char::is_numeric))
+    {
+        return None;
+    }
+    Some(name)
+}
+
+pub(super) async fn write_name(
+    tx: &Transaction<'_>,
+    profile: &Row,
+    realm: i32,
+    actor: Option<i32>,
+    name: &str,
+) -> Result<(UserCache, Vec<i32>, Value), Error> {
+    let id: i32 = profile.try_get("id")?;
+    let old: &str = profile.try_get("full_name")?;
+    let bot: bool = profile.try_get("is_bot")?;
+    let active: bool = profile.try_get("is_active")?;
+    let mut keys = UserCache::profile_keys(
+        id,
+        realm,
+        profile.try_get("email")?,
+        profile.try_get("delivery_email")?,
+        profile.try_get("api_key")?,
+    );
+    keys.push(format!("realm_user_dicts:{realm}"));
+    keys.push(format!("single_user_display_recipient:{id}"));
+    if bot {
+        keys.push(format!("bot_dicts_in_realm:{realm}"));
+    }
+    for sub in tx
+        .query(
+            "SELECT recipient_id FROM zulip.zerver_subscription WHERE user_profile_id=$1",
+            &[&id],
+        )
+        .await?
+    {
+        keys.push(format!(
+            "display_recipient_dict:{}",
+            sub.try_get::<_, i32>(0)?
+        ));
+    }
+    let public = bot || profile.try_get("public_profiles")?;
+    let mut recipients = visible_target::event_viewers(tx, realm, id, public).await?;
+    if !public && !active && !recipients.contains(&id) {
+        recipients.push(id);
+        recipients.sort_unstable();
+    }
+    tx.execute(
+        "UPDATE zulip.zerver_userprofile SET full_name=$1 WHERE id=$2",
+        &[&name, &id],
+    )
+    .await?;
+    let audit = json!({"1":old, "2":name});
+    tx.execute(
+        "INSERT INTO zulip.zerver_realmauditlog
+            (realm_id,acting_user_id,event_type,event_time,extra_data,backfilled,modified_user_id)
+         VALUES ($1,$2,124,clock_timestamp(),CAST($3 AS text)::jsonb,false,$4)",
+        &[&realm, &actor, &audit.to_string(), &id],
+    )
+    .await?;
+    let event =
+        json!({"type":"realm_user", "op":"update", "person":{"user_id":id,"full_name":name}});
+    Ok((UserCache::from_keys(keys), recipients, event))
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
