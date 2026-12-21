@@ -66,32 +66,31 @@ impl Put {
         Some(document)
     }
 
-    fn change(&self, name_formatted: bool) -> Option<(Change, bool)> {
-        match (&self.name, self.active) {
-            (None, Some(active)) => Some((Change::Active(active), false)),
-            (Some(name), active @ (None | Some(false))) => {
-                let change = if name_formatted {
-                    Change::name(&name.formatted)?
-                } else {
-                    let full = format!("{} {}", name.given_name, name.family_name);
-                    Change::name(full.trim_matches(is_python_whitespace))?
-                };
-                Some((change, active.is_some()))
+    fn change(&self, name_formatted: bool) -> Option<Change> {
+        let name = match &self.name {
+            None => None,
+            Some(name) if name_formatted => Some(Change::name(&name.formatted)?),
+            Some(name) => {
+                let full = format!("{} {}", name.given_name, name.family_name);
+                Some(Change::name(full.trim_matches(is_python_whitespace))?)
             }
-            _ => None,
-        }
+        };
+        (name.is_some() || self.active.is_some()).then_some(Change {
+            name,
+            active: self.active,
+        })
     }
 }
 
-enum Change {
-    Name(String),
-    Active(bool),
+struct Change {
+    name: Option<String>,
+    active: Option<bool>,
 }
 
 impl Change {
-    fn name(raw: &str) -> Option<Self> {
+    fn name(raw: &str) -> Option<String> {
         let name = supported_name(raw)?;
-        (raw.is_empty() || !name.is_empty()).then(|| Self::Name(name.to_owned()))
+        (raw.is_empty() || !name.is_empty()).then(|| name.to_owned())
     }
 
     fn parse(operation: &PatchOperation) -> Option<Self> {
@@ -100,8 +99,14 @@ impl Change {
         }
         let value = operation.value.as_ref()?;
         match operation.path.as_str() {
-            "name.formatted" => Self::name(value.as_str()?),
-            "active" => Some(Self::Active(value.as_bool()?)),
+            "name.formatted" => Some(Self {
+                name: Some(Self::name(value.as_str()?)?),
+                active: None,
+            }),
+            "active" => Some(Self {
+                name: None,
+                active: Some(value.as_bool()?),
+            }),
             _ => None,
         }
     }
@@ -135,14 +140,14 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let (change, existing_email, require_inactive) = if parts.method == Method::PUT {
+    let (change, existing_email) = if parts.method == Method::PUT {
         let Some(document) = Put::parse(&body, id) else {
             return fallback();
         };
-        let Some((change, require_inactive)) = document.change(policy.name_formatted) else {
+        let Some(change) = document.change(policy.name_formatted) else {
             return fallback();
         };
-        (change, Some(document.user_name), require_inactive)
+        (change, Some(document.user_name))
     } else {
         let Some(patch) = PatchOperation::parse(&body) else {
             return fallback();
@@ -150,22 +155,24 @@ pub(super) async fn update(
         let Some(change) = Change::parse(&patch) else {
             return fallback();
         };
-        (change, None, false)
+        (change, None)
     };
     let deactivation = state
         .users
         .deactivation
         .as_ref()
         .zip(policy.user_deactivation.as_ref());
-    let cache = match &change {
-        Change::Name(_) => state.users.name_cache.as_ref(),
-        Change::Active(true) if policy.user_reactivation => state.users.reactivation_cache.as_ref(),
-        Change::Active(false) => deactivation.map(|(config, _)| &config.cache),
-        Change::Active(true) => None,
+    let name_cache = state.users.name_cache.as_ref();
+    let lifecycle_cache = match change.active {
+        Some(true) if policy.user_reactivation => state.users.reactivation_cache.as_ref(),
+        Some(false) => deactivation.map(|(config, _)| &config.cache),
+        _ => None,
     };
-    let Some(cache) = cache else {
+    if (change.name.is_some() && name_cache.is_none())
+        || (change.name.is_none() && lifecycle_cache.is_none())
+    {
         return fallback();
-    };
+    }
     let unavailable = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let Ok(mut writer) = state.database.writer().await else {
         return unavailable();
@@ -189,70 +196,68 @@ pub(super) async fn update(
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
         return unavailable();
     };
-    if active && require_inactive {
-        return rollback(tx).await;
-    }
-    let deactivating = active && matches!(change, Change::Active(false));
-    let update = match change {
-        Change::Name(name) => {
-            let Ok(unique_names) = profile.try_get::<_, bool>("require_unique_names") else {
-                return unavailable();
-            };
-            if unique_names {
+    let mut invalidations = Vec::new();
+    let mut events = Vec::new();
+    if let Some((name, cache)) = change.name.as_deref().zip(name_cache) {
+        let Ok(unique_names) = profile.try_get::<_, bool>("require_unique_names") else {
+            return unavailable();
+        };
+        if unique_names {
+            return rollback(tx).await;
+        }
+        let Ok(old_name) = profile.try_get::<_, &str>("full_name") else {
+            return unavailable();
+        };
+        if !name.is_empty() && name != old_name {
+            // Django changes the name before applying the new active state.
+            // Changing an active user's name also sends a private message.
+            if active {
                 return rollback(tx).await;
             }
-            let Ok(old_name) = profile.try_get::<_, &str>("full_name") else {
+            let Ok((keys, recipients, event)) =
+                write_name(&tx, &profile, policy.realm_id, None, name).await
+            else {
                 return unavailable();
             };
-            if name.is_empty() || name == old_name {
-                None
-            } else {
-                // Changing an active user's name also sends a private message.
-                if active {
-                    return rollback(tx).await;
-                }
-                let Ok((keys, recipients, event)) =
-                    write_name(&tx, &profile, policy.realm_id, None, &name).await
-                else {
-                    return unavailable();
-                };
-                Some((keys, vec![(recipients, event)]))
-            }
+            invalidations.push((cache, keys));
+            events.push((recipients, event));
         }
-        Change::Active(next) if next == active => None,
-        Change::Active(true) => {
-            match user_reactivate::apply(&tx, policy.realm_id, None, id, cache).await {
-                Ok(Some(update)) => Some((update.cache, update.events)),
-                Ok(None) => return rollback(tx).await,
-                Err(_) => return unavailable(),
-            }
+    }
+    let mut session_cleanup = None;
+    if let Some(next) = change.active.filter(|next| *next != active) {
+        let Some(cache) = lifecycle_cache else {
+            return rollback(tx).await;
+        };
+        let update = if next {
+            user_reactivate::apply(&tx, policy.realm_id, None, id, cache)
+                .await
+                .map(|result| result.map(|update| (update.cache, update.events)))
+        } else {
+            user_deactivate::apply_scim(&tx, policy.realm_id, id, cache)
+                .await
+                .map(|result| result.map(|update| (update.cache, update.events)))
+        };
+        let (keys, lifecycle_events) = match update {
+            Ok(Some(update)) => update,
+            Ok(None) => return rollback(tx).await,
+            Err(_) => return unavailable(),
+        };
+        invalidations.push((cache, keys));
+        events.extend(lifecycle_events);
+        if let Some((config, policy)) = deactivation.filter(|_| !next) {
+            let Ok(database) = state.database.independent_client().await else {
+                return unavailable();
+            };
+            session_cleanup = Some((database, config, policy.session_cache_key_prefix.as_deref()));
         }
-        Change::Active(false) => {
-            match user_deactivate::apply_scim(&tx, policy.realm_id, id, cache).await {
-                Ok(Some(update)) => Some((update.cache, update.events)),
-                Ok(None) => return rollback(tx).await,
-                Err(_) => return unavailable(),
-            }
-        }
-    };
+    }
     let location = format!("{}{path}", policy.origin);
     let response = match read_user(&tx, &policy, id, &location).await {
         Ok(Some(response)) => response,
         Ok(None) => return rollback(tx).await,
         Err(_) => return unavailable(),
     };
-    if let Some((keys, events)) = update {
-        let session_cleanup = if deactivating {
-            let Some((config, policy)) = deactivation else {
-                return unavailable();
-            };
-            let Ok(database) = state.database.independent_client().await else {
-                return unavailable();
-            };
-            Some((database, config, policy.session_cache_key_prefix.as_deref()))
-        } else {
-            None
-        };
+    if !invalidations.is_empty() {
         let mut notifications = Vec::new();
         for (recipients, event) in events {
             if recipients.is_empty() {
@@ -266,17 +271,24 @@ pub(super) async fn update(
             };
             notifications.push((queues, event));
         }
-        if cache.invalidate(&keys).await.is_err()
-            || tx.commit().await.is_err()
-            || cache.invalidate(&keys).await.is_err()
-        {
+        for (cache, keys) in &invalidations {
+            if cache.invalidate(keys).await.is_err() {
+                return unavailable();
+            }
+        }
+        if tx.commit().await.is_err() {
             return unavailable();
+        }
+        for (cache, keys) in &invalidations {
+            if cache.invalidate(keys).await.is_err() {
+                return unavailable();
+            }
         }
         if let Some((database, config, prefix)) = session_cleanup
             && let Err(error) = user_deactivate::delete_sessions(
                 &database,
                 &config.sessions,
-                cache,
+                &config.cache,
                 &HashSet::from([id]),
                 prefix,
             )
@@ -350,10 +362,10 @@ mod tests {
         }"#;
         let document = Put::parse(body, 19).unwrap();
         assert!(
-            matches!(document.change(true), Some((Change::Name(name), true)) if name == "Display Name")
+            matches!(document.change(true), Some(Change { name: Some(name), active: Some(false) }) if name == "Display Name")
         );
         assert!(
-            matches!(document.change(false), Some((Change::Name(name), true)) if name == "First Last")
+            matches!(document.change(false), Some(Change { name: Some(name), active: Some(false) }) if name == "First Last")
         );
         let invalid = br#"{
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],

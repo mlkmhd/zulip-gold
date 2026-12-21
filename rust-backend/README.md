@@ -9924,8 +9924,10 @@ Use the same profile-name manifest and nginx includes for ordinary
 `PUT /scim/v2/Users/{id}` requests with the current `userName`.
 Rust applies the configured formatted or separate-name fields to an
 inactive account. A document can omit `active` or retain `active: false`.
-Django handles combined name and lifecycle changes that change account
-status, and name changes that require a private notification.
+With both the name and reactivation switches enabled, a PUT can change the
+name and reactivate the account in one transaction. The new name is
+recorded and its event is published before reactivation. Requests to
+rename an already active account use Django's private notification path.
 
 ### Stage SCIM user reactivation
 
