@@ -124,6 +124,7 @@ mod profile_field_write;
 #[doc(hidden)]
 #[cfg(unix)]
 pub mod public_pages;
+pub mod registration_transfer;
 pub mod public_settings;
 pub mod push_e2ee_test;
 mod push_secret_box;

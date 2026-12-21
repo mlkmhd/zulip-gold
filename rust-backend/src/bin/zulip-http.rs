@@ -549,6 +549,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         app
     };
+    let app = if let Some(origin) = optional_env("ZULIP_RUST_REGISTRATION_TRANSFER_ORIGIN")? {
+        let url = optional_env("ZULIP_RUST_REDIS_URL")?
+            .ok_or("Registration transfer verification requires ZULIP_RUST_REDIS_URL")?;
+        let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
+        app.merge(
+            _zulip_backend::http::registration_transfer::router(&origin, &url, &prefix, &locale_dir)
+                .await?,
+        )
+    } else {
+        app
+    };
     let listener = TcpListener::bind(address).await?;
     eprintln!("Zulip HTTP listening on {}", listener.local_addr()?);
     axum::serve(

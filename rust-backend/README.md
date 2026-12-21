@@ -10361,3 +10361,17 @@ Rust accepts ordinary anonymous JSON `POST` requests at
 limit and replaces non-printable characters before logging. It delegates
 unrecognized or oversized reports to Django. Remove both includes and
 unset the switch to roll back.
+
+### Stage registration transfer verification
+
+Set `ZULIP_RUST_REGISTRATION_TRANSFER_ORIGIN` to the canonical HTTPS
+installation origin. Use Django's Redis database 0 and key namespace
+through `ZULIP_RUST_REDIS_URL` and `ZULIP_RUST_REDIS_KEY_PREFIX`.
+Enable `registration-transfer-map.conf` and
+`registration-transfer-routes.conf` in staging nginx.
+
+Rust reads the current Redis challenge for `GET` and `HEAD` on
+`/api/v1/zulip-services/verify/<token>/`. It uses a constant-time token
+comparison. A missing, expired or mismatched challenge produces the
+same error response. Django prepares challenges and sets their expiry.
+Remove the two nginx includes and unset the switch to roll back.

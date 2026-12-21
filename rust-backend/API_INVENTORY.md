@@ -48,6 +48,7 @@
 [ثبت درخواست و پیوند تأیید حساب یا سازمان](README.md#stage-signup-confirmation-writes)،
 [عضویت و ممیزی اولیه هنگام ساخت حساب](README.md#stage-initial-account-membership-and-audit-writes)،
 [ارسال درخواست صورتحساب به سرویس اعلان](README.md#send-mobile-notifications-to-the-push-bouncer-through-rust)،
+[تأیید انتقال ثبت سرور](README.md#stage-registration-transfer-verification)،
 [تغییرمسیر صفحهٔ اصلی برای بازدید ناشناس](README.md#stage-the-anonymous-home-login-redirect)،
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
