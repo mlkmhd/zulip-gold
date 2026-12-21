@@ -83,6 +83,7 @@ from zerver.lib.pysa import mark_sanitized
 from zerver.lib.queue import high_latency_queue_name, queue_json_publish_rollback_unsafe
 from zerver.lib.rate_limiter import rate_limit_request_by_ip, readable_expiry_string_for_html
 from zerver.lib.response import json_success
+from zerver.lib.rust_signup import try_create_signup_confirmation
 from zerver.lib.send_email import EmailNotDeliveredError, FromAddress, send_email
 from zerver.lib.sessions import get_expirable_session_var
 from zerver.lib.subdomains import get_subdomain
@@ -1932,17 +1933,21 @@ def accounts_home(
             except ValidationError:
                 return redirect_to_email_login_url(email)
 
-            activation_url = prepare_activation_url(
-                email,
-                request.session,
-                realm=realm,
-                streams=streams_to_subscribe,
-                user_groups=user_groups_to_subscribe,
-                invited_as=invited_as,
-                include_realm_default_subscriptions=include_realm_default_subscriptions,
-                multiuse_invite=multiuse_object,
-                welcome_message_custom_text=welcome_message_custom_text,
+            activation_url = (
+                try_create_signup_confirmation(email, realm) if multiuse_object is None else None
             )
+            if activation_url is None:
+                activation_url = prepare_activation_url(
+                    email,
+                    request.session,
+                    realm=realm,
+                    streams=streams_to_subscribe,
+                    user_groups=user_groups_to_subscribe,
+                    invited_as=invited_as,
+                    include_realm_default_subscriptions=include_realm_default_subscriptions,
+                    multiuse_invite=multiuse_object,
+                    welcome_message_custom_text=welcome_message_custom_text,
+                )
             try:
                 send_confirm_registration_email(email, activation_url, request=request, realm=realm)
             except EmailNotDeliveredError:

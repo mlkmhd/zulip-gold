@@ -382,6 +382,34 @@ mod _zulip_backend {
         Some(py.detach(|| crate::password_verification::verify(password, hash)))
     }
 
+    #[pyfunction]
+    fn write_signup_confirmation(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH preregistration AS (
+                    INSERT INTO zulip.zerver_preregistrationuser
+                        (email, full_name_validated, notify_referrer_on_join, invited_at,
+                         realm_creation, password_required, status, realm_id, invited_as,
+                         include_realm_default_subscriptions, is_realm_importer)
+                    VALUES (%(email)s, false, true, %(invited_at)s,
+                            false, true, 0, %(realm)s, %(role)s, true, false)
+                    RETURNING id
+                 )
+                 INSERT INTO zulip.confirmation_confirmation
+                     (content_type_id, object_id, date_sent, confirmation_key, expiry_date,
+                      realm_id, type)
+                 SELECT %(content_type)s, id, %(date_sent)s, %(key)s, %(expiry_date)s,
+                        %(realm)s, %(confirmation_type)s FROM preregistration",
+                fields,
+            ),
+        )?;
+        Ok(())
+    }
+
     #[pymodule_init]
     fn export_capabilities(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("WIDGET_PARSER_API", 1)?;
@@ -396,6 +424,7 @@ mod _zulip_backend {
         module.add("ANTISPAM_CHALLENGE_API", 1)?;
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
+        module.add("SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         #[cfg(feature = "password-verification")]
         module.add("ARGON2_VERIFICATION_API", 1)?;
         module.add("PREPARED_TOPIC_HISTORY_RESPONSE_API", 1)?;

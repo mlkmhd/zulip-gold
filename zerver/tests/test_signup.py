@@ -11,6 +11,7 @@ import orjson
 from django.conf import settings
 from django.contrib.auth.views import PasswordResetConfirmView
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.db.utils import IntegrityError
 from django.http import HttpResponse, HttpResponseBase
 from django.template.response import TemplateResponse
@@ -33,6 +34,7 @@ from zerver.actions.realm_settings import (
 from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
+from zerver.lib import rust_signup
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.email_notifications import enqueue_welcome_emails
 from zerver.lib.exceptions import RealmSubdomainUnavailableError
@@ -1840,6 +1842,38 @@ class UserSignUpTest(ZulipTestCase):
 
         result = self.verify_signup(email=email, password=password)
         assert isinstance(result, UserProfile)
+
+    def test_correct_signup_with_native_confirmation_write(self) -> None:
+        native_write = rust_signup._write_native
+        if native_write is None:
+            self.skipTest("Rust signup confirmation writes are disabled")
+        email = "native-signup@zulip.com"
+        with patch.object(rust_signup, "_write_native", wraps=native_write) as write:
+            user = self.verify_signup(email=email)
+            assert isinstance(user, UserProfile)
+            write.assert_called_once()
+        preregistration = PreregistrationUser.objects.get(email=email)
+        confirmation = preregistration.confirmation.get()
+        self.assertEqual(confirmation.type, Confirmation.USER_REGISTRATION)
+        self.assertEqual(confirmation.realm_id, user.realm_id)
+        self.assertEqual(preregistration.created_user_id, user.id)
+
+    def test_native_signup_confirmation_conflict_rolls_back_preregistration(self) -> None:
+        if rust_signup._write_native is None:
+            self.skipTest("Rust signup confirmation writes are disabled")
+        realm = get_realm("zulip")
+        existing = create_preregistration_user("existing-signup@zulip.com", realm)
+        create_confirmation_link(existing, Confirmation.USER_REGISTRATION)
+        key = existing.confirmation.get().confirmation_key
+        email = "conflicting-signup@zulip.com"
+        with (
+            patch.object(rust_signup, "generate_key", return_value=key),
+            self.assertRaises(IntegrityError),
+            transaction.atomic(),
+        ):
+            rust_signup.try_create_signup_confirmation(email, realm)
+        self.assertFalse(PreregistrationUser.objects.filter(email=email).exists())
+        self.assertEqual(existing.confirmation.get().confirmation_key, key)
 
     def test_signup_redirects_to_next(self) -> None:
         email = "nextuser@zulip.com"

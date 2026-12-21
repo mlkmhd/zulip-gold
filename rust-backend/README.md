@@ -10029,6 +10029,17 @@ encoding. Visits with cookies or credentials, spectator access, and
 alternate host or path configurations use Django. Remove both nginx
 includes to roll back routing.
 
+### Stage signup confirmation writes
+
+Build the Python extension with the `python` feature, and set
+`ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE=1` in the isolated deployment.
+For ordinary email signup, Rust inserts the preregistration and
+confirmation rows together in one PostgreSQL statement on Django's
+connection. Django validates the form, generates the key, delivers the
+email and completes the account after confirmation. Multiuse invitations
+and new organization flows use the existing Django writes.
+Unset the switch and restart Django to roll back.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with
