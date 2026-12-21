@@ -64,7 +64,7 @@ from zerver.actions.user_groups import (
 )
 from zerver.actions.user_settings import do_change_password, do_change_user_setting
 from zerver.actions.users import change_user_is_active, do_deactivate_user
-from zerver.lib import rust_password_hasher
+from zerver.lib import rust_jwt, rust_password_hasher
 from zerver.lib.avatar import avatar_url
 from zerver.lib.avatar_hash import user_avatar_path
 from zerver.lib.dev_ldap_directory import generate_dev_ldap_dir
@@ -7997,6 +7997,39 @@ class TestJWTLogin(ZulipTestCase):
     """
     JWT uses ZulipDummyBackend.
     """
+
+    def test_native_jwt_verification(self) -> None:
+        native_verify = rust_jwt._verify_native
+        if native_verify is None:
+            self.skipTest("Rust JWT verification is disabled")
+
+        user = self.example_user("hamlet")
+        token = jwt.encode({"email": user.delivery_email}, TEST_JWT_KEY, "HS256")
+        invalid = jwt.encode(
+            {
+                "email": user.delivery_email,
+                "exp": int((timezone_now() - timedelta(minutes=1)).timestamp()),
+            },
+            TEST_JWT_KEY,
+            "HS256",
+        )
+        with (
+            self.settings(JWT_AUTH_KEYS={"zulip": {"key": TEST_JWT_KEY, "algorithms": ["HS256"]}}),
+            mock.patch.object(rust_jwt, "_verify_native", wraps=native_verify) as verify,
+            mock.patch("zerver.views.auth.jwt.decode", wraps=jwt.decode) as django_verify,
+        ):
+            self.assert_json_error_contains(
+                self.client_post("/accounts/login/jwt/", {"token": invalid}),
+                "Bad JSON web token",
+                400,
+            )
+            django_verify.assert_called_once()
+            self.assert_logged_in_user_id(None)
+            result = self.client_post("/accounts/login/jwt/", {"token": token})
+            self.assertEqual(result.status_code, 302)
+            self.assert_logged_in_user_id(user.id)
+            self.assertEqual(verify.call_count, 2)
+            django_verify.assert_called_once()
 
     def test_login_success(self) -> None:
         payload = {"email": "hamlet@zulip.com"}

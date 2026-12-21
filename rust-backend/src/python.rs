@@ -386,6 +386,21 @@ mod _zulip_backend {
         Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
     }
 
+    #[pyfunction]
+    fn verify_django_hs256_email(
+        token: &Bound<'_, PyString>,
+        key: &[u8],
+        timestamp: f64,
+    ) -> Option<String> {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let now = UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(timestamp).ok()?)?;
+        match crate::api_jwt_token::authenticate_standard(token.to_str().ok()?, key, now) {
+            crate::api_jwt_token::Claims::Authenticated(email) => Some(email),
+            _ => None,
+        }
+    }
+
     #[cfg(feature = "password-verification")]
     #[pyfunction]
     fn verify_django_argon2(
@@ -567,6 +582,7 @@ mod _zulip_backend {
         module.add("SCIM_RESOURCE_API", 1)?;
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SESSION_PERSISTENCE_API", 1)?;
+        module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;

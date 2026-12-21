@@ -64,6 +64,7 @@ from zerver.lib.rate_limiter import readable_expiry_string_for_html
 from zerver.lib.realm_icon import realm_icon_url
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
+from zerver.lib.rust_jwt import try_verify_jwt_email
 from zerver.lib.sessions import set_expirable_session_var
 from zerver.lib.subdomains import (
     get_subdomain,
@@ -642,6 +643,10 @@ def get_email_and_realm_from_jwt_authentication_request(
 
     if not json_web_token:
         raise JsonableError(_("No JSON web token passed in request"))
+
+    verified_email = try_verify_jwt_email(json_web_token, key, algorithms)
+    if verified_email is not None:
+        return verified_email, realm
 
     try:
         payload = jwt.decode(

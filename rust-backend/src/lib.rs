@@ -49,7 +49,7 @@ mod user_profile_cache;
 #[cfg(any(feature = "http", feature = "activity-worker"))]
 mod postgres_connection;
 
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "python"))]
 mod api_jwt_token;
 
 #[cfg(any(feature = "python", feature = "http"))]

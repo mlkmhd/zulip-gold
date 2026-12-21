@@ -1,4 +1,4 @@
-//! Verification of the HS256 token used by the API-key exchange.
+//! Verification of HS256 tokens used by Zulip authentication.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,7 +14,17 @@ pub(super) enum Claims {
     Delegate,
 }
 
+#[cfg(feature = "http")]
 pub(super) fn authenticate(encoded: &str, expected_key: &[u8], now: SystemTime) -> Claims {
+    verify(encoded, expected_key, now, false)
+}
+
+#[cfg(feature = "python")]
+pub(super) fn authenticate_standard(encoded: &str, expected_key: &[u8], now: SystemTime) -> Claims {
+    verify(encoded, expected_key, now, true)
+}
+
+fn verify(encoded: &str, expected_key: &[u8], now: SystemTime, standard_header: bool) -> Claims {
     if encoded.len() > 16_384 || encoded.contains('=') {
         return Claims::Delegate;
     }
@@ -31,6 +41,13 @@ pub(super) fn authenticate(encoded: &str, expected_key: &[u8], now: SystemTime) 
     };
     if header.get("alg").and_then(Value::as_str) != Some("HS256") {
         return Claims::Invalid;
+    }
+    if standard_header
+        && header.iter().any(|(name, value)| {
+            !matches!(name.as_str(), "alg" | "typ" | "kid") || !value.is_string()
+        })
+    {
+        return Claims::Delegate;
     }
     let mut mac =
         Hmac::<Sha256>::new_from_slice(expected_key).expect("HMAC accepts variable-length keys");

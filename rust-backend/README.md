@@ -10101,6 +10101,18 @@ hashes, and create the session. Older hashes and wheels use Django's
 existing verifier. Local measurements found higher verification latency
 with the Rust extension. Unset the switch and restart Django to roll back.
 
+### Stage HS256 email claim verification
+
+Set `ZULIP_RUST_JWT_VERIFICATION=1` on Django with the `python` extension
+exporting `JWT_EMAIL_VERIFICATION_API`. The shared browser login and API
+key handler can use the existing Rust HS256 verifier for standard tokens
+with an email claim and an organization configured for just HS256. Django
+selects the organization and key and applies the same account checks, API
+key response and login effects. PyJWT handles rejected tokens, other
+algorithm configurations, and unsupported key or claim formats.
+
+Unset the switch and restart Django to roll back.
+
 ### Stage Argon2 hashing for password changes
 
 Build the Python extension with the `password-verification` Cargo feature
