@@ -40,12 +40,11 @@ from zerver.lib.outgoing_http import OutgoingSession
 from zerver.lib.partial import partial
 from zerver.lib.pysa import mark_sanitized
 from zerver.lib.response import json_success
-from zerver.lib.subdomains import get_subdomain
+from zerver.lib.subdomains import get_realm_redirect_url, get_subdomain
 from zerver.lib.typed_endpoint import typed_endpoint, typed_endpoint_without_parameters
 from zerver.lib.url_encoding import append_url_query_string
 from zerver.lib.utils import assert_is_not_none
 from zerver.models import UserProfile
-from zerver.models.realms import get_realm
 
 
 class VideoCallSession(OutgoingSession):
@@ -462,7 +461,7 @@ def complete_zoom_user(
     state: Json[StateDictRealm],
 ) -> HttpResponse:
     if get_subdomain(request) != state["realm"]:
-        return redirect(urljoin(get_realm(state["realm"]).url, request.get_full_path()))
+        return redirect(urljoin(get_realm_redirect_url(state["realm"]), request.get_full_path()))
     return ZoomGeneralOAuthProvider().complete_user(request, code=code, sid=state["sid"])
 
 
@@ -476,7 +475,7 @@ def complete_webex_user(
     state: Json[StateDictRealm],
 ) -> HttpResponse:
     if get_subdomain(request) != state["realm"]:
-        return redirect(urljoin(get_realm(state["realm"]).url, request.get_full_path()))
+        return redirect(urljoin(get_realm_redirect_url(state["realm"]), request.get_full_path()))
     return WebexOAuthProvider().complete_user(request, code=code, sid=state["sid"])
 
 
@@ -490,7 +489,7 @@ def complete_google_meet_user(
     state: Json[StateDictRealm],
 ) -> HttpResponse:
     if get_subdomain(request) != state["realm"]:
-        return redirect(urljoin(get_realm(state["realm"]).url, request.get_full_path()))
+        return redirect(urljoin(get_realm_redirect_url(state["realm"]), request.get_full_path()))
     return GoogleMeetOAuthProvider().complete_user(request, code=code, sid=state["sid"])
 
 

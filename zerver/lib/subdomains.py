@@ -30,8 +30,10 @@ _find_redirect_subdomain: Callable[[CursorWrapper, str], tuple[str] | None] | No
 
 
 def get_realm_redirect_url(subdomain: str) -> str:
+    # Session values outside the string type need the ORM's field coercion.
     if (
         _find_redirect_subdomain is not None
+        and type(subdomain) is str
         and not router.routers
         and not pre_init.has_listeners(Realm)
         and not post_init.has_listeners(Realm)

@@ -69,6 +69,7 @@ from zerver.lib.rust_password_reset import password_reset_token_generator
 from zerver.lib.rust_signup import get_multiuse_invite_from_key
 from zerver.lib.sessions import set_expirable_session_var
 from zerver.lib.subdomains import (
+    get_realm_redirect_url,
     get_subdomain,
     get_subdomain_from_hostname,
     is_subdomain_root_or_alias,
@@ -1044,8 +1045,7 @@ def social_auth_subdomain_login_page(request: HttpRequest) -> HttpResponse:
     origin_subdomain = request.session.get("subdomain")
     if origin_subdomain is not None:
         try:
-            origin_realm = get_realm(origin_subdomain)
-            return HttpResponseRedirect(origin_realm.url)
+            return HttpResponseRedirect(get_realm_redirect_url(origin_subdomain))
         except Realm.DoesNotExist:
             pass
 

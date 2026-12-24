@@ -467,6 +467,27 @@ class AuthBackendTest(ZulipTestCase):
         self.assertEqual(result.status_code, 404)
         self.assert_in_response("No organization found", result)
 
+    @override_settings(
+        SOCIAL_AUTH_SUBDOMAIN="zulipauth", REALM_HOSTS={"zephyr": "chat.example.com"}
+    )
+    def test_login_on_social_authentication_subdomain(self) -> None:
+        result = self.client_get("/login/", subdomain="zulipauth")
+        self.assertEqual(result.status_code, 400)
+        self.assert_in_response("Authentication subdomain error", result)
+
+        session = self.client.session
+        session["subdomain"] = "zephyr"
+        session.save()
+        result = self.client_get("/login/", subdomain="zulipauth")
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(result["Location"], "http://chat.example.com")
+
+        session["subdomain"] = "missing"
+        session.save()
+        result = self.client_get("/login/", subdomain="zulipauth")
+        self.assertEqual(result.status_code, 400)
+        self.assert_in_response("Authentication subdomain error", result)
+
     @override_settings(AUTHENTICATION_BACKENDS=("zproject.backends.ZulipDummyBackend",))
     def test_no_backend_enabled(self) -> None:
         result = self.client_get("/login/")

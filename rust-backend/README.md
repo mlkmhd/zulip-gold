@@ -10539,6 +10539,11 @@ extension exporting `REALM_REDIRECT_LOOKUP_API`.
 When submitting `/accounts/go/`, Rust checks the validated subdomain
 against PostgreSQL. Django keeps form validation, CSRF, the organization
 host configuration, and the redirect with its encoded `next` parameter.
+The same lookup resolves the destination when visiting the login page on
+the social authentication subdomain and when an authenticated Zoom, Webex
+or Google Meet callback needs to return to a different organization host.
+Django reads the session, validates callback parameters and preserves the
+original callback path and query.
 Custom database routers, model initialization hooks and other databases
 use Django. Both paths use one lookup for the form and redirect. Unset the
 flag and restart Django to roll back.

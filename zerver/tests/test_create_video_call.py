@@ -1,4 +1,5 @@
 from unittest import mock
+from urllib.parse import urlencode
 
 import orjson
 import requests
@@ -132,6 +133,17 @@ class ZoomVideoCallTestUserAuth(ZulipTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("http://zephyr.testserver/", response["Location"])
         self.assertIn("somesid", response["Location"])
+
+    @override_settings(REALM_HOSTS={"zephyr": "chat.example.com"})
+    def test_oauth_callbacks_preserve_query_when_redirecting_to_custom_realm_host(self) -> None:
+        query = urlencode({"code": "c+ &", "state": '{"realm":"zephyr","sid":"a+b &"}'})
+        for provider in ["zoom", "webex", "google_meet"]:
+            with self.subTest(provider=provider):
+                path = f"/calls/{provider}/complete?{query}"
+                response = self.client_get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], f"http://chat.example.com{path}")
+                self.assertIn("no-store", response["Cache-Control"])
 
     def test_create_zoom_sid_error(self) -> None:
         response = self.client_get(
