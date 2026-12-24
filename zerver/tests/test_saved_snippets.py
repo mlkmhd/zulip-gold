@@ -158,9 +158,10 @@ class SavedSnippetTests(ZulipTestCase):
         )
         self.assert_json_success(result)
 
-        # Tests if error is thrown when the provided ID does not exist.
+        # A deleted snippet ID no longer identifies an editable snippet.
+        SavedSnippet.objects.filter(id=saved_snippet_id).delete()
         result = self.client_patch(
-            "/json/saved_snippets/10",
+            f"/json/saved_snippets/{saved_snippet_id}",
             {"content": "New content"},
         )
         self.assert_json_error(result, "Saved snippet does not exist.", status_code=404)
@@ -189,9 +190,9 @@ class SavedSnippetTests(ZulipTestCase):
         response_dict = self.assert_json_success(result)
         self.assert_length(response_dict["saved_snippets"], 0)
 
-        # Tests if error is thrown when the provided ID does not exist.
+        # Deleting the same ID again returns the missing-snippet error.
         result = self.client_delete(
-            "/json/saved_snippets/10",
+            f"/json/saved_snippets/{saved_snippet_id}",
         )
         self.assert_json_error(result, "Saved snippet does not exist.", status_code=404)
 
