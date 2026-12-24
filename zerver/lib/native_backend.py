@@ -1,4 +1,5 @@
 import platform
+import sys
 from importlib import import_module
 from os import environ
 from types import ModuleType
@@ -7,6 +8,11 @@ from types import ModuleType
 def is_exact_runtime_type(value: object, expected: type[object]) -> bool:
     # Native guards must also work when callers replace typed Python values.
     return type(value) is expected
+
+
+def is_python_3_12() -> bool:
+    # Check the running interpreter while keeping both paths visible to mypy.
+    return sys.version_info[:2] == (3, 12)
 
 
 def supports_default_rust_backend() -> bool:

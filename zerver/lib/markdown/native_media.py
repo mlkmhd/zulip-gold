@@ -4,13 +4,13 @@ import mimetypes
 import os
 import posixpath
 import re
-import sys
 from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
 from urllib import parse as urlparse
 
 from markdown import inlinepatterns
 
 from zerver.lib import mime_types, upload
+from zerver.lib.native_backend import is_python_3_12
 from zerver.lib.upload.s3 import S3UploadBackend
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ def snapshot(renderer: "ZulipMarkdown") -> MediaInputs | None:
     from zerver.models import Realm
 
     if (
-        sys.version_info[:2] != (3, 12)
+        not is_python_3_12()
         or os.path is not posixpath
         or type(renderer) is not ZulipMarkdown
         or markdown.maybe_add_attachment_path_id is not _native_media_callbacks[0]

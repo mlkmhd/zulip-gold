@@ -33,6 +33,7 @@ from zerver.lib.mention import (
     MentionBackend,
     MentionData,
 )
+from zerver.lib.native_backend import is_python_3_12
 from zerver.lib.thumbnail import AttachmentData, MarkdownImageMetadata
 from zerver.models import Message, NamedUserGroup, Realm
 from zerver.models.realm_emoji import EmojiInfo
@@ -734,7 +735,7 @@ class MarkdownNativeInlineTest(TestCase):
         from zerver.lib import markdown
 
         native = inline_stash._rust_native_inline
-        if native is None or sys.version_info[:2] != (3, 12):
+        if native is None or not is_python_3_12():
             self.skipTest("Native timestamps require the CPython 3.12 reference contract")
         md = self.markdown()
         processor = InlineProcessor(md)
@@ -785,7 +786,7 @@ class MarkdownNativeInlineTest(TestCase):
         from zerver.lib.markdown import Timestamp
 
         native = inline_stash._rust_native_inline
-        if native is None or sys.version_info[:2] != (3, 12):
+        if native is None or not is_python_3_12():
             self.skipTest("Native timestamps require the CPython 3.12 reference contract")
         md = self.markdown()
         processor = InlineProcessor(md)
@@ -949,7 +950,7 @@ class MarkdownNativeInlineTest(TestCase):
 
                 self.compare(build, configure=configure)
                 if separator in ".[":
-                    self.compare(build, accepted=sys.version_info[:2] == (3, 12))
+                    self.compare(build, accepted=is_python_3_12())
 
     def emoji_data(self, names: list[str]) -> DbData:
         return DbData(
@@ -1612,7 +1613,7 @@ class MarkdownNativeInlineTest(TestCase):
                     SubElement(root, "p").text = content
                     return root
 
-                self.compare(build, accepted=sys.version_info[:2] == (3, 12))
+                self.compare(build, accepted=is_python_3_12())
 
     def test_native_links_live_settings_and_local_rewriting(self) -> None:
         from zerver.lib import markdown
@@ -1642,7 +1643,7 @@ class MarkdownNativeInlineTest(TestCase):
 
                         self.compare(
                             build,
-                            accepted=sys.version_info[:2] == (3, 12),
+                            accepted=is_python_3_12(),
                             configure=configure,
                         )
         finally:
@@ -1717,7 +1718,7 @@ class MarkdownNativeInlineTest(TestCase):
 
     def test_native_link_custom_opener_delegates_before_mutation(self) -> None:
         native = inline_stash._rust_native_inline
-        if native is None or sys.version_info[:2] != (3, 12):
+        if native is None or not is_python_3_12():
             self.skipTest("Native links require the CPython 3.12 reference contract")
         md = self.markdown()
         processor = InlineProcessor(md)
@@ -1736,7 +1737,7 @@ class MarkdownNativeInlineTest(TestCase):
 
     def test_native_link_work_limit_preserves_existing_state(self) -> None:
         native = inline_stash._rust_native_inline
-        if native is None or sys.version_info[:2] != (3, 12):
+        if native is None or not is_python_3_12():
             self.skipTest("Native links require the CPython 3.12 reference contract")
         md = self.markdown()
         processor = InlineProcessor(md)
@@ -1756,7 +1757,7 @@ class MarkdownNativeInlineTest(TestCase):
         from zerver.lib.markdown import _native_link_callbacks
 
         native = inline_stash._rust_native_inline
-        if native is None or sys.version_info[:2] != (3, 12):
+        if native is None or not is_python_3_12():
             self.skipTest("Native links require the CPython 3.12 reference contract")
         md = self.markdown()
         processor = InlineProcessor(md)
@@ -2319,7 +2320,7 @@ class MarkdownNativeInlineTest(TestCase):
         md.zulip_rendering_result.has_image = False
 
     def require_native_media(self) -> None:
-        if inline_stash._rust_native_inline is None or sys.version_info[:2] != (3, 12):
+        if inline_stash._rust_native_inline is None or not is_python_3_12():
             self.skipTest("Native media requires the CPython 3.12 reference contract")
 
     def test_native_media_complete_state_and_metadata(self) -> None:

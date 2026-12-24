@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def render() -> str:
-    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
+    if sys.implementation.name != "cpython" or tuple(sys.version_info)[:2] != (3, 12):
         raise RuntimeError("Generate autolink classes using the CPython 3.12 reference")
     ranges: list[tuple[int, int]] = []
     word = re.compile(r"\w")

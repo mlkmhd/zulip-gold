@@ -17,6 +17,7 @@ from zerver.lib.markdown.native_media import MediaInputs
 from zerver.lib.markdown.native_mentions import MentionInputs
 from zerver.lib.markdown.tex_syntax import TexPattern
 from zerver.lib.markdown.unescape import UnescapeTreeprocessor
+from zerver.lib.native_backend import is_python_3_12
 
 if TYPE_CHECKING:
     from zerver.lib.markdown.inline_stash import InlineProcessor
@@ -328,9 +329,7 @@ def try_run(
                 kind = 20
                 has_entities = True
         elif (
-            type(pattern) is Timestamp
-            and sys.implementation.name == "cpython"
-            and sys.version_info[:2] == (3, 12)
+            type(pattern) is Timestamp and sys.implementation.name == "cpython" and is_python_3_12()
         ):
             if (
                 expression.pattern != r"^(.*?)<time:(?P<time>[^>]*?)>(.*)$"
@@ -467,12 +466,16 @@ def try_run(
             ):
                 return False
             has_channels = True
-        elif type(pattern) in (
-            LinkInlineProcessor,
-            AudioInlineProcessor,
-            ImageInlineProcessor,
-            AutoLink,
-        ) and sys.version_info[:2] == (3, 12):
+        elif (
+            type(pattern)
+            in (
+                LinkInlineProcessor,
+                AudioInlineProcessor,
+                ImageInlineProcessor,
+                AutoLink,
+            )
+            and is_python_3_12()
+        ):
             from django.conf import settings
 
             link_pattern = cast(

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, cast
 from django.conf import settings
 from markdown import util
 
+from zerver.lib.native_backend import is_python_3_12
+
 if TYPE_CHECKING:
     from zerver.lib.markdown import AutoLink
 
@@ -27,7 +29,7 @@ def spec_for_regex(pattern: object) -> AutolinkSpec | None:
     scheme_data: object = vars(markdown).get("auto_linked_schemes")
     if (
         sys.implementation.name != "cpython"
-        or sys.version_info[:2] != (3, 12)
+        or not is_python_3_12()
         or unicodedata.unidata_version != "15.0.0"
         or type(tld_data) is not set
         or type(scheme_data) is not list

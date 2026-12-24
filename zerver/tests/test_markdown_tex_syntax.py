@@ -3,7 +3,7 @@ import re
 import sys
 import unicodedata
 from importlib import import_module
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import cast
 from unittest import SkipTest, TestCase
 from unittest.mock import patch
@@ -15,13 +15,16 @@ from typing_extensions import override
 from zerver.lib import markdown
 from zerver.lib.markdown import inline_stash, native_inline, tex_syntax
 from zerver.lib.markdown.inline_stash import InlineProcessor
+from zerver.lib.native_backend import is_python_3_12
 from zerver.tests import test_markdown_native_inline
 
 
 class MarkdownTexSyntaxTest(TestCase):
+    extension: ModuleType
+
     @override
     def setUp(self) -> None:
-        if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
+        if sys.implementation.name != "cpython" or not is_python_3_12():
             raise SkipTest("Native TeX syntax requires the CPython 3.12 reference")
         try:
             self.extension = import_module("_zulip_backend")

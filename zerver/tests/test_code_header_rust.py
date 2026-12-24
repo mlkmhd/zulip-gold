@@ -11,6 +11,7 @@ from markdown.extensions.codehilite import CodeHiliteExtension
 from typing_extensions import override
 
 from zerver.lib.markdown import fenced_code
+from zerver.lib.native_backend import is_python_3_12
 
 
 class CodeHeaderRustTest(SimpleTestCase):
@@ -28,7 +29,7 @@ class CodeHeaderRustTest(SimpleTestCase):
             getattr(self.extension, "FENCED_CODE_HEADER_API", None) != 1
             or fenced_code._rust_code_header is not self.extension
             or sys.implementation.name != "cpython"
-            or sys.version_info[:2] != (3, 12)
+            or not is_python_3_12()
         ):
             self.skipTest("Matching default Rust code header is not selected")
         source = "#!/usr/bin/PYTHON hl_lines='1 3'\nprint(1)"

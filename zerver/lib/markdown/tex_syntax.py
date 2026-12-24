@@ -4,7 +4,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import cast
 
-from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, is_python_3_12, load_native_contract
 
 _rust_tex_syntax = load_native_contract("ZULIP_RUST_MARKDOWN_TEX_SYNTAX", "MARKDOWN_TEX_SYNTAX_API")
 
@@ -47,7 +47,7 @@ class TexPattern:
             or type(data) is not str
             or not is_exact_runtime_type(self.fallback, re.Pattern)
             or sys.implementation.name != "cpython"
-            or sys.version_info[:2] != (3, 12)
+            or not is_python_3_12()
             or self.fallback.pattern != _WRAPPED_TEX_RE
             or self.fallback.flags != re.DOTALL | re.UNICODE
         ):
