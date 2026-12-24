@@ -1,6 +1,9 @@
+from unittest.mock import patch
+
 import requests
 import responses
 
+from zerver.lib import github
 from zerver.lib.cache import cache_delete
 from zerver.lib.github import (
     InvalidPlatformError,
@@ -12,6 +15,26 @@ logger_string = "zerver.lib.github"
 
 
 class GitHubTestCase(ZulipTestCase):
+    @responses.activate
+    def test_native_download_link_checks_platform_before_fetching_and_caches_fallback(self) -> None:
+        native_lookup = github._download_link_native
+        if native_lookup is None:
+            self.skipTest("Rust desktop download link is disabled")
+
+        api_url = "https://api.github.com/repos/zulip/zulip-desktop/releases/latest"
+        responses.add(responses.GET, api_url, json={"tag_name": ""}, status=200)
+        with patch.object(github, "_download_link_native", wraps=native_lookup) as lookup:
+            with self.assertRaises(InvalidPlatformError):
+                get_latest_github_release_download_link_for_platform("plan9")
+            self.assert_length(responses.calls, 0)
+            for _ in range(2):
+                self.assertEqual(
+                    get_latest_github_release_download_link_for_platform("windows"),
+                    "https://github.com/zulip/zulip-desktop/releases/latest",
+                )
+            self.assert_length(responses.calls, 1)
+            self.assertEqual(lookup.call_count, 2)
+
     @responses.activate
     def test_get_latest_github_release_download_link_for_platform(self) -> None:
         responses.add(

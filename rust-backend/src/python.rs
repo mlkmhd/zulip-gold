@@ -880,6 +880,46 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn desktop_download_link<'py>(
+        platform: &str,
+        fetch_tag: &Bound<'py, PyAny>,
+        verify_link: &Bound<'py, PyAny>,
+        format_python_link: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let (prefix, suffix) = match platform {
+            "linux" => ("Zulip-", "-x86_64.AppImage"),
+            "mac" | "mac-arm64" => ("Zulip-", "-arm64.dmg"),
+            "mac-intel" => ("Zulip-", "-x64.dmg"),
+            "windows" => ("Zulip-Web-Setup-", ".exe"),
+            _ => return Ok(None),
+        };
+        let tag = fetch_tag.call1(("zulip-desktop",))?;
+        if tag.is_truthy()? {
+            let link = if let Ok(tag) = tag.cast_exact::<PyString>()
+                && let Ok(tag) = tag.to_str()
+            {
+                let version = tag.strip_prefix('v').unwrap_or(tag);
+                let link = format!(
+                    "https://desktop-download.zulip.com/v{version}/{prefix}{version}{suffix}"
+                );
+                PyString::new(fetch_tag.py(), &link).into_any()
+            } else {
+                format_python_link.call1((platform, tag))?
+            };
+            if verify_link.call1((&link,))?.is_truthy()? {
+                return Ok(Some(link));
+            }
+        }
+        Ok(Some(
+            PyString::new(
+                fetch_tag.py(),
+                "https://github.com/zulip/zulip-desktop/releases/latest",
+            )
+            .into_any(),
+        ))
+    }
+
+    #[pyfunction]
     fn realm_audit_event_exists(
         cursor: &Bound<'_, PyAny>,
         realm_id: i32,
@@ -1011,6 +1051,7 @@ mod _zulip_backend {
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;
         module.add("REALM_REDIRECT_LOOKUP_API", 1)?;
         module.add("DEACTIVATION_NOTICE_READ_API", 1)?;
+        module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("OAUTH_SESSION_STATE_API", 1)?;
         module.add("SENTRY_ENVELOPE_API", 1)?;

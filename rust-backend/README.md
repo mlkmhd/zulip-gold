@@ -10088,6 +10088,16 @@ Django serves the documentation articles and handles session-bearing
 requests. Add new paths to the staging map when routing them through Rust.
 Remove both nginx includes to roll back.
 
+### Stage desktop app download links
+
+Set `ZULIP_RUST_DESKTOP_DOWNLOAD_LINK=1` on Django with the `python`
+extension exporting `DESKTOP_DOWNLOAD_LINK_API`. For the corporate
+`/apps/download/<platform>` route, Rust selects the installer filename,
+checks the candidate through Django's existing HTTP client, and chooses
+the releases page as the fallback. Django keeps the release API request,
+outbound proxy, cache, HTTP redirect and invalid-platform page.
+Unset the flag and restart Django to roll back.
+
 ### Stage public channel discovery
 
 Export policy with `./manage.py export_rust_public_settings PATH` and set

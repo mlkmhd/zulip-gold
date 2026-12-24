@@ -57,6 +57,7 @@
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
 [تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
 [تغییرمسیر مرورگر با پیشوند زبان](README.md#stage-localized-browser-redirects)،
+[انتخاب پیوند دانلود برنامهٔ دسکتاپ](README.md#stage-desktop-app-download-links)،
 [صفحه‌های ورود و ثبت‌نام برای بازدید ناشناس](README.md#stage-anonymous-login-and-registration-pages)،
 [فرم‌ها و صفحه‌های وضعیت بازیابی حساب](README.md#stage-anonymous-account-recovery-pages)،
 [تولید توکن لینک بازیابی رمز](README.md#stage-password-reset-token-issuance)،
