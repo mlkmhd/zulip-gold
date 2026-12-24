@@ -631,6 +631,23 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn copy_signup_onboarding_steps(
+        cursor: &Bound<'_, PyAny>,
+        source_id: i32,
+        target_id: i32,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_onboardingstep (user_id, onboarding_step, timestamp)
+                 SELECT %s, onboarding_step, timestamp FROM zulip.zerver_onboardingstep WHERE user_id = %s",
+                (target_id, source_id),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn read_signup_stream_group_names(
         cursor: &Bound<'_, PyAny>,
         group_ids: &Bound<'_, PyList>,
@@ -1669,6 +1686,7 @@ mod _zulip_backend {
         module.add("EMAIL_PREFERENCE_WRITE_API", 1)?;
         module.add("AUTH_PAGE_USER_DEFAULTS_READ_API", 1)?;
         module.add("SIGNUP_STREAM_GROUP_READ_API", 1)?;
+        module.add("SIGNUP_ONBOARDING_COPY_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

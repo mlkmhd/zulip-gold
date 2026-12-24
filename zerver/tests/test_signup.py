@@ -2504,6 +2504,14 @@ class UserSignUpTest(ZulipTestCase):
             set(onboarding_steps.values_list("onboarding_step", flat=True)),
             {"intro_resolve_topic", "visibility_policy_banner"},
         )
+        self.assertEqual(
+            dict(onboarding_steps.values_list("onboarding_step", "timestamp")),
+            dict(
+                OnboardingStep.objects.filter(user=hamlet_in_zulip).values_list(
+                    "onboarding_step", "timestamp"
+                )
+            ),
+        )
 
         zulip_path_id = avatar_disk_path(hamlet_in_zulip)
         lear_path_id = avatar_disk_path(hamlet_in_lear)

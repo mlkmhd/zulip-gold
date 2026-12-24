@@ -1,11 +1,16 @@
 # See https://zulip.readthedocs.io/en/latest/subsystems/onboarding-steps.html
 # for documentation on this subsystem.
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from os import environ
 from typing import TypedDict, cast
 
 from django.conf import settings
+from django.db import connections, router, transaction
+from django.db.backends.utils import CursorWrapper
+from django.db.models.signals import post_init, pre_init
 
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import OnboardingStep, UserProfile
 
 
@@ -181,7 +186,40 @@ def get_next_onboarding_step_rows(user: UserProfile) -> list[OnboardingStepRow]:
     return [cast(OnboardingStepRow, asdict(step)) for step in steps]
 
 
+_copy_flag = "ZULIP_RUST_SIGNUP_ONBOARDING_COPY"
+_copy_contract = "SIGNUP_ONBOARDING_COPY_API"
+_copy_backend = (
+    load_native_contract(_copy_flag, _copy_contract) if environ.get(_copy_flag) == "1" else None
+)
+_copy_native: Callable[[CursorWrapper, int, int], None] | None = (
+    getattr(_copy_backend, "copy_signup_onboarding_steps", None)
+    if getattr(_copy_backend, _copy_contract, None) == 1
+    else None
+)
+
+
 def copy_onboarding_steps(source_profile: UserProfile, target_profile: UserProfile) -> None:
+    if (
+        _copy_native is not None
+        and not router.routers
+        and all(
+            is_exact_runtime_type(user, UserProfile) and not user._state.adding
+            for user in (source_profile, target_profile)
+        )
+        and not pre_init.has_listeners(OnboardingStep)
+        and not post_init.has_listeners(OnboardingStep)
+    ):
+        database = router.db_for_write(OnboardingStep)
+        connection = connections[database]
+        if (
+            connection.vendor == "postgresql"
+            and source_profile._state.db == database
+            and target_profile._state.db == database
+        ):
+            with transaction.atomic(using=database, savepoint=False), connection.cursor() as cursor:
+                _copy_native(cursor, source_profile.id, target_profile.id)
+            return
+
     source_steps = OnboardingStep.objects.filter(user=source_profile)
     OnboardingStep.objects.bulk_create(
         [

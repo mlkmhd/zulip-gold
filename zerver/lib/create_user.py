@@ -46,7 +46,8 @@ def copy_default_settings(
 
     target_profile.full_name = settings_source.full_name
     target_profile.timezone = canonicalize_timezone(settings_source.timezone)
-    target_profile.save()
+    if target_profile.is_bot or not try_insert_account_profile(target_profile):
+        target_profile.save()
 
     if settings_source.avatar_source == UserProfile.AVATAR_FROM_USER:
         from zerver.actions.user_settings import do_change_avatar_fields
