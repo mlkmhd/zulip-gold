@@ -829,6 +829,24 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn find_existing_email_account<'py>(
+        cursor: &Bound<'py, PyAny>,
+        realm_id: i32,
+        email: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT delivery_email, is_active, is_mirror_dummy
+                 FROM zulip.zerver_userprofile
+                 WHERE realm_id = %s AND UPPER(delivery_email::text) = UPPER(%s)",
+                (realm_id, email),
+            ),
+        )?;
+        cursor.call_method0("fetchall")
+    }
+
+    #[pyfunction]
     fn find_login_account_locations<'py>(
         cursor: &Bound<'py, PyAny>,
         email: &str,
@@ -1051,6 +1069,7 @@ mod _zulip_backend {
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;
         module.add("REALM_REDIRECT_LOOKUP_API", 1)?;
         module.add("DEACTIVATION_NOTICE_READ_API", 1)?;
+        module.add("EXISTING_EMAIL_READ_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("OAUTH_SESSION_STATE_API", 1)?;

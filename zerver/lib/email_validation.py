@@ -1,22 +1,36 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from email.errors import HeaderParseError
 from email.headerregistry import Address
+from os import environ
 
 import idna
 from django.core import validators
 from django.core.exceptions import ValidationError
+from django.db import connections, router
+from django.db.backends.utils import CursorWrapper
+from django.db.models.signals import post_init, pre_init
 from django.utils.translation import gettext as _
 
 from zerver.lib.name_restrictions import is_disposable_domain
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 
 # TODO: Move DisposableEmailError, etc. into here.
-from zerver.models import Realm, RealmDomain
+from zerver.models import Realm, RealmDomain, UserProfile
 from zerver.models.realms import (
     DisposableEmailError,
     DomainNotAllowedForRealmError,
     EmailContainsPlusError,
 )
 from zerver.models.users import get_users_by_delivery_email, is_cross_realm_bot_email
+
+_flag = "ZULIP_RUST_EXISTING_EMAIL_READ"
+_contract = "EXISTING_EMAIL_READ_API"
+_backend = load_native_contract(_flag, _contract) if environ.get(_flag) == "1" else None
+_read_existing_email: Callable[[CursorWrapper, int, str], list[tuple[str, bool, bool]]] | None = (
+    getattr(_backend, "find_existing_email_account", None)
+    if getattr(_backend, _contract, None) == 1
+    else None
+)
 
 
 def validate_is_not_disposable(email: str) -> None:
@@ -131,6 +145,28 @@ def email_reserved_for_system_bots_error(email: str) -> str:
     return f"{email} is reserved for system bots"
 
 
+def _existing_email_rows(target_realm: Realm, emails: set[str]) -> Iterable[tuple[str, bool, bool]]:
+    if (
+        _read_existing_email is not None
+        and len(emails) == 1
+        and is_exact_runtime_type(target_realm, Realm)
+        and target_realm.id is not None
+        and not router.routers
+        and not pre_init.has_listeners(UserProfile)
+        and not post_init.has_listeners(UserProfile)
+    ):
+        (email,) = emails
+        connection = connections[router.db_for_read(UserProfile)]
+        if connection.vendor == "postgresql" and is_exact_runtime_type(email, str):
+            with connection.cursor() as cursor:
+                return _read_existing_email(cursor, target_realm.id, email.strip())
+
+    users = get_users_by_delivery_email(emails, target_realm).only(
+        "delivery_email", "is_active", "is_mirror_dummy"
+    )
+    return ((user.delivery_email, user.is_active, user.is_mirror_dummy) for user in users)
+
+
 def get_existing_user_errors(
     target_realm: Realm,
     emails: set[str],
@@ -148,12 +184,6 @@ def get_existing_user_errors(
 
     errors: dict[str, tuple[str, bool]] = {}
 
-    users = get_users_by_delivery_email(emails, target_realm).only(
-        "delivery_email",
-        "is_active",
-        "is_mirror_dummy",
-    )
-
     """
     A note on casing: We will preserve the casing used by
     the user for email in most of this code.  The only
@@ -162,7 +192,10 @@ def get_existing_user_errors(
     users in the same realm to have the same effective
     delivery email.)
     """
-    user_dict = {user.delivery_email.lower(): user for user in users}
+    user_dict = {
+        delivery_email.lower(): (active, mirror_dummy)
+        for delivery_email, active, mirror_dummy in _existing_email_rows(target_realm, emails)
+    }
 
     def process_email(email: str) -> None:
         if is_cross_realm_bot_email(email):
@@ -174,23 +207,24 @@ def get_existing_user_errors(
             errors[email] = (msg, deactivated)
             return
 
-        existing_user_profile = user_dict.get(email.lower())
+        existing_user = user_dict.get(email.lower())
 
-        if existing_user_profile is None:
+        if existing_user is None:
             # HAPPY PATH!  Most people invite users that don't exist yet.
             return
 
-        if existing_user_profile.is_mirror_dummy and allow_inactive_mirror_dummies:
-            if existing_user_profile.is_active:
+        active, mirror_dummy = existing_user
+        if mirror_dummy and allow_inactive_mirror_dummies:
+            if active:
                 raise AssertionError("Mirror dummy user is already active!")
             return
 
         """
         Email has already been taken by a "normal" user.
         """
-        deactivated = not existing_user_profile.is_active
+        deactivated = not active
 
-        if existing_user_profile.is_active:
+        if active:
             if verbose:
                 msg = _("{email} already has an account").format(email=email)
             else:

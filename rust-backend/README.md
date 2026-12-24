@@ -10572,6 +10572,16 @@ Custom database routers, model initialization hooks and other databases
 use Django. Both paths use one lookup for the form and redirect. Unset the
 flag and restart Django to roll back.
 
+### Stage existing email lookups during signup
+
+Set `ZULIP_RUST_EXISTING_EMAIL_READ=1` on Django with the `python`
+extension exporting `EXISTING_EMAIL_READ_API`. For a single email, Rust
+reads the existing account state within the target organization using
+PostgreSQL's case-insensitive lookup. Django applies the reserved bot and
+mirror account rules and produces the existing validation result.
+Multi-address validation, custom routers, model initialization hooks and
+other databases use Django. Unset the flag and restart Django to roll back.
+
 ### Stage audit reads for the deactivation notice
 
 Set `ZULIP_RUST_DEACTIVATION_NOTICE_READ=1` on Django with the

@@ -16,6 +16,7 @@ from django.db.utils import IntegrityError
 from django.http import HttpResponse, HttpResponseBase
 from django.template.response import TemplateResponse
 from django.test import Client, override_settings
+from django.urls import reverse
 from django.utils import translation
 from django.utils.timezone import now as timezone_now
 
@@ -37,6 +38,7 @@ from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
 from zerver.lib import (
+    email_validation,
     rust_deactivation_notice,
     rust_find_account,
     rust_password_hasher,
@@ -1782,6 +1784,20 @@ class UserSignUpTest(ZulipTestCase):
         self.assertIn("login", result["Location"])
         result = self.client_get(result["Location"])
         self.assert_in_response("You've already registered", result)
+
+    def test_native_signup_existing_email_ignores_case(self) -> None:
+        native_lookup = email_validation._read_existing_email
+        if native_lookup is None:
+            self.skipTest("Rust existing email read is disabled")
+        email = self.example_email("hamlet").swapcase()
+        with patch.object(email_validation, "_read_existing_email", wraps=native_lookup) as lookup:
+            result = self.client_post("/accounts/home/", {"email": email})
+            self.assertEqual(result.status_code, 302)
+            self.assertEqual(
+                result["Location"],
+                reverse("login", query={"email": email, "already_registered": 1}),
+            )
+            lookup.assert_called_once_with(ANY, get_realm("zulip").id, email)
 
     def test_signup_system_bot(self) -> None:
         email = "notification-bot@zulip.com"
