@@ -1206,6 +1206,40 @@ mod _zulip_backend {
         cursor.call_method0("fetchall")
     }
 
+    type SignupAccountFields = (i32, i32, String, String, String, String, i16);
+    type SignupAccountLookupRow = (i32, i32, String, String, String, String, i16, bool);
+
+    #[pyfunction]
+    fn read_signup_account_list(
+        cursor: &Bound<'_, PyAny>,
+        email: &str,
+    ) -> PyResult<Option<Vec<SignupAccountFields>>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT account.id, realm.id, realm.name, account.full_name,
+                        account.delivery_email, account.avatar_source, account.avatar_version,
+                        COUNT(*) OVER (PARTITION BY account.date_joined) > 1
+                 FROM zulip.zerver_userprofile account
+                 JOIN zulip.zerver_realm realm ON realm.id = account.realm_id
+                 WHERE account.is_active AND NOT account.is_bot AND NOT realm.deactivated
+                   AND UPPER(account.delivery_email::text) = UPPER(%s)
+                 ORDER BY account.date_joined",
+                (email,),
+            ),
+        )?;
+        let rows: Vec<SignupAccountLookupRow> = cursor.call_method0("fetchall")?.extract()?;
+        let mut accounts = Vec::with_capacity(rows.len());
+        for (id, realm, realm_name, full_name, email, source, version, tied) in rows {
+            // Django's existing query controls the initial form choice when dates tie.
+            if tied {
+                return Ok(None);
+            }
+            accounts.push((id, realm, realm_name, full_name, email, source, version));
+        }
+        Ok(Some(accounts))
+    }
+
     #[pyfunction]
     fn read_signup_email_domains(
         cursor: &Bound<'_, PyAny>,
@@ -1664,6 +1698,7 @@ mod _zulip_backend {
         module.add("SIGNUP_CONFIRMATION_READ_API", 1)?;
         module.add("UNSUBSCRIBE_CONFIRMATION_READ_API", 1)?;
         module.add("FIND_ACCOUNT_MATCHES_API", 1)?;
+        module.add("SIGNUP_ACCOUNT_LIST_READ_API", 1)?;
         module.add("LOGIN_ACCOUNT_LOCATIONS_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;

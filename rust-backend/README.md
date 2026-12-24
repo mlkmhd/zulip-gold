@@ -10361,6 +10361,16 @@ account that supplies the delivery language when the address matches more
 than one organization. Custom database routers use the Django query.
 Unset the flag and restart Django to roll back.
 
+### Stage registration account list reads
+
+Set `ZULIP_RUST_SIGNUP_ACCOUNT_LIST_READ=1` on Django with the `python`
+extension exporting `SIGNUP_ACCOUNT_LIST_READ_API`. Rust reads active human
+accounts with the matching email from active organizations in join-date
+order. Django builds each avatar using the existing avatar policy and keeps
+validation of the selected import account. Tied join dates, model
+initialization hooks, custom routers and other databases use the existing
+ORM path. Unset the flag and restart Django to roll back.
+
 ### Stage account location lookups for login hints
 
 Set `ZULIP_RUST_LOGIN_ACCOUNT_LOCATIONS=1` on Django with the `python`

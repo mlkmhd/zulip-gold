@@ -27,6 +27,7 @@ from zerver.lib.create_user import get_dummy_email_address_for_display_regex
 from zerver.lib.exceptions import JsonableError, OrganizationOwnerRequiredError
 from zerver.lib.native_backend import load_native_contract, supports_default_rust_backend
 from zerver.lib.native_user_directory import UserRowPresentation
+from zerver.lib.rust_find_account import get_signup_account_rows
 from zerver.lib.string_validation import check_string_is_printable
 from zerver.lib.timestamp import timestamp_to_datetime
 from zerver.lib.timezone import canonicalize_timezone
@@ -505,6 +506,26 @@ class Account(TypedDict):
 
 
 def get_accounts_for_email(email: str) -> list[Account]:
+    rows = get_signup_account_rows(email)
+    if rows is not None:
+        return [
+            dict(
+                realm_name=row.realm_name,
+                realm_id=row.realm_id,
+                full_name=row.full_name,
+                avatar=get_avatar_field(
+                    user_id=row.user_id,
+                    realm_id=row.realm_id,
+                    email=row.delivery_email,
+                    avatar_source=row.avatar_source,
+                    avatar_version=row.avatar_version,
+                    medium=True,
+                    client_gravatar=False,
+                ),
+            )
+            for row in rows
+        ]
+
     profiles = (
         UserProfile.objects.select_related("realm")
         .filter(

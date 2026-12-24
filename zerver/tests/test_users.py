@@ -39,7 +39,7 @@ from zerver.actions.users import (
     do_delete_user,
     do_delete_user_preserving_messages,
 )
-from zerver.lib import invites, rust_account_creation, rust_signup
+from zerver.lib import invites, rust_account_creation, rust_find_account, rust_signup
 from zerver.lib.avatar import avatar_url, get_avatar_field, get_gravatar_url
 from zerver.lib.bulk_create import create_users
 from zerver.lib.create_user import copy_default_settings
@@ -1703,6 +1703,32 @@ class UserProfileTest(ZulipTestCase):
         accounts = get_accounts_for_email(email)
         with self.assertRaises(AssertionError):
             check_account_present_in_accounts(user, accounts)
+
+    def test_native_signup_account_list_keeps_order_and_avatar(self) -> None:
+        native = rust_find_account._read_signup_accounts
+        if native is None:
+            self.skipTest("Rust signup account list reads are disabled")
+        user = self.example_user("cordelia")
+        other = get_user_by_delivery_email(user.delivery_email, get_realm("lear"))
+        joined = timezone_now()
+        UserProfile.objects.filter(id=user.id).update(date_joined=joined)
+        UserProfile.objects.filter(id=other.id).update(date_joined=joined - timedelta(days=1))
+        email = f" {user.delivery_email.upper()} "
+
+        with mock.patch.object(rust_find_account, "_read_signup_accounts", None):
+            expected = get_accounts_for_email(email)
+        with mock.patch.object(rust_find_account, "_read_signup_accounts", wraps=native) as read:
+            self.assertEqual(get_accounts_for_email(email), expected)
+        read.assert_called_once()
+        self.assertEqual(
+            [account["realm_id"] for account in expected], [other.realm_id, user.realm_id]
+        )
+
+        UserProfile.objects.filter(id=other.id).update(date_joined=joined)
+        self.assertIsNone(rust_find_account.get_signup_account_rows(email))
+        with mock.patch.object(rust_find_account, "_read_signup_accounts", None):
+            expected = get_accounts_for_email(email)
+        self.assertEqual(get_accounts_for_email(email), expected)
 
     def test_get_source_profile(self) -> None:
         reset_email_visibility_to_everyone_in_zulip_realm()
