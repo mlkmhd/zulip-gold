@@ -10717,6 +10717,20 @@ or signal handling use the existing implementation. Asynchronous deletes
 inside a database transaction also use Django. Unset the relevant switch
 and restart Django to roll back.
 
+### Stage session revocation scans
+
+Set `ZULIP_RUST_SESSION_REVOCATION_SCAN=1` on Django with the `python`
+extension exporting `SESSION_REVOCATION_SCAN_API`. Revoking sessions for
+a user, an organization or deactivated accounts reads only session keys
+and stored session data in batches from PostgreSQL. Revoking all sessions
+reads only keys. Django decodes and matches sessions and uses its existing
+per-session database deletion and cache invalidation path. The scan
+honors Django's setting for server-side cursors.
+
+Custom session stores, routers, session initialization hooks and other
+databases use the Django iterator. Unset the switch and restart Django
+to roll back. The single-session delete switch remains independent.
+
 ### Stage expired session cleanup
 
 Set `ZULIP_RUST_SESSION_EXPIRED_CLEANUP=1` on Django with the `python`

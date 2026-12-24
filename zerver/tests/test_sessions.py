@@ -19,6 +19,7 @@ from typing_extensions import override
 from zerver.actions.realm_settings import do_set_realm_property
 from zerver.actions.users import change_user_is_active
 from zerver.lib import safe_session_cached_db
+from zerver.lib import sessions as session_actions
 from zerver.lib.sessions import (
     delete_all_deactivated_user_sessions,
     delete_all_user_sessions,
@@ -504,6 +505,40 @@ class TestCachedSessionExpiredCleanup(TransactionTestCase):
             clear.assert_called_once()
         self.assertFalse(await Session.objects.filter(session_key=expired).aexists())
         self.assertTrue(await Session.objects.filter(session_key=boundary).aexists())
+
+
+@skipUnless(
+    session_actions._start_revocation_scan is not None, "Rust session revocation scan is disabled"
+)
+class TestCachedSessionRevocationScan(TransactionTestCase):
+    def test_native_all_session_revocation_reads_only_keys(self) -> None:
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        keys = ["e" * 32, "l" * 32]
+        cache_keys = [DjangoSessionStore.cache_key_prefix + key for key in keys]
+        self.addCleanup(cache.delete_many, cache_keys)
+        for key in cache_keys:
+            cache.set(key, {"value": "cached"})
+        now = timezone_now()
+        Session.objects.bulk_create(
+            [
+                Session(session_key=keys[0], expire_date=now - timedelta(days=1)),
+                Session(session_key=keys[1], expire_date=now + timedelta(days=1)),
+            ]
+        )
+
+        with (
+            mock.patch.object(session_actions, "session_engine", safe_session_cached_db),
+            mock.patch.object(
+                session_actions,
+                "_start_revocation_scan",
+                wraps=session_actions._start_revocation_scan,
+            ) as scan,
+        ):
+            delete_all_user_sessions()
+            scan.assert_called_once()
+            self.assertIs(scan.call_args.args[1], False)
+        self.assertFalse(Session.objects.exists())
+        self.assertEqual(cache.get_many(cache_keys), {})
 
 
 class TestSessions(ZulipTestCase):
