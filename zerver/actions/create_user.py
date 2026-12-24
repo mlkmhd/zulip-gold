@@ -43,6 +43,7 @@ from zerver.lib.internal_event_types import InternalRealmUserAddEvent
 from zerver.lib.invites import notify_invites_changed
 from zerver.lib.mention import silent_mention_syntax_for_user
 from zerver.lib.rust_account_creation import try_write_account_creation
+from zerver.lib.rust_external_auth import try_insert_external_auth_ids
 from zerver.lib.rust_signup import (
     try_attribute_signup_realm_creation,
     try_consume_signup_confirmation,
@@ -644,7 +645,9 @@ def do_create_user(
             "add_members", full_members_system_group, [user_profile.id]
         )
 
-    if external_auth_id_dict:
+    if external_auth_id_dict and not try_insert_external_auth_ids(
+        user_profile, user_profile.realm, external_auth_id_dict
+    ):
         for (
             external_auth_method_name,
             external_auth_id,

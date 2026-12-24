@@ -1346,6 +1346,30 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_external_auth_ids(
+        cursor: &Bound<'_, PyAny>,
+        user_id: i32,
+        realm_id: i32,
+        methods: &Bound<'_, PyList>,
+        external_ids: &Bound<'_, PyList>,
+        timestamps: &Bound<'_, PyList>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_externalauthid
+                    (user_id, realm_id, external_auth_method_name, external_auth_id, date_created)
+                 SELECT %s, %s, method, external_id, date_created
+                 FROM unnest(%s::text[], %s::text[], %s::timestamptz[])
+                     WITH ORDINALITY AS prepared(method, external_id, date_created, position)
+                 ORDER BY position",
+                (user_id, realm_id, methods, external_ids, timestamps),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn link_realm_signup_record(
         cursor: &Bound<'_, PyAny>,
         preregistration_id: i64,
@@ -1964,6 +1988,7 @@ mod _zulip_backend {
         module.add("LOGIN_ACCOUNT_LOCATIONS_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("REALM_SIGNUP_COMPLETION_WRITE_API", 1)?;
+        module.add("EXTERNAL_AUTH_ID_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_WRITE_API", 1)?;

@@ -5674,6 +5674,7 @@ class GenericOpenIdConnectTest(SocialAuthBaseWithSyncAttrTest):
         self.assert_length(external_auth_ids, 1)
         self.assertEqual(external_auth_ids[0].external_auth_method_name, expected_method_name)
         self.assertEqual(external_auth_ids[0].external_auth_id, sub_value)
+        self.assertEqual(external_auth_ids[0].realm_id, hamlet.realm_id)
 
         # Login with a new email, but same sub value - user should be found by ExternalAuthID
         # and the email should be synced.
@@ -5871,6 +5872,7 @@ class GenericOpenIdConnectTest(SocialAuthBaseWithSyncAttrTest):
             f"oidc:<testoidc>:<{issuer}>",
         )
         self.assertEqual(external_auth_ids[0].external_auth_id, sub_value)
+        self.assertEqual(external_auth_ids[0].realm_id, realm.id)
 
 
 class GitHubAuthBackendTest(SocialAuthBase):

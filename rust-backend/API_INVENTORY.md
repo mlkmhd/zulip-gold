@@ -97,6 +97,7 @@
 [فرادادهٔ عمومی SAML](README.md#stage-public-saml-metadata)،
 [مصرف وضعیت ورود بین زیردامنه‌ها](README.md#stage-external-login-state-consumption)،
 [ذخیرهٔ وضعیت ورود بین زیردامنه‌ها](README.md#stage-external-login-state-writes)،
+[ثبت شناسهٔ هویت نزد ارائه‌دهندهٔ ورود](README.md#stage-external-authentication-identity-writes)،
 [بررسی ادعای ایمیل در JWT](README.md#stage-hs256-email-claim-verification)،
 [بررسی گذرواژهٔ ورود ایمیلی](README.md#stage-argon2-verification-for-email-sign-in)،
 [ساخت هش Argon2 هنگام تغییر گذرواژه](README.md#stage-argon2-hashing-for-password-changes)،

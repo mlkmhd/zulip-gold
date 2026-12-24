@@ -10269,6 +10269,19 @@ format. Both consumers can read keys written by either path. Explicit tokens,
 custom key formats and other Redis writes use the Django pipeline. Unset the
 write switch and restart Django to roll back.
 
+### Stage external authentication identity writes
+
+Set `ZULIP_RUST_EXTERNAL_AUTH_ID_WRITE=1` on Django with the `python`
+extension exporting `EXTERNAL_AUTH_ID_WRITE_API`. Rust inserts the provider
+identifiers prepared by Django when creating an account or first linking
+an existing account. Django handles provider validation and account
+matching. The insert keeps both uniqueness constraints and uses the
+current database transaction. A batch of signup identities uses one
+statement.
+
+Custom routers, identity model hooks, other databases and batches outside
+a transaction use Django. Unset the flag and restart Django to roll back.
+
 ### Stage Argon2 verification for email sign-in
 
 Build the Python extension with the `password-verification` Cargo feature

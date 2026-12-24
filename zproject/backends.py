@@ -100,6 +100,7 @@ from zerver.lib.native_backend import is_exact_runtime_type, load_native_contrac
 from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rate_limiting
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
+from zerver.lib.rust_external_auth import try_insert_external_auth_ids
 from zerver.lib.rust_find_account import get_login_account_locations
 from zerver.lib.rust_oauth_start import try_authorization_url
 from zerver.lib.rust_oauth_state import try_generate_state, try_validate_state
@@ -859,12 +860,15 @@ def get_and_sync_user_profile_by_external_auth_id(
 
         # If we found an account with the matching email, but no ExternalAuthID, then this account hasn't
         # yet had its external_auth_id stored - we need to do this now.
-        ExternalAuthID.objects.create(
-            external_auth_method_name=external_auth_method_name,
-            external_auth_id=external_auth_id,
-            realm=realm,
-            user=user_profile,
-        )
+        if not try_insert_external_auth_ids(
+            user_profile, realm, {external_auth_method_name: external_auth_id}
+        ):
+            ExternalAuthID.objects.create(
+                external_auth_method_name=external_auth_method_name,
+                external_auth_id=external_auth_id,
+                realm=realm,
+                user=user_profile,
+            )
         return user_profile
 
     assert user_profile is not None
