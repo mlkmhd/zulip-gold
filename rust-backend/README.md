@@ -10654,6 +10654,16 @@ event after commit when the selection is nonempty.
 Custom routers, other databases and calls outside a transaction use Django.
 Unset the flag and restart Django to roll back.
 
+### Stage reusable invitation list reads in Django
+
+Set `ZULIP_RUST_MULTIUSE_INVITATION_LIST_READ=1` on Django with the `python`
+extension exporting `MULTIUSE_INVITATION_LIST_READ_API`. Django selects the
+reusable invitation confirmations the viewer can manage in their existing
+order. Rust loads the inviter ID, invited role and status in one query.
+Django builds the links using the existing confirmation URLs. Custom routers,
+model initialization hooks and other databases use the existing ORM path.
+Unset the flag and restart Django to roll back.
+
 ### Stage invitation send counts
 
 Set `ZULIP_RUST_INVITE_COUNT_WRITE=1` on Django with the `python` extension

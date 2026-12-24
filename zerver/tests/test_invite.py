@@ -2545,9 +2545,13 @@ class InvitationsTestCase(InviteUserBase):
             invite_expires_in_minutes,
             include_realm_default_subscriptions=False,
         )
-        self.assert_length(do_get_invites_controlled_by_user(user_profile), 6)
-        self.assert_length(do_get_invites_controlled_by_user(hamlet), 2)
-        self.assert_length(do_get_invites_controlled_by_user(othello), 1)
+        for viewer, count in [(user_profile, 6), (hamlet, 2), (othello, 1)]:
+            with self.subTest(viewer=viewer):
+                result = do_get_invites_controlled_by_user(viewer)
+                self.assert_length(result, count)
+                if invites._read_multiuse_invitation_details is not None:
+                    with patch.object(invites, "_read_multiuse_invitation_details", None):
+                        self.assertEqual(result, do_get_invites_controlled_by_user(viewer))
 
     def test_successful_get_open_invitations(self) -> None:
         """

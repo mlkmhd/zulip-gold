@@ -1094,6 +1094,26 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_multiuse_invitation_details(
+        cursor: &Bound<'_, PyAny>,
+        invitation_ids: &Bound<'_, PyList>,
+    ) -> PyResult<HashMap<i64, (i32, i16, i32)>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT id, referred_by_id, invited_as, status
+                 FROM zulip.zerver_multiuseinvite WHERE id = ANY(%s::bigint[])",
+                (invitation_ids,),
+            ),
+        )?;
+        let rows: Vec<(i64, i32, i16, i32)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, referrer, role, status)| (id, (referrer, role, status)))
+            .collect())
+    }
+
+    #[pyfunction]
     fn increment_invite_count(
         cursor: &Bound<'_, PyAny>,
         realm_id: i32,
@@ -1409,6 +1429,7 @@ mod _zulip_backend {
         module.add("INVITE_COUNT_WRITE_API", 1)?;
         module.add("INVITATION_AUDIENCE_READ_API", 1)?;
         module.add("DEACTIVATED_USER_INVITATION_EXPIRY_API", 1)?;
+        module.add("MULTIUSE_INVITATION_LIST_READ_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;

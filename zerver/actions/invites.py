@@ -544,6 +544,20 @@ _invitation_list_backend = load_native_contract(
 _assemble_prepared_invitation_list = getattr(
     _invitation_list_backend, "assemble_prepared_invitation_list", None
 )
+_multiuse_list_flag = "ZULIP_RUST_MULTIUSE_INVITATION_LIST_READ"
+_multiuse_list_contract = "MULTIUSE_INVITATION_LIST_READ_API"
+_multiuse_list_backend = (
+    load_native_contract(_multiuse_list_flag, _multiuse_list_contract)
+    if environ.get(_multiuse_list_flag) == "1"
+    else None
+)
+_read_multiuse_invitation_details: (
+    Callable[[CursorWrapper, list[int]], dict[int, tuple[int, int, int]]] | None
+) = (
+    getattr(_multiuse_list_backend, "read_multiuse_invitation_details", None)
+    if getattr(_multiuse_list_backend, _multiuse_list_contract, None) == 1
+    else None
+)
 
 
 def _assemble_invitation_list(
@@ -558,6 +572,32 @@ def _assemble_invitation_list(
         if result is not None:
             return result
     return [asdict(invite) for invite in invites]
+
+
+def _multiuse_invitation_details(
+    confirmations: list[Confirmation],
+) -> dict[int, tuple[int, int, int]]:
+    if (
+        _read_multiuse_invitation_details is None
+        or not confirmations
+        or router.routers
+        or any(
+            signal.has_listeners(model)
+            for model in (Confirmation, MultiuseInvite, UserProfile)
+            for signal in (pre_init, post_init)
+        )
+    ):
+        return {}
+    database = router.db_for_read(MultiuseInvite)
+    connection = connections[database]
+    if connection.vendor != "postgresql" or any(
+        confirmation._state.db != database for confirmation in confirmations
+    ):
+        return {}
+    with connection.cursor() as cursor:
+        return _read_multiuse_invitation_details(
+            cursor, [confirmation.object_id for confirmation in confirmations]
+        )
 
 
 def do_get_invites_controlled_by_user(user_profile: UserProfile) -> list[dict[str, Any]]:
@@ -616,19 +656,28 @@ def do_get_invites_controlled_by_user(user_profile: UserProfile) -> list[dict[st
             object_id__in=multiuse_invite_ids,
         ).filter(Q(expiry_date__gte=timezone_now()) | Q(expiry_date=None))
 
-    for confirmation_obj in multiuse_confirmation_objs:
-        invite = confirmation_obj.content_object
-        assert invite is not None
+    confirmations = list(multiuse_confirmation_objs)
+    invitation_details = _multiuse_invitation_details(confirmations)
+    for confirmation_obj in confirmations:
+        invite_id = confirmation_obj.object_id
+        details = invitation_details.get(invite_id)
+        if details is None:
+            invite = confirmation_obj.content_object
+            assert invite is not None
+            assert invite.status != confirmation_settings.STATUS_REVOKED
+            inviter_id, invited_as = invite.referred_by.id, invite.invited_as
+        else:
+            inviter_id, invited_as, status = details
+            assert status != confirmation_settings.STATUS_REVOKED
 
-        assert invite.status != confirmation_settings.STATUS_REVOKED
         invites.append(
             MultiuseInviteData(
-                invited_by_user_id=invite.referred_by.id,
+                invited_by_user_id=inviter_id,
                 invited=datetime_to_timestamp(confirmation_obj.date_sent),
                 expiry_date=get_invitation_expiry_date(confirmation_obj),
-                id=invite.id,
+                id=invite_id,
                 link_url=confirmation_url_for(confirmation_obj),
-                invited_as=invite.invited_as,
+                invited_as=invited_as,
                 is_multiuse=True,
             )
         )
