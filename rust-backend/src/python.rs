@@ -648,6 +648,76 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_signup_history(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        user_id: i32,
+        recipient_ids: Vec<i32>,
+        limits: (i64, i64),
+        masks: (i64, i64, i64, i64),
+    ) -> PyResult<bool> {
+        let (recent_limit, unread_limit) = limits;
+        let (historical, read, starred, onboarding_starred) = masks;
+        // Multiple tracking rows for one message have no defined order in Django.
+        // Let the caller handle those realms before writing any rows.
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH recent AS MATERIALIZED (
+                    SELECT id AS message_id FROM zulip.zerver_message
+                    WHERE realm_id = %s AND recipient_id = ANY(%s::integer[])
+                    ORDER BY id DESC LIMIT %s
+                 ), tracked AS MATERIALIZED (
+                    SELECT message_id, bool_or(flags & %s::bigint <> 0) AS starred,
+                           count(*) AS copies
+                    FROM zulip.zerver_onboardingusermessage WHERE realm_id = %s
+                    GROUP BY message_id
+                 ), policy AS (
+                    SELECT NOT EXISTS (SELECT 1 FROM tracked WHERE copies > 1) AS supported,
+                           EXISTS (SELECT 1 FROM tracked) AS has_tracked
+                 ), candidates AS (
+                    SELECT coalesce(recent.message_id, tracked.message_id) AS message_id,
+                           tracked.message_id IS NOT NULL AS is_tracked, tracked.starred,
+                           row_number() OVER (
+                               ORDER BY coalesce(recent.message_id, tracked.message_id) DESC
+                           ) AS newest_rank
+                    FROM recent FULL JOIN tracked USING (message_id)
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM zulip.zerver_usermessage AS delivered
+                        WHERE delivered.user_profile_id = %s
+                          AND delivered.message_id = recent.message_id
+                    )
+                 ), inserted AS (
+                    INSERT INTO zulip.zerver_usermessage (user_profile_id, message_id, flags)
+                    SELECT %s, message_id, %s::bigint
+                         | CASE WHEN starred THEN %s::bigint ELSE 0 END
+                         | CASE WHEN (policy.has_tracked AND NOT is_tracked)
+                                      OR (NOT policy.has_tracked AND %s AND newest_rank > %s)
+                                THEN %s::bigint ELSE 0 END
+                    FROM candidates CROSS JOIN policy WHERE policy.supported
+                    ORDER BY message_id
+                 ) SELECT supported FROM policy",
+                (
+                    realm_id,
+                    recipient_ids,
+                    recent_limit,
+                    onboarding_starred,
+                    realm_id,
+                    user_id,
+                    user_id,
+                    historical,
+                    starred,
+                    unread_limit > 0,
+                    unread_limit,
+                    read,
+                ),
+            ),
+        )?;
+        let (supported,): (bool,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(supported)
+    }
+
+    #[pyfunction]
     fn read_signup_stream_group_names(
         cursor: &Bound<'_, PyAny>,
         group_ids: &Bound<'_, PyList>,
@@ -1687,6 +1757,7 @@ mod _zulip_backend {
         module.add("AUTH_PAGE_USER_DEFAULTS_READ_API", 1)?;
         module.add("SIGNUP_STREAM_GROUP_READ_API", 1)?;
         module.add("SIGNUP_ONBOARDING_COPY_API", 1)?;
+        module.add("SIGNUP_HISTORY_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

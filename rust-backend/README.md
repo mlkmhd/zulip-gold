@@ -10458,6 +10458,21 @@ PostgreSQL statement and preserves their timestamps, uniqueness behavior
 and the surrounding transaction. Custom routers, model initialization hooks
 and other databases use Django. Unset the flag and restart Django to roll back.
 
+### Stage signup message history writes
+
+Set `ZULIP_RUST_SIGNUP_HISTORY_WRITE=1` on Django with the `python`
+extension exporting `SIGNUP_HISTORY_WRITE_API`. Django passes the channel
+recipients whose history the account can access. One PostgreSQL statement
+selects the most recent messages in those channels, adds the organization's
+tracked onboarding messages, and inserts the missing history rows with
+their historical, read and starred flags in the existing signup transaction.
+It preserves the flags on already delivered recent messages and counts
+only newly added rows when deciding which recent messages to leave unread.
+
+Duplicate onboarding tracking rows, custom routers, model initialization
+hooks and calls outside a PostgreSQL transaction use Django. Unset the flag
+and restart Django to roll back.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with

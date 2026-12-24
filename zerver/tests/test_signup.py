@@ -496,6 +496,31 @@ class AddNewUserHistoryTest(ZulipTestCase):
         )
         self.assertTrue(initial_direct_user_message.flags.starred.is_set)
 
+    def test_tracked_onboarding_messages_outside_recent_history(self) -> None:
+        realm = self.example_user("hamlet").realm
+        stream = get_stream("Denmark", realm)
+        DefaultStream.objects.create(stream=stream, realm=realm)
+        tracked = self.send_stream_message(self.example_user("hamlet"), stream.name, "onboarding")
+        OnboardingUserMessage.objects.create(
+            realm=realm, message_id=tracked, flags=OnboardingUserMessage.flags.starred
+        )
+        skipped = self.send_stream_message(self.example_user("hamlet"), stream.name, "older")
+        latest = self.send_stream_message(self.example_user("hamlet"), stream.name, "recent")
+
+        with patch("zerver.actions.create_user.MAX_NUM_RECENT_MESSAGES", 1):
+            self.register(self.nonreg_email("test"), "test")
+
+        history = UserMessage.objects.filter(user_profile=self.nonreg_user("test"))
+        self.assertFalse(history.filter(message_id=skipped).exists())
+        tracked_message = history.get(message_id=tracked)
+        self.assertTrue(tracked_message.flags.historical.is_set)
+        self.assertTrue(tracked_message.flags.starred.is_set)
+        self.assertFalse(tracked_message.flags.read.is_set)
+        latest_message = history.get(message_id=latest)
+        self.assertTrue(latest_message.flags.historical.is_set)
+        self.assertFalse(latest_message.flags.starred.is_set)
+        self.assertTrue(latest_message.flags.read.is_set)
+
     def test_auto_subbed_to_personals(self) -> None:
         """
         Newly created users are auto-subbed to the ability to receive

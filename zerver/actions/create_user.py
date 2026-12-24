@@ -44,6 +44,7 @@ from zerver.lib.invites import notify_invites_changed
 from zerver.lib.mention import silent_mention_syntax_for_user
 from zerver.lib.rust_account_creation import try_write_account_creation
 from zerver.lib.rust_signup import try_consume_signup_confirmation
+from zerver.lib.rust_signup_history import try_add_signup_history
 from zerver.lib.send_email import clear_scheduled_invitation_emails
 from zerver.lib.streams import can_access_stream_history
 from zerver.lib.subscription_info import bulk_get_subscriber_peer_info
@@ -225,6 +226,14 @@ def add_new_user_history(
         for stream in streams
         if can_access_stream_history(user_profile, stream)
     ]
+    if try_add_signup_history(
+        user_profile,
+        recipient_ids,
+        realm_creation=realm_creation,
+        recent_limit=MAX_NUM_RECENT_MESSAGES,
+        unread_limit=MAX_NUM_RECENT_UNREAD_MESSAGES,
+    ):
+        return
 
     # Start by finding recent messages matching those recipients.
     recent_message_ids = set(
