@@ -1,7 +1,8 @@
 from collections.abc import Callable
+from datetime import datetime
 from os import environ
 
-from django.db import connections, router
+from django.db import connections, router, transaction
 from django.db.backends.utils import CursorWrapper
 from django.db.models import Q
 from django.db.models.signals import post_init, pre_init
@@ -24,6 +25,18 @@ _audience_backend = (
 _read_invitation_admins: Callable[[CursorWrapper, int, int, int], list[int]] | None = (
     getattr(_audience_backend, "read_invitation_admins", None)
     if getattr(_audience_backend, _audience_contract, None) == 1
+    else None
+)
+_expiry_flag = "ZULIP_RUST_DEACTIVATED_USER_INVITATION_EXPIRY"
+_expiry_contract = "DEACTIVATED_USER_INVITATION_EXPIRY_API"
+_expiry_backend = (
+    load_native_contract(_expiry_flag, _expiry_contract)
+    if environ.get(_expiry_flag) == "1"
+    else None
+)
+_write_invitation_expiry: Callable[[CursorWrapper, list[int], datetime], None] | None = (
+    getattr(_expiry_backend, "expire_invitation_confirmations", None)
+    if getattr(_expiry_backend, _expiry_contract, None) == 1
     else None
 )
 
@@ -81,12 +94,34 @@ def get_valid_invite_confirmations_generated_by_user(
     return confirmations
 
 
-def revoke_invites_generated_by_user(user_profile: UserProfile) -> None:
-    confirmations_to_revoke = get_valid_invite_confirmations_generated_by_user(user_profile)
-    now = timezone_now()
-    for confirmation in confirmations_to_revoke:
-        confirmation.expiry_date = now
+def _expire_invitation_confirmations(confirmations: list[Confirmation], expiry: datetime) -> None:
+    for confirmation in confirmations:
+        confirmation.expiry_date = expiry
 
-    Confirmation.objects.bulk_update(confirmations_to_revoke, ["expiry_date"])
-    if len(confirmations_to_revoke):
+    if _write_invitation_expiry is not None and confirmations and not router.routers:
+        database = router.db_for_write(Confirmation)
+        connection = connections[database]
+        if (
+            connection.vendor == "postgresql"
+            and connection.in_atomic_block
+            and all(
+                is_exact_runtime_type(confirmation, Confirmation)
+                and confirmation._state.db == database
+                and not confirmation._state.adding
+                for confirmation in confirmations
+            )
+        ):
+            with transaction.atomic(using=database, savepoint=False), connection.cursor() as cursor:
+                _write_invitation_expiry(
+                    cursor, [confirmation.id for confirmation in confirmations], expiry
+                )
+            return
+
+    Confirmation.objects.bulk_update(confirmations, ["expiry_date"])
+
+
+def revoke_invites_generated_by_user(user_profile: UserProfile) -> None:
+    confirmations = get_valid_invite_confirmations_generated_by_user(user_profile)
+    _expire_invitation_confirmations(confirmations, timezone_now())
+    if confirmations:
         notify_invites_changed(realm=user_profile.realm)

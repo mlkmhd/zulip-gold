@@ -10643,6 +10643,17 @@ Django appends the referrer when needed and sends the event after commit.
 Custom routers, model initialization hooks and other databases use Django.
 Unset the flag and restart Django to roll back.
 
+### Stage invitation expiry on user deactivation
+
+Set `ZULIP_RUST_DEACTIVATED_USER_INVITATION_EXPIRY=1` on Django with the
+`python` extension exporting `DEACTIVATED_USER_INVITATION_EXPIRY_API`.
+Django selects the valid email and reusable invitation confirmations and
+sets their expiry time. Rust writes that timestamp for the selected IDs
+inside the deactivation transaction. Django sends the invitation change
+event after commit when the selection is nonempty.
+Custom routers, other databases and calls outside a transaction use Django.
+Unset the flag and restart Django to roll back.
+
 ### Stage invitation send counts
 
 Set `ZULIP_RUST_INVITE_COUNT_WRITE=1` on Django with the `python` extension

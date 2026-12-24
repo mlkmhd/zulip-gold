@@ -1077,6 +1077,23 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn expire_invitation_confirmations(
+        cursor: &Bound<'_, PyAny>,
+        confirmation_ids: &Bound<'_, PyList>,
+        expiry: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "UPDATE zulip.confirmation_confirmation
+                 SET expiry_date = %s WHERE id = ANY(%s::bigint[])",
+                (expiry, confirmation_ids),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn increment_invite_count(
         cursor: &Bound<'_, PyAny>,
         realm_id: i32,
@@ -1391,6 +1408,7 @@ mod _zulip_backend {
         module.add("INVITE_COUNT_READ_API", 1)?;
         module.add("INVITE_COUNT_WRITE_API", 1)?;
         module.add("INVITATION_AUDIENCE_READ_API", 1)?;
+        module.add("DEACTIVATED_USER_INVITATION_EXPIRY_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;
