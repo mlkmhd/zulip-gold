@@ -100,7 +100,10 @@ from zerver.lib.native_backend import is_exact_runtime_type, load_native_contrac
 from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rate_limiting
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
-from zerver.lib.rust_external_auth import try_insert_external_auth_ids
+from zerver.lib.rust_external_auth import (
+    get_external_auth_linked_email,
+    try_insert_external_auth_ids,
+)
 from zerver.lib.rust_find_account import get_login_account_locations
 from zerver.lib.rust_oauth_start import try_authorization_url
 from zerver.lib.rust_oauth_state import try_generate_state, try_validate_state
@@ -831,11 +834,9 @@ def get_and_sync_user_profile_by_external_auth_id(
     email lookup and create the ExternalAuthID record.
     """
     try:
-        user_profile: UserProfile | None = ExternalAuthID.objects.get(
-            external_auth_method_name=external_auth_method_name,
-            external_auth_id=external_auth_id,
-            realm=realm,
-        ).user
+        linked_email = get_external_auth_linked_email(
+            realm, external_auth_method_name, external_auth_id
+        )
     except ExternalAuthID.DoesNotExist:
         user_profile = common_get_active_user(email, realm, return_data)
         if user_profile is None:
@@ -871,13 +872,9 @@ def get_and_sync_user_profile_by_external_auth_id(
             )
         return user_profile
 
-    assert user_profile is not None
-    # We found a user with the matching external_auth_id. Now we need to do a seemingly redundant
-    # re-fetching via common_get_active_user - as that's the core function for securely fetching
-    # a user for login, in authentication contexts. It's responsible for the relevant security
-    # checks (such as the account being active) - we don't attempt to duplicate these checks
-    # here independently.
-    user_profile = common_get_active_user(user_profile.delivery_email, realm, return_data)
+    # The link supplies an email. The normal login lookup still checks
+    # account and organization state before we sync the user's email.
+    user_profile = common_get_active_user(linked_email, realm, return_data)
     if user_profile is None:
         return None
 

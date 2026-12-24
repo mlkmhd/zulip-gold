@@ -4551,6 +4551,7 @@ class SAMLAuthBackendTest(SocialAuthBaseWithSyncAttrTest):
         self.assertEqual(data["email"], new_email)
         hamlet.refresh_from_db()
         self.assertEqual(hamlet.delivery_email, new_email)
+        self.assertEqual(ExternalAuthID.objects.get(user=hamlet).id, external_auth_ids[0].id)
 
         self.assertIn("has mismatched email. Syncing:", m.output[0])
 

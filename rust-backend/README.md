@@ -10269,6 +10269,18 @@ format. Both consumers can read keys written by either path. Explicit tokens,
 custom key formats and other Redis writes use the Django pipeline. Unset the
 write switch and restart Django to roll back.
 
+### Stage external authentication identity lookups
+
+Set `ZULIP_RUST_EXTERNAL_AUTH_ID_READ=1` on Django with the `python`
+extension exporting `EXTERNAL_AUTH_ID_READ_API`. Rust reads the linked
+account's delivery email in one query scoped to the organization,
+provider and external identifier. Django still decides whether that
+account may log in, handles email changes, and checks whether a new
+identity can be linked when no record exists.
+
+Custom routers, model initialization hooks, ambiguous records and other
+databases use Django. Unset the flag and restart Django to roll back.
+
 ### Stage external authentication identity writes
 
 Set `ZULIP_RUST_EXTERNAL_AUTH_ID_WRITE=1` on Django with the `python`

@@ -1346,6 +1346,28 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_external_auth_linked_email(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        method: &str,
+        external_id: &str,
+    ) -> PyResult<Vec<(Option<String>,)>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT profile.delivery_email FROM zulip.zerver_externalauthid AS link
+                 LEFT JOIN zulip.zerver_userprofile AS profile
+                    ON profile.id = link.user_id AND profile.realm_id = link.realm_id
+                 WHERE link.realm_id = %s AND link.external_auth_method_name = %s
+                   AND link.external_auth_id = %s
+                 LIMIT 2",
+                (realm_id, method, external_id),
+            ),
+        )?;
+        cursor.call_method0("fetchall")?.extract()
+    }
+
+    #[pyfunction]
     fn insert_external_auth_ids(
         cursor: &Bound<'_, PyAny>,
         user_id: i32,
@@ -1989,6 +2011,7 @@ mod _zulip_backend {
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("REALM_SIGNUP_COMPLETION_WRITE_API", 1)?;
         module.add("EXTERNAL_AUTH_ID_WRITE_API", 1)?;
+        module.add("EXTERNAL_AUTH_ID_READ_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_WRITE_API", 1)?;

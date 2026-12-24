@@ -19,6 +19,47 @@ _insert: Callable[[CursorWrapper, int, int, list[str], list[str], list[datetime]
     if getattr(_backend, _contract, None) == 1
     else None
 )
+_read_flag = "ZULIP_RUST_EXTERNAL_AUTH_ID_READ"
+_read_contract = "EXTERNAL_AUTH_ID_READ_API"
+_read_backend = (
+    load_native_contract(_read_flag, _read_contract) if environ.get(_read_flag) == "1" else None
+)
+_read: Callable[[CursorWrapper, int, str, str], list[tuple[str | None]]] | None = (
+    getattr(_read_backend, "read_external_auth_linked_email", None)
+    if getattr(_read_backend, _read_contract, None) == 1
+    else None
+)
+
+
+def get_external_auth_linked_email(realm: Realm, method: str, external_id: str) -> str:
+    if (
+        _read is not None
+        and is_exact_runtime_type(realm, Realm)
+        and not realm._state.adding
+        and is_exact_runtime_type(method, str)
+        and is_exact_runtime_type(external_id, str)
+        and not router.routers
+        and not any(
+            signal.has_listeners(model)
+            for signal in (pre_init, post_init)
+            for model in (ExternalAuthID, UserProfile)
+        )
+    ):
+        database = router.db_for_read(ExternalAuthID)
+        connection = connections[database]
+        if connection.vendor == "postgresql" and realm._state.db == database:
+            with connection.cursor() as cursor:
+                rows = _read(cursor, realm.id, method, external_id)
+            if not rows:
+                raise ExternalAuthID.DoesNotExist("ExternalAuthID matching query does not exist.")
+            if len(rows) == 1:
+                (linked_email,) = rows[0]
+                if linked_email is not None:
+                    return linked_email
+
+    return ExternalAuthID.objects.get(
+        realm=realm, external_auth_method_name=method, external_auth_id=external_id
+    ).user.delivery_email
 
 
 def try_insert_external_auth_ids(
