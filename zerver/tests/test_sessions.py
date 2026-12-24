@@ -126,6 +126,48 @@ class TestCachedSessionPersistence(TransactionTestCase):
         await cache.adelete(cache_key)
         self.assertEqual(await DjangoSessionStore(store.session_key).aget("value"), "second")
 
+    async def test_native_async_key_reservation_retries_database_and_cache_collisions(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        self.addCleanup(store.delete)
+        await store.aset("value", "retain on rotation")
+        await store.asave()
+        old_key = store.session_key
+        cache_only, expired, available = "c" * 32, "d" * 32, "e" * 32
+        cached_key = store.cache_key_prefix + cache_only
+        await store._cache.aset(cached_key, {"value": "cache only"})
+        self.addCleanup(store._cache.delete, cached_key)
+        await Session.objects.acreate(
+            session_key=expired,
+            session_data="preserve expired row",
+            expire_date=timezone_now() - timedelta(days=1),
+        )
+
+        with (
+            mock.patch.object(safe_session_cached_db, "_save_async_sessions", True),
+            mock.patch.object(safe_session_cached_db, "_reserve_session_key", True),
+            mock.patch(
+                "django.contrib.sessions.backends.base.get_random_string",
+                side_effect=[cache_only, expired, available],
+            ),
+            mock.patch.object(store, "aexists", wraps=store.aexists) as exists,
+            mock.patch.object(
+                safe_session_cached_db,
+                "_save_session_native",
+                wraps=safe_session_cached_db._save_session_native,
+            ) as save,
+        ):
+            await store.acycle_key()
+            exists.assert_not_awaited()
+            self.assertEqual([call.args[1] for call in save.call_args_list], [expired, available])
+
+        self.assertEqual(store.session_key, available)
+        self.assertFalse(await Session.objects.filter(session_key=old_key).aexists())
+        self.assertEqual(
+            (await Session.objects.aget(session_key=expired)).session_data, "preserve expired row"
+        )
+        self.assertEqual(await store._cache.aget(cached_key), {"value": "cache only"})
+        self.assertEqual(await DjangoSessionStore(available).aget("value"), "retain on rotation")
+
     def test_create_update_and_rotate_session(self) -> None:
         store = safe_session_cached_db.SessionStore()
         self.addCleanup(store.delete)

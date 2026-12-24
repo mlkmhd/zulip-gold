@@ -205,15 +205,18 @@ class SessionStore(CachedDbSessionStore):
                 return session
         return await super()._aget_session_from_db()
 
+    def _can_reserve_session_key(self) -> bool:
+        return (
+            _reserve_session_key
+            and _save_session_native is not None
+            and self._can_save_native()
+            and not router.routers
+            and connections[DEFAULT_DB_ALIAS].get_autocommit()
+        )
+
     @override
     def create(self) -> None:
-        if (
-            not _reserve_session_key
-            or _save_session_native is None
-            or not self._can_save_native()
-            or router.routers
-            or not connections[DEFAULT_DB_ALIAS].get_autocommit()
-        ):
+        if not self._can_reserve_session_key():
             super().create()
             return
 
@@ -226,6 +229,30 @@ class SessionStore(CachedDbSessionStore):
             self._session_key = key
             try:
                 self.save(must_create=True)
+            except CreateError:
+                continue
+            self.modified = True
+            return
+
+    @override
+    async def acreate(self) -> None:
+        if (
+            not _save_async_sessions
+            or not _reserve_session_key
+            or _save_session_native is None
+            or type(self) is not SessionStore
+            or not await sync_to_async(self._can_reserve_session_key, thread_sensitive=True)()
+        ):
+            await super().acreate()
+            return
+
+        while True:
+            key = session_base.get_random_string(32, session_base.VALID_KEY_CHARS)
+            if await self._cache.ahas_key(self.cache_key_prefix + key):
+                continue
+            self._session_key = key
+            try:
+                await self.asave(must_create=True)
             except CreateError:
                 continue
             self.modified = True

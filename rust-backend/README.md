@@ -10664,9 +10664,14 @@ Django generates candidates and checks the session cache. The existing
 Rust persistence insert reserves each candidate in PostgreSQL and a key
 collision retries with a fresh candidate. This saves the separate database
 existence check. Rotation continues to write the replacement before deleting
-the old session. Custom stores, routers and save hooks use Django's
-reservation path. Unset the reservation switch and restart Django to roll
-back while retaining the other session switches.
+the old session. With `ZULIP_RUST_SESSION_ASYNC_PERSISTENCE=1`, asynchronous
+creation and rotation also use the Rust insert to reserve the key. The
+async path checks for occupied keys with Django's async cache API and uses
+Django's reservation path inside an existing database transaction.
+
+Custom stores, routers and save hooks use Django's reservation path. Unset
+the reservation switch and restart Django to roll back while retaining the
+other session switches.
 
 ### Stage cached session decoding
 
