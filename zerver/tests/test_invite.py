@@ -52,7 +52,7 @@ from zerver.actions.streams import do_change_stream_group_based_setting
 from zerver.actions.user_groups import check_add_user_group, do_change_user_group_permission_setting
 from zerver.actions.user_settings import do_change_full_name
 from zerver.actions.users import change_user_is_active
-from zerver.lib import email_validation, rust_signup
+from zerver.lib import email_validation, rust_signup, send_email
 from zerver.lib.create_user import create_user
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.send_email import queue_scheduled_emails
@@ -2785,6 +2785,47 @@ class InvitationsTestCase(InviteUserBase):
         prereg_user.refresh_from_db()
         self.assertEqual(prereg_user.status, confirmation_settings.STATUS_REVOKED)
         self.assertTrue(Confirmation.objects.filter(id=confirmation.id).exists())
+
+    def test_native_revoke_clears_only_matching_invitation_reminders(self) -> None:
+        native_clear = send_email._clear_invitation_reminders
+        if native_clear is None:
+            self.skipTest("Rust invitation reminder cleanup is disabled")
+        self.login("hamlet")
+        email = self.nonreg_email("alice")
+        self.assert_json_success(self.invite(email, ["Denmark"]))
+        preregistration = PreregistrationUser.objects.get(email=email)
+        other_realm = get_realm("lear")
+        now = timezone_now()
+        reminder = ScheduledEmail.objects.create(
+            address=email.swapcase(),
+            realm=other_realm,
+            scheduled_timestamp=now,
+            type=ScheduledEmail.INVITATION_REMINDER,
+            data="{}",
+        )
+        reminder.users.add(self.lear_user("king"))
+        unrelated = ScheduledEmail.objects.create(
+            address=email,
+            realm=other_realm,
+            scheduled_timestamp=now,
+            type=ScheduledEmail.WELCOME,
+            data="{}",
+        )
+
+        with patch.object(send_email, "_clear_invitation_reminders", wraps=native_clear) as clear:
+            self.assert_json_success(self.client_delete(f"/json/invites/{preregistration.id}"))
+            clear.assert_called_once()
+
+        self.assertFalse(
+            ScheduledEmail.objects.filter(
+                address__iexact=email,
+                type=ScheduledEmail.INVITATION_REMINDER,
+            ).exists()
+        )
+        self.assertFalse(
+            ScheduledEmail.users.through.objects.filter(scheduledemail_id=reminder.id).exists()
+        )
+        self.assertTrue(ScheduledEmail.objects.filter(id=unrelated.id).exists())
 
     def test_delete_multiuse_invite(self) -> None:
         """

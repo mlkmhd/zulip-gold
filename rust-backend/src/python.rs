@@ -818,6 +818,39 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn clear_invitation_reminders(
+        cursor: &Bound<'_, PyAny>,
+        email: &Bound<'_, PyString>,
+        reminder_type: i16,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT id FROM zulip.zerver_scheduledemail
+                 WHERE type = %s AND UPPER(address::text) = UPPER(%s)
+                 ORDER BY id FOR UPDATE",
+                (reminder_type, email),
+            ),
+        )?;
+        let rows: Vec<(i64,)> = cursor.call_method0("fetchall")?.extract()?;
+        if !rows.is_empty() {
+            // Read recipient rows after taking the email locks, with a fresh statement snapshot.
+            let ids = PyList::new(cursor.py(), rows.into_iter().map(|(id,)| id))?;
+            cursor.call_method1(
+                "execute",
+                (
+                    "WITH recipients AS (
+                        DELETE FROM zulip.zerver_scheduledemail_users WHERE scheduledemail_id = ANY(%s::bigint[])
+                     )
+                     DELETE FROM zulip.zerver_scheduledemail WHERE id = ANY(%s::bigint[])",
+                    (&ids, &ids),
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    #[pyfunction]
     fn insert_multiuse_invitation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -1284,6 +1317,7 @@ mod _zulip_backend {
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;
+        module.add("INVITATION_REMINDER_CLEAR_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;

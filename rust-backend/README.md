@@ -10593,6 +10593,17 @@ validates recipients and permissions, creates the confirmation and runs
 the existing email and notification flow. Custom routers, model save hooks
 and relationship hooks use Django. Unset the flag and restart Django to roll back.
 
+### Stage invitation reminder cleanup
+
+Set `ZULIP_RUST_INVITATION_REMINDER_CLEAR=1` on Django with the `python`
+extension exporting `INVITATION_REMINDER_CLEAR_API`. Rust clears pending
+invitation reminders and their recipient rows on the existing Django
+connection. It locks matching reminders before deleting them and their
+recipient rows. The lookup is by address
+across organizations and matches only the invitation reminder type.
+Custom routers, delete hooks, custom relations and other databases use
+Django. Unset the flag and restart Django to roll back.
+
 ### Stage multi-use invitation writes
 
 Set `ZULIP_RUST_MULTIUSE_INVITATION_WRITE=1` on Django with the `python`

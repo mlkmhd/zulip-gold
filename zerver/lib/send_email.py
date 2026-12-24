@@ -23,9 +23,12 @@ from django.core.mail import EmailMultiAlternatives, get_connection
 from django.core.mail.backends.base import BaseEmailBackend
 from django.core.mail.message import sanitize_address
 from django.core.management import CommandError
-from django.db import transaction
+from django.db import connections, router, transaction
+from django.db.backends.utils import CursorWrapper
 from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models.deletion import get_candidate_relations_to_delete
 from django.db.models.functions import Lower
+from django.db.models.signals import post_delete, pre_delete
 from django.http import HttpRequest
 from django.template import loader
 from django.utils.timezone import now as timezone_now
@@ -34,7 +37,7 @@ from django.utils.translation import override as override_language
 
 from confirmation.models import generate_key
 from zerver.lib.logging_util import log_to_file
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.native_smtp import send_smtp
 from zerver.lib.queue import queue_event_on_commit
 from zerver.models import Realm, RealmAuditLog, ScheduledEmail, UserProfile
@@ -536,9 +539,55 @@ def send_email_to_users_with_billing_access_and_realm_owners(
     )
 
 
+_reminder_clear_flag = "ZULIP_RUST_INVITATION_REMINDER_CLEAR"
+_reminder_clear_contract = "INVITATION_REMINDER_CLEAR_API"
+_reminder_clear_backend = (
+    load_native_contract(_reminder_clear_flag, _reminder_clear_contract)
+    if os.environ.get(_reminder_clear_flag) == "1"
+    else None
+)
+_clear_invitation_reminders: Callable[[CursorWrapper, str, int], None] | None = (
+    getattr(_reminder_clear_backend, "clear_invitation_reminders", None)
+    if getattr(_reminder_clear_backend, _reminder_clear_contract, None) == 1
+    else None
+)
+
+
+def _can_clear_invitation_reminders_natively() -> bool:
+    through = ScheduledEmail.users.through
+    # The native delete handles the recipient table. Let Django collect custom relations.
+    return (
+        not router.routers
+        and not ScheduledEmail._meta.private_fields
+        and not through._meta.private_fields
+        and all(
+            relation.related_model is through
+            for relation in get_candidate_relations_to_delete(ScheduledEmail._meta)
+        )
+        and not any(get_candidate_relations_to_delete(through._meta))
+        and not any(
+            signal.has_listeners(model)
+            for signal in (pre_delete, post_delete)
+            for model in (ScheduledEmail, through)
+        )
+    )
+
+
 def clear_scheduled_invitation_emails(email: str) -> None:
     """Unlike most scheduled emails, invitation emails don't have an
     existing user object to key off of, so we filter by address here."""
+    if (
+        _clear_invitation_reminders is not None
+        and is_exact_runtime_type(email, str)
+        and _can_clear_invitation_reminders_natively()
+    ):
+        database = router.db_for_write(ScheduledEmail)
+        connection = connections[database]
+        if connection.vendor == "postgresql":
+            with transaction.atomic(using=database, savepoint=False), connection.cursor() as cursor:
+                _clear_invitation_reminders(cursor, email, ScheduledEmail.INVITATION_REMINDER)
+            return
+
     items = ScheduledEmail.objects.filter(
         address__iexact=email, type=ScheduledEmail.INVITATION_REMINDER
     )
