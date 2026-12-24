@@ -870,8 +870,24 @@ async fn read(
         }
         Resource::Group => read_group(&*database, &policy, id).await,
     };
-    let Ok(Some(body)) = body else {
-        return fallback();
+    let body = match body {
+        Ok(Some(body)) => body,
+        Ok(None)
+            if method == Method::GET
+                && matches!(
+                    resource_is_missing(&*database, &policy, resource, id).await,
+                    Ok(true)
+                ) =>
+        {
+            log_read(&path, &policy);
+            return scim_error(
+                StatusCode::NOT_FOUND,
+                format!("Resource {id} not found"),
+                &headers,
+                "Accept-Language",
+            );
+        }
+        _ => return fallback(),
     };
     if method == Method::DELETE {
         eprintln!(
@@ -902,6 +918,44 @@ struct ScimError {
     schemas: [&'static str; 1],
     detail: String,
     status: u16,
+}
+
+async fn resource_is_missing(
+    database: &impl GenericClient,
+    policy: &Policy,
+    resource: Resource,
+    id: i64,
+) -> Result<bool, tokio_postgres::Error> {
+    // A read can also return no body for a resource that Rust cannot represent.
+    // Check existence without those representation limits before returning 404.
+    let resource_query = match resource {
+        Resource::User => {
+            "SELECT 1 FROM zulip.zerver_userprofile
+             WHERE id = $4::bigint AND realm_id = realm.id AND NOT is_bot"
+        }
+        Resource::Group => {
+            "SELECT 1 FROM zulip.zerver_namedusergroup AS named
+             JOIN zulip.zerver_usergroup AS base ON base.id = named.usergroup_ptr_id
+             WHERE base.id = $4 AND base.realm_id = realm.id AND NOT named.deactivated"
+        }
+    };
+    let query = format!(
+        "SELECT NOT EXISTS ({resource_query}) FROM zulip.zerver_realm AS realm
+         WHERE realm.id = $1 AND realm.uuid::text = $2 AND realm.string_id = $3
+               AND NOT realm.deactivated"
+    );
+    let row = database
+        .query_opt(
+            &query,
+            &[
+                &policy.realm_id,
+                &policy.realm_uuid,
+                &policy.realm_subdomain,
+                &id,
+            ],
+        )
+        .await?;
+    row.map_or(Ok(false), |row| row.try_get(0))
 }
 
 async fn reject_group_delete(
@@ -958,6 +1012,10 @@ async fn reject_group_delete(
         "SCIM rejected DELETE {path} scim-client:{:?}:realm:{}",
         policy.client_name, policy.realm_id
     );
+    scim_error(status, detail, headers, vary)
+}
+
+fn scim_error(status: StatusCode, detail: String, headers: &HeaderMap, vary: &str) -> Response {
     let mut response = respond(
         json(&ScimError {
             schemas: [ERROR_SCHEMA],
@@ -1408,6 +1466,31 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn missing_resource_response_matches_django_scim() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT_LANGUAGE, HeaderValue::from_static("fa"));
+        let response = scim_error(
+            StatusCode::NOT_FOUND,
+            "Resource 42 not found".to_owned(),
+            &headers,
+            "Accept-Language",
+        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/scim+json"
+        );
+        assert_eq!(response.headers()[header::CONTENT_LANGUAGE], "fa");
+        assert_eq!(response.headers()[header::VARY], "Accept-Language");
+        assert!(!response.headers().contains_key(header::LOCATION));
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            body.as_ref(),
+            br#"{"schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"], "detail": "Resource 42 not found", "status": 404}"#
+        );
+    }
+
     #[test]
     fn credentials_are_scoped_to_the_configured_host() {
         let policy = policy();
@@ -1778,7 +1861,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(row.get::<_, Vec<i32>>("members"), [1, 2]);
+        tx.execute(
+            "UPDATE zulip.zerver_userprofile SET role = 700 WHERE id = 1",
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(
+            read_user(&tx, &settings, 1, location)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for (resource, id, expected) in [
+            (Resource::User, 1, false),
+            (Resource::User, 2, false),
+            (Resource::User, 3, true),
+            (Resource::User, 4, true),
+            (Resource::User, 42, true),
+            (Resource::Group, 2, true),
+            (Resource::Group, 3, true),
+            (Resource::Group, 4, false),
+            (Resource::Group, 5, true),
+            (Resource::Group, 42, true),
+            (Resource::Group, 3_000_000_001, false),
+        ] {
+            assert_eq!(
+                resource_is_missing(&tx, &settings, resource, id)
+                    .await
+                    .unwrap(),
+                expected,
+                "{} {id}",
+                resource.path(),
+            );
+        }
         settings.realm_uuid = "ea7d0f7d-8375-43d6-9dbb-ec0592b67361".to_owned();
+        for resource in [Resource::User, Resource::Group] {
+            assert!(
+                !resource_is_missing(&tx, &settings, resource, 42)
+                    .await
+                    .unwrap()
+            );
+        }
         assert!(
             read_user(&tx, &settings, 1, location)
                 .await

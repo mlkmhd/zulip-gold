@@ -9829,8 +9829,11 @@ user filters. Rust accepts SearchRequest documents up to 4,096 bytes with
 from the query string as it does in Django. The response includes the
 canonical search URL in `Location`.
 
-Django handles HEAD, group search, other filter expressions, custom
-profile field mappings, and authentication and lookup errors.
+For individual GET requests, Rust returns the standard SCIM 404 when an
+authorized lookup confirms that the user or group is absent from the
+current organization. Bot accounts and deactivated groups are outside the
+lookup scope. Django handles HEAD, group search, other filter expressions,
+custom profile field mappings, and authorization or database failures.
 Disable the nginx includes before changing Django's SCIM configuration,
 export the updated policy, and re-enable the includes. Rust reads atomic
 policy replacements without a restart. Remove both nginx includes to roll back.
