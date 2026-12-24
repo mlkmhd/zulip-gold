@@ -42,23 +42,7 @@ DOCUMENTATION_REDIRECTS = (
 # List of category slugs at the time of changing the URL scheme to have
 # `/category` be appended before the category slug. This list does not
 # need to change with changing categories.
-INTEGRATION_CATEGORY_SLUGS = [
-    "bots",
-    "communication",
-    "continuous-integration",
-    "customer-support",
-    "deployment",
-    "entertainment",
-    "financial",
-    "hr",
-    "marketing",
-    "meta-integration",
-    "misc",
-    "monitoring",
-    "productivity",
-    "project-management",
-    "version-control",
-]
+INTEGRATION_CATEGORY_SLUGS: list[str] = _documentation_redirects["integration_categories"]
 
 
 def get_integration_category_redirects() -> list[URLRedirect]:

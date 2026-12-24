@@ -10059,11 +10059,16 @@ customized requests and authenticated visits go to Django. Remove both
 ### Stage legacy documentation redirects
 
 Django and Rust share `zerver/lib/documentation_redirects.json` for the
-permanent redirects from old API and policy URLs. Include
+permanent redirects from old API, policy and integration category URLs. Include
 `documentation-redirects-map.conf` and `documentation-redirects-routes.conf`
 in the isolated nginx vhost, matching the Django-allowed host. The map
-selects the listed anonymous GET and HEAD requests. Rust returns the
-configured destination and discards the original query string.
+selects the listed anonymous GET and HEAD requests. Load the routes include
+before `public-articles-routes.conf` when using both. Rust discards query
+strings for API and policy redirects. It preserves supported query strings
+for integration category redirects and `/integrations/doc/<name>` with or
+without the trailing slash. The proxy selects literal ASCII integration names.
+It uses an internal listener path so that public article routing can stay
+enabled when rolling back these redirects.
 
 Django serves the documentation articles and handles session-bearing
 requests. Add new paths to the staging map when routing them through Rust.

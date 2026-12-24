@@ -4,6 +4,23 @@
         "/api/incoming-webhooks-overview": "https://zulip.readthedocs.io/en/latest/webhooks/incoming-webhooks-overview.html",
         "/api/incoming-webhooks-walkthrough": "https://zulip.readthedocs.io/en/latest/webhooks/incoming-webhooks-walkthrough.html"
     },
+    "integration_categories": [
+        "bots",
+        "communication",
+        "continuous-integration",
+        "customer-support",
+        "deployment",
+        "entertainment",
+        "financial",
+        "hr",
+        "marketing",
+        "meta-integration",
+        "misc",
+        "monitoring",
+        "productivity",
+        "project-management",
+        "version-control"
+    ],
     "policies": {
         "/privacy/": "/policies/privacy",
         "/terms/": "/policies/terms"

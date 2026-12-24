@@ -2102,12 +2102,13 @@ pub async fn router_with_user_reads(
 }
 
 fn compatibility_router(locales: locale::Locales) -> Router {
-    let mut routes = Router::new()
+    Router::new()
         .route("/compatibility", get(compatibility::get))
         .route(doc_permalinks::PATH, get(doc_permalinks::redirect))
-        .route(remote_sso_start::PATH, get(remote_sso_start::redirect));
-    for path in doc_permalinks::LEGACY_PATHS {
-        routes = routes.route(path, get(doc_permalinks::legacy_redirect));
-    }
-    routes.with_state(locales)
+        .route(remote_sso_start::PATH, get(remote_sso_start::redirect))
+        .nest(
+            doc_permalinks::LEGACY_PREFIX,
+            doc_permalinks::legacy_router(),
+        )
+        .with_state(locales)
 }
