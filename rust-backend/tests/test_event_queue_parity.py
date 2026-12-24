@@ -112,6 +112,10 @@ class FixtureJsonableError(Exception):
     pass
 
 
+class FixtureRemoteEventStorage:
+    pass
+
+
 def load_bridge(
     *,
     enabled: bool,
@@ -151,6 +155,9 @@ def load_queue(source: Path, bridge: QueueBridge, access_client: object = None) 
         Any=object,
         copy=SimpleNamespace(deepcopy=deepcopy),
         native_event_queue=bridge,
+        # This fixture compares in-process storage implementations.
+        RemoteEventStorage=FixtureRemoteEventStorage,
+        restore_remote_storage=lambda _snapshot: None,
         JsonableError=FixtureJsonableError,
         access_client_descriptor=access_client,
         logging=logging,
