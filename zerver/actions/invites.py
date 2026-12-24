@@ -12,6 +12,7 @@ from django.db import connections, router, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.utils import CursorWrapper
 from django.db.models import Q, QuerySet, Sum
+from django.db.models.signals import m2m_changed, post_save, pre_save
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 from zxcvbn import zxcvbn
@@ -33,7 +34,7 @@ from zerver.lib.email_validation import (
 )
 from zerver.lib.exceptions import InvitationError
 from zerver.lib.invites import notify_invites_changed
-from zerver.lib.native_backend import load_native_contract
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.send_email import FromAddress, clear_scheduled_invitation_emails, send_future_email
 from zerver.lib.timestamp import datetime_to_timestamp
@@ -67,6 +68,18 @@ _recent_realm_invite_count: Callable[[CursorWrapper, int, datetime], int] | None
 _recent_new_realm_invite_count: Callable[[CursorWrapper, datetime, int, datetime], int] | None = (
     getattr(_invite_count_backend, "count_new_realm_invites", None)
     if getattr(_invite_count_backend, _invite_count_contract, None) == 1
+    else None
+)
+_preregistration_write_flag = "ZULIP_RUST_INVITATION_PREREGISTRATION_WRITE"
+_preregistration_write_contract = "INVITATION_PREREGISTRATION_WRITE_API"
+_preregistration_write_backend = (
+    load_native_contract(_preregistration_write_flag, _preregistration_write_contract)
+    if environ.get(_preregistration_write_flag) == "1"
+    else None
+)
+_write_invitation_preregistration: Callable[[CursorWrapper, dict[str, object]], int] | None = (
+    getattr(_preregistration_write_backend, "insert_invitation_preregistration", None)
+    if getattr(_preregistration_write_backend, _preregistration_write_contract, None) == 1
     else None
 )
 
@@ -240,6 +253,74 @@ def check_invite_limit(realm: Realm, num_invitees: int) -> None:
             )
 
 
+def _try_write_invitation_preregistration(
+    prereg_user: PreregistrationUser,
+    streams: Collection[Stream],
+    user_groups: Collection[NamedUserGroup],
+) -> bool:
+    if (
+        _write_invitation_preregistration is None
+        or prereg_user.id is not None
+        or prereg_user.realm_id is None
+        or prereg_user.referred_by_id is None
+        or router.routers
+        or pre_save.has_listeners(PreregistrationUser)
+        or post_save.has_listeners(PreregistrationUser)
+        or m2m_changed.has_listeners(PreregistrationUser.streams.through)
+        or m2m_changed.has_listeners(PreregistrationUser.groups.through)
+        or type(streams) not in (list, tuple)
+        or type(user_groups) not in (list, tuple)
+    ):
+        return False
+
+    database = router.db_for_write(PreregistrationUser, instance=prereg_user)
+    connection = connections[database]
+    if (
+        connection.vendor != "postgresql"
+        or not connection.in_atomic_block
+        or prereg_user._state.db != database
+    ):
+        return False
+    if not all(
+        is_exact_runtime_type(stream, Stream) and stream.id is not None for stream in streams
+    ):
+        return False
+    if not all(
+        is_exact_runtime_type(group, NamedUserGroup) and group.id is not None
+        for group in user_groups
+    ):
+        return False
+
+    invited_at = PreregistrationUser._meta.get_field("invited_at").pre_save(prereg_user, add=True)
+    fields = {
+        "email": prereg_user.email,
+        "full_name": prereg_user.full_name,
+        "full_name_validated": prereg_user.full_name_validated,
+        "referred_by": prereg_user.referred_by_id,
+        "notify_referrer_on_join": prereg_user.notify_referrer_on_join,
+        "invited_at": invited_at,
+        "realm_creation": prereg_user.realm_creation,
+        "welcome_text": prereg_user.welcome_message_custom_text,
+        "password_required": prereg_user.password_required,
+        "status": prereg_user.status,
+        "realm": prereg_user.realm_id,
+        "role": prereg_user.invited_as,
+        "multiuse_invite": prereg_user.multiuse_invite_id,
+        "created_user": prereg_user.created_user_id,
+        "include_defaults": prereg_user.include_realm_default_subscriptions,
+        "is_realm_importer": prereg_user.is_realm_importer,
+        "external_auth_method_name": prereg_user.external_auth_method_name,
+        "external_auth_id": prereg_user.external_auth_id,
+        "streams": [stream.id for stream in streams],
+        "groups": [group.id for group in user_groups],
+    }
+    with transaction.mark_for_rollback_on_error(using=database), connection.cursor() as cursor:
+        prereg_user.id = _write_invitation_preregistration(cursor, fields)
+    prereg_user._state.adding = False
+    prereg_user._state.db = database
+    return True
+
+
 @transaction.atomic(durable=True)
 def do_invite_users(
     user_profile: UserProfile,
@@ -344,11 +425,12 @@ def do_invite_users(
             notify_referrer_on_join=notify_referrer_on_join,
             welcome_message_custom_text=welcome_message_custom_text,
         )
-        prereg_user.save()
-        stream_ids = [stream.id for stream in streams]
-        prereg_user.streams.set(stream_ids)
-        groups_ids = [user_group.id for user_group in user_groups]
-        prereg_user.groups.set(groups_ids)
+        if not _try_write_invitation_preregistration(prereg_user, streams, user_groups):
+            prereg_user.save()
+            stream_ids = [stream.id for stream in streams]
+            prereg_user.streams.set(stream_ids)
+            group_ids = [group.id for group in user_groups]
+            prereg_user.groups.set(group_ids)
 
         confirmation = create_confirmation_object(
             prereg_user, Confirmation.INVITATION, validity_in_minutes=invite_expires_in_minutes

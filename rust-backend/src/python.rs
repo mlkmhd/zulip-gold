@@ -778,6 +778,46 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_invitation_preregistration(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<i64> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH preregistration AS (
+                    INSERT INTO zulip.zerver_preregistrationuser
+                        (email, full_name, full_name_validated, referred_by_id,
+                         notify_referrer_on_join, invited_at, realm_creation, welcome_message_custom_text,
+                         password_required, status, realm_id, invited_as, multiuse_invite_id,
+                         created_user_id, include_realm_default_subscriptions, is_realm_importer,
+                         external_auth_method_name, external_auth_id)
+                    VALUES (%(email)s, %(full_name)s, %(full_name_validated)s, %(referred_by)s,
+                            %(notify_referrer_on_join)s, %(invited_at)s, %(realm_creation)s, %(welcome_text)s,
+                            %(password_required)s, %(status)s, %(realm)s, %(role)s, %(multiuse_invite)s,
+                            %(created_user)s, %(include_defaults)s, %(is_realm_importer)s,
+                            %(external_auth_method_name)s, %(external_auth_id)s)
+                    RETURNING id
+                 ), channels AS (
+                    INSERT INTO zulip.zerver_preregistrationuser_streams
+                        (preregistrationuser_id, stream_id)
+                    SELECT DISTINCT preregistration.id, channel_id
+                    FROM preregistration CROSS JOIN unnest(%(streams)s::bigint[]) AS channel_id
+                 ), user_groups AS (
+                    INSERT INTO zulip.zerver_preregistrationuser_groups
+                        (preregistrationuser_id, namedusergroup_id)
+                    SELECT DISTINCT preregistration.id, group_id
+                    FROM preregistration CROSS JOIN unnest(%(groups)s::bigint[]) AS group_id
+                 )
+                 SELECT id FROM preregistration",
+                fields,
+            ),
+        )?;
+        let (id,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(id)
+    }
+
+    #[pyfunction]
     fn insert_invitation_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyTuple>,
@@ -1210,6 +1250,7 @@ mod _zulip_backend {
         module.add("EXISTING_EMAIL_BATCH_READ_API", 1)?;
         module.add("INVITE_COUNT_READ_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
+        module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;

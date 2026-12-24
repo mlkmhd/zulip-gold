@@ -10583,6 +10583,16 @@ applies the plus-address rule and handles disposable email checks.
 Custom routers and other databases use Django. Unset the flag and restart
 Django to roll back.
 
+### Stage invitation preregistration writes
+
+Set `ZULIP_RUST_INVITATION_PREREGISTRATION_WRITE=1` on Django with the
+`python` extension exporting `INVITATION_PREREGISTRATION_WRITE_API`.
+Rust inserts the invitation's preregistration row, channels and groups in
+one PostgreSQL statement within Django's invitation transaction. Django
+validates recipients and permissions, creates the confirmation and runs
+the existing email and notification flow. Custom routers, model save hooks
+and relationship hooks use Django. Unset the flag and restart Django to roll back.
+
 ### Stage invitation confirmation writes
 
 Set `ZULIP_RUST_INVITATION_CONFIRMATION_WRITE=1` on Django with the `python`

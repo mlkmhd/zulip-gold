@@ -1531,6 +1531,30 @@ earl-test@zulip.com""",
         self.assertIsNone(multiuse_confirmation.expiry_date)
         self.check_sent_emails([invitee])
 
+    def test_native_invitation_preregistration_saves_channels_and_groups(self) -> None:
+        native_write = invites._write_invitation_preregistration
+        if native_write is None:
+            self.skipTest("Rust invitation preregistration writes are disabled")
+        self.login("iago")
+        inviter = self.example_user("iago")
+        group = check_add_user_group(inviter.realm, "test-invite-group", [], acting_user=inviter)
+        invitee = self.nonreg_email("alice")
+
+        with patch.object(
+            invites, "_write_invitation_preregistration", wraps=native_write
+        ) as write:
+            response = self.invite(f"Alice Example <{invitee}>", ["Denmark"], group_ids=[group.id])
+            self.assert_json_success(response)
+            write.assert_called_once()
+
+        preregistration = PreregistrationUser.objects.get(email=invitee)
+        self.assertEqual(preregistration.full_name, "Alice Example")
+        self.assertEqual(preregistration.referred_by, inviter)
+        self.assertEqual(list(preregistration.streams.values_list("name", flat=True)), ["Denmark"])
+        self.assertEqual(list(preregistration.groups.values_list("id", flat=True)), [group.id])
+        self.assertTrue(find_key_by_email(invitee))
+        self.check_sent_emails([invitee])
+
     @override_settings(
         OPEN_REALM_CREATION=True,
         INVITES_DEFAULT_REALM_DAILY_MAX=20,
