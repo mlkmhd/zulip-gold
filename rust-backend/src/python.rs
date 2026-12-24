@@ -971,6 +971,24 @@ mod _zulip_backend {
         key: &str,
         confirmation_types: Vec<i16>,
     ) -> PyResult<Bound<'py, PyAny>> {
+        read_confirmation_row(cursor, key, confirmation_types, true)
+    }
+
+    #[pyfunction]
+    fn read_unsubscribe_confirmation<'py>(
+        cursor: &Bound<'py, PyAny>,
+        key: &str,
+        confirmation_types: Vec<i16>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        read_confirmation_row(cursor, key, confirmation_types, false)
+    }
+
+    fn read_confirmation_row<'py>(
+        cursor: &Bound<'py, PyAny>,
+        key: &str,
+        confirmation_types: Vec<i16>,
+        require_single_object_confirmation: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
         cursor.call_method1(
             "execute",
             (
@@ -983,12 +1001,12 @@ mod _zulip_backend {
                  FROM matching m
                  JOIN zulip.django_content_type content_type ON content_type.id = m.content_type_id
                  WHERE content_type.app_label = 'zerver' AND (SELECT count(*) FROM matching) = 1
-                   AND NOT EXISTS (
+                   AND (NOT %s OR NOT EXISTS (
                        SELECT 1 FROM zulip.confirmation_confirmation other
                        WHERE other.content_type_id = m.content_type_id
                          AND other.object_id = m.object_id AND other.id <> m.id
-                   )",
-                (key, confirmation_types),
+                   ))",
+                (key, confirmation_types, require_single_object_confirmation),
             ),
         )?;
         cursor.call_method0("fetchone")
@@ -1467,6 +1485,7 @@ mod _zulip_backend {
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("SIGNUP_CONFIRMATION_READ_API", 1)?;
+        module.add("UNSUBSCRIBE_CONFIRMATION_READ_API", 1)?;
         module.add("FIND_ACCOUNT_MATCHES_API", 1)?;
         module.add("LOGIN_ACCOUNT_LOCATIONS_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;

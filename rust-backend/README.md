@@ -10384,6 +10384,16 @@ ambiguous keys, or several confirmation types use the Django lookup.
 Unset the flag and restart Django to roll back. Signup lookups have their own
 switch.
 
+### Stage email unsubscribe confirmation lookups
+
+Set `ZULIP_RUST_UNSUBSCRIBE_CONFIRMATION_READ=1` on Django with the `python`
+extension exporting `UNSUBSCRIBE_CONFIRMATION_READ_API`. Rust reads metadata
+for the requested one-click unsubscribe link on PostgreSQL, including when
+the user has other confirmation links. Django loads the user, checks expiry,
+updates the email setting or scheduled mail, and renders the response.
+Custom routers, confirmation initialization hooks and unsupported keys use
+the ORM. Unset the flag and restart Django to roll back.
+
 ### Stage initial account membership and audit writes
 
 Set `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` on Django with the `python`

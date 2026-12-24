@@ -20,6 +20,7 @@ from django.urls import reverse
 from django.utils import translation
 from django.utils.timezone import now as timezone_now
 
+from confirmation import models as confirmation_models
 from confirmation import settings as confirmation_settings
 from confirmation.models import Confirmation, create_confirmation_link, one_click_unsubscribe_link
 from zerver.actions.create_realm import do_change_realm_subdomain, do_create_realm
@@ -1321,6 +1322,33 @@ https://www.google.com/images/srpr/logo4w.png</a></p>"""
 
 
 class EmailUnsubscribeTests(ZulipTestCase):
+    def test_native_unsubscribe_with_multiple_confirmations(self) -> None:
+        native = confirmation_models._unsubscribe_read_native
+        if native is None:
+            self.skipTest("Rust unsubscribe confirmation reads are disabled")
+        user = self.example_user("hamlet")
+        user.enable_login_emails = True
+        user.enable_marketing_emails = True
+        user.save(update_fields=["enable_login_emails", "enable_marketing_emails"])
+        marketing_path = urlsplit(one_click_unsubscribe_link(user, "marketing")).path
+        login_path = urlsplit(one_click_unsubscribe_link(user, "login")).path
+        client = Client(enforce_csrf_checks=True)
+
+        with patch.object(confirmation_models, "_unsubscribe_read_native", wraps=native) as read:
+            result = client.post(marketing_path, {"List-Unsubscribe": "One-Click"})
+            self.assert_in_response("unsubscribed", result)
+            user.refresh_from_db()
+            self.assertFalse(user.enable_marketing_emails)
+            self.assertTrue(user.enable_login_emails)
+
+            for _ in range(2):
+                result = client.get(login_path)
+                self.assert_in_response("unsubscribed", result)
+            self.assertEqual(read.call_count, 3)
+
+        user.refresh_from_db()
+        self.assertFalse(user.enable_login_emails)
+
     def test_error_unsubscribe(self) -> None:
         # An invalid unsubscribe token "test123" produces an error.
         result = self.client_get("/accounts/unsubscribe/missed_messages/test123")

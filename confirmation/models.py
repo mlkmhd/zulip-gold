@@ -90,17 +90,26 @@ NativeConfirmationReader: TypeAlias = Callable[
 ConfirmationModel = TypeVar("ConfirmationModel", bound=models.Model)
 
 
-def load_confirmation_reader(flag: str) -> NativeConfirmationReader | None:
+def load_confirmation_reader(
+    flag: str,
+    *,
+    contract: str = "SIGNUP_CONFIRMATION_READ_API",
+    function: str = "read_signup_confirmation",
+) -> NativeConfirmationReader | None:
     if environ.get(flag) != "1":
         return None
-    contract = "SIGNUP_CONFIRMATION_READ_API"
     module = load_native_contract(flag, contract)
     if getattr(module, contract, None) != 1:
         return None
-    return getattr(module, "read_signup_confirmation", None)
+    return getattr(module, function, None)
 
 
 _account_read_native = load_confirmation_reader("ZULIP_RUST_ACCOUNT_CONFIRMATION_READ")
+_unsubscribe_read_native = load_confirmation_reader(
+    "ZULIP_RUST_UNSUBSCRIBE_CONFIRMATION_READ",
+    contract="UNSUBSCRIBE_CONFIRMATION_READ_API",
+    function="read_unsubscribe_confirmation",
+)
 _invitation_write_flag = "ZULIP_RUST_INVITATION_CONFIRMATION_WRITE"
 _invitation_write_contract = "INVITATION_CONFIRMATION_WRITE_API"
 _invitation_write_backend = (
@@ -189,14 +198,28 @@ def get_object_from_key(
     # Confirmation keys used to be 40 characters
     if len(confirmation_key) not in (24, 40):
         raise ConfirmationKeyError(ConfirmationKeyError.WRONG_LENGTH)
-    lookup = None
-    if _account_read_native is not None and len(confirmation_types) == 1:
+    lookup: tuple[ConfirmationObjT, int] | None = None
+    if len(confirmation_types) == 1:
         confirmation_type = confirmation_types[0]
-        model = _ACCOUNT_CONFIRMATION_MODELS.get(confirmation_type)
-        if model is not None:
-            lookup = try_read_native_confirmation(
-                _account_read_native, confirmation_key, {confirmation_type: model}
+        if (
+            confirmation_type == Confirmation.UNSUBSCRIBE
+            and _unsubscribe_read_native is not None
+            and not mark_object_used
+            and not any(
+                signal.has_listeners(model)
+                for model in (Confirmation, ContentType)
+                for signal in (pre_init, post_init)
             )
+        ):
+            lookup = try_read_native_confirmation(
+                _unsubscribe_read_native, confirmation_key, {Confirmation.UNSUBSCRIBE: UserProfile}
+            )
+        elif _account_read_native is not None:
+            account_model = _ACCOUNT_CONFIRMATION_MODELS.get(confirmation_type)
+            if account_model is not None:
+                lookup = try_read_native_confirmation(
+                    _account_read_native, confirmation_key, {confirmation_type: account_model}
+                )
 
     if lookup is None:
         try:
