@@ -551,9 +551,21 @@ _clear_invitation_reminders: Callable[[CursorWrapper, str, int], None] | None = 
     if getattr(_reminder_clear_backend, _reminder_clear_contract, None) == 1
     else None
 )
+_recipient_clear_flag = "ZULIP_RUST_SCHEDULED_EMAIL_RECIPIENT_CLEAR"
+_recipient_clear_contract = "SCHEDULED_EMAIL_RECIPIENT_CLEAR_API"
+_recipient_clear_backend = (
+    load_native_contract(_recipient_clear_flag, _recipient_clear_contract)
+    if os.environ.get(_recipient_clear_flag) == "1"
+    else None
+)
+_clear_scheduled_email_recipients: Callable[[CursorWrapper, list[int], int | None], None] | None = (
+    getattr(_recipient_clear_backend, "clear_scheduled_email_recipients", None)
+    if getattr(_recipient_clear_backend, _recipient_clear_contract, None) == 1
+    else None
+)
 
 
-def _can_clear_invitation_reminders_natively() -> bool:
+def _can_clear_scheduled_emails_natively() -> bool:
     through = ScheduledEmail.users.through
     # The native delete handles the recipient table. Let Django collect custom relations.
     return (
@@ -579,7 +591,7 @@ def clear_scheduled_invitation_emails(email: str) -> None:
     if (
         _clear_invitation_reminders is not None
         and is_exact_runtime_type(email, str)
-        and _can_clear_invitation_reminders_natively()
+        and _can_clear_scheduled_emails_natively()
     ):
         database = router.db_for_write(ScheduledEmail)
         connection = connections[database]
@@ -596,6 +608,26 @@ def clear_scheduled_invitation_emails(email: str) -> None:
 
 @transaction.atomic(savepoint=False)
 def clear_scheduled_emails(user_ids: list[int], email_type: int | None = None) -> None:
+    if (
+        _clear_scheduled_email_recipients is not None
+        and user_ids
+        and _can_clear_scheduled_emails_natively()
+        and all(
+            is_exact_runtime_type(user_id, int) and -(2**31) <= user_id < 2**31
+            for user_id in user_ids
+        )
+        and (
+            email_type is None
+            or (is_exact_runtime_type(email_type, int) and 0 <= email_type < 2**15)
+        )
+    ):
+        database = router.db_for_write(ScheduledEmail)
+        connection = connections[database]
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                _clear_scheduled_email_recipients(cursor, user_ids, email_type)
+            return
+
     # We need to obtain a FOR UPDATE lock on the selected rows to keep a concurrent
     # execution of this function (or something else) from deleting them before we access
     # the .users attribute.

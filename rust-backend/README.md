@@ -10394,6 +10394,16 @@ updates the email setting or scheduled mail, and renders the response.
 Custom routers, confirmation initialization hooks and unsupported keys use
 the ORM. Unset the flag and restart Django to roll back.
 
+### Stage scheduled email recipient cleanup
+
+Set `ZULIP_RUST_SCHEDULED_EMAIL_RECIPIENT_CLEAR=1` on Django with the `python`
+extension exporting `SCHEDULED_EMAIL_RECIPIENT_CLEAR_API`. The same cleanup
+serves welcome and digest email opt-outs and user deactivation. Rust locks
+the matching scheduled emails within Django's transaction, removes the
+selected recipients, and deletes only emails that have no recipients left.
+Custom routers, delete hooks, custom relations and other databases use
+Django. Unset the flag and restart Django to roll back.
+
 ### Stage initial account membership and audit writes
 
 Set `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` on Django with the `python`

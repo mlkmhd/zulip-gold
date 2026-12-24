@@ -64,6 +64,7 @@
 [ثبت انقضای دعوت هنگام غیرفعال‌سازی کاربر](README.md#stage-invitation-expiry-on-user-deactivation)،
 [خواندن پیوندهای تغییر ایمیل و فعال‌سازی دوبارهٔ سازمان](README.md#stage-email-change-and-organization-reactivation-confirmation-lookups)،
 [خواندن تأییدیهٔ لغو اشتراک ایمیل](README.md#stage-email-unsubscribe-confirmation-lookups)،
+[پاک‌سازی گیرندگان ایمیل‌های زمان‌بندی‌شده](README.md#stage-scheduled-email-recipient-cleanup)،
 [یافتن حساب‌ها در `/accounts/find/`](README.md#stage-account-discovery-lookups)،
 [عضویت و ممیزی اولیه هنگام ساخت حساب](README.md#stage-initial-account-membership-and-audit-writes)،
 [درج پروفایل هنگام ساخت حساب](README.md#stage-initial-account-profile-inserts)،

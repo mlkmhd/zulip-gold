@@ -2472,6 +2472,12 @@ class ActivateTest(ZulipTestCase):
         self.assertEqual(ScheduledEmail.objects.filter(users=hamlet).count(), 0)
         self.assertEqual(ScheduledEmail.objects.filter(users=iago).count(), 1)
 
+        clear_scheduled_emails([iago.id, iago.id], ScheduledEmail.DIGEST)
+        self.assertEqual(ScheduledEmail.objects.filter(users=iago).count(), 1)
+
+        clear_scheduled_emails([iago.id, iago.id], ScheduledEmail.WELCOME)
+        self.assertEqual(ScheduledEmail.objects.count(), 0)
+
     def test_deliver_scheduled_emails(self) -> None:
         iago = self.example_user("iago")
         hamlet = self.example_user("hamlet")

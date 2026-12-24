@@ -887,6 +887,56 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn clear_scheduled_email_recipients(
+        cursor: &Bound<'_, PyAny>,
+        user_ids: &Bound<'_, PyList>,
+        email_type: Option<i16>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT email.id FROM zulip.zerver_scheduledemail email
+                 WHERE (%s::smallint IS NULL OR email.type = %s)
+                   AND EXISTS (
+                       SELECT 1 FROM zulip.zerver_scheduledemail_users recipient
+                       WHERE recipient.scheduledemail_id = email.id
+                         AND recipient.userprofile_id = ANY(%s::integer[])
+                   )
+                 ORDER BY email.id FOR UPDATE",
+                (email_type, email_type, user_ids),
+            ),
+        )?;
+        let rows: Vec<(i64,)> = cursor.call_method0("fetchall")?.extract()?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+
+        let email_ids = PyList::new(cursor.py(), rows.into_iter().map(|(id,)| id))?;
+        cursor.call_method1(
+            "execute",
+            (
+                "DELETE FROM zulip.zerver_scheduledemail_users
+                 WHERE scheduledemail_id = ANY(%s::bigint[]) AND userprofile_id = ANY(%s::integer[])",
+                (&email_ids, user_ids),
+            ),
+        )?;
+        // Check for remaining recipients after the targeted rows have been deleted.
+        cursor.call_method1(
+            "execute",
+            (
+                "DELETE FROM zulip.zerver_scheduledemail email
+                 WHERE email.id = ANY(%s::bigint[])
+                   AND NOT EXISTS (
+                       SELECT 1 FROM zulip.zerver_scheduledemail_users recipient
+                       WHERE recipient.scheduledemail_id = email.id
+                   )",
+                (&email_ids,),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn insert_multiuse_invitation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -1476,6 +1526,7 @@ mod _zulip_backend {
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;
         module.add("INVITATION_REMINDER_CLEAR_API", 1)?;
+        module.add("SCHEDULED_EMAIL_RECIPIENT_CLEAR_API", 1)?;
         module.add("INVITATION_REVOCATION_WRITE_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
