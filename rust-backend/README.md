@@ -10100,9 +10100,17 @@ resolves these paths to the built-in redirects.
 
 The listener serves anonymous GET and HEAD requests on literal paths for
 the selected deployment. It uses the same fixed destinations as Django and
-discards the incoming query string. Localized URLs, authenticated requests
-and routes outside the selected deployment use Django. Remove both nginx
-includes to roll back routing.
+discards the incoming query string. Authenticated requests and routes outside
+the selected deployment use Django. Remove both nginx includes to roll back
+routing.
+
+In corporate mode, opt into localized paths with
+`ZULIP_RUST_DEPLOYMENT_REDIRECT_LANGUAGES` set to exact codes from Django's
+`LANGUAGES`, such as `fr,pt-br`. Load `localized-deployment-redirects-map.conf`
+and `localized-deployment-redirects-routes.conf` alongside the existing
+includes and set the same host and language codes there. The prefix selects
+the response language. The redirect destination uses Django's fixed URL.
+Remove the localized includes to restore Django handling of prefixed routes.
 
 The `deployment-redirects` CI job compares the response status, headers and
 body over loopback HTTP and nginx TLS against Django's `RedirectView`.

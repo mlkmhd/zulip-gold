@@ -1,4 +1,8 @@
-use std::{collections::HashMap, error::Error, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    sync::{Arc, LazyLock},
+};
 
 use axum::{
     Router,
@@ -58,12 +62,50 @@ pub(super) fn legacy_router() -> Router<Locales> {
     router
 }
 
-type DeploymentRedirect = Option<(HeaderValue, &'static HashMap<String, String>)>;
+struct DeploymentRedirect {
+    host: HeaderValue,
+    destinations: &'static HashMap<String, String>,
+    languages: HashSet<&'static str>,
+}
+
+impl DeploymentRedirect {
+    fn destination(
+        &self,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Option<(&'static str, &'static str, &'static str)> {
+        if let Some(location) = self.destinations.get(path) {
+            return Some((
+                location,
+                Locales::for_request(headers),
+                "Accept-Language, Cookie",
+            ));
+        }
+        let relative = path.strip_prefix('/')?;
+        let (prefix, _) = relative.split_once('/')?;
+        let language = *self.languages.get(prefix)?;
+        let location = self.destinations.get(relative.strip_prefix(language)?)?;
+        Some((location, language, "Cookie"))
+    }
+}
 
 pub fn deployment_redirect_router(
     canonical_origin: Option<&str>,
     deployment: Option<&str>,
+    languages: Option<&str>,
 ) -> Result<Router, Box<dyn Error>> {
+    if languages.is_some() && deployment != Some("corporate") {
+        return Err("Deployment redirect languages require corporate mode".into());
+    }
+    let languages = languages
+        .into_iter()
+        .flat_map(|list| list.split(','))
+        .map(|code| {
+            Locales::supported_language(code)
+                .filter(|&language| language == code)
+                .ok_or("Deployment redirects require exact Django language codes")
+        })
+        .collect::<Result<_, _>>()?;
     let policy = match (canonical_origin, deployment) {
         (None, None) => None,
         (Some(canonical), Some(mode)) => {
@@ -78,7 +120,11 @@ pub fn deployment_redirect_router(
                     return Err("Deployment redirects require corporate or self-hosted mode".into());
                 }
             };
-            Some((HeaderValue::from_str(host)?, redirects))
+            Some(Arc::new(DeploymentRedirect {
+                host: HeaderValue::from_str(host)?,
+                destinations: redirects,
+                languages,
+            }))
         }
         _ => return Err("Deployment redirects require both an origin and a mode".into()),
     };
@@ -91,14 +137,14 @@ pub fn deployment_redirect_router(
 }
 
 async fn deployment_redirect(
-    State(policy): State<DeploymentRedirect>,
+    State(policy): State<Option<Arc<DeploymentRedirect>>>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    if let Some((host, destinations)) = policy
+    if let Some(policy) = policy
         && matches!(method, Method::GET | Method::HEAD)
-        && headers.get(header::HOST) == Some(&host)
+        && headers.get(header::HOST) == Some(&policy.host)
         && headers.get_all(header::HOST).iter().nth(1).is_none()
         && anonymous(&headers)
         && !headers.contains_key(header::TRANSFER_ENCODING)
@@ -106,14 +152,9 @@ async fn deployment_redirect(
             .get(header::CONTENT_LENGTH)
             .is_none_or(|value| value == "0")
         && let Some(path) = uri.path().strip_prefix(DEPLOYMENT_PREFIX)
-        && let Some(location) = destinations.get(path)
+        && let Some((location, language, vary)) = policy.destination(path, &headers)
     {
-        return redirect_response(
-            StatusCode::MOVED_PERMANENTLY,
-            location,
-            &headers,
-            "Accept-Language, Cookie",
-        );
+        return redirect_response(StatusCode::MOVED_PERMANENTLY, location, language, vary);
     }
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -127,7 +168,12 @@ pub(super) async fn redirect(Path(id): Path<String>, uri: Uri, headers: HeaderMa
         && anonymous(&headers)
         && let Some(&location) = DESTINATIONS.get(id.as_str())
     {
-        return redirect_response(StatusCode::FOUND, location, &headers, "Accept-Language");
+        return redirect_response(
+            StatusCode::FOUND,
+            location,
+            Locales::for_request(&headers),
+            "Accept-Language",
+        );
     }
 
     (
@@ -142,7 +188,7 @@ async fn legacy_redirect(location: String, headers: HeaderMap) -> Response {
         return redirect_response(
             StatusCode::MOVED_PERMANENTLY,
             &location,
-            &headers,
+            Locales::for_request(&headers),
             "Accept-Language, Cookie",
         );
     }
@@ -191,18 +237,13 @@ fn anonymous(headers: &HeaderMap) -> bool {
     !headers.contains_key(header::COOKIE) && !headers.contains_key(header::AUTHORIZATION)
 }
 
-fn redirect_response(
-    status: StatusCode,
-    location: &str,
-    headers: &HeaderMap,
-    vary: &str,
-) -> Response {
+fn redirect_response(status: StatusCode, location: &str, language: &str, vary: &str) -> Response {
     (
         status,
         [
             (header::LOCATION, location),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
+            (header::CONTENT_LANGUAGE, language),
             (header::VARY, vary),
         ],
     )
@@ -212,6 +253,36 @@ fn redirect_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deployment_redirect_languages_require_an_explicit_corporate_configuration() {
+        let host = Some("https://zulip.testserver");
+        assert!(deployment_redirect_router(host, Some("corporate"), Some("fr,pt-br")).is_ok());
+        assert!(deployment_redirect_router(host, Some("corporate"), Some("fr,PT-BR")).is_err());
+        assert!(deployment_redirect_router(host, Some("self-hosted"), Some("fr")).is_err());
+    }
+
+    #[test]
+    fn localized_deployment_redirects_keep_the_fixed_destination() {
+        let policy = DeploymentRedirect {
+            host: HeaderValue::from_static("zulip.testserver"),
+            destinations: &LEGACY_REDIRECTS.corporate_landing,
+            languages: HashSet::from(["fr", "pt-br"]),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT_LANGUAGE, HeaderValue::from_static("fa"));
+        assert_eq!(
+            policy.destination("/pt-br/try-zulip/", &headers),
+            Some((
+                "https://chat.zulip.org/?show_try_zulip_modal",
+                "pt-br",
+                "Cookie"
+            ))
+        );
+        assert!(policy.destination("/fa/try-zulip/", &headers).is_none());
+        assert!(policy.destination("/fr/apps/", &headers).is_none());
+        assert!(policy.destination("/%66r/new-user/", &headers).is_none());
+    }
 
     #[tokio::test]
     async fn deployment_modes_select_their_own_redirects() {
@@ -235,7 +306,11 @@ mod tests {
             headers.insert(header::HOST, host.clone());
             let uri = format!("{DEPLOYMENT_PREFIX}{path}").parse().unwrap();
             let response = deployment_redirect(
-                State(Some((host.clone(), destinations))),
+                State(Some(Arc::new(DeploymentRedirect {
+                    host: host.clone(),
+                    destinations,
+                    languages: HashSet::new(),
+                }))),
                 Method::HEAD,
                 uri,
                 headers,

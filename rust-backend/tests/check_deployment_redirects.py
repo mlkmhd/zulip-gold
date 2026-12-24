@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from http.client import HTTPConnection, HTTPSConnection
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType
@@ -37,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = "zulip.testserver"
 INTERNAL = "/_zulip_rust/deployment-redirect"
 RESPONSE_HEADERS = ("Location", "Content-Type", "Content-Language", "Vary")
+LOCALIZED_LANGUAGES = ("fr", "pt-br")
 
 
 class QuietRequestHandler(WSGIRequestHandler):
@@ -156,13 +158,24 @@ def service(command: list[str], port: int, log_path: Path, env: dict[str, str]) 
 
 
 def nginx_config(
-    root: Path, tls_port: int, django_port: int, rust_port: int, *, pilot: bool
+    root: Path,
+    tls_port: int,
+    django_port: int,
+    rust_port: int,
+    *,
+    pilot: bool,
+    localized: bool = False,
 ) -> Path:
     source = ROOT / "rust-backend/staging/nginx"
     reference = f"proxy_set_header Host $http_host; proxy_pass http://127.0.0.1:{django_port};"
     maps, routes = "", ""
     if pilot:
-        maps = (source / "deployment-redirects-map.conf").read_text(encoding="utf-8")
+        configs = ["deployment-redirects"]
+        if localized:
+            configs.append("localized-deployment-redirects")
+        maps = "\n".join(
+            (source / f"{name}-map.conf").read_text(encoding="utf-8") for name in configs
+        )
         proxy_path = ROOT / "puppet/zulip/files/nginx/zulip-include-common/proxy"
         proxy = (
             proxy_path.read_text(encoding="utf-8")
@@ -171,8 +184,9 @@ def nginx_config(
             .replace("$x_proxy_misconfiguration", "0")
         )
         routes = (
-            (source / "deployment-redirects-routes.conf")
-            .read_text(encoding="utf-8")
+            "\n".join(
+                (source / f"{name}-routes.conf").read_text(encoding="utf-8") for name in configs
+            )
             .replace("include /etc/nginx/zulip-include/proxy;", proxy)
             .replace("include uwsgi_params;", reference)
             .replace("127.0.0.1:9997", f"127.0.0.1:{rust_port}")
@@ -240,29 +254,39 @@ def compare_redirects(
     rust_port: int,
     tls_port: int,
     tls: ssl.SSLContext,
+    prefixes: tuple[str, ...],
 ) -> int:
     cases = 0
-    for entry in redirects:
-        for language in ("en", "fr", "fa"):
-            for method in ("GET", "HEAD"):
-                for suffix in ("", "?source=x%2F&repeated=1&repeated=2"):
-                    route = entry.old_url + suffix
-                    expected = request(django_port, route, language=language, method=method)
-                    assert (expected.status, expected.body, expected.headers[0]) == (
-                        301,
-                        b"",
-                        entry.new_url,
-                    ), expected
-                    expected = replace(expected, django=False)
-                    direct = request(rust_port, INTERNAL + route, language=language, method=method)
-                    proxy = request(tls_port, route, language=language, method=method, tls=tls)
-                    assert direct == proxy == expected, (method, route, language, direct, proxy)
-                    cases += 2
+    for entry, prefix, language, method, suffix in product(
+        redirects,
+        prefixes,
+        ("en", "fr", "fa"),
+        ("GET", "HEAD"),
+        ("", "?source=x%2F&repeated=1&repeated=2"),
+    ):
+        route = prefix + entry.old_url + suffix
+        expected = request(django_port, route, language=language, method=method)
+        assert (expected.status, expected.body, expected.headers[0]) == (
+            301,
+            b"",
+            entry.new_url,
+        ), expected
+        expected = replace(expected, django=False)
+        direct = request(rust_port, INTERNAL + route, language=language, method=method)
+        proxy = request(tls_port, route, language=language, method=method, tls=tls)
+        assert direct == proxy == expected, (method, route, language, expected, direct, proxy)
+        cases += 2
     return cases
 
 
 def compare_fallbacks(
-    route: str, crossmode: str, django_port: int, tls_port: int, tls: ssl.SSLContext
+    route: str,
+    crossmode: str,
+    django_port: int,
+    tls_port: int,
+    tls: ssl.SSLContext,
+    *,
+    localized: bool,
 ) -> int:
     cases: list[tuple[str, str, dict[str, str]]] = [
         (crossmode, "GET", {}),
@@ -270,9 +294,17 @@ def compare_fallbacks(
         (route, "HEAD", {"Cookie": "django_language=fr"}),
         (route, "GET", {"Authorization": "fixture"}),
         (route, "GET", {"Host": "other.testserver"}),
-        ("/fr" + route, "GET", {}),
+        ("/fa" + route, "GET", {}),
         (f"/%{ord(route[1]):02x}{route[2:]}", "GET", {}),
     ]
+    if localized:
+        cases += [
+            ("/FR" + route, "GET", {}),
+            ("/fr/apps/", "GET", {}),
+            ("/pt-br" + route, "POST", {}),
+            ("/fr" + route, "GET", {"Cookie": "django_language=fa"}),
+            ("/fr" + route, "GET", {"Authorization": "fixture"}),
+        ]
     for fallback_path, method, headers in cases:
         expected = request(django_port, fallback_path, method=method, extra=headers)
         actual = request(tls_port, fallback_path, method=method, extra=headers, tls=tls)
@@ -291,27 +323,51 @@ def run(root: Path, binary: Path, nginx: str, openssl: str) -> None:
     ):
         with django_server(mode, redirects) as django_port:
             rust_port = unused_port()
+            localized = mode == "corporate"
             rust_command = [str(binary), f"127.0.0.1:{rust_port}"]
             pilot_env = {
                 **rust_env,
                 "ZULIP_RUST_DEPLOYMENT_REDIRECT_ORIGIN": f"https://{HOST}",
                 "ZULIP_RUST_DEPLOYMENT_REDIRECT_MODE": mode,
             }
+            if localized:
+                pilot_env["ZULIP_RUST_DEPLOYMENT_REDIRECT_LANGUAGES"] = ",".join(
+                    LOCALIZED_LANGUAGES
+                )
             with service(rust_command, rust_port, root / "rust.log", pilot_env):
                 tls_port = unused_port()
-                config = nginx_config(root, tls_port, django_port, rust_port, pilot=True)
+                config = nginx_config(
+                    root, tls_port, django_port, rust_port, pilot=True, localized=localized
+                )
                 proxy_command = [nginx, "-p", str(root), "-c", str(config)]
                 subprocess.run([*proxy_command, "-t"], check=True, env=env, timeout=10)
                 with service(proxy_command, tls_port, root / "nginx.log", env):
-                    parity = compare_redirects(redirects, django_port, rust_port, tls_port, tls)
+                    prefixes = (
+                        ("", *(f"/{code}" for code in LOCALIZED_LANGUAGES)) if localized else ("",)
+                    )
+                    parity = compare_redirects(
+                        redirects, django_port, rust_port, tls_port, tls, prefixes
+                    )
                     fallback = compare_fallbacks(
-                        redirects[0].old_url, crossmode, django_port, tls_port, tls
+                        redirects[0].old_url,
+                        crossmode,
+                        django_port,
+                        tls_port,
+                        tls,
+                        localized=localized,
                     )
                     print(f"{mode}: {parity} HTTP/TLS comparisons and {fallback} Django fallbacks")
 
+                route = redirects[0].old_url
+                if localized:
+                    nginx_config(root, tls_port, django_port, rust_port, pilot=True)
+                    with service(proxy_command, tls_port, root / "nginx.log", env):
+                        prefixed = f"/{LOCALIZED_LANGUAGES[0]}{route}"
+                        actual = request(tls_port, prefixed, tls=tls)
+                        assert actual.django and actual == request(django_port, prefixed)
+                        assert not request(tls_port, route, tls=tls).django
                 nginx_config(root, tls_port, django_port, rust_port, pilot=False)
                 with service(proxy_command, tls_port, root / "nginx.log", env):
-                    route = redirects[0].old_url
                     actual = request(tls_port, route, tls=tls)
                     assert actual.django and actual == request(django_port, route)
 
@@ -333,7 +389,12 @@ def main() -> None:
     settings.configure(
         SECRET_KEY="local-deployment-redirect-replay",
         ALLOWED_HOSTS=[".testserver"],
-        LANGUAGES=[("en", "English"), ("fr", "French"), ("fa", "Persian")],
+        LANGUAGES=[
+            ("en", "English"),
+            ("fr", "French"),
+            ("fa", "Persian"),
+            ("pt-br", "Portuguese (Brazil)"),
+        ],
         LANGUAGE_CODE="en",
         SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
         MIDDLEWARE=[
