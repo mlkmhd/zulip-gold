@@ -3,15 +3,17 @@
 __revision__ = "$Id: models.py 28 2009-10-22 15:03:02Z jarek.zgoda $"
 import secrets
 from base64 import b32encode
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
-from typing import TypeAlias, Union, cast
+from os import environ
+from typing import TypeAlias, TypeVar, Union, cast
 from urllib.parse import urljoin
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
-from django.db import models
+from django.db import connections, models, router
+from django.db.backends.utils import CursorWrapper
 from django.db.models import CASCADE
 from django.http import HttpRequest, HttpResponse
 from django.template.response import TemplateResponse
@@ -20,6 +22,7 @@ from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
 from confirmation import settings as confirmation_settings
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.types import UNSET, Unset
 from zerver.models import (
     EmailChangeStatus,
@@ -80,6 +83,71 @@ ZilencerConfirmationObjT: TypeAlias = Union[
 ]
 
 ConfirmationObjT: TypeAlias = NoZilencerConfirmationObjT | ZilencerConfirmationObjT
+NativeConfirmationReader: TypeAlias = Callable[
+    [CursorWrapper, str, list[int]], tuple[int, int, datetime | None, str] | None
+]
+ConfirmationModel = TypeVar("ConfirmationModel", bound=models.Model)
+
+
+def load_confirmation_reader(flag: str) -> NativeConfirmationReader | None:
+    if environ.get(flag) != "1":
+        return None
+    contract = "SIGNUP_CONFIRMATION_READ_API"
+    module = load_native_contract(flag, contract)
+    if getattr(module, contract, None) != 1:
+        return None
+    return getattr(module, "read_signup_confirmation", None)
+
+
+def try_read_native_confirmation(
+    read_native: NativeConfirmationReader | None,
+    key: str,
+    models_by_type: Mapping[int, type[ConfirmationModel]],
+) -> tuple[ConfirmationModel, int] | None:
+    if (
+        read_native is None
+        or router.routers
+        or not is_exact_runtime_type(key, str)
+        or len(key) not in (24, 40)
+        or not key.isascii()
+        or not key.isalnum()
+    ):
+        return None
+    database = router.db_for_read(Confirmation)
+    connection = connections[database]
+    if connection.vendor != "postgresql":
+        return None
+    with connection.cursor() as cursor:
+        lookup = read_native(cursor, key, list(models_by_type))
+    if lookup is None:
+        return None
+
+    object_id, confirmation_type, expiry_date, object_type = lookup
+    model = models_by_type.get(confirmation_type)
+    if model is None or object_type != model._meta.model_name:
+        return None
+    _check_confirmation_expiry(expiry_date)
+    try:
+        obj = model._base_manager.using(database).get(pk=object_id)
+    except model.DoesNotExist:
+        return None
+    return obj, confirmation_type
+
+
+def _check_confirmation_expiry(expiry_date: datetime | None) -> None:
+    if expiry_date is not None and timezone_now() > expiry_date:
+        raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
+
+
+def check_confirmation_status(obj: ConfirmationObjT, *, allow_used: bool = False) -> None:
+    forbidden_statuses = {confirmation_settings.STATUS_REVOKED}
+    if not allow_used:
+        forbidden_statuses.add(confirmation_settings.STATUS_USED)
+
+    if hasattr(obj, "status") and obj.status in forbidden_statuses:
+        # Confirmations where the object has the status attribute are one-time use
+        # and are marked after being revoked (or used).
+        raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
 
 
 def get_object_from_key(
@@ -110,21 +178,11 @@ def get_object_from_key(
         )
     except Confirmation.DoesNotExist:
         raise ConfirmationKeyError(ConfirmationKeyError.DOES_NOT_EXIST)
-
-    if confirmation.expiry_date is not None and timezone_now() > confirmation.expiry_date:
-        raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
-
+    _check_confirmation_expiry(confirmation.expiry_date)
     obj = confirmation.content_object
     assert obj is not None
 
-    forbidden_statuses = {confirmation_settings.STATUS_REVOKED}
-    if not allow_used:
-        forbidden_statuses.add(confirmation_settings.STATUS_USED)
-
-    if hasattr(obj, "status") and obj.status in forbidden_statuses:
-        # Confirmations where the object has the status attribute are one-time use
-        # and are marked after being revoked (or used).
-        raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
+    check_confirmation_status(obj, allow_used=allow_used)
 
     if mark_object_used:
         # MultiuseInvite objects do not use the STATUS_USED status, since they are

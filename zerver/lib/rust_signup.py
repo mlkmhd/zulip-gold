@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from datetime import datetime
 from os import environ
 from typing import TypeVar
 
@@ -11,11 +10,13 @@ from django.utils.timezone import now as timezone_now
 from confirmation import settings as confirmation_settings
 from confirmation.models import (
     Confirmation,
-    ConfirmationKeyError,
+    check_confirmation_status,
     confirmation_url,
     default_confirmation_expiry_date,
     generate_key,
     get_object_from_key,
+    load_confirmation_reader,
+    try_read_native_confirmation,
 )
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import (
@@ -45,18 +46,7 @@ _write_realm_native: Callable[[CursorWrapper, dict[str, object]], None] | None =
     if getattr(_module, "REALM_SIGNUP_CONFIRMATION_WRITE_API", None) == 1
     else None
 )
-_read_flag = "ZULIP_RUST_SIGNUP_CONFIRMATION_READ"
-_read_contract = "SIGNUP_CONFIRMATION_READ_API"
-_read_module = (
-    load_native_contract(_read_flag, _read_contract) if environ.get(_read_flag) == "1" else None
-)
-_read_native: (
-    Callable[[CursorWrapper, str, list[int]], tuple[int, int, datetime | None, str] | None] | None
-) = (
-    getattr(_read_module, "read_signup_confirmation", None)
-    if getattr(_read_module, _read_contract, None) == 1
-    else None
-)
+_read_native = load_confirmation_reader("ZULIP_RUST_SIGNUP_CONFIRMATION_READ")
 
 
 ConfirmationModel = TypeVar(
@@ -68,39 +58,10 @@ ConfirmationModel = TypeVar(
 def _try_read_confirmation(
     key: str, models: dict[int, type[ConfirmationModel]]
 ) -> tuple[ConfirmationModel, int] | None:
-    if (
-        _read_native is None
-        or router.routers
-        or not is_exact_runtime_type(key, str)
-        or len(key) not in (24, 40)
-        or not key.isascii()
-        or not key.isalnum()
-    ):
-        return None
-    database = router.db_for_read(Confirmation)
-    connection = connections[database]
-    if connection.vendor != "postgresql":
-        return None
-    with connection.cursor() as cursor:
-        lookup = _read_native(cursor, key, list(models))
-    if lookup is None:
-        return None
-    preregistration_id, confirmation_type, expiry_date, object_type = lookup
-    model = models.get(confirmation_type)
-    if model is None or object_type != model._meta.model_name:
-        return None
-    if expiry_date is not None and timezone_now() > expiry_date:
-        raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
-    try:
-        preregistration = model.objects.using(database).get(id=preregistration_id)
-    except model.DoesNotExist:
-        return None
-    if preregistration.status in (
-        confirmation_settings.STATUS_REVOKED,
-        confirmation_settings.STATUS_USED,
-    ):
-        raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
-    return preregistration, confirmation_type
+    lookup = try_read_native_confirmation(_read_native, key, models)
+    if lookup is not None:
+        check_confirmation_status(lookup[0])
+    return lookup
 
 
 def get_signup_preregistration_from_key(
