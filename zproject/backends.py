@@ -100,6 +100,7 @@ from zerver.lib.native_backend import is_exact_runtime_type, load_native_contrac
 from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rate_limiting
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
+from zerver.lib.rust_find_account import get_login_account_locations
 from zerver.lib.rust_oauth_start import try_authorization_url
 from zerver.lib.rust_oauth_state import try_generate_state, try_validate_state
 from zerver.lib.sessions import delete_user_sessions
@@ -319,13 +320,11 @@ def common_get_active_user(
         # check whether they might have an account in another realm,
         # and if so, provide a helpful error message via
         # `invalid_subdomain`.
-        if not UserProfile.objects.filter(delivery_email__iexact=email).exists():
-            return None
         if return_data is not None:
-            return_data["invalid_subdomain"] = True
-            return_data["matching_user_ids_in_different_realms"] = list(
-                UserProfile.objects.filter(delivery_email__iexact=email).values("realm_id", "id")
-            )
+            locations = get_login_account_locations(email)
+            if locations:
+                return_data["invalid_subdomain"] = True
+                return_data["matching_user_ids_in_different_realms"] = locations
         return None
     if not is_user_active(user_profile, return_data):
         return None

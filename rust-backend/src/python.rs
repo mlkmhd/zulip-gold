@@ -829,6 +829,23 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn find_login_account_locations<'py>(
+        cursor: &Bound<'py, PyAny>,
+        email: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT realm_id, id FROM zulip.zerver_userprofile
+                 WHERE UPPER(delivery_email::text) = UPPER(%s::text)
+                 ORDER BY id",
+                (email,),
+            ),
+        )?;
+        cursor.call_method0("fetchall")
+    }
+
+    #[pyfunction]
     fn password_reset_account_subdomains(
         cursor: &Bound<'_, PyAny>,
         email: &str,
@@ -981,6 +998,7 @@ mod _zulip_backend {
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("SIGNUP_CONFIRMATION_READ_API", 1)?;
         module.add("FIND_ACCOUNT_MATCHES_API", 1)?;
+        module.add("LOGIN_ACCOUNT_LOCATIONS_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;

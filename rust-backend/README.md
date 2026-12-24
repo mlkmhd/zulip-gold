@@ -10314,6 +10314,17 @@ account that supplies the delivery language when the address matches more
 than one organization. Custom database routers use the Django query.
 Unset the flag and restart Django to roll back.
 
+### Stage account location lookups for login hints
+
+Set `ZULIP_RUST_LOGIN_ACCOUNT_LOCATIONS=1` on Django with the `python`
+extension exporting `LOGIN_ACCOUNT_LOCATIONS_API`. When an authentication
+backend finds no account in the requested organization and asks for login
+hints, Rust reads the matching account IDs and organization IDs from
+PostgreSQL. Both paths use one query and return the results in account ID
+order. The password form logs those IDs and returns its generic
+credentials error. Custom database routers and other databases use
+Django. Unset the flag and restart Django to roll back.
+
 ### Stage email-change and organization reactivation confirmation lookups
 
 Set `ZULIP_RUST_ACCOUNT_CONFIRMATION_READ=1` on Django with the `python`

@@ -64,7 +64,7 @@ from zerver.actions.user_groups import (
 )
 from zerver.actions.user_settings import do_change_password, do_change_user_setting
 from zerver.actions.users import change_user_is_active, do_deactivate_user
-from zerver.lib import redis_utils, rust_jwt, rust_password_hasher
+from zerver.lib import redis_utils, rust_find_account, rust_jwt, rust_password_hasher
 from zerver.lib.avatar import avatar_url
 from zerver.lib.avatar_hash import user_avatar_path
 from zerver.lib.dev_ldap_directory import generate_dev_ldap_dir
@@ -330,6 +330,32 @@ class AuthBackendTest(ZulipTestCase):
                 return_data={},
             ),
         )
+
+    def test_native_login_hint_for_an_account_in_another_realm(self) -> None:
+        native_lookup = rust_find_account._find_login_locations
+        if native_lookup is None:
+            self.skipTest("Rust login account location lookup is disabled")
+        user = self.example_user("hamlet")
+        other_realm = get_realm("zephyr")
+        email = user.delivery_email.upper()
+        return_data: dict[str, object] = {}
+        with mock.patch.object(
+            rust_find_account, "_find_login_locations", wraps=native_lookup
+        ) as lookup:
+            self.assertIsNone(auth_backends.common_get_active_user(email, other_realm, return_data))
+            lookup.assert_called_once()
+            self.assertEqual(
+                return_data,
+                {
+                    "invalid_subdomain": True,
+                    "matching_user_ids_in_different_realms": [
+                        {"realm_id": user.realm_id, "id": user.id}
+                    ],
+                },
+            )
+            self.assertIsNone(auth_backends.common_get_active_user(email, other_realm))
+            self.assertEqual(auth_backends.common_get_active_user(email, user.realm), user)
+            lookup.assert_called_once()
 
     def test_email_auth_backend_empty_password(self) -> None:
         user_profile = self.example_user("hamlet")
