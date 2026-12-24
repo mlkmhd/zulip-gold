@@ -10695,9 +10695,15 @@ logout, session rotation and other single-session invalidations, Rust
 deletes the row by key from the default PostgreSQL connection. Django
 then invalidates the corresponding cache entry, including when the row
 was already absent. A database error leaves the cache entry untouched.
-Custom stores, routers, model initialization hooks, deletes that need
-Django's cascade or signal handling, and asynchronous deletes use
-Django's implementation. Unset the switch and restart Django to roll back.
+Also set `ZULIP_RUST_SESSION_ASYNC_DATABASE_DELETE=1` to use the same Rust
+delete for asynchronous logout and rotation. The delete runs on Django's
+thread-sensitive executor and the cache entry is cleared with Django's
+async cache API after the database operation succeeds.
+
+Custom stores, routers, model hooks and deletes that need Django's cascade
+or signal handling use the existing implementation. Asynchronous deletes
+inside a database transaction also use Django. Unset the relevant switch
+and restart Django to roll back.
 
 ### Stage delivery email writes
 

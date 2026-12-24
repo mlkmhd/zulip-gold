@@ -47,6 +47,7 @@ _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
 _database_delete_flag = "ZULIP_RUST_SESSION_DATABASE_DELETE"
 _read_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_READ") == "1"
+_delete_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_DELETE") == "1"
 _reserve_session_key = environ.get("ZULIP_RUST_SESSION_KEY_RESERVATION") == "1"
 _native_backend = (
     load_native_contract(_native_flag, "SESSION_ENCODING_API")
@@ -276,10 +277,7 @@ class SessionStore(CachedDbSessionStore):
             raise
         return True
 
-    @override
-    def delete(self, session_key: str | None = None) -> None:
-        assert not get_connection().in_atomic_block
-        key = self.session_key if session_key is None else session_key
+    def _try_delete_native_session(self, key: str | None) -> bool:
         delete_native = _delete_session_native
         if (
             delete_native is None
@@ -293,13 +291,34 @@ class SessionStore(CachedDbSessionStore):
                 self.model._default_manager.all()
             )
         ):
-            super().delete(session_key)
-            return
+            return False
 
         connection = connections[DEFAULT_DB_ALIAS]
         if connection.vendor != "postgresql" or not connection.get_autocommit():
-            super().delete(session_key)
-            return
+            return False
         with connection.cursor() as cursor:
             delete_native(cursor, key)
-        self._cache.delete(self.cache_key_prefix + key)
+        return True
+
+    @override
+    def delete(self, session_key: str | None = None) -> None:
+        assert not get_connection().in_atomic_block
+        key = self.session_key if session_key is None else session_key
+        if key is not None and self._try_delete_native_session(key):
+            self._cache.delete(self.cache_key_prefix + key)
+        else:
+            super().delete(session_key)
+
+    @override
+    async def adelete(self, session_key: str | None = None) -> None:
+        key = self.session_key if session_key is None else session_key
+        if (
+            _delete_async_sessions
+            and _delete_session_native is not None
+            and type(self) is SessionStore
+            and type(key) is str
+            and await sync_to_async(self._try_delete_native_session, thread_sensitive=True)(key)
+        ):
+            await self._cache.adelete(self.cache_key_prefix + key)
+        else:
+            await super().adelete(session_key)

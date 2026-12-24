@@ -277,6 +277,47 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
     "Rust session database delete is disabled",
 )
 class TestCachedSessionDatabaseDelete(TransactionTestCase):
+    async def test_native_async_delete_and_cache_invalidation(self) -> None:
+        store = DjangoSessionStore()
+        self.addCleanup(store.delete)
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        await store.aset("value", "فارسی")
+        await store.asave()
+        key = store.session_key
+        assert key is not None
+        cache_key = await store.acache_key()
+        native_store = safe_session_cached_db.SessionStore()
+
+        with (
+            mock.patch.object(safe_session_cached_db, "_delete_async_sessions", True),
+            mock.patch.object(
+                safe_session_cached_db, "_delete_session_native", side_effect=DatabaseError
+            ),
+            self.assertRaises(DatabaseError),
+        ):
+            await native_store.adelete(key)
+        self.assertTrue(await Session.objects.filter(session_key=key).aexists())
+        self.assertEqual(await cache.aget(cache_key), {"value": "فارسی"})
+
+        with (
+            mock.patch.object(safe_session_cached_db, "_delete_async_sessions", True),
+            mock.patch.object(
+                safe_session_cached_db,
+                "_delete_session_native",
+                wraps=safe_session_cached_db._delete_session_native,
+            ) as delete,
+        ):
+            await native_store.adelete()
+            delete.assert_not_called()
+            await native_store.adelete(key)
+            self.assertFalse(await Session.objects.filter(session_key=key).aexists())
+            self.assertIsNone(await cache.aget(cache_key))
+
+            await cache.aset(cache_key, {"value": "cache only"})
+            await native_store.adelete(key)
+            self.assertIsNone(await cache.aget(cache_key))
+            self.assertEqual(delete.call_count, 2)
+
     def test_native_delete_and_cache_invalidation(self) -> None:
         store = safe_session_cached_db.SessionStore()
         store["value"] = "فارسی"
