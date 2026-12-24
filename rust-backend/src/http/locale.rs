@@ -92,7 +92,7 @@ impl Locales {
         "en"
     }
 
-    fn supported_language(language: &str) -> Option<&'static str> {
+    pub(super) fn supported_language(language: &str) -> Option<&'static str> {
         let language = if language.len() > LANGUAGE_HEADER_LIMIT {
             language.get(..LANGUAGE_HEADER_LIMIT)?.rsplit_once('-')?.0
         } else {

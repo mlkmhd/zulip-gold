@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc};
+use std::{collections::HashSet, error::Error, sync::Arc};
 
 use axum::{
     Router,
@@ -30,6 +30,7 @@ struct BrowserRedirect {
     host: HeaderValue,
     subdomain: String,
     desktop_login_path: Option<String>,
+    languages: HashSet<String>,
 }
 
 pub async fn router(
@@ -48,6 +49,25 @@ pub async fn router_with_anonymous_desktop(
     subdomain: &str,
     desktop_login_path: Option<&str>,
 ) -> Result<Router, Box<dyn Error>> {
+    router_with_languages(
+        database,
+        session,
+        canonical_origin,
+        subdomain,
+        desktop_login_path,
+        None,
+    )
+    .await
+}
+
+pub async fn router_with_languages(
+    database: &str,
+    session: SessionConfig<'_>,
+    canonical_origin: &str,
+    subdomain: &str,
+    desktop_login_path: Option<&str>,
+    languages: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Browser redirects require an HTTPS origin".into());
     };
@@ -57,6 +77,17 @@ pub async fn router_with_anonymous_desktop(
     if desktop_login_path.is_some_and(|path| !anonymous_home_login_path(path)) {
         return Err("The anonymous desktop redirect requires a local login path".into());
     }
+    let languages = languages
+        .into_iter()
+        .flat_map(|list| list.split(','))
+        .map(|language| {
+            if Locales::supported_language(language) == Some(language) {
+                Ok(language.to_owned())
+            } else {
+                Err("Browser redirects require exact Django language codes")
+            }
+        })
+        .collect::<Result<_, _>>()?;
     let state = BrowserRedirect {
         database: Database::connect(database, true).await?,
         sessions: Sessions::new(session)?,
@@ -64,11 +95,15 @@ pub async fn router_with_anonymous_desktop(
         host: HeaderValue::from_str(host)?,
         subdomain: subdomain.to_owned(),
         desktop_login_path: desktop_login_path.map(str::to_owned),
+        languages,
     };
     Ok(Router::new()
         .route(LOGIN, get(redirect))
         .route(SHORT_LOGIN, get(redirect))
         .route(DESKTOP, get(redirect))
+        .route("/{language}/accounts/login/", get(redirect))
+        .route("/{language}/login/", get(redirect))
+        .route("/{language}/desktop_home/", get(redirect))
         .with_state(Arc::new(state)))
 }
 
@@ -89,7 +124,10 @@ async fn redirect(
     {
         return fallback();
     }
-    if uri.path() == DESKTOP
+    let Some((path, language)) = browser_path(uri.path(), &state.languages) else {
+        return fallback();
+    };
+    if path == DESKTOP
         && !headers.contains_key(header::COOKIE)
         && let Some(path) = &state.desktop_login_path
     {
@@ -106,12 +144,12 @@ async fn redirect(
             )
             .await;
         return if matches!(realm, Ok(Some(_))) {
-            redirect_response(&headers, &location)
+            redirect_response(&headers, language, &location)
         } else {
             fallback()
         };
     }
-    let Some(location) = destination(&uri, &state.origin) else {
+    let Some(location) = destination(path, &uri, &state.origin) else {
         return fallback();
     };
     let Ok(SessionLookup::User(user, _)) = state.sessions.lookup(&state.database, &headers).await
@@ -127,17 +165,35 @@ async fn redirect(
         user.id,
         user.subdomain
     );
-    redirect_response(&headers, &location)
+    redirect_response(&headers, language, &location)
 }
 
-fn redirect_response(headers: &HeaderMap, location: &str) -> Response {
+fn browser_path<'a>(
+    path: &'a str,
+    languages: &HashSet<String>,
+) -> Option<(&'a str, Option<&'a str>)> {
+    if matches!(path, DESKTOP | LOGIN | SHORT_LOGIN) {
+        return Some((path, None));
+    }
+    let tail = path.strip_prefix('/')?;
+    let (language, _) = tail.split_once('/')?;
+    let path = tail.strip_prefix(language)?;
+    (languages.contains(language) && matches!(path, DESKTOP | LOGIN | SHORT_LOGIN))
+        .then_some((path, Some(language)))
+}
+
+fn redirect_response(headers: &HeaderMap, language: Option<&str>, location: &str) -> Response {
+    let (language, vary) = match language {
+        Some(code) => (code, "Cookie"),
+        None => (Locales::for_request(headers), "Accept-Language, Cookie"),
+    };
     (
         StatusCode::FOUND,
         [
             (header::LOCATION, location),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
-            (header::VARY, "Accept-Language, Cookie"),
+            (header::CONTENT_LANGUAGE, language),
+            (header::VARY, vary),
         ],
     )
         .into_response()
@@ -156,7 +212,7 @@ fn anonymous_desktop_destination(uri: &Uri, login_path: &str) -> Option<String> 
     let next = if query.is_some() {
         uri.path_and_query()?.as_str()
     } else {
-        DESKTOP
+        uri.path()
     };
     let encoded = form_urlencoded::Serializer::new(String::new())
         .append_pair("next", next)
@@ -167,9 +223,9 @@ fn anonymous_desktop_destination(uri: &Uri, login_path: &str) -> Option<String> 
     ))
 }
 
-fn destination(uri: &Uri, origin: &str) -> Option<String> {
+fn destination(path: &str, uri: &Uri, origin: &str) -> Option<String> {
     let form = Form::from_query(uri.query()).ok()?;
-    match uri.path() {
+    match path {
         DESKTOP => Some("/".to_owned()),
         LOGIN | SHORT_LOGIN if form.ignored_parameters(&["next"]).is_empty() => {
             let next = form.value("next").unwrap_or("/");
@@ -226,10 +282,37 @@ mod tests {
             ("/fr/accounts/login/", None),
         ] {
             assert_eq!(
-                destination(&request.parse().unwrap(), origin).as_deref(),
+                {
+                    let uri: Uri = request.parse().unwrap();
+                    destination(uri.path(), &uri, origin)
+                }
+                .as_deref(),
                 expected,
                 "{request}"
             );
         }
+    }
+
+    #[test]
+    fn localized_redirects_use_only_enabled_literal_prefixes() {
+        let languages = HashSet::from(["fr".to_owned(), "pt-br".to_owned()]);
+        for (path, expected) in [
+            ("/fr/accounts/login/", Some((LOGIN, Some("fr")))),
+            ("/pt-br/desktop_home/", Some((DESKTOP, Some("pt-br")))),
+            ("/fr/login/", Some((SHORT_LOGIN, Some("fr")))),
+            (LOGIN, Some((LOGIN, None))),
+            ("/de/login/", None),
+            ("/fr-CA/login/", None),
+            ("/%66r/login/", None),
+            ("/fr/login", None),
+            ("/fr/api/", None),
+        ] {
+            assert_eq!(browser_path(path, &languages), expected);
+        }
+        let uri = "/fr/desktop_home/?x=a+b&y=%2F".parse().unwrap();
+        assert_eq!(
+            anonymous_desktop_destination(&uri, LOGIN).as_deref(),
+            Some("/accounts/login/?next=/fr/desktop_home/%3Fx%3Da%2Bb%26y%3D%252F")
+        );
     }
 }

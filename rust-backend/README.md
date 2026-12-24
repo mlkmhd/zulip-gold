@@ -10377,10 +10377,24 @@ GET and HEAD on `/login/`, `/accounts/login/` and `/desktop_home/` for an active
 human user with a matching read-only session lookup. The sign-in page
 redirect supports an omitted or empty `next`, simple local paths, query
 strings and app fragments. Django handles other values, unauthenticated
-requests and localized path prefixes.
+requests and localized path prefixes outside the opt-in below.
 
 Remove the two nginx includes to roll back or before enabling 2FA or
 changing the organization's authentication configuration.
+
+### Stage localized browser redirects
+
+With browser redirects configured, set `ZULIP_RUST_BROWSER_REDIRECT_LANGUAGES`
+to a comma-separated list of exact codes from the deployment's Django
+`LANGUAGES`, such as `fr,pt-br`. Include `localized-browser-redirect-map.conf`
+and `localized-browser-redirect-routes.conf` alongside the browser redirect
+includes. Set the same host and language codes in the nginx files.
+
+Rust selects the response language from the URL prefix. It handles the
+signed-in redirects for the same three paths and preserves the prefix in
+the anonymous desktop `next` value when that pilot is enabled. Requests
+with prefixes outside the configured list or unsupported session or
+query data use Django. Remove both localized includes to roll back.
 
 ### Stage anonymous desktop sign-in
 
