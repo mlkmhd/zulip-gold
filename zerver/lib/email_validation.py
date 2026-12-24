@@ -31,6 +31,18 @@ _read_existing_email: Callable[[CursorWrapper, int, str], list[tuple[str, bool, 
     if getattr(_backend, _contract, None) == 1
     else None
 )
+_domains_flag = "ZULIP_RUST_SIGNUP_EMAIL_DOMAINS"
+_domains_contract = "SIGNUP_EMAIL_DOMAINS_API"
+_domains_backend = (
+    load_native_contract(_domains_flag, _domains_contract)
+    if environ.get(_domains_flag) == "1"
+    else None
+)
+_read_signup_domains: Callable[[CursorWrapper, int], Callable[[str], bool]] | None = (
+    getattr(_domains_backend, "read_signup_email_domains", None)
+    if getattr(_domains_backend, _domains_contract, None) == 1
+    else None
+)
 
 
 def validate_is_not_disposable(email: str) -> None:
@@ -43,6 +55,37 @@ def validate_is_not_disposable(email: str) -> None:
         raise DisposableEmailError
 
 
+def _realm_email_domain_checker(realm: Realm) -> Callable[[str], bool]:
+    # Capture the rules once so callers can check several addresses with one read.
+    if (
+        _read_signup_domains is not None
+        and is_exact_runtime_type(realm, Realm)
+        and realm.id is not None
+        and not router.routers
+    ):
+        connection = connections[router.db_for_read(RealmDomain)]
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                return _read_signup_domains(cursor, realm.id)
+
+    rows = list(RealmDomain.objects.filter(realm=realm).values("allow_subdomains", "domain"))
+
+    allowed_domains = {r["domain"] for r in rows}
+
+    allowed_subdomains = {r["domain"] for r in rows if r["allow_subdomains"]}
+
+    def allows(domain: str) -> bool:
+        if domain in allowed_domains:
+            return True
+        while domain:
+            _subdomain, _sep, domain = domain.partition(".")
+            if domain in allowed_subdomains:
+                return True
+        return False
+
+    return allows
+
+
 def get_realm_email_validator(realm: Realm) -> Callable[[str], None]:
     if not realm.emails_restricted_to_domains:
         # Should we also do '+' check for non-restricted realms?
@@ -52,23 +95,7 @@ def get_realm_email_validator(realm: Realm) -> Callable[[str], None]:
         # allow any email through
         return lambda email: None
 
-    """
-    RESTRICTIVE REALMS:
-
-    Some realms only allow emails within a set
-    of domains that are configured in RealmDomain.
-
-    We get the set of domains up front so that
-    folks can validate multiple emails without
-    multiple round trips to the database.
-    """
-
-    query = RealmDomain.objects.filter(realm=realm)
-    rows = list(query.values("allow_subdomains", "domain"))
-
-    allowed_domains = {r["domain"] for r in rows}
-
-    allowed_subdomains = {r["domain"] for r in rows if r["allow_subdomains"]}
+    allows_domain = _realm_email_domain_checker(realm)
 
     def validate(email: str) -> None:
         """
@@ -81,17 +108,8 @@ def get_realm_email_validator(realm: Realm) -> Callable[[str], None]:
         if "+" in address.username:
             raise EmailContainsPlusError
 
-        domain = address.domain.lower()
-
-        if domain in allowed_domains:
-            return
-
-        while len(domain) > 0:
-            _subdomain, _sep, domain = domain.partition(".")
-            if domain in allowed_subdomains:
-                return
-
-        raise DomainNotAllowedForRealmError
+        if not allows_domain(address.domain.lower()):
+            raise DomainNotAllowedForRealmError
 
     return validate
 

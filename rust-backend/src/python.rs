@@ -71,6 +71,33 @@ type SerializationNode = (
     usize,
 );
 
+#[pyclass(frozen)]
+struct SignupEmailDomains {
+    domains: HashMap<Vec<u8>, bool>,
+}
+
+#[pymethods]
+impl SignupEmailDomains {
+    fn __call__(&self, domain: &Bound<'_, PyString>) -> PyResult<bool> {
+        let domain = python_string_bytes(domain)
+            .ok_or_else(|| PyValueError::new_err("Unable to read email domain"))?;
+        let mut suffix = domain.as_ref();
+        if self.domains.contains_key(suffix) {
+            return Ok(true);
+        }
+        while !suffix.is_empty() {
+            suffix = match suffix.iter().position(|&byte| byte == b'.') {
+                Some(separator) => &suffix[separator + 1..],
+                None => b"",
+            };
+            if self.domains.get(suffix) == Some(&true) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// Preserve exact-model gating, row order and the prepared-value fallback used by GET adapters.
 fn render_prepared_required_get_rows<'py>(
     queryset: &Bound<'py, PyAny>,
@@ -829,6 +856,29 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_signup_email_domains(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+    ) -> PyResult<SignupEmailDomains> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT domain, allow_subdomains FROM zulip.zerver_realmdomain WHERE realm_id = %s",
+                (realm_id,),
+            ),
+        )?;
+        let rows: Vec<(String, bool)> = cursor.call_method0("fetchall")?.extract()?;
+        let mut domains = HashMap::new();
+        for (domain, allow_subdomains) in rows {
+            domains
+                .entry(domain.into_bytes())
+                .and_modify(|allowed| *allowed |= allow_subdomains)
+                .or_insert(allow_subdomains);
+        }
+        Ok(SignupEmailDomains { domains })
+    }
+
+    #[pyfunction]
     fn find_existing_email_account<'py>(
         cursor: &Bound<'py, PyAny>,
         realm_id: i32,
@@ -1070,6 +1120,7 @@ mod _zulip_backend {
         module.add("REALM_REDIRECT_LOOKUP_API", 1)?;
         module.add("DEACTIVATION_NOTICE_READ_API", 1)?;
         module.add("EXISTING_EMAIL_READ_API", 1)?;
+        module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("OAUTH_SESSION_STATE_API", 1)?;

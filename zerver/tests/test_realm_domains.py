@@ -3,6 +3,7 @@ from base64 import b64encode
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import ANY, patch
 from urllib.parse import urlsplit
 
 import orjson
@@ -16,6 +17,7 @@ from typing_extensions import override
 from zerver.actions.create_realm import do_create_realm
 from zerver.actions.realm_domains import do_change_realm_domain, do_remove_realm_domain
 from zerver.actions.realm_settings import do_set_realm_property
+from zerver.lib import email_validation
 from zerver.lib.domains import validate_domain
 from zerver.lib.email_validation import email_allowed_for_realm
 from zerver.lib.test_classes import ZulipTestCase, ZulipTransactionTestCase
@@ -254,6 +256,23 @@ class RealmDomainTest(ZulipTestCase):
         email_allowed_for_realm("user@test2.test1.com", realm1)
         with self.assertRaises(DomainNotAllowedForRealmError):
             email_allowed_for_realm("user@test2.com", realm1)
+
+    def test_native_email_domain_checker_keeps_the_prepared_rules(self) -> None:
+        native_lookup = email_validation._read_signup_domains
+        if native_lookup is None:
+            self.skipTest("Rust signup email domain reads are disabled")
+        realm = do_create_realm("testrealm", "Test Realm", emails_restricted_to_domains=True)
+        realm_domain = RealmDomain.objects.create(realm=realm, domain="test1.com")
+
+        with patch.object(email_validation, "_read_signup_domains", wraps=native_lookup) as lookup:
+            validate = email_validation.get_realm_email_validator(realm)
+            do_change_realm_domain(realm_domain, True, acting_user=None)
+            validate("person@TEST1.COM")
+            with self.assertRaises(DomainNotAllowedForRealmError):
+                validate("person@nested.test1.com")
+            lookup.assert_called_once_with(ANY, realm.id)
+
+        email_allowed_for_realm("person@nested.test1.com", realm)
 
     def test_realm_realm_domains_uniqueness(self) -> None:
         realm = get_realm("zulip")

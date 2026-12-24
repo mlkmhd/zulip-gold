@@ -10572,6 +10572,17 @@ Custom database routers, model initialization hooks and other databases
 use Django. Both paths use one lookup for the form and redirect. Unset the
 flag and restart Django to roll back.
 
+### Stage signup email domain checks
+
+Set `ZULIP_RUST_SIGNUP_EMAIL_DOMAINS=1` on Django with the `python`
+extension exporting `SIGNUP_EMAIL_DOMAINS_API`. For an organization that
+restricts signup domains, Rust reads the organization's current rules and
+checks allowed domains and subdomains. A prepared validator uses one read
+even when checking several addresses. Django parses the email address,
+applies the plus-address rule and handles disposable email checks.
+Custom routers and other databases use Django. Unset the flag and restart
+Django to roll back.
+
 ### Stage existing email lookups during signup
 
 Set `ZULIP_RUST_EXISTING_EMAIL_READ=1` on Django with the `python`
