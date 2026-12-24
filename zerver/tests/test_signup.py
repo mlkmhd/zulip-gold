@@ -35,7 +35,13 @@ from zerver.actions.realm_settings import (
 from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
-from zerver.lib import rust_find_account, rust_password_hasher, rust_password_reset, rust_signup
+from zerver.lib import (
+    rust_find_account,
+    rust_password_hasher,
+    rust_password_reset,
+    rust_signup,
+    subdomains,
+)
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.email_notifications import enqueue_welcome_emails
 from zerver.lib.exceptions import RealmSubdomainUnavailableError
@@ -4303,3 +4309,26 @@ class RealmRedirectTest(ZulipTestCase):
         result = self.client_post("/accounts/go/?next=billing", {"subdomain": "lear"})
         self.assertEqual(result.status_code, 302)
         self.assertEqual(result["Location"], "http://lear.testserver/login/?next=billing")
+
+    def test_native_realm_redirect_uses_the_configured_host(self) -> None:
+        native_lookup = subdomains._find_redirect_subdomain
+        if native_lookup is None:
+            self.skipTest("Rust organization redirect lookup is disabled")
+        with (
+            self.settings(REALM_HOSTS={"zephyr": "accounts.example.test"}),
+            patch.object(subdomains, "_find_redirect_subdomain", wraps=native_lookup) as lookup,
+        ):
+            result = self.client_post(
+                "/accounts/go/?next=%2Faccounts%2Fpassword%2Freset%2F", {"subdomain": " zephyr "}
+            )
+            lookup.assert_called_once()
+            self.assertEqual(result.status_code, 302)
+            self.assertEqual(
+                result["Location"],
+                "http://accounts.example.test/login/?next=%2Faccounts%2Fpassword%2Freset%2F",
+            )
+            result = self.client_post("/accounts/go/", {"subdomain": "invalid"})
+            self.assert_in_success_response(
+                ["We couldn&#39;t find that Zulip organization."], result
+            )
+            self.assertEqual(lookup.call_count, 2)

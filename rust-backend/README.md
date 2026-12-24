@@ -10521,6 +10521,17 @@ the deployment's host settings and sends the existing recovery email.
 Both paths order the results by user ID. Custom database routers and
 other databases use Django. Unset the flag and restart Django to roll back.
 
+### Stage the organization selector lookup
+
+Set `ZULIP_RUST_REALM_REDIRECT_LOOKUP=1` on Django with the `python`
+extension exporting `REALM_REDIRECT_LOOKUP_API`.
+When submitting `/accounts/go/`, Rust checks the validated subdomain
+against PostgreSQL. Django keeps form validation, CSRF, the organization
+host configuration, and the redirect with its encoded `next` parameter.
+Custom database routers, model initialization hooks and other databases
+use Django. Both paths use one lookup for the form and redirect. Unset the
+flag and restart Django to roll back.
+
 ### Stage the SCIM group DELETE response
 
 Use the [SCIM reads policy](#stage-individual-scim-reads) and its nginx

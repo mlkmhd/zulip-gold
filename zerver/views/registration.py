@@ -2085,9 +2085,7 @@ def realm_redirect(request: HttpRequest, *, next: str = "") -> HttpResponse:
     if request.method == "POST":
         form = RealmRedirectForm(request.POST)
         if form.is_valid():
-            subdomain = form.cleaned_data["subdomain"]
-            realm = get_realm(subdomain)
-            redirect_to = urljoin(realm.url, settings.HOME_NOT_LOGGED_IN)
+            redirect_to = urljoin(form.realm_url, settings.HOME_NOT_LOGGED_IN)
 
             if next:
                 redirect_to = append_url_query_string(

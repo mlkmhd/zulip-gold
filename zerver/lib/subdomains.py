@@ -1,11 +1,52 @@
 import re
+from collections.abc import Callable
+from os import environ
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from django.db import connections, router
+from django.db.backends.utils import CursorWrapper
+from django.db.models.signals import post_init, pre_init
 from django.http import HttpRequest
 
+from zerver.lib.native_backend import load_native_contract
+from zerver.lib.pysa import mark_sanitized
 from zerver.lib.upload import get_public_upload_root_url
 from zerver.models import Realm, UserProfile
+from zerver.models.realms import get_realm
+
+_realm_redirect_flag = "ZULIP_RUST_REALM_REDIRECT_LOOKUP"
+_realm_redirect_contract = "REALM_REDIRECT_LOOKUP_API"
+_realm_redirect_backend = (
+    load_native_contract(_realm_redirect_flag, _realm_redirect_contract)
+    if environ.get(_realm_redirect_flag) == "1"
+    else None
+)
+_find_redirect_subdomain: Callable[[CursorWrapper, str], tuple[str] | None] | None = (
+    getattr(_realm_redirect_backend, "find_realm_redirect_subdomain", None)
+    if getattr(_realm_redirect_backend, _realm_redirect_contract, None) == 1
+    else None
+)
+
+
+def get_realm_redirect_url(subdomain: str) -> str:
+    if (
+        _find_redirect_subdomain is not None
+        and not router.routers
+        and not pre_init.has_listeners(Realm)
+        and not post_init.has_listeners(Realm)
+    ):
+        connection = connections[router.db_for_read(Realm)]
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                row = _find_redirect_subdomain(cursor, subdomain)
+            if row is None:
+                raise Realm.DoesNotExist
+            (stored_subdomain,) = row
+            host = mark_sanitized(Realm.host_for_subdomain(stored_subdomain))
+            return settings.EXTERNAL_URI_SCHEME + host
+
+    return get_realm(subdomain).url
 
 
 def get_subdomain(request: HttpRequest) -> str:

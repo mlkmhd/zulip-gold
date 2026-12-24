@@ -35,7 +35,7 @@ from zerver.lib.rate_limiter import (
     readable_expiry_string_for_plaintext,
     should_rate_limit,
 )
-from zerver.lib.subdomains import get_subdomain, is_root_domain_available
+from zerver.lib.subdomains import get_realm_redirect_url, get_subdomain, is_root_domain_available
 from zerver.lib.users import check_full_name
 from zerver.models import PreregistrationRealm, Realm, UserProfile
 from zerver.models.realm_audit_logs import RealmAuditLog
@@ -654,11 +654,12 @@ class FindMyTeamForm(forms.Form):
 
 class RealmRedirectForm(forms.Form):
     subdomain = forms.CharField(max_length=Realm.MAX_REALM_SUBDOMAIN_LENGTH, required=True)
+    realm_url: str
 
     def clean_subdomain(self) -> str:
         subdomain = self.cleaned_data["subdomain"]
         try:
-            get_realm(subdomain)
+            self.realm_url = get_realm_redirect_url(subdomain)
         except Realm.DoesNotExist:
             raise ValidationError(_("We couldn't find that Zulip organization."))
         return subdomain

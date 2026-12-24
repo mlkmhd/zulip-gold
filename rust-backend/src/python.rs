@@ -848,6 +848,21 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn find_realm_redirect_subdomain<'py>(
+        cursor: &Bound<'py, PyAny>,
+        subdomain: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT string_id FROM zulip.zerver_realm WHERE string_id = %s",
+                (subdomain,),
+            ),
+        )?;
+        cursor.call_method0("fetchone")
+    }
+
+    #[pyfunction]
     fn consume_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -958,6 +973,7 @@ mod _zulip_backend {
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;
+        module.add("REALM_REDIRECT_LOOKUP_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("OAUTH_SESSION_STATE_API", 1)?;
         module.add("SENTRY_ENVELOPE_API", 1)?;
