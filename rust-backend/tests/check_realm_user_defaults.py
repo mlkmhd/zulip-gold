@@ -114,7 +114,9 @@ def exercise(
                 RealmAuditLog.NEW_VALUE: new,
             }, row.extra_data
             event = events.next()
-            assert set(event["users"]) == recipients
+            users = event["users"]
+            assert isinstance(users, list)
+            assert set(users) == recipients
             assert event["event"] == {
                 "type": "realm_user_settings_defaults",
                 "op": "update",

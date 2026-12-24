@@ -185,7 +185,9 @@ def exercise(
         assert audit.extra_data == ({"icon_source": "U", "icon_version": version} if icon else {})
         audits.append(audit.id)
         notice = events.next()
-        assert set(notice["users"]) == audience
+        users = notice["users"]
+        assert isinstance(users, list)
+        assert set(users) == audience
         assert notice["event"] == {
             "type": "realm",
             "op": "update_dict",

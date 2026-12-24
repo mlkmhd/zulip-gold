@@ -163,7 +163,9 @@ def exercise(
         audit_ids.append(audit.id)
         assert audit.extra_data == audit_data and audit.acting_user_id == actor.id
         notice = events.next()
-        assert set(notice["users"]) == recipients
+        users = notice["users"]
+        assert isinstance(users, list)
+        assert set(users) == recipients
         assert notice["event"] == {
             "type": "realm",
             "op": "update_dict",

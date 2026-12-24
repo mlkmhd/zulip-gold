@@ -76,10 +76,12 @@ def exercise(
         content_type="text/plain",
         is_web_public=True,
     )
-    live = Attachment.objects.create(
+    attachments = Attachment.objects
+    archived_attachments = ArchivedAttachment.objects
+    live = attachments.create(
         path_id=f"{realm.id}/stage-three-settings/live.txt", **attachment_fields
     )
-    archive = ArchivedAttachment.objects.create(
+    archive = archived_attachments.create(
         id=live.id, path_id=f"{realm.id}/stage-three-settings/archive.txt", **attachment_fields
     )
 
@@ -142,7 +144,7 @@ def exercise(
             realm.refresh_from_db()
             assert {key: getattr(realm, key) for key in original} == original
             return elapsed
-        expected = {
+        expected: dict[str, object] = {
             "result": "success",
             "msg": "",
             **{
@@ -167,7 +169,10 @@ def exercise(
             assert audit.acting_user_id == actor.id
             assert audit.extra_data == {"1": original[key], "2": value, "property": key}
             notice = events.next()
-            assert set(notice["users"]) == recipients
+            users = notice["users"]
+            assert isinstance(users, list)
+            assert set(users) == recipients
+            event: dict[str, object]
             if key == "allow_message_editing":
                 event = {
                     "type": "realm",
@@ -197,9 +202,10 @@ def exercise(
         timings = [request(upstream, {"enable_read_receipts": True, "allow_message_editing": True})]
         request(upstream, {"enable_read_receipts": True}, alias=WEB)
         timings.append(request(upstream, {"enable_spectator_access": True}, alias=WEB))
-        live.refresh_from_db()
-        archive.refresh_from_db()
-        assert live.is_web_public is None and archive.is_web_public is None
+        assert attachments.values_list("is_web_public", flat=True).get(id=live.id) is None
+        assert (
+            archived_attachments.values_list("is_web_public", flat=True).get(id=archive.id) is None
+        )
         timings.append(request(upstream, {"enable_spectator_access": False}))
         realm.plan_type = Realm.PLAN_TYPE_LIMITED
         realm.save(update_fields=["plan_type"])
@@ -207,7 +213,7 @@ def exercise(
         realm.plan_type = plan
         realm.save(update_fields=["plan_type"])
         request(fallback, {"enable_read_receipts": False}, alias=WEB, extra=True)
-        scalar_values = {
+        scalar_values: dict[str, bool | int | str] = {
             "name": "مرحله سه",
             "digest_weekday": 4,
             "gif_rating_policy": 3,

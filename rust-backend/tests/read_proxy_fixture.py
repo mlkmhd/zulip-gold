@@ -429,7 +429,9 @@ http {{
             assert cache["LOCATION"] == str(directory / "cache")
         else:
             assert cache["BACKEND"] == "zerver.lib.singleton_bmemcached.SingletonBMemcached"
-            host, cache_port = cache["LOCATION"].split(":")
+            location = cache["LOCATION"]
+            assert isinstance(location, str)
+            host, cache_port = location.split(":")
             assert host == "127.0.0.1" and 0 < int(cache_port) < 65536
         cache_settings = (
             "from django.conf import settings\n"

@@ -565,6 +565,21 @@ def main() -> None:
     email_gateway_pattern = None
     push_registration_shards = None
     cache_environment: Callable[[Path], dict[str, str]] | None = None
+    check: (
+        Callable[
+            [
+                PrivateReadProxy,
+                Actor,
+                Actor,
+                Events,
+                ActivityObserver,
+                dict[int, QuotaCounter],
+                dict[str, str],
+            ],
+            None,
+        ]
+        | None
+    ) = None
     if args.playgrounds:
         from check_realm_playground_writes import MAP as PLAYGROUNDS_MAP
         from check_realm_playground_writes import exercise as exercise_playgrounds
@@ -872,21 +887,18 @@ def main() -> None:
     elif args.event_register:
         from check_event_register import CONFIG as REGISTER_CONFIG
         from check_event_register import MAP as REGISTER_MAP
-        from check_event_register import exercise as exercise_event_register
 
-        flag, routes_map, check = REGISTER_CONFIG, REGISTER_MAP, exercise_event_register
+        flag, routes_map = REGISTER_CONFIG, REGISTER_MAP
     elif args.push_e2ee_test:
         from check_push_e2ee_test import CONFIG as PUSH_E2EE_CONFIG
         from check_push_e2ee_test import MAP as PUSH_E2EE_MAP
-        from check_push_e2ee_test import exercise as exercise_push_e2ee
 
-        flag, routes_map, check = PUSH_E2EE_CONFIG, PUSH_E2EE_MAP, exercise_push_e2ee
+        flag, routes_map = PUSH_E2EE_CONFIG, PUSH_E2EE_MAP
     elif args.push_test:
         from check_push_test import CONFIG as PUSH_TEST_CONFIG
         from check_push_test import MAP as PUSH_TEST_MAP
-        from check_push_test import exercise as exercise_push_test
 
-        flag, routes_map, check = PUSH_TEST_CONFIG, PUSH_TEST_MAP, exercise_push_test
+        flag, routes_map = PUSH_TEST_CONFIG, PUSH_TEST_MAP
     elif args.api_jwt:
         from check_api_jwt import CONFIG as API_JWT_CONFIG
         from check_api_jwt import MAP as API_JWT_MAP
@@ -904,14 +916,12 @@ def main() -> None:
     elif args.oauth_video_call:
         from check_oauth_video_call import CONFIG as OAUTH_VIDEO_CONFIG
         from check_oauth_video_call import MAP as OAUTH_VIDEO_MAP
-        from check_oauth_video_call import exercise as exercise_oauth_video
 
-        flag, routes_map, check = OAUTH_VIDEO_CONFIG, OAUTH_VIDEO_MAP, exercise_oauth_video
+        flag, routes_map = OAUTH_VIDEO_CONFIG, OAUTH_VIDEO_MAP
     elif args.video_call_create:
         from check_video_call_create import MAP as VIDEO_MAP
-        from check_video_call_create import exercise as exercise_video_call
 
-        flag, routes_map, check = "ZULIP_RUST_VIDEO_CALL_CONFIG", VIDEO_MAP, exercise_video_call
+        flag, routes_map = "ZULIP_RUST_VIDEO_CALL_CONFIG", VIDEO_MAP
     elif args.invite_create:
         from check_invite_create import MAP as INVITE_CREATE_MAP
         from check_invite_create import exercise as exercise_invite_create
@@ -1110,7 +1120,7 @@ def main() -> None:
 
         flag, routes_map, check = CONFIG, PASSWORD_API_KEY_MAP, exercise_password_api_key
     elif args.session_api_key:
-        from check_session_api_key import CONFIG
+        from check_password_api_key import CONFIG
         from check_session_api_key import MAP as SESSION_API_KEY_MAP
         from check_session_api_key import exercise as exercise_session_api_key
 
@@ -1153,6 +1163,7 @@ def main() -> None:
         loopback_settings: Mapping[str, str | bool | None] | None = None
         event_register_worker = None
         if args.event_register:
+            from check_event_register import exercise as exercise_event_register
             from check_event_register import tornado_worker
 
             tornado = stack.enter_context(tornado_worker(stage))
@@ -1163,31 +1174,42 @@ def main() -> None:
                 return config
 
             cache_environment = register_environment
-            check = partial(check, tornado)
+            check = partial(exercise_event_register, tornado)
         if args.video_call_create or args.oauth_video_call or args.push_test or args.push_e2ee_test:
             from check_video_call_create import mock_provider
 
             provider = stack.enter_context(mock_provider())
             if args.push_e2ee_test:
                 from check_push_e2ee_test import e2ee_environment
-                from check_push_test import settings_for
+                from check_push_e2ee_test import exercise as exercise_push_e2ee
+                from check_push_test import settings_for as push_settings
 
-                loopback_settings = {**settings_for(provider), "ZILENCER_ENABLED": False}
+                loopback_settings = {**push_settings(provider), "ZILENCER_ENABLED": False}
                 cache_environment = partial(e2ee_environment, provider)
+                check = partial(exercise_push_e2ee, provider)
             elif args.push_test:
-                from check_push_test import push_environment, settings_for
+                from check_push_test import exercise as exercise_push_test
+                from check_push_test import push_environment
+                from check_push_test import settings_for as push_settings
 
-                loopback_settings = settings_for(provider)
+                loopback_settings = push_settings(provider)
                 cache_environment = partial(push_environment, provider)
+                check = partial(exercise_push_test, provider)
             elif args.oauth_video_call:
-                from check_oauth_video_call import oauth_environment, settings_for
+                from check_oauth_video_call import exercise as exercise_oauth_video
+                from check_oauth_video_call import oauth_environment
+                from check_oauth_video_call import settings_for as oauth_settings
 
-                loopback_settings = settings_for(provider)
+                loopback_settings = oauth_settings(provider)
                 cache_environment = partial(oauth_environment, provider)
+                check = partial(exercise_oauth_video, provider)
             else:
+                from check_video_call_create import exercise as exercise_video_call
+
                 loopback_settings = provider.settings()
                 cache_environment = provider.environment
-            check = partial(check, provider)
+                check = partial(exercise_video_call, provider)
+        assert check is not None
         with (
             shared_cache(stage, args.memcached),
             private_redis(stage, args.redis_server) as (redis, quota),
