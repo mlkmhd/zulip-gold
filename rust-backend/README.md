@@ -9832,8 +9832,12 @@ canonical search URL in `Location`.
 For individual GET requests, Rust returns the standard SCIM 404 when an
 authorized lookup confirms that the user or group is absent from the
 current organization. Bot accounts and deactivated groups are outside the
-lookup scope. Django handles HEAD, group search, other filter expressions,
-custom profile field mappings, and authorization or database failures.
+lookup scope. With the same nginx includes, Rust returns Django's empty
+405 responses to authorized HEAD and OPTIONS requests for Users, Groups,
+their individual resources, and Users/.search. It returns the corresponding
+`Allow` header without looking up an individual resource. Django handles group
+search, other filter expressions, custom profile field mappings,
+authorization failures, and database failures.
 Disable the nginx includes before changing Django's SCIM configuration,
 export the updated policy, and re-enable the includes. Rust reads atomic
 policy replacements without a restart. Remove both nginx includes to roll back.

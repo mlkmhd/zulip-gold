@@ -350,11 +350,16 @@ async fn router_with_activity(
             "Export the SCIM user deactivation policy before enabling account writes".into(),
         );
     }
-    let mut groups = get(list_groups).head(|| async { fallback() });
+    let mut groups = get(list_groups)
+        .head(unsupported_method)
+        .options(unsupported_method);
     if writes.create {
         groups = groups.post(group_write::create);
     }
-    let mut group_resource = get(group).head(|| async { fallback() }).delete(group);
+    let mut group_resource = get(group)
+        .head(unsupported_method)
+        .options(unsupported_method)
+        .delete(group);
     if writes.rename || writes.membership {
         group_resource = group_resource.patch(group_write::update);
     }
@@ -363,7 +368,10 @@ async fn router_with_activity(
     } else {
         group_resource.put(|| async { fallback() })
     };
-    let mut user_resource = get(user).head(|| async { fallback() }).delete(user);
+    let mut user_resource = get(user)
+        .head(unsupported_method)
+        .options(unsupported_method)
+        .delete(user);
     if users.name_cache.is_some()
         || users.reactivation_cache.is_some()
         || users.deactivation.is_some()
@@ -372,7 +380,9 @@ async fn router_with_activity(
             .patch(user_patch::update)
             .put(user_patch::update);
     }
-    let mut users_route = get(list_users).head(|| async { fallback() });
+    let mut users_route = get(list_users)
+        .head(unsupported_method)
+        .options(unsupported_method);
     if users.creation.is_some() {
         users_route = users_route.post(user_provision::create);
     }
@@ -386,7 +396,12 @@ async fn router_with_activity(
     let mut routes = Router::new()
         .route(USERS, users_route)
         .route(GROUPS, groups)
-        .route(USER_SEARCH, post(search_users))
+        .route(
+            USER_SEARCH,
+            post(search_users)
+                .head(unsupported_method)
+                .options(unsupported_method),
+        )
         .route("/scim/v2/Users/{id}", user_resource)
         .route("/scim/v2/Groups/{id}", group_resource);
     for path in UNSUPPORTED_ROUTES {
@@ -451,10 +466,18 @@ async fn unsupported_route(
     {
         return fallback();
     }
-    let Some((policy, db)) = state.authorize(&headers).await else {
+    let Some(policy) = authorize_active_realm(&state, &headers).await else {
         return fallback();
     };
-    let current_realm = db
+    log_read(uri.path(), &policy);
+    let mut response = respond(Vec::new(), &headers, "Accept-Language", None);
+    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    response
+}
+
+async fn authorize_active_realm(state: &Reads, headers: &HeaderMap) -> Option<Policy> {
+    let (policy, database) = state.authorize(headers).await?;
+    database
         .query_opt(
             "SELECT 1 FROM zulip.zerver_realm
          WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated",
@@ -464,14 +487,53 @@ async fn unsupported_route(
                 &policy.realm_subdomain,
             ],
         )
-        .await;
-    if !matches!(current_realm, Ok(Some(_))) {
+        .await
+        .ok()??;
+    Some(policy)
+}
+
+fn allowed_methods(path: &str) -> Option<&'static str> {
+    const RESOURCE_METHODS: &str = "GET, POST, PUT, PATCH, DELETE";
+    match path {
+        USER_SEARCH => Some("POST"),
+        USERS | GROUPS => Some(RESOURCE_METHODS),
+        _ => {
+            let (collection, raw_id) = path.rsplit_once('/')?;
+            if !matches!(collection, USERS | GROUPS) {
+                return None;
+            }
+            let id = raw_id.parse::<i64>().ok()?;
+            (id > 0 && id.to_string() == raw_id).then_some(RESOURCE_METHODS)
+        }
+    }
+}
+
+async fn unsupported_method(
+    State(state): State<Arc<Reads>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let Some(allow) = allowed_methods(uri.path()) else {
+        return fallback();
+    };
+    if !read_body_is_empty(&headers) {
         return fallback();
     }
+    let Some(policy) = authorize_active_realm(&state, &headers).await else {
+        return fallback();
+    };
     log_read(uri.path(), &policy);
-    let mut response = respond(Vec::new(), &headers, "Accept-Language", None);
-    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
-    response
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [
+            (header::ALLOW, allow),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CONTENT_LANGUAGE, Locales::for_request(&headers)),
+            (header::VARY, "Accept-Language"),
+        ],
+        (),
+    )
+        .into_response()
 }
 
 struct Page {
@@ -1463,6 +1525,28 @@ mod tests {
             user_creation: false,
             user_reactivation: false,
             user_deactivation: None,
+        }
+    }
+
+    #[test]
+    fn unsupported_methods_use_django_allow_for_canonical_routes() {
+        for path in [
+            USERS,
+            GROUPS,
+            "/scim/v2/Users/42",
+            "/scim/v2/Groups/3000000001",
+        ] {
+            assert_eq!(allowed_methods(path), Some("GET, POST, PUT, PATCH, DELETE"));
+        }
+        assert_eq!(allowed_methods(USER_SEARCH), Some("POST"));
+        for path in [
+            "/scim/v2/Users/0",
+            "/scim/v2/Users/042",
+            "/scim/v2/Users/%34%32",
+            "/scim/v2/Groups/42/",
+            "/scim/v2/Groups/.search",
+        ] {
+            assert_eq!(allowed_methods(path), None, "{path}");
         }
     }
 
