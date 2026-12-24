@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import datetime
 from os import environ
+from typing import TypeVar
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connections, router
@@ -14,6 +15,7 @@ from confirmation.models import (
     confirmation_url,
     default_confirmation_expiry_date,
     generate_key,
+    get_object_from_key,
 )
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.models import (
@@ -23,6 +25,7 @@ from zerver.models import (
     Realm,
     UserProfile,
 )
+from zerver.models.prereg_users import RealmCreationStatus
 
 _flag = "ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE"
 _contract = "SIGNUP_CONFIRMATION_WRITE_API"
@@ -56,11 +59,18 @@ _read_native: (
 )
 
 
-def try_read_signup_confirmation(
-    key: str, confirmation_types: list[int]
-) -> tuple[PreregistrationUser | PreregistrationRealm, bool] | None:
+ConfirmationModel = TypeVar(
+    "ConfirmationModel",
+    bound=PreregistrationUser | PreregistrationRealm | MultiuseInvite | RealmCreationStatus,
+)
+
+
+def _try_read_confirmation(
+    key: str, models: dict[int, type[ConfirmationModel]]
+) -> tuple[ConfirmationModel, int] | None:
     if (
         _read_native is None
+        or router.routers
         or not is_exact_runtime_type(key, str)
         or len(key) not in (24, 40)
         or not key.isascii()
@@ -68,35 +78,67 @@ def try_read_signup_confirmation(
     ):
         return None
     database = router.db_for_read(Confirmation)
-    if any(
-        router.db_for_read(model) != database
-        for model in (PreregistrationRealm, PreregistrationUser)
-    ):
-        return None
     connection = connections[database]
     if connection.vendor != "postgresql":
         return None
     with connection.cursor() as cursor:
-        lookup = _read_native(cursor, key, confirmation_types)
+        lookup = _read_native(cursor, key, list(models))
     if lookup is None:
         return None
     preregistration_id, confirmation_type, expiry_date, object_type = lookup
-    realm_creation = confirmation_type == Confirmation.NEW_REALM_USER_REGISTRATION
-    model = PreregistrationRealm if realm_creation else PreregistrationUser
-    if object_type != model._meta.model_name:
+    model = models.get(confirmation_type)
+    if model is None or object_type != model._meta.model_name:
         return None
     if expiry_date is not None and timezone_now() > expiry_date:
         raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
     try:
         preregistration = model.objects.using(database).get(id=preregistration_id)
-    except (PreregistrationRealm.DoesNotExist, PreregistrationUser.DoesNotExist):
+    except model.DoesNotExist:
         return None
     if preregistration.status in (
         confirmation_settings.STATUS_REVOKED,
         confirmation_settings.STATUS_USED,
     ):
         raise ConfirmationKeyError(ConfirmationKeyError.EXPIRED)
-    return preregistration, realm_creation
+    return preregistration, confirmation_type
+
+
+def get_signup_preregistration_from_key(
+    key: str,
+) -> tuple[PreregistrationUser | PreregistrationRealm, bool]:
+    models: dict[int, type[PreregistrationUser | PreregistrationRealm]] = {
+        Confirmation.USER_REGISTRATION: PreregistrationUser,
+        Confirmation.INVITATION: PreregistrationUser,
+        Confirmation.NEW_REALM_USER_REGISTRATION: PreregistrationRealm,
+    }
+    lookup = _try_read_confirmation(key, models)
+    if lookup is not None:
+        preregistration, confirmation_type = lookup
+    else:
+        obj = get_object_from_key(key, list(models), mark_object_used=False)
+        assert isinstance(obj, PreregistrationRealm | PreregistrationUser)
+        preregistration = obj
+        confirmation_type = preregistration.confirmation.get().type
+    return preregistration, confirmation_type == Confirmation.NEW_REALM_USER_REGISTRATION
+
+
+def get_multiuse_invite_from_key(key: str) -> MultiuseInvite:
+    return _get_signup_confirmation(key, Confirmation.MULTIUSE_INVITE, MultiuseInvite)
+
+
+def get_realm_creation_from_key(key: str) -> RealmCreationStatus:
+    return _get_signup_confirmation(key, Confirmation.CAN_CREATE_REALM, RealmCreationStatus)
+
+
+def _get_signup_confirmation(
+    key: str, confirmation_type: int, model: type[ConfirmationModel]
+) -> ConfirmationModel:
+    lookup = _try_read_confirmation(key, {confirmation_type: model})
+    if lookup is not None:
+        return lookup[0]
+    confirmation = get_object_from_key(key, [confirmation_type], mark_object_used=False)
+    assert isinstance(confirmation, model)
+    return confirmation
 
 
 def try_create_signup_confirmation(

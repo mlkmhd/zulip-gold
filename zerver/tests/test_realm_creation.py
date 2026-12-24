@@ -8,13 +8,15 @@ import orjson
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.test import Client, override_settings
+from django.utils.timezone import now as timezone_now
 
 from confirmation import settings as confirmation_settings
+from confirmation.models import Confirmation, generate_realm_creation_url
 from zerver import forms
 from zerver.actions.create_realm import do_change_realm_subdomain
 from zerver.actions.create_user import do_create_user
 from zerver.forms import check_subdomain_available
-from zerver.lib import name_restrictions
+from zerver.lib import name_restrictions, rust_signup
 from zerver.lib.streams import create_stream_if_needed
 from zerver.lib.subdomains import is_root_domain_available
 from zerver.lib.test_classes import ZulipTestCase
@@ -386,6 +388,32 @@ class RealmCreationTest(ZulipTestCase):
             )
             self.assertEqual(result.status_code, 200)
             self.assert_in_response("Organization creation link required", result)
+
+    @override_settings(OPEN_REALM_CREATION=False)
+    def test_native_realm_creation_link_read(self) -> None:
+        native_read = rust_signup._read_native
+        if native_read is None:
+            self.skipTest("Rust signup confirmation reads are disabled")
+
+        url = generate_realm_creation_url()
+        confirmation = Confirmation.objects.get(type=Confirmation.CAN_CREATE_REALM)
+        for expired, message in [
+            (False, "Create a new Zulip organization"),
+            (True, "Organization creation link expired or invalid"),
+        ]:
+            with self.subTest(expired=expired):
+                if expired:
+                    confirmation.expiry_date = timezone_now() - timedelta(seconds=1)
+                    confirmation.save(update_fields=["expiry_date"])
+                with patch.object(rust_signup, "_read_native", None):
+                    reference = self.client_get(url)
+                with patch.object(rust_signup, "_read_native", wraps=native_read) as read:
+                    result = self.client_get(url)
+                read.assert_called_once()
+                self.assertEqual(reference.status_code, 200)
+                self.assertEqual(result.status_code, 200)
+                self.assert_in_response(message, reference)
+                self.assert_in_response(message, result)
 
     @override_settings(OPEN_REALM_CREATION=True)
     def test_create_realm_without_password_backend_enabled(self) -> None:

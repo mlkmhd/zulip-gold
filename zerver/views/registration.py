@@ -3,7 +3,7 @@ import random
 from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 from urllib.parse import urlencode, urljoin
 
 import orjson
@@ -84,9 +84,11 @@ from zerver.lib.queue import high_latency_queue_name, queue_json_publish_rollbac
 from zerver.lib.rate_limiter import rate_limit_request_by_ip, readable_expiry_string_for_html
 from zerver.lib.response import json_success
 from zerver.lib.rust_signup import (
+    get_multiuse_invite_from_key,
+    get_realm_creation_from_key,
+    get_signup_preregistration_from_key,
     try_create_realm_signup_confirmation,
     try_create_signup_confirmation,
-    try_read_signup_confirmation,
 )
 from zerver.lib.send_email import EmailNotDeliveredError, FromAddress, send_email
 from zerver.lib.sessions import get_expirable_session_var
@@ -215,22 +217,7 @@ def check_prereg_key(
     PreregistrationRealm object in case of success and raising an appropriate
     ConfirmationKeyError otherwise.
     """
-    confirmation_types = [
-        Confirmation.USER_REGISTRATION,
-        Confirmation.INVITATION,
-        Confirmation.NEW_REALM_USER_REGISTRATION,
-    ]
-
-    native = try_read_signup_confirmation(confirmation_key, confirmation_types)
-    if native is None:
-        prereg_object = get_object_from_key(
-            confirmation_key, confirmation_types, mark_object_used=False
-        )
-        assert isinstance(prereg_object, PreregistrationRealm | PreregistrationUser)
-        confirmation_obj = prereg_object.confirmation.get()
-        realm_creation = confirmation_obj.type == Confirmation.NEW_REALM_USER_REGISTRATION
-    else:
-        prereg_object, realm_creation = native
+    prereg_object, realm_creation = get_signup_preregistration_from_key(confirmation_key)
 
     if realm_creation:
         assert isinstance(prereg_object, PreregistrationRealm)
@@ -1564,12 +1551,7 @@ def create_realm(request: HttpRequest, confirmation_key: str | None = None) -> H
             )
     else:
         try:
-            realm_creation_obj = cast(
-                RealmCreationStatus,
-                get_object_from_key(
-                    confirmation_key, [Confirmation.CAN_CREATE_REALM], mark_object_used=False
-                ),
-            )
+            realm_creation_obj = get_realm_creation_from_key(confirmation_key)
         except ConfirmationKeyError:
             return TemplateResponse(
                 request,
@@ -1983,11 +1965,7 @@ def accounts_home_from_multiuse_invite(request: HttpRequest, confirmation_key: s
     realm = get_realm_from_request(request)
     multiuse_object: MultiuseInvite | None = None
     try:
-        confirmation_obj = get_object_from_key(
-            confirmation_key, [Confirmation.MULTIUSE_INVITE], mark_object_used=False
-        )
-        assert isinstance(confirmation_obj, MultiuseInvite)
-        multiuse_object = confirmation_obj
+        multiuse_object = get_multiuse_invite_from_key(confirmation_key)
         if realm != multiuse_object.realm:
             return render(request, "confirmation/link_does_not_exist.html", status=404)
         # Required for OAuth 2

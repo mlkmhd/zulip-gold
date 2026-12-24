@@ -10265,11 +10265,12 @@ Unset the switch and restart Django to roll back.
 
 Set `ZULIP_RUST_SIGNUP_CONFIRMATION_READ=1` on Django with the `python`
 extension exporting `SIGNUP_CONFIRMATION_READ_API`. Rust looks up ordinary
-account registration, invitation, and new organization confirmations on
-PostgreSQL. Django loads the registration record, checks expiration and
-status, and renders the registration page or confirmation error. The
-switch is independent of confirmation writes. Unset the flag and restart
-Django to roll back.
+account registration, invitations, new organization confirmations, reusable
+invite links in browser and OAuth signup, and organization creation links on
+PostgreSQL. Django loads the record, checks expiration, status, and realm,
+and retains responsibility for form handling and any writes. Deployments
+with custom database routers use the Django lookup. The switch is independent
+of confirmation writes. Unset the flag and restart Django to roll back.
 
 ### Stage initial account membership and audit writes
 

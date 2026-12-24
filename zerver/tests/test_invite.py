@@ -3300,6 +3300,36 @@ class MultiuseInviteTest(ZulipTestCase):
         self.check_user_able_to_register(email2, invite_link)
         self.check_user_able_to_register(email3, invite_link)
 
+    def test_native_multiuse_link_read(self) -> None:
+        native_read = rust_signup._read_native
+        if native_read is None:
+            self.skipTest("Rust signup confirmation reads are disabled")
+
+        invite_link = self.generate_multiuse_invite_link()
+        expired_link = self.generate_multiuse_invite_link(
+            date_sent=timezone_now() - timedelta(days=3)
+        )
+        confirmation = Confirmation.objects.get(confirmation_key=invite_link.split("/")[-2])
+        invite = confirmation.content_object
+        assert isinstance(invite, MultiuseInvite)
+        original_status = invite.status
+        for link, status, message in [
+            (invite_link, 200, "Sign up for Zulip"),
+            (expired_link, 404, "The confirmation link has expired or been deactivated."),
+        ]:
+            with self.subTest(status=status):
+                with patch.object(rust_signup, "_read_native", None):
+                    reference = self.client_get(link)
+                with patch.object(rust_signup, "_read_native", wraps=native_read) as read:
+                    result = self.client_get(link)
+                read.assert_called_once()
+                self.assertEqual(reference.status_code, status)
+                self.assertEqual(result.status_code, status)
+                self.assert_in_response(message, reference)
+                self.assert_in_response(message, result)
+        invite.refresh_from_db()
+        self.assertEqual(invite.status, original_status)
+
     def test_expired_multiuse_link(self) -> None:
         email = self.nonreg_email("newuser")
         date_sent = timezone_now() - timedelta(days=settings.INVITATION_LINK_VALIDITY_DAYS + 1)

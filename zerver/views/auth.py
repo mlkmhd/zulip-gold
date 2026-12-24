@@ -33,7 +33,6 @@ from confirmation.models import (
     Confirmation,
     ConfirmationKeyError,
     create_confirmation_link,
-    get_object_from_key,
     render_confirmation_key_error,
 )
 from version import API_FEATURE_LEVEL, ZULIP_MERGE_BASE, ZULIP_VERSION
@@ -66,6 +65,7 @@ from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
 from zerver.lib.rust_jwt import try_verify_jwt_email
 from zerver.lib.rust_password_reset import password_reset_token_generator
+from zerver.lib.rust_signup import get_multiuse_invite_from_key
 from zerver.lib.sessions import set_expirable_session_var
 from zerver.lib.subdomains import (
     get_subdomain,
@@ -252,14 +252,10 @@ def maybe_send_to_registration(
     if multiuse_object_key:
         from_multiuse_invite = True
         try:
-            confirmation_obj = get_object_from_key(
-                multiuse_object_key, [Confirmation.MULTIUSE_INVITE], mark_object_used=False
-            )
+            multiuse_obj = get_multiuse_invite_from_key(multiuse_object_key)
         except ConfirmationKeyError as exception:
             return render_confirmation_key_error(request, exception)
 
-        assert isinstance(confirmation_obj, MultiuseInvite)
-        multiuse_obj = confirmation_obj
         if realm != multiuse_obj.realm:
             return render(request, "confirmation/link_does_not_exist.html", status=404)
 
