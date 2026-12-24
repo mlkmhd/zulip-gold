@@ -148,7 +148,7 @@ def exercise(
             return elapsed
         body = json.loads(response[1])
         token = f"{slug}{row.email_token}.show-sender"
-        assert body.pop("email") == EMAIL_PATTERN % token
+        assert body.pop("email") == EMAIL_PATTERN.replace("%s", token)
         assert body == {"result": "success", "msg": "", "ignored_parameters_unsupported": ["extra"]}
         bodies.append(body)
         return elapsed

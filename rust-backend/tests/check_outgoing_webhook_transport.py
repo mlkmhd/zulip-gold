@@ -6,7 +6,6 @@ import os
 import subprocess
 import sys
 import tempfile
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from secrets import token_hex
@@ -44,6 +43,7 @@ def main() -> None:
     from zerver.actions.create_user import do_create_user
     from zerver.actions.message_send import check_message, do_send_messages
     from zerver.lib.addressee import Addressee
+    from zerver.lib.partial import partial
     from zerver.lib.queue import queue_event_on_commit
     from zerver.lib.users import add_service
     from zerver.models import Message, Service, UserMessage, UserProfile
@@ -213,7 +213,9 @@ def main() -> None:
                 message_id, notice = send_fixture()
                 receipt = UserMessage.objects.get(user_profile=bot, message_id=message_id)
                 assert not receipt.flags.read
-                replies = Message.objects.filter(sender=bot, content=f"Webhook reply {message_id}")
+                replies = Message.objects.filter(
+                    realm_id=bot.realm_id, sender=bot, content=f"Webhook reply {message_id}"
+                )
 
                 env = {
                     **os.environ,

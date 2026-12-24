@@ -418,7 +418,7 @@ def exercise(
         for target in channels:
             manager = target.can_administer_channel_group_id
             recipient = target.recipient_id
-            Message.objects.filter(recipient_id=recipient).delete()
+            Message.objects.filter(realm_id=target.realm_id, recipient_id=recipient).delete()
             RealmAuditLog.objects.filter(modified_stream=target).delete()
             target.delete()
             Recipient.objects.filter(id=recipient).delete()

@@ -13,7 +13,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from email import policy
 from email.parser import BytesParser
-from functools import partial
 from pathlib import Path
 from queue import Queue
 from socketserver import StreamRequestHandler, ThreadingTCPServer
@@ -29,6 +28,7 @@ import pika
 from check_user_activity_worker import worker_process
 from django.core.mail import EmailMultiAlternatives
 from django.core.mail.backends.smtp import EmailBackend
+from pika.adapters.blocking_connection import BlockingChannel
 from read_proxy_fixture import (
     validate_fixture,
     validate_local_root,
@@ -300,6 +300,13 @@ def check_native_transport(root: Path) -> None:
 
 
 def check_email_worker(root: Path, work: Path, rust_worker: Path | None) -> None:
+    from zerver.lib.partial import partial
+
+    def publish_message(channel: BlockingChannel, queue_name: str, body: bytes) -> None:
+        channel.basic_publish(
+            "", queue_name, body, pika.BasicProperties(delivery_mode=2), mandatory=True
+        )
+
     url = os.environ["ZULIP_RUST_AMQP_URL"]
     address = urlsplit(url)
     vhost = unquote(address.path.removeprefix("/"))
@@ -371,14 +378,7 @@ def check_email_worker(root: Path, work: Path, rust_worker: Path | None) -> None
                 }
                 body = orjson.dumps(event)
 
-                publish = partial(
-                    channel.basic_publish,
-                    "",
-                    queue_name,
-                    body,
-                    pika.BasicProperties(delivery_mode=2),
-                    mandatory=True,
-                )
+                publish = partial(publish_message, channel, queue_name, body)
 
                 env = {
                     **os.environ,

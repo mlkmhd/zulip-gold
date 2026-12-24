@@ -10,7 +10,6 @@ import socket
 import tempfile
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter, time
@@ -35,6 +34,7 @@ from read_proxy_fixture import (
 )
 from read_quota_fixture import QuotaCounter, private_redis, rust_quota_environment
 
+from zerver.lib.partial import partial
 from zerver.lib.test_rust_http import rust_http_service
 
 ROOT = Path(__file__).resolve().parents[2]

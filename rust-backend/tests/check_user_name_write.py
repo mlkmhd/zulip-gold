@@ -42,6 +42,7 @@ def exercise(
     counters: dict[int, QuotaCounter],
     environment: dict[str, str],
 ) -> None:
+    from zerver.actions.users import change_user_is_active
     from zerver.lib.cache import cache_get, user_profile_by_id_cache_key
     from zerver.lib.create_user import create_user
     from zerver.lib.users import get_user_ids_who_can_access_user
@@ -158,8 +159,7 @@ def exercise(
             full_name="Inactive person",
         )
         users.extend([bot, inactive])
-        inactive.is_active = False
-        inactive.save(update_fields=["is_active"])
+        change_user_is_active(inactive, False)
         admin.user.email_address_visibility = UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE
         admin.user.save(update_fields=["email_address_visibility"])
 

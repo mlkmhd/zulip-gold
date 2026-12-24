@@ -98,7 +98,11 @@ def main() -> None:
     queue_name = "notify_tornado"
 
     def schedule(
-        content: str, *, read: bool, delay: timedelta = timedelta(), stream: Stream | None = None
+        content: str,
+        *,
+        read: bool,
+        delay: timedelta = timedelta(seconds=0),
+        stream: Stream | None = None,
     ) -> ScheduledMessage:
         job_id = check_schedule_message(
             sender,
@@ -286,7 +290,9 @@ def main() -> None:
         assert announcements() == []
 
         concurrent = schedule("Scheduled delivery with two workers.", read=False)
-        messages = Message.objects.filter(sender=sender, content=concurrent.content)
+        messages = Message.objects.filter(
+            realm_id=sender.realm_id, sender=sender, content=concurrent.content
+        )
         message_count = messages.count()
         receipts = UserMessage.objects.filter(user_profile__in=[sender, peer])
         receipt_count = receipts.count()
@@ -472,7 +478,9 @@ def main() -> None:
             assert not candidate.delivered and not candidate.failed
             assert rust_stream.first_message_id is None
             assert rust_stream.recipient_id is not None
-            assert not Message.objects.filter(recipient_id=rust_stream.recipient_id).exists()
+            assert not Message.objects.filter(
+                realm_id=rust_stream.realm_id, recipient_id=rust_stream.recipient_id
+            ).exists()
             assert not UserTopic.objects.filter(user_profile=sender, stream=rust_stream).exists()
             assert announcements() == []
             assert native_status() == 0
@@ -607,7 +615,9 @@ def main() -> None:
         rust_stream.refresh_from_db()
         assert not rust_stream.is_recently_active
         assert not Message.objects.filter(
-            recipient_id=rust_stream.recipient_id, content=denied.content
+            realm_id=rust_stream.realm_id,
+            recipient_id=rust_stream.recipient_id,
+            content=denied.content,
         ).exists()
         assert native_status() == 3
 
@@ -678,7 +688,11 @@ def main() -> None:
                 assert announcements() == []
                 continue
             if scenario == "edited DM":
-                sent = Message.objects.filter(sender=notifier, content=reference_message.content)
+                sent = Message.objects.filter(
+                    realm_id=reference_message.realm_id,
+                    sender=notifier,
+                    content=reference_message.content,
+                )
                 assert native_status(bot_emails="[]") == 4
                 assert sent.count() == 1
                 assert announcements() == []

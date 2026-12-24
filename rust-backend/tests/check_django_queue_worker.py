@@ -8,7 +8,6 @@ import tempfile
 from base64 import b64encode
 from collections.abc import Callable, Iterator
 from email.message import EmailMessage
-from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -121,6 +120,7 @@ def cases() -> Iterator[tuple[str, dict[str, object], Callable[[], bool]]]:
         "email_mirror",
         {"rcpt_to": address, "msg_base64": b64encode(email.as_bytes()).decode("ascii")},
         lambda: Message.objects.filter(
+            realm_id=sender.realm_id,
             recipient_id=recipient_id,
             content__contains=f"Queue replay mail {marker}",
         ).exists(),
@@ -156,7 +156,7 @@ def cases() -> Iterator[tuple[str, dict[str, object], Callable[[], bool]]]:
         "embedded_bots",
         bot_event,
         lambda: (
-            Message.objects.filter(sender=bot, content="beep boop").exists()
+            Message.objects.filter(realm_id=bot.realm_id, sender=bot, content="beep boop").exists()
             and UserMessage.objects.get(
                 message_id=bot_event["message"]["id"], user_profile=bot
             ).flags.read
@@ -181,6 +181,8 @@ def cases() -> Iterator[tuple[str, dict[str, object], Callable[[], bool]]]:
 
 
 def replay(root: Path, work: Path, binary: Path) -> None:
+    from zerver.lib.partial import partial
+
     url = os.environ["ZULIP_RUST_AMQP_URL"]
     address = urlsplit(url)
     vhost = unquote(address.path.removeprefix("/"))

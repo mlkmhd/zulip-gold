@@ -112,7 +112,7 @@ def exercise(
             rendered_content="<p>Stage three archive fixture</p>",
             rendered_content_version=1,
             sending_client=client,
-            date_sent=now() - (timedelta(days=2) if old else timedelta()),
+            date_sent=now() - timedelta(days=2 if old else 0),
         )
         ids.append(item.id)
         UserMessage.objects.create(
