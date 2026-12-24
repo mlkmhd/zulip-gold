@@ -1123,13 +1123,22 @@ class InviteUserTest(InviteUserBase):
         self.submit_reg_form_for_user(invitee, "password")
 
         # bob is a direct member of two role-based system groups also.
-        user_groups_subscriptions = get_direct_user_groups(self.nonreg_user("bob"))
+        new_user = self.nonreg_user("bob")
+        user_groups_subscriptions = get_direct_user_groups(new_user)
         user_group_names = [group.named_user_group.name for group in user_groups_subscriptions]
 
         self.assertEqual(
             set(user_group_names),
             {"test1", "test2", SystemGroups.MEMBERS, SystemGroups.FULL_MEMBERS},
         )
+        logged_groups = RealmAuditLog.objects.filter(
+            realm=iago.realm,
+            event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+            acting_user=iago,
+            modified_user=new_user,
+            modified_user_group_id__in=group_ids,
+        ).values_list("modified_user_group_id", flat=True)
+        self.assertCountEqual(logged_groups, group_ids)
 
     def test_invite_others_to_realm_setting(self) -> None:
         """

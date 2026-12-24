@@ -493,6 +493,31 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_signup_group_membership_audit(
+        cursor: &Bound<'_, PyAny>,
+        realm: i32,
+        actor: Option<i32>,
+        target: i32,
+        event_time: &Bound<'_, PyAny>,
+        event_type: i16,
+        groups: &Bound<'_, PyList>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, modified_user_group_id,
+                     event_type, event_time, extra_data, backfilled)
+                 SELECT %s, %s, %s, group_id, %s, %s, '{}'::jsonb, false
+                 FROM unnest(%s::bigint[]) WITH ORDINALITY AS membership(group_id, position)
+                 ORDER BY position",
+                (realm, actor, target, event_type, event_time, groups),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn write_user_delivery_email(
         cursor: &Bound<'_, PyAny>,
         target: i32,
@@ -1809,6 +1834,7 @@ mod _zulip_backend {
         module.add("SESSION_DATABASE_READ_API", 1)?;
         module.add("SESSION_DATABASE_DELETE_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
+        module.add("SIGNUP_GROUP_MEMBERSHIP_WRITE_API", 1)?;
         module.add("ACCOUNT_PROFILE_INSERT_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("USER_TERMS_WRITE_API", 1)?;

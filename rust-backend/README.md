@@ -10438,6 +10438,19 @@ and applies billing, subscriptions, email and notification policy.
 Save signal handlers and mismatched database routing use Django. Unset
 the switch and restart Django to roll back.
 
+### Stage signup invitation group membership writes
+
+With `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` and an extension exporting
+`SIGNUP_GROUP_MEMBERSHIP_WRITE_API`, Rust also inserts membership rows
+for named groups assigned by a signup invitation. It then writes the
+matching audit records using the timestamp Django passes to its billing
+code. Django resolves the invitation groups, checks channel visibility
+before and after the write, and handles billing and events.
+
+System groups in invitation batches, custom database routers, model
+initialization hooks and other databases use the existing Django path.
+Unset the flag and restart Django to roll back.
+
 ### Stage initial account profile inserts
 
 Set `ZULIP_RUST_ACCOUNT_PROFILE_INSERT=1` on Django with the `python`

@@ -20,6 +20,7 @@ from zerver.lib.event_types import (
 )
 from zerver.lib.exceptions import JsonableError
 from zerver.lib.internal_event_types import InternalUserGroupAddEvent, InternalUserGroupUpdateEvent
+from zerver.lib.rust_account_creation import try_write_signup_group_memberships
 from zerver.lib.stream_subscription import get_user_ids_for_streams
 from zerver.lib.stream_traffic import get_streams_traffic
 from zerver.lib.streams import (
@@ -350,6 +351,7 @@ def bulk_add_members_to_user_groups(
     *,
     acting_user: UserProfile | None,
     skip_workplace_audit_log_and_ledger_entry: bool = False,
+    signup_user: UserProfile | None = None,
 ) -> None:
     # All intended callers of this function involve a single user
     # being added to one or more groups, or many users being added to
@@ -367,25 +369,29 @@ def bulk_add_members_to_user_groups(
         get_metadata_access_streams_via_group_ids([group.id for group in supergroups], realm)
     )
     old_stream_metadata_user_ids = bulk_can_access_stream_metadata_user_ids(streams)
-    memberships = [
-        UserGroupMembership(user_group_id=user_group.id, user_profile_id=user_id)
-        for user_id in user_profile_ids
-        for user_group in user_groups
-    ]
-    UserGroupMembership.objects.bulk_create(memberships)
-    now = timezone_now()
-    RealmAuditLog.objects.bulk_create(
-        RealmAuditLog(
-            realm=realm,
-            modified_user_id=user_id,
-            modified_user_group=user_group,
-            event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
-            event_time=now,
-            acting_user=acting_user,
+    now = None
+    if signup_user is not None and user_profile_ids == [signup_user.id]:
+        now = try_write_signup_group_memberships(signup_user, realm, acting_user, user_groups)
+    if now is None:
+        memberships = [
+            UserGroupMembership(user_group_id=user_group.id, user_profile_id=user_id)
+            for user_id in user_profile_ids
+            for user_group in user_groups
+        ]
+        UserGroupMembership.objects.bulk_create(memberships)
+        now = timezone_now()
+        RealmAuditLog.objects.bulk_create(
+            RealmAuditLog(
+                realm=realm,
+                modified_user_id=user_id,
+                modified_user_group=user_group,
+                event_type=AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+                event_time=now,
+                acting_user=acting_user,
+            )
+            for user_id in user_profile_ids
+            for user_group in user_groups
         )
-        for user_id in user_profile_ids
-        for user_group in user_groups
-    )
 
     if (
         not skip_workplace_audit_log_and_ledger_entry

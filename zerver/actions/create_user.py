@@ -195,6 +195,7 @@ def set_up_streams_and_groups_for_new_human_user(
         user_groups,
         [user_profile.id],
         acting_user=acting_user,
+        signup_user=user_profile,
     )
 
     add_new_user_history(user_profile, streams, realm_creation=realm_creation)
