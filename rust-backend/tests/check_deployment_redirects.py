@@ -1,0 +1,351 @@
+# ruff: noqa: INP001
+"""Compare deployment-specific redirects against Django over HTTP and nginx TLS."""
+
+import argparse
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, replace
+from http.client import HTTPConnection, HTTPSConnection
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import ModuleType
+from wsgiref.simple_server import WSGIRequestHandler, make_server
+
+import django
+from django.conf import settings
+from django.conf.urls.i18n import i18n_patterns
+from django.core.wsgi import get_wsgi_application
+from django.http import HttpRequest, HttpResponse
+from django.urls import URLPattern, URLResolver, path
+from django.views.generic import RedirectView
+from typing_extensions import override
+
+from zerver.lib.url_redirects import (
+    LANDING_PAGE_REDIRECTS,
+    SELF_HOSTED_LANDING_PAGE_REDIRECTS,
+    URLRedirect,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+HOST = "zulip.testserver"
+INTERNAL = "/_zulip_rust/deployment-redirect"
+RESPONSE_HEADERS = ("Location", "Content-Type", "Content-Language", "Vary")
+
+
+class QuietRequestHandler(WSGIRequestHandler):
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def mark_django(
+    get_response: Callable[[HttpRequest], HttpResponse],
+) -> Callable[[HttpRequest], HttpResponse]:
+    def respond(request: HttpRequest) -> HttpResponse:
+        request.session.get("user")
+        response = get_response(request)
+        response["X-Redirect-Replay-Django"] = "1"
+        return response
+
+    return respond
+
+
+def make_urlconf(mode: str, redirects: list[URLRedirect]) -> ModuleType:
+    urlconf = ModuleType("deployment_redirect_reference")
+    patterns: list[URLPattern | URLResolver] = [
+        path(entry.old_url.lstrip("/"), RedirectView.as_view(url=entry.new_url, permanent=True))
+        for entry in redirects
+    ]
+    if mode == "corporate":
+        patterns.append(path("apps/", lambda request: HttpResponse("Corporate apps")))
+        patterns = i18n_patterns(*patterns) + patterns
+    vars(urlconf)["urlpatterns"] = patterns
+    return urlconf
+
+
+@contextmanager
+def django_server(mode: str, redirects: list[URLRedirect]) -> Iterator[int]:
+    settings.ROOT_URLCONF = make_urlconf(mode, redirects)
+    with make_server(
+        "127.0.0.1", 0, get_wsgi_application(), handler_class=QuietRequestHandler
+    ) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@dataclass(frozen=True)
+class Result:
+    status: int
+    body: bytes
+    headers: tuple[str | None, ...]
+    django: bool
+    fallback: str | None
+
+
+def request(
+    port: int,
+    route: str,
+    *,
+    method: str = "GET",
+    language: str = "en",
+    extra: dict[str, str] | None = None,
+    tls: ssl.SSLContext | None = None,
+) -> Result:
+    if tls is None:
+        connection: HTTPConnection = HTTPConnection("127.0.0.1", port, timeout=5)
+    else:
+        connection = HTTPSConnection("127.0.0.1", port, context=tls, timeout=5)
+    with closing(connection):
+        connection.request(
+            method, route, headers={"Host": HOST, "Accept-Language": language, **(extra or {})}
+        )
+        response = connection.getresponse()
+        return Result(
+            response.status,
+            response.read(),
+            tuple(response.getheader(name) for name in RESPONSE_HEADERS),
+            response.getheader("X-Redirect-Replay-Django") == "1",
+            response.getheader("X-Accel-Redirect"),
+        )
+
+
+def unused_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+@contextmanager
+def service(command: list[str], port: int, log_path: Path, env: dict[str, str]) -> Iterator[None]:
+    with (
+        log_path.open("w+", encoding="utf-8") as log,
+        subprocess.Popen(command, stdout=log, stderr=log, env=env) as process,
+    ):
+        try:
+            deadline = time.monotonic() + 10
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                        break
+                except ConnectionRefusedError:
+                    time.sleep(0.05)
+            else:
+                log.seek(0)
+                raise RuntimeError(f"{command[0]} did not start:\n{log.read()}")
+            yield
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def nginx_config(
+    root: Path, tls_port: int, django_port: int, rust_port: int, *, pilot: bool
+) -> Path:
+    source = ROOT / "rust-backend/staging/nginx"
+    reference = f"proxy_set_header Host $http_host; proxy_pass http://127.0.0.1:{django_port};"
+    maps, routes = "", ""
+    if pilot:
+        maps = (source / "deployment-redirects-map.conf").read_text(encoding="utf-8")
+        proxy_path = ROOT / "puppet/zulip/files/nginx/zulip-include-common/proxy"
+        proxy = (
+            proxy_path.read_text(encoding="utf-8")
+            .replace("$trusted_x_forwarded_proto", "$scheme")
+            .replace("$trusted_remote_addr", "$remote_addr")
+            .replace("$x_proxy_misconfiguration", "0")
+        )
+        routes = (
+            (source / "deployment-redirects-routes.conf")
+            .read_text(encoding="utf-8")
+            .replace("include /etc/nginx/zulip-include/proxy;", proxy)
+            .replace("include uwsgi_params;", reference)
+            .replace("127.0.0.1:9997", f"127.0.0.1:{rust_port}")
+        )
+    config = root / "nginx.conf"
+    config.write_text(
+        f"""
+daemon off;
+error_log stderr;
+pid "{root}/nginx.pid";
+events {{}}
+http {{
+    access_log off;
+    client_body_temp_path "{root}/client";
+    proxy_temp_path "{root}/proxy";
+    fastcgi_temp_path "{root}/fastcgi";
+    uwsgi_temp_path "{root}/uwsgi";
+    scgi_temp_path "{root}/scgi";
+    {maps}
+    server {{
+        listen 127.0.0.1:{tls_port} ssl;
+        server_name {HOST};
+        ssl_certificate "{root}/cert.pem";
+        ssl_certificate_key "{root}/key.pem";
+        {routes}
+        location / {{ {reference} }}
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    return config
+
+
+def make_certificate(root: Path, openssl: str) -> ssl.SSLContext:
+    subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-out",
+            str(root / "cert.pem"),
+            "-keyout",
+            str(root / "key.pem"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=15,
+    )
+    return ssl.create_default_context(cafile=str(root / "cert.pem"))
+
+
+def compare_redirects(
+    redirects: list[URLRedirect],
+    django_port: int,
+    rust_port: int,
+    tls_port: int,
+    tls: ssl.SSLContext,
+) -> int:
+    cases = 0
+    for entry in redirects:
+        for language in ("en", "fr", "fa"):
+            for method in ("GET", "HEAD"):
+                for suffix in ("", "?source=x%2F&repeated=1&repeated=2"):
+                    route = entry.old_url + suffix
+                    expected = request(django_port, route, language=language, method=method)
+                    assert (expected.status, expected.body, expected.headers[0]) == (
+                        301,
+                        b"",
+                        entry.new_url,
+                    ), expected
+                    expected = replace(expected, django=False)
+                    direct = request(rust_port, INTERNAL + route, language=language, method=method)
+                    proxy = request(tls_port, route, language=language, method=method, tls=tls)
+                    assert direct == proxy == expected, (method, route, language, direct, proxy)
+                    cases += 2
+    return cases
+
+
+def compare_fallbacks(
+    route: str, crossmode: str, django_port: int, tls_port: int, tls: ssl.SSLContext
+) -> int:
+    cases: list[tuple[str, str, dict[str, str]]] = [
+        (crossmode, "GET", {}),
+        (route, "POST", {}),
+        (route, "HEAD", {"Cookie": "django_language=fr"}),
+        (route, "GET", {"Authorization": "fixture"}),
+        (route, "GET", {"Host": "other.testserver"}),
+        ("/fr" + route, "GET", {}),
+        (f"/%{ord(route[1]):02x}{route[2:]}", "GET", {}),
+    ]
+    for fallback_path, method, headers in cases:
+        expected = request(django_port, fallback_path, method=method, extra=headers)
+        actual = request(tls_port, fallback_path, method=method, extra=headers, tls=tls)
+        assert expected == actual and actual.django, (method, fallback_path, expected, actual)
+    return len(cases)
+
+
+def run(root: Path, binary: Path, nginx: str, openssl: str) -> None:
+    env = {name: value for name, value in os.environ.items() if not name.startswith("ZULIP_RUST_")}
+    rust_env = {**env, "ZULIP_LOCALE_DIR": str(ROOT / "locale")}
+    tls = make_certificate(root, openssl)
+
+    for mode, redirects, crossmode in (
+        ("corporate", LANDING_PAGE_REDIRECTS, "/apps/"),
+        ("self-hosted", SELF_HOSTED_LANDING_PAGE_REDIRECTS, "/try-zulip/"),
+    ):
+        with django_server(mode, redirects) as django_port:
+            rust_port = unused_port()
+            rust_command = [str(binary), f"127.0.0.1:{rust_port}"]
+            pilot_env = {
+                **rust_env,
+                "ZULIP_RUST_DEPLOYMENT_REDIRECT_ORIGIN": f"https://{HOST}",
+                "ZULIP_RUST_DEPLOYMENT_REDIRECT_MODE": mode,
+            }
+            with service(rust_command, rust_port, root / "rust.log", pilot_env):
+                tls_port = unused_port()
+                config = nginx_config(root, tls_port, django_port, rust_port, pilot=True)
+                proxy_command = [nginx, "-p", str(root), "-c", str(config)]
+                subprocess.run([*proxy_command, "-t"], check=True, env=env, timeout=10)
+                with service(proxy_command, tls_port, root / "nginx.log", env):
+                    parity = compare_redirects(redirects, django_port, rust_port, tls_port, tls)
+                    fallback = compare_fallbacks(
+                        redirects[0].old_url, crossmode, django_port, tls_port, tls
+                    )
+                    print(f"{mode}: {parity} HTTP/TLS comparisons and {fallback} Django fallbacks")
+
+                nginx_config(root, tls_port, django_port, rust_port, pilot=False)
+                with service(proxy_command, tls_port, root / "nginx.log", env):
+                    route = redirects[0].old_url
+                    actual = request(tls_port, route, tls=tls)
+                    assert actual.django and actual == request(django_port, route)
+
+    rust_port = unused_port()
+    with service([str(binary), f"127.0.0.1:{rust_port}"], rust_port, root / "rust.log", rust_env):
+        response = request(rust_port, INTERNAL + "/apps/")
+        assert response.status == 501 and response.fallback == "@zulip_django_deployment_redirect"
+    print("Nginx rollback and a disabled Rust policy preserve Django routing")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rust-http", type=Path, required=True)
+    parser.add_argument("--nginx", default=shutil.which("nginx"))
+    parser.add_argument("--openssl", default=shutil.which("openssl"))
+    args = parser.parse_args()
+    if args.nginx is None or args.openssl is None:
+        parser.error("nginx and openssl are required")
+    settings.configure(
+        SECRET_KEY="local-deployment-redirect-replay",
+        ALLOWED_HOSTS=[".testserver"],
+        LANGUAGES=[("en", "English"), ("fr", "French"), ("fa", "Persian")],
+        LANGUAGE_CODE="en",
+        SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
+        MIDDLEWARE=[
+            "django.contrib.sessions.middleware.SessionMiddleware",
+            "django.middleware.locale.LocaleMiddleware",
+            "__main__.mark_django",
+        ],
+    )
+    django.setup()
+    with TemporaryDirectory(prefix="zulip-deployment-redirects-") as directory:
+        run(Path(directory), args.rust_http.resolve(strict=True), args.nginx, args.openssl)
+
+
+if __name__ == "__main__":
+    main()

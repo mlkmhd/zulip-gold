@@ -10104,6 +10104,19 @@ discards the incoming query string. Localized URLs, authenticated requests
 and routes outside the selected deployment use Django. Remove both nginx
 includes to roll back routing.
 
+The `deployment-redirects` CI job compares the response status, headers and
+body over loopback HTTP and nginx TLS against Django's `RedirectView`.
+It also checks which backend answers excluded requests and verifies rollback.
+Run the same check locally with nginx and openssl installed, a Python
+virtual environment, and these commands from the repository root:
+
+```sh
+cargo build --manifest-path rust-backend/Cargo.toml --locked --features http --bin zulip-http
+python -m pip install --require-hashes --only-binary=:all: -r rust-backend/tests/requirements-redirects.txt
+PYTHONPATH=. python rust-backend/tests/check_deployment_redirects.py \
+  --rust-http rust-backend/target/debug/zulip-http --nginx /usr/sbin/nginx
+```
+
 ### Stage desktop app download links
 
 Set `ZULIP_RUST_DESKTOP_DOWNLOAD_LINK=1` on Django with the `python`

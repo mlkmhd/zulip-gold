@@ -4,13 +4,23 @@ on:
   push:
     paths:
       - ".github/workflows/rust-backend.yml"
+      - "corporate/urls.py"
+      - "puppet/zulip/files/nginx/zulip-include-common/proxy"
       - "rust-backend/**"
+      - "zerver/lib/documentation_redirects.json"
       - "zerver/lib/stream_color.py"
+      - "zerver/lib/url_redirects.py"
+      - "zproject/urls.py"
   pull_request:
     paths:
       - ".github/workflows/rust-backend.yml"
+      - "corporate/urls.py"
+      - "puppet/zulip/files/nginx/zulip-include-common/proxy"
       - "rust-backend/**"
+      - "zerver/lib/documentation_redirects.json"
       - "zerver/lib/stream_color.py"
+      - "zerver/lib/url_redirects.py"
+      - "zproject/urls.py"
 
 permissions:
   contents: read
@@ -35,3 +45,23 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r rust-backend/tests/requirements-ci.txt
           python -m pip install ./rust-backend
           ZULIP_RUST_STREAM_COLOR=1 python -m unittest discover -s rust-backend/tests
+
+  deployment-redirects:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nginx
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx
+      - name: Build the Rust HTTP listener
+        run: cargo build --manifest-path rust-backend/Cargo.toml --locked --features http --bin zulip-http
+      - name: Compare deployment redirects with Django over HTTP and TLS
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zulip-redirects"
+          source "$RUNNER_TEMP/zulip-redirects/bin/activate"
+          python -m pip install --require-hashes --only-binary=:all: -r rust-backend/tests/requirements-redirects.txt
+          PYTHONPATH=. python rust-backend/tests/check_deployment_redirects.py \
+            --rust-http rust-backend/target/debug/zulip-http --nginx /usr/sbin/nginx

@@ -17995,3 +17995,7 @@ Rust از مقصدهای مشترک با Django برای پنج مسیر قدی�
 تنظیم listener یا حذف includeهای nginx مسیرها را به Django برگرداند.
 ۲۶۸ مقایسهٔ قبلی برای مسیرهای مستندات نیز پس از تغییر فایل مشترک گذشت.
 [پیکربندی و بازگشت](README.md#stage-deployment-specific-landing-redirects)
+
+بازپخش شش مسیر اکنون از داخل مخزن و با وابستگی‌های قفل‌شده اجرا می‌شود.
+کار `deployment-redirects` در GitHub Actions پاسخ‌های HTTP و TLS،
+انتخاب backend در مسیرهای استثنا و بازگشت تنظیم nginx را بررسی می‌کند.
