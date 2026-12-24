@@ -1,16 +1,33 @@
 import os
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import orjson
 import redis
 from django.conf import settings
 
+from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
+
 # Redis accepts keys up to 512MB in size, but there's no reason for us to use such size,
 # so we want to stay limited to 1024 characters.
 MAX_KEY_LENGTH = 1024
+
+_external_login_write_flag = "ZULIP_RUST_EXTERNAL_LOGIN_STATE_WRITE"
+_external_login_write_contract = "EXTERNAL_LOGIN_STATE_WRITE_API"
+_external_login_write_module = (
+    load_native_contract(_external_login_write_flag, _external_login_write_contract)
+    if os.environ.get(_external_login_write_flag) == "1"
+    else None
+)
+_store_external_login_state: (
+    Callable[["redis.StrictRedis[bytes]", str, bytes, int], None] | None
+) = (
+    getattr(_external_login_write_module, "store_external_login_state", None)
+    if getattr(_external_login_write_module, _external_login_write_contract, None) == 1
+    else None
+)
 
 
 class ZulipRedisError(Exception):
@@ -48,9 +65,23 @@ def put_dict_in_redis(
         raise ZulipRedisKeyTooLongError(
             f"Requested key too long in put_dict_in_redis. Key format: {key_format}, token length: {token_length}",
         )
+    generated_token = token is None
     if token is None:
         token = secrets.token_hex(token_length // 2)
     key = key_format.format(token=token)
+    if (
+        _store_external_login_state is not None
+        and generated_token
+        and key_format == "login_key_{token}"
+        and token_length == 32
+        and is_exact_runtime_type(expiration_seconds, int)
+        and expiration_seconds > 0
+    ):
+        _store_external_login_state(
+            redis_client, token, orjson.dumps(data_to_store), expiration_seconds
+        )
+        return key
+
     with redis_client.pipeline() as pipeline:
         pipeline.set(key, orjson.dumps(data_to_store))
         pipeline.expire(key, expiration_seconds)

@@ -64,7 +64,7 @@ from zerver.actions.user_groups import (
 )
 from zerver.actions.user_settings import do_change_password, do_change_user_setting
 from zerver.actions.users import change_user_is_active, do_deactivate_user
-from zerver.lib import rust_jwt, rust_password_hasher
+from zerver.lib import redis_utils, rust_jwt, rust_password_hasher
 from zerver.lib.avatar import avatar_url
 from zerver.lib.avatar_hash import user_avatar_path
 from zerver.lib.dev_ldap_directory import generate_dev_ldap_dir
@@ -6530,6 +6530,43 @@ class GoogleAuthBackendTest(SocialAuthBase):
             self.assertEqual(response.status_code, 302)
             take.assert_called_once()
         self.assert_logged_in_user_id(user.id)
+
+    def test_native_social_login_state_writer_matches_django_reader(self) -> None:
+        native_store = redis_utils._store_external_login_state
+        if native_store is None:
+            self.skipTest("Rust external login state writes are disabled")
+        user = self.example_user("hamlet")
+        data: ExternalAuthDataDict = {
+            "email": user.delivery_email,
+            "subdomain": user.realm.subdomain,
+            "redirect_to": "/#narrow/topic/سلام",
+        }
+        with mock.patch.object(
+            redis_utils, "_store_external_login_state", wraps=native_store
+        ) as store:
+            token = ExternalAuthResult(data_dict=data).store_data()
+        store.assert_called_once()
+        self.assertRegex(token, "^[0-9a-f]{32}$")
+        key = ExternalAuthResult.LOGIN_KEY_FORMAT.format(token=token)
+
+        try:
+            ttl = auth_backends.redis_client.ttl(key)
+            assert isinstance(ttl, int)
+            self.assertGreater(ttl, 0)
+            self.assertLessEqual(ttl, ExternalAuthResult.LOGIN_KEY_EXPIRATION_SECONDS)
+            self.assertEqual(
+                redis_utils.get_dict_from_redis(
+                    auth_backends.redis_client, ExternalAuthResult.LOGIN_KEY_FORMAT, key
+                ),
+                data,
+            )
+            with mock.patch.object(auth_backends, "_take_external_login_state", None):
+                response = self.get_log_into_subdomain(data, force_token=token)
+            self.assertEqual(response.status_code, 302)
+            self.assert_logged_in_user_id(user.id)
+            self.assertIsNone(auth_backends.redis_client.get(key))
+        finally:
+            auth_backends.redis_client.delete(key)
 
     def test_redirect_to_next_url_for_log_into_subdomain(self) -> None:
         def test_redirect_to_next_url(next: str = "") -> "TestHttpResponse":

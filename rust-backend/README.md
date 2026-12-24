@@ -10205,6 +10205,16 @@ organization and account and creates the session. Read-only inspection
 of login state uses the existing Django path.
 Unset the switch and restart Django to roll back.
 
+### Stage external login state writes
+
+Build the Python extension with the `python` feature and set
+`ZULIP_RUST_EXTERNAL_LOGIN_STATE_WRITE=1`. For the ordinary login handoff,
+Rust stores the prepared bytes and their expiry with one Redis `SET` command.
+Django generates the token and serializes the payload using the existing
+format. Both consumers can read keys written by either path. Explicit tokens,
+custom key formats and other Redis writes use the Django pipeline. Unset the
+write switch and restart Django to roll back.
+
 ### Stage Argon2 verification for email sign-in
 
 Build the Python extension with the `password-verification` Cargo feature

@@ -826,15 +826,35 @@ mod _zulip_backend {
         Ok(claimed)
     }
 
+    fn external_login_key(token: &str) -> Option<String> {
+        (token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .then(|| format!("login_key_{token}"))
+    }
+
+    #[pyfunction]
+    fn store_external_login_state(
+        redis: &Bound<'_, PyAny>,
+        token: &str,
+        payload: &Bound<'_, PyBytes>,
+        expiration_seconds: i64,
+    ) -> PyResult<()> {
+        let Some(key) = external_login_key(token) else {
+            return Err(PyValueError::new_err("Invalid external login token"));
+        };
+        let kwargs = PyDict::new(redis.py());
+        kwargs.set_item("ex", expiration_seconds)?;
+        redis.call_method("set", (key, payload), Some(&kwargs))?;
+        Ok(())
+    }
+
     #[pyfunction]
     fn take_external_login_state<'py>(
         redis: &Bound<'py, PyAny>,
         token: &str,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        if token.len() != 32 || !token.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        let Some(key) = external_login_key(token) else {
             return Ok(None);
-        }
-        let key = format!("login_key_{token}");
+        };
         let Ok(raw) = redis.call_method1("get", (&key,))?.cast_into::<PyBytes>() else {
             return Ok(None);
         };
@@ -896,6 +916,7 @@ mod _zulip_backend {
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
+        module.add("EXTERNAL_LOGIN_STATE_WRITE_API", 1)?;
         #[cfg(feature = "password-verification")]
         module.add("ARGON2_VERIFICATION_API", 1)?;
         #[cfg(feature = "password-verification")]
