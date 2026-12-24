@@ -2212,8 +2212,6 @@ class UserSignUpTest(ZulipTestCase):
         result = self.client_get(result["Location"])
 
         confirmation_url = self.get_confirmation_url_from_outbox(email)
-        result = self.client_get(confirmation_url)
-        self.assertEqual(result.status_code, 200)
 
         default_streams = set()
 
@@ -2234,6 +2232,11 @@ class UserSignUpTest(ZulipTestCase):
             stream = get_stream(stream_name, realm)
             group1_streams.append(stream)
         do_create_default_stream_group(realm, "group 1", "group 1 description", group1_streams)
+
+        result = self.client_get(confirmation_url)
+        self.assert_in_success_response(
+            ["group 1", "group 1 description", "#Denmark", "#Scotland"], result
+        )
 
         result = self.submit_reg_form_for_user(email, password, default_stream_groups=["group 1"])
         self.check_user_subscribed_only_to_streams("newguy", default_streams | set(group1_streams))

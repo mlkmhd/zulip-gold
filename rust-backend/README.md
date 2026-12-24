@@ -10610,6 +10610,17 @@ Django renders the pages and handles missing defaults, model initialization
 hooks, custom routers and other databases. Unset the flag and restart
 Django to roll back.
 
+### Stage registration stream group reads
+
+Set `ZULIP_RUST_SIGNUP_STREAM_GROUP_READ=1` on Django with the `python`
+extension exporting `SIGNUP_STREAM_GROUP_READ_API`. Django selects the
+organization's default stream groups in the existing order, and Rust reads
+their channel names in one PostgreSQL query. The registration form shows the
+channels in name order regardless of the switch. Django still validates
+submitted groups and assigns subscriptions. Custom routers, model
+initialization hooks and other databases use the ORM. Unset the flag and
+restart Django to roll back.
+
 ### Stage anonymous login and registration pages
 
 Add `--auth-pages` when running `export_rust_public_pages` for the HTTPS

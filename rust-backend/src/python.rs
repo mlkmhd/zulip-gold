@@ -631,6 +631,26 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_signup_stream_group_names(
+        cursor: &Bound<'_, PyAny>,
+        group_ids: &Bound<'_, PyList>,
+    ) -> PyResult<HashMap<i64, Vec<String>>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT link.defaultstreamgroup_id, array_agg(stream.name ORDER BY stream.name, stream.id)
+                 FROM zulip.zerver_defaultstreamgroup_streams link
+                 JOIN zulip.zerver_stream stream ON stream.id = link.stream_id
+                 WHERE link.defaultstreamgroup_id = ANY(%s::bigint[])
+                 GROUP BY link.defaultstreamgroup_id",
+                (group_ids,),
+            ),
+        )?;
+        let rows: Vec<(i64, Vec<String>)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows.into_iter().collect())
+    }
+
+    #[pyfunction]
     fn write_email_preference(
         cursor: &Bound<'_, PyAny>,
         setting: &str,
@@ -1614,6 +1634,7 @@ mod _zulip_backend {
         module.add("FIRST_LOGIN_PROFILE_WRITE_API", 1)?;
         module.add("EMAIL_PREFERENCE_WRITE_API", 1)?;
         module.add("AUTH_PAGE_USER_DEFAULTS_READ_API", 1)?;
+        module.add("SIGNUP_STREAM_GROUP_READ_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

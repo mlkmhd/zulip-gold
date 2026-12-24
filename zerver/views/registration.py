@@ -91,6 +91,7 @@ from zerver.lib.rust_signup import (
     try_create_realm_signup_confirmation,
     try_create_signup_confirmation,
 )
+from zerver.lib.rust_signup_stream_groups import get_signup_stream_groups
 from zerver.lib.send_email import EmailNotDeliveredError, FromAddress, send_email
 from zerver.lib.sessions import get_expirable_session_var
 from zerver.lib.subdomains import get_subdomain
@@ -131,7 +132,6 @@ from zerver.models.realms import (
     get_realm,
     name_changes_disabled,
 )
-from zerver.models.streams import get_default_stream_groups
 from zerver.models.users import (
     get_source_profile,
     get_user_by_delivery_email,
@@ -293,7 +293,7 @@ def render_registration_form(
         "password_required": password_auth_enabled(realm) and password_required,
         "require_ldap_password": require_ldap_password,
         "password_auth_enabled": password_auth_enabled(realm),
-        "default_stream_groups": [] if realm is None else get_default_stream_groups(realm),
+        "default_stream_groups": [] if realm is None else get_signup_stream_groups(realm),
         "accounts": get_accounts_for_email(email),
         "MAX_NAME_LENGTH": str(UserProfile.MAX_NAME_LENGTH),
         "MAX_PASSWORD_LENGTH": str(form.MAX_PASSWORD_LENGTH),

@@ -190,8 +190,8 @@ Form is validated both client-side using jquery-validation (see signup.js) and s
                             {{ default_stream_group.name }}
                         </span>
                         (
-                        {%- for stream in default_stream_group.streams.all() -%}
-                            {{- comma() -}} <span class="stream_name inline-block">#{{ stream.name }}</span>
+                        {%- for stream_name in default_stream_group.stream_names -%}
+                            {{- comma() -}} <span class="stream_name inline-block">#{{ stream_name }}</span>
                         {%- endfor -%}
                         )
                     </label>
