@@ -880,6 +880,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn realm_audit_event_exists(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        event_type: i16,
+    ) -> PyResult<bool> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT EXISTS (
+                    SELECT 1 FROM zulip.zerver_realmauditlog WHERE realm_id = %s AND event_type = %s
+                 )",
+                (realm_id, event_type),
+            ),
+        )?;
+        let (found,) = cursor.call_method0("fetchone")?.extract::<(bool,)>()?;
+        Ok(found)
+    }
+
+    #[pyfunction]
     fn consume_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -991,6 +1010,7 @@ mod _zulip_backend {
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;
         module.add("REALM_REDIRECT_LOOKUP_API", 1)?;
+        module.add("DEACTIVATION_NOTICE_READ_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("OAUTH_SESSION_STATE_API", 1)?;
         module.add("SENTRY_ENVELOPE_API", 1)?;

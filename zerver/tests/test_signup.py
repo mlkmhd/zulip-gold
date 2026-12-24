@@ -17,6 +17,7 @@ from django.http import HttpResponse, HttpResponseBase
 from django.template.response import TemplateResponse
 from django.test import Client, override_settings
 from django.utils import translation
+from django.utils.timezone import now as timezone_now
 
 from confirmation import settings as confirmation_settings
 from confirmation.models import Confirmation, create_confirmation_link, one_click_unsubscribe_link
@@ -36,6 +37,7 @@ from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
 from zerver.lib import (
+    rust_deactivation_notice,
     rust_find_account,
     rust_password_hasher,
     rust_password_reset,
@@ -92,6 +94,7 @@ from zerver.models import (
     UserMessage,
     UserProfile,
 )
+from zerver.models.realm_audit_logs import AuditLogEventType, RealmAuditLog
 from zerver.models.realms import get_realm
 from zerver.models.recipients import get_direct_message_group_user_ids
 from zerver.models.streams import get_stream
@@ -190,6 +193,38 @@ class DeactivationNoticeTestCase(ZulipTestCase):
         self.assertEqual(result.redirect_chain[-1], ("/accounts/deactivated/", 302))
         self.assertIn("This organization has been deactivated.", result.content.decode())
         self.assertNotIn("and all organization data has been deleted", result.content.decode())
+
+    def test_native_deactivation_notice_reports_scrubbing_for_the_current_realm(self) -> None:
+        native_lookup = rust_deactivation_notice._scrubbed_native
+        if native_lookup is None:
+            self.skipTest("Rust deactivation notice read is disabled")
+        realm = get_realm("zulip")
+        with patch.object(
+            rust_deactivation_notice, "_scrubbed_native", wraps=native_lookup
+        ) as scrubbed:
+            self.assertRedirects(
+                self.client_get("/accounts/deactivated/"), "/devlogin/", status_code=302
+            )
+            scrubbed.assert_not_called()
+            realm.deactivated = True
+            realm.save(update_fields=["deactivated"])
+            RealmAuditLog.objects.create(
+                realm=get_realm("zephyr"),
+                event_type=AuditLogEventType.REALM_SCRUBBED,
+                event_time=timezone_now(),
+            )
+            result = self.client_get("/accounts/deactivated/")
+            self.assert_in_success_response(["This organization has been deactivated."], result)
+            self.assertNotIn("and all organization data has been deleted", result.content.decode())
+
+            RealmAuditLog.objects.create(
+                realm=realm,
+                event_type=AuditLogEventType.REALM_SCRUBBED,
+                event_time=timezone_now(),
+            )
+            result = self.client_get("/accounts/deactivated/")
+            self.assert_in_success_response(["and all organization data has been deleted"], result)
+            self.assertEqual(scrubbed.call_count, 2)
 
     def test_deactivation_notice_when_deactivated_and_deactivated_redirect_is_set_to_different_domain(
         self,

@@ -10543,6 +10543,15 @@ Custom database routers, model initialization hooks and other databases
 use Django. Both paths use one lookup for the form and redirect. Unset the
 flag and restart Django to roll back.
 
+### Stage audit reads for the deactivation notice
+
+Set `ZULIP_RUST_DEACTIVATION_NOTICE_READ=1` on Django with the
+`python` extension exporting `DEACTIVATION_NOTICE_READ_API`. On the
+deactivation page, Rust checks the current organization's audit log
+for a scrub event. Django decides when to show the notice and renders
+the message and any configured redirect. Custom database routers and
+other databases use Django. Unset the flag and restart Django to roll back.
+
 ### Stage the SCIM group DELETE response
 
 Use the [SCIM reads policy](#stage-individual-scim-reads) and its nginx

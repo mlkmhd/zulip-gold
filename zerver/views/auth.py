@@ -63,6 +63,7 @@ from zerver.lib.rate_limiter import readable_expiry_string_for_html
 from zerver.lib.realm_icon import realm_icon_url
 from zerver.lib.request import RequestNotes
 from zerver.lib.response import json_success
+from zerver.lib.rust_deactivation_notice import realm_data_has_been_scrubbed
 from zerver.lib.rust_jwt import try_verify_jwt_email
 from zerver.lib.rust_password_reset import password_reset_token_generator
 from zerver.lib.rust_signup import get_multiuse_invite_from_key
@@ -86,7 +87,6 @@ from zerver.models import (
     UserProfile,
 )
 from zerver.models.prereg_users import filter_to_valid_prereg_users
-from zerver.models.realm_audit_logs import AuditLogEventType, RealmAuditLog
 from zerver.models.realms import get_realm
 from zerver.models.users import remote_user_to_email
 from zerver.signals import email_on_new_login
@@ -872,11 +872,8 @@ def redirect_to_misconfigured_ldap_notice(request: HttpRequest, error_type: int)
 def show_deactivation_notice(request: HttpRequest, next: str = "/") -> HttpResponse:
     realm = get_realm_from_request(request)
     if realm and realm.deactivated:
-        realm_data_scrubbed = RealmAuditLog.objects.filter(
-            realm=realm, event_type=AuditLogEventType.REALM_SCRUBBED
-        ).exists()
         context = {
-            "realm_data_deleted": realm_data_scrubbed,
+            "realm_data_deleted": realm_data_has_been_scrubbed(realm),
             "deactivated_redirect": realm.deactivated_redirect,
         }
 
