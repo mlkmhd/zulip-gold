@@ -2324,13 +2324,13 @@ Set `ZULIP_RUST_PRESENCE_WRITE_CONFIG` to a JSON object to enable
 `POST /api/v1/users/me/presence` and `POST /json/users/me/presence`.
 Copy the values from the Django deployment:
 
-| Key | Django value |
-| --- | --- |
-| `min_update_seconds` | `PRESENCE_UPDATE_MIN_FREQ_SECONDS` |
-| `online_after_seconds` | `OFFLINE_THRESHOLD_SECS - PRESENCE_PING_INTERVAL_SECS - 10` |
-| `legacy_offset_seconds` | `PRESENCE_LEGACY_EVENT_OFFSET_FOR_ACTIVITY_SECONDS` |
-| `event_limit` | `USER_LIMIT_FOR_SENDING_PRESENCE_UPDATE_EVENTS` |
-| `visibility_limits` | `CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE` |
+| Key                     | Django value                                                |
+| ----------------------- | ----------------------------------------------------------- |
+| `min_update_seconds`    | `PRESENCE_UPDATE_MIN_FREQ_SECONDS`                          |
+| `online_after_seconds`  | `OFFLINE_THRESHOLD_SECS - PRESENCE_PING_INTERVAL_SECS - 10` |
+| `legacy_offset_seconds` | `PRESENCE_LEGACY_EVENT_OFFSET_FOR_ACTIVITY_SECONDS`         |
+| `event_limit`           | `USER_LIMIT_FOR_SENDING_PRESENCE_UPDATE_EVENTS`             |
+| `visibility_limits`     | `CAN_ACCESS_ALL_USERS_GROUP_LIMITS_PRESENCE`                |
 
 The listener handles pings, legacy and slim presence responses, incremental
 cursors, and user input. A presence write and its cursor advance commit

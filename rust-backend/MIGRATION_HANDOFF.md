@@ -16139,7 +16139,6 @@ Rust هنگام پایان نقل‌قول با بلوک کد ساده، هما�
 و Clippy گذشتند. پیش از این تغییر کوچک، مجموعهٔ Rust HTTP با ۳۸۲ آزمون
 موفق، صفر شکست و ۱۷ آزمون نیازمند محیط ایزوله اجرا شد.
 
-
 ## غیرفعال‌سازی سازمان عادی به درخواست مالک
 
 Rust روی هر دو مسیر API و وب، وضعیت سازمان، تأخیر حذف و شمارش نقش‌ها در
@@ -16155,7 +16154,6 @@ bouncer به Django سپرده می‌شوند.
 آزمون غیرفعال بود.
 [پیکربندی و بازپخش](README.md#deactivate-ordinary-organizations-through-rust)
 
-
 ## ساخت تماس Google Meet، Webex و Zoom با توکن کاربر
 
 Rust با توکن معتبر کاربر تماس می‌سازد. Webex برای حساب پولی اتاق عمومی و
@@ -16170,7 +16168,6 @@ Django سپرده می‌شوند.
 با سرویس محلی جایگزین شدند.
 [پیکربندی و بازپخش](README.md#create-google-meet-webex-and-zoom-calls-through-rust)
 
-
 ## ثبت و حذف دستگاه در مسیر وب
 
 مسیرهای `/json/register_client_device` و `/json/remove_client_device` با
@@ -16180,7 +16177,6 @@ Django سپرده می‌شوند.
 ۱۱۲٫۷۹ و Rust برابر ۸٫۲۴ میلی‌ثانیه بود. برای حذف، میانه‌ها ۱۱۸٫۳۴ و
 ۸٫۶۲ میلی‌ثانیه بودند.
 [پیکربندی و بازپخش](README.md#register-and-remove-client-devices-through-rust)
-
 
 ## ثبت پیشرفت آشنایی و یادآور ویدیو
 
@@ -16198,7 +16194,6 @@ TLS و ۲۹۴ رویداد واقعی خصوصی مالک گذشت.
 در اجرای کامل `cargo test --features http --lib --tests`، ۳۸۲ آزمون
 گذشتند و ۱۷ آزمون نیازمند محیط ایزوله طبق پیکربندی از اجرا کنار گذاشته شدند.
 [پیکربندی و بازپخش](README.md#record-onboarding-steps-and-schedule-the-video-reminder-through-rust)
-
 
 ## اعلان آزمایشی دستگاه از طریق پراکسی push
 
