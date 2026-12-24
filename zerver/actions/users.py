@@ -50,6 +50,7 @@ from zerver.lib.internal_event_types import InternalStreamCreateEvent
 from zerver.lib.invites import revoke_invites_generated_by_user
 from zerver.lib.rust_password_reset import get_password_reset_account_urls
 from zerver.lib.rust_user_role import try_write_role_membership
+from zerver.lib.rust_user_terms import try_write_first_login_profile
 from zerver.lib.send_email import FromAddress, clear_scheduled_emails, send_email
 from zerver.lib.sessions import delete_user_sessions
 from zerver.lib.soft_deactivation import queue_soft_reactivation
@@ -1024,15 +1025,17 @@ def do_send_password_reset_email(
 @transaction.atomic(durable=True)
 def do_change_is_imported_stub(user_profile: UserProfile) -> None:
     user_profile.is_imported_stub = False
-    user_profile.save(update_fields=["is_imported_stub"])
-
-    RealmAuditLog.objects.create(
-        realm=user_profile.realm,
-        modified_user=user_profile,
-        acting_user=user_profile,
-        event_type=AuditLogEventType.USER_IS_IMPORTED_STUB_CHANGED,
-        event_time=timezone_now(),
-    )
+    if not try_write_first_login_profile(
+        user_profile, "is_imported_stub", AuditLogEventType.USER_IS_IMPORTED_STUB_CHANGED
+    ):
+        user_profile.save(update_fields=["is_imported_stub"])
+        RealmAuditLog.objects.create(
+            realm=user_profile.realm,
+            modified_user=user_profile,
+            acting_user=user_profile,
+            event_type=AuditLogEventType.USER_IS_IMPORTED_STUB_CHANGED,
+            event_time=timezone_now(),
+        )
 
     event = RealmUserUpdateEvent(
         person=PersonIsImportedStub(user_id=user_profile.id, is_imported_stub=False)

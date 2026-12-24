@@ -10578,6 +10578,17 @@ Django validates the signed-in browser request and runs the existing user
 cache invalidation. Custom pre-save hooks and other database configurations
 use the Django write path. Unset the flag and restart Django to roll back.
 
+### Stage first-login profile and audit writes
+
+Set `ZULIP_RUST_FIRST_LOGIN_PROFILE_WRITE=1` on Django with the `python`
+extension exporting `FIRST_LOGIN_PROFILE_WRITE_API`. When a user accepts
+the terms, Rust can clear the imported-account marker and record the
+first-login join date, along with each action's audit row. Django still
+validates the form, runs the profile save callbacks, and sends the existing
+events after each action commits. Custom routers, profile pre-save hooks,
+audit model hooks and other databases use Django. Unset the flag and
+restart Django to roll back.
+
 ### Stage anonymous login and registration pages
 
 Add `--auth-pages` when running `export_rust_public_pages` for the HTTPS

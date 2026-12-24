@@ -610,6 +610,47 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_first_login_field(
+        cursor: &Bound<'_, PyAny>,
+        target: i32,
+        field: &str,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let query = match field {
+            "is_imported_stub" => {
+                "UPDATE zulip.zerver_userprofile SET is_imported_stub = %s WHERE id = %s"
+            }
+            "date_joined" => "UPDATE zulip.zerver_userprofile SET date_joined = %s WHERE id = %s",
+            _ => {
+                return Err(PyValueError::new_err(
+                    "Unsupported first login profile field",
+                ));
+            }
+        };
+        cursor.call_method1("execute", (query, (value, target)))?;
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn write_first_login_audit(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, event_type, event_time, extra_data,
+                     backfilled)
+                 VALUES (%(realm)s, %(target)s, %(target)s, %(event_type)s, %(event_time)s,
+                         %(extra_data)s::jsonb, false)",
+                fields,
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn write_role_membership(
         cursor: &Bound<'_, PyAny>,
         realm: i32,
@@ -1509,6 +1550,7 @@ mod _zulip_backend {
         module.add("ACCOUNT_PROFILE_INSERT_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("USER_TERMS_WRITE_API", 1)?;
+        module.add("FIRST_LOGIN_PROFILE_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

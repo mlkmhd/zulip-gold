@@ -18,7 +18,7 @@ from zerver.actions.create_user import do_create_user
 from zerver.actions.realm_settings import do_change_realm_plan_type, do_set_realm_property
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import change_user_is_active
-from zerver.lib import compatibility
+from zerver.lib import compatibility, rust_user_terms
 from zerver.lib.compatibility import LAST_SERVER_UPGRADE_TIME, is_outdated_server
 from zerver.lib.events import has_pending_sponsorship_request
 from zerver.lib.home import get_furthest_read_time, promote_sponsoring_zulip_in_realm
@@ -31,7 +31,8 @@ from zerver.lib.test_helpers import (
 )
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.users import max_message_id_for_user
-from zerver.models import DefaultStream, Draft, Realm, UserActivity, UserProfile
+from zerver.models import DefaultStream, Draft, Realm, RealmAuditLog, UserActivity, UserProfile
+from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_realm
 from zerver.models.streams import get_stream
 from zerver.models.users import get_system_bot, get_user
@@ -946,6 +947,43 @@ class HomeTest(ZulipTestCase):
         # Check that date_joined is updated to the time when user accepts ToS
         # when logging in for the first time.
         self.assertEqual(user.date_joined, now)
+
+    def test_native_first_login_profile_writes(self) -> None:
+        native = rust_user_terms._write_first_login_field
+        if native is None:
+            self.skipTest("Rust first login profile writes are disabled")
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        user.tos_version = UserProfile.TOS_VERSION_BEFORE_FIRST_LOGIN
+        user.is_imported_stub = True
+        user.save(update_fields=["tos_version", "is_imported_stub"])
+        old_date_joined = user.date_joined
+
+        now = timezone_now()
+        with (
+            time_machine.travel(now, tick=False),
+            patch.object(rust_user_terms, "_write_first_login_field", wraps=native) as write,
+        ):
+            result = self.client_post("/accounts/accept_terms/", {"terms": True})
+        self.assertRedirects(result, "/", fetch_redirect_response=False)
+        self.assertEqual(
+            [call.args[2] for call in write.call_args_list], ["is_imported_stub", "date_joined"]
+        )
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_imported_stub)
+        self.assertEqual(user.date_joined, now)
+        audits = RealmAuditLog.objects.filter(modified_user=user, event_time=now)
+        self.assertEqual(
+            audits.get(event_type=AuditLogEventType.USER_IS_IMPORTED_STUB_CHANGED).extra_data, {}
+        )
+        self.assertEqual(
+            audits.get(event_type=AuditLogEventType.USER_DATE_JOINED_CHANGED).extra_data,
+            {
+                RealmAuditLog.OLD_VALUE: old_date_joined.isoformat(),
+                RealmAuditLog.NEW_VALUE: now.isoformat(),
+            },
+        )
 
     def test_set_email_address_visibility_without_terms_of_service(self) -> None:
         self.login("hamlet")

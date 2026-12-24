@@ -33,7 +33,7 @@ from zerver.lib.event_types import (
 from zerver.lib.i18n import get_language_name
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.rust_user_email import try_write_delivery_email, try_write_email_change_audit
-from zerver.lib.rust_user_terms import try_write_terms_version
+from zerver.lib.rust_user_terms import try_write_first_login_profile, try_write_terms_version
 from zerver.lib.send_email import FromAddress, clear_scheduled_emails, send_email
 from zerver.lib.timezone import canonicalize_timezone
 from zerver.lib.types import UserProfileChangeDict
@@ -720,20 +720,23 @@ def bulk_change_user_setting(
 def do_change_user_date_joined(user_profile: UserProfile, date_joined: datetime) -> None:
     old_date_joined = user_profile.date_joined
     user_profile.date_joined = date_joined
-    user_profile.save(update_fields=["date_joined"])
-
-    event_time = timezone_now()
-    RealmAuditLog.objects.create(
-        realm=user_profile.realm,
-        acting_user=user_profile,
-        modified_user=user_profile,
-        event_type=AuditLogEventType.USER_DATE_JOINED_CHANGED,
-        event_time=event_time,
-        extra_data={
-            RealmAuditLog.OLD_VALUE: old_date_joined.isoformat(),
-            RealmAuditLog.NEW_VALUE: date_joined.isoformat(),
-        },
-    )
+    extra_data = {
+        RealmAuditLog.OLD_VALUE: old_date_joined.isoformat(),
+        RealmAuditLog.NEW_VALUE: date_joined.isoformat(),
+    }
+    if not try_write_first_login_profile(
+        user_profile, "date_joined", AuditLogEventType.USER_DATE_JOINED_CHANGED, extra_data
+    ):
+        user_profile.save(update_fields=["date_joined"])
+        event_time = timezone_now()
+        RealmAuditLog.objects.create(
+            realm=user_profile.realm,
+            acting_user=user_profile,
+            modified_user=user_profile,
+            event_type=AuditLogEventType.USER_DATE_JOINED_CHANGED,
+            event_time=event_time,
+            extra_data=extra_data,
+        )
 
     payload = PersonDateJoined(
         user_id=user_profile.id, date_joined=date_joined.isoformat(timespec="minutes")
