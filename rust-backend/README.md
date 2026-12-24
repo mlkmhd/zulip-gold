@@ -10510,6 +10510,17 @@ confirmation view verifies issued links, including existing expiry and
 secret rotation handling. Other algorithms and settings use Django's
 signer. Unset the flag and restart Django to roll back.
 
+### Stage account lookups for password reset emails
+
+Set `ZULIP_RUST_PASSWORD_RESET_ACCOUNT_LOOKUP=1` on Django with the
+`python` extension exporting `PASSWORD_RESET_ACCOUNT_LOOKUP_API`.
+When the requested organization has no active account for the address,
+Rust reads the organization subdomains for its active accounts across
+the server in one PostgreSQL query. Django constructs the URLs using
+the deployment's host settings and sends the existing recovery email.
+Both paths order the results by user ID. Custom database routers and
+other databases use Django. Unset the flag and restart Django to roll back.
+
 ### Stage the SCIM group DELETE response
 
 Use the [SCIM reads policy](#stage-individual-scim-reads) and its nginx

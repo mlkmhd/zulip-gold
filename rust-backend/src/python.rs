@@ -829,6 +829,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn password_reset_account_subdomains(
+        cursor: &Bound<'_, PyAny>,
+        email: &str,
+    ) -> PyResult<Vec<String>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT realm.string_id FROM zulip.zerver_userprofile account
+                 JOIN zulip.zerver_realm realm ON realm.id = account.realm_id
+                 WHERE account.is_active AND UPPER(account.delivery_email::text) = UPPER(%s::text)
+                 ORDER BY account.id",
+                (email,),
+            ),
+        )?;
+        let rows: Vec<(String,)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows.into_iter().map(|(subdomain,)| subdomain).collect())
+    }
+
+    #[pyfunction]
     fn consume_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -938,6 +957,7 @@ mod _zulip_backend {
         module.add("USER_TERMS_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
+        module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
         module.add("OAUTH_SESSION_STATE_API", 1)?;
         module.add("SENTRY_ENVELOPE_API", 1)?;

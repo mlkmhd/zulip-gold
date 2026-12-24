@@ -48,6 +48,7 @@ from zerver.lib.event_types import (
 )
 from zerver.lib.internal_event_types import InternalStreamCreateEvent
 from zerver.lib.invites import revoke_invites_generated_by_user
+from zerver.lib.rust_password_reset import get_password_reset_account_urls
 from zerver.lib.rust_user_role import try_write_role_membership
 from zerver.lib.send_email import FromAddress, clear_scheduled_emails, send_email
 from zerver.lib.sessions import delete_user_sessions
@@ -1003,13 +1004,9 @@ def do_send_password_reset_email(
         )
     else:
         context["active_account_in_realm"] = False
-        active_accounts_in_other_realms = UserProfile.objects.filter(
-            delivery_email__iexact=email, is_active=True
-        )
-        if active_accounts_in_other_realms:
-            context["other_realm_urls"] = [
-                active_account.realm.url for active_account in active_accounts_in_other_realms
-            ]
+        other_realm_urls = get_password_reset_account_urls(email)
+        if other_realm_urls:
+            context["other_realm_urls"] = other_realm_urls
         language = get_language()
 
         send_email(

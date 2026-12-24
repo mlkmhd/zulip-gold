@@ -35,7 +35,7 @@ from zerver.actions.realm_settings import (
 from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
-from zerver.lib import rust_find_account, rust_password_hasher, rust_signup
+from zerver.lib import rust_find_account, rust_password_hasher, rust_password_reset, rust_signup
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.email_notifications import enqueue_welcome_emails
 from zerver.lib.exceptions import RealmSubdomainUnavailableError
@@ -802,6 +802,27 @@ class PasswordResetTest(ZulipTestCase):
         self.assertIn("safely ignore", body)
         self.assertNotIn("reset your password", body)
         self.assertNotIn("deactivated", body)
+
+    def test_native_account_lookup_for_wrong_subdomain_uses_custom_host(self) -> None:
+        native_lookup = rust_password_reset._find_account_subdomains
+        if native_lookup is None:
+            self.skipTest("Rust password reset account lookup is disabled")
+        email = self.example_email("hamlet")
+        with (
+            self.settings(REALM_HOSTS={"zulip": "other.example.test"}),
+            patch.object(
+                rust_password_reset, "_find_account_subdomains", wraps=native_lookup
+            ) as lookup,
+        ):
+            result = self.client_post(
+                "/accounts/password/reset/", {"email": email.upper()}, subdomain="zephyr"
+            )
+        self.assertEqual(result.status_code, 302)
+        lookup.assert_called_once()
+        body = self.get_reset_mail_body("zephyr")
+        self.assertIn("You do not have an account", body)
+        self.assertIn("http://other.example.test", body)
+        self.assertNotIn("reset your password", body)
 
     def test_wrong_subdomain_i18n(self) -> None:
         user_profile = self.example_user("hamlet")
