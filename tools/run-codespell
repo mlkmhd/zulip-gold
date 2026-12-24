@@ -19,6 +19,8 @@ if [ "$#" -eq 0 ]; then
             ':!docs/translating' \
             ':!locale' \
             ':!postgresql.conf.template.erb' \
+            ':!rust-backend/Cargo.lock' \
+            ':!rust-backend/src/http/scheduled_body/tlds.txt' \
             ':!tools/build-demo-organization-wordlist' \
             ':!tools/setup/emoji/emoji_map.json' \
             ':!tools/setup/emoji/emoji_names.py' \
