@@ -10583,6 +10583,16 @@ applies the plus-address rule and handles disposable email checks.
 Custom routers and other databases use Django. Unset the flag and restart
 Django to roll back.
 
+### Stage invitation count reads
+
+Set `ZULIP_RUST_INVITE_COUNT_READ=1` on Django with the `python` extension
+exporting `INVITE_COUNT_READ_API`. Rust reads the recent invitation totals
+for one organization and the shared totals for newly created organizations
+from the analytics table on the existing Django connection. Django keeps
+the time windows, daily limits, anti-spam heuristics and error responses.
+Custom routers and other databases use Django. Unset the flag and restart
+Django to roll back.
+
 ### Stage existing email lookups during signup
 
 Set `ZULIP_RUST_EXISTING_EMAIL_READ=1` on Django with the `python`

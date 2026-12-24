@@ -1,13 +1,16 @@
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from email.utils import format_datetime as email_format_datetime
+from os import environ
 from typing import Any, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
-from django.db import transaction
+from django.db import connections, router, transaction
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.backends.utils import CursorWrapper
 from django.db.models import Q, QuerySet, Sum
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
@@ -49,20 +52,74 @@ from zerver.models import (
 from zerver.models.prereg_users import filter_to_valid_prereg_users
 from zerver.models.realm_audit_logs import AuditLogEventType
 
+_invite_count_flag = "ZULIP_RUST_INVITE_COUNT_READ"
+_invite_count_contract = "INVITE_COUNT_READ_API"
+_invite_count_backend = (
+    load_native_contract(_invite_count_flag, _invite_count_contract)
+    if environ.get(_invite_count_flag) == "1"
+    else None
+)
+_recent_realm_invite_count: Callable[[CursorWrapper, int, datetime], int] | None = (
+    getattr(_invite_count_backend, "count_realm_invites", None)
+    if getattr(_invite_count_backend, _invite_count_contract, None) == 1
+    else None
+)
+_recent_new_realm_invite_count: Callable[[CursorWrapper, datetime, int, datetime], int] | None = (
+    getattr(_invite_count_backend, "count_new_realm_invites", None)
+    if getattr(_invite_count_backend, _invite_count_contract, None) == 1
+    else None
+)
+
+
+def _invite_count_connection() -> BaseDatabaseWrapper | None:
+    if router.routers:
+        return None
+    connection = connections[router.db_for_read(RealmCount)]
+    return connection if connection.vendor == "postgresql" else None
+
 
 def estimate_recent_invites(realms: Collection[Realm] | QuerySet[Realm], *, days: int) -> int:
     """An upper bound on the number of invites sent in the last `days` days"""
+    cutoff = timezone_now() - timedelta(days=days)
+    if (
+        _recent_realm_invite_count is not None
+        and type(realms) is list
+        and len(realms) == 1
+        and type(realms[0]) is Realm
+        and realms[0].id is not None
+        and (connection := _invite_count_connection()) is not None
+    ):
+        with connection.cursor() as cursor:
+            return _recent_realm_invite_count(cursor, realms[0].id, cutoff)
+
     recent_invites = RealmCount.objects.filter(
         realm__in=realms,
         property="invites_sent::day",
         # It's important to filter on this even though the count
         # doesn't use subgroup, so that we use the index.
         subgroup=None,
-        end_time__gte=timezone_now() - timedelta(days=days),
+        end_time__gte=cutoff,
     ).aggregate(Sum("value"))["value__sum"]
     if recent_invites is None:
         return 0
     return recent_invites
+
+
+def _estimate_recent_new_realm_invites(
+    created_since: datetime, default_max: int, *, days: int
+) -> int:
+    if (
+        _recent_new_realm_invite_count is not None
+        and (connection := _invite_count_connection()) is not None
+    ):
+        cutoff = timezone_now() - timedelta(days=days)
+        with connection.cursor() as cursor:
+            return _recent_new_realm_invite_count(cursor, created_since, default_max, cutoff)
+
+    new_realms = Realm.objects.filter(
+        date_created__gte=created_since, _max_invites__lte=default_max
+    )
+    return estimate_recent_invites(new_realms, days=days)
 
 
 def too_many_recent_realm_invites(realm: Realm, num_invitees: int) -> bool:
@@ -171,13 +228,9 @@ def check_invite_limit(realm: Realm, num_invitees: int) -> None:
         # max_invites, then we exempt them from invite limits.
         return
 
-    new_realms = Realm.objects.filter(
-        date_created__gte=timezone_now() - newrealm_age,
-        _max_invites__lte=default_max,
-    ).all()
-
+    created_since = timezone_now() - newrealm_age
     for days, count in settings.INVITES_NEW_REALM_LIMIT_DAYS:
-        recent_invites = estimate_recent_invites(new_realms, days=days)
+        recent_invites = _estimate_recent_new_realm_invites(created_since, default_max, days=days)
         if num_invitees + recent_invites > count:
             raise InvitationError(
                 msg,

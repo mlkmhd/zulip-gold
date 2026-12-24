@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
+from analytics.models import RealmCount
 from confirmation import settings as confirmation_settings
 from confirmation.models import (
     Confirmation,
@@ -25,6 +26,7 @@ from confirmation.models import (
     get_object_from_key,
 )
 from corporate.lib.stripe import get_latest_seat_count
+from zerver.actions import invites
 from zerver.actions.create_realm import do_change_realm_subdomain, do_create_realm
 from zerver.actions.create_user import (
     do_create_user,
@@ -1497,6 +1499,42 @@ earl-test@zulip.com""",
         self.assertFalse(
             PreregistrationUser.objects.filter(email__iexact=hamlet_email).exists(),
         )
+        self.check_sent_emails([])
+
+    @override_settings(
+        OPEN_REALM_CREATION=True,
+        INVITES_DEFAULT_REALM_DAILY_MAX=20,
+        INVITES_NEW_REALM_DAYS=7,
+        INVITES_NEW_REALM_LIMIT_DAYS=[(1, 3)],
+    )
+    def test_native_invite_counts_enforce_new_organization_limit(self) -> None:
+        realm_count = invites._recent_realm_invite_count
+        new_realm_count = invites._recent_new_realm_invite_count
+        if realm_count is None or new_realm_count is None:
+            self.skipTest("Rust invite count reads are disabled")
+        self.login("hamlet")
+        now = timezone_now()
+        for realm_name in ("zulip", "lear"):
+            realm = get_realm(realm_name)
+            realm.date_created = now
+            realm.max_invites = 10
+            realm.save(update_fields=["date_created", "_max_invites"])
+        RealmCount.objects.create(
+            realm=get_realm("lear"), property="invites_sent::day", end_time=now, value=3
+        )
+
+        with (
+            patch.object(invites, "_recent_realm_invite_count", wraps=realm_count) as local,
+            patch.object(
+                invites, "_recent_new_realm_invite_count", wraps=new_realm_count
+            ) as shared,
+        ):
+            result = self.invite(self.nonreg_email("alice"), ["Denmark"])
+            self.assert_json_error_contains(result, "reached the limit")
+            self.assertTrue(orjson.loads(result.content)["daily_limit_reached"])
+            local.assert_called_once()
+            shared.assert_called_once()
+
         self.check_sent_emails([])
 
     def test_native_invite_skips_existing_email_and_sends_the_rest(self) -> None:

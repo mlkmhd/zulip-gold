@@ -897,6 +897,53 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn count_realm_invites<'py>(
+        cursor: &Bound<'py, PyAny>,
+        realm_id: i32,
+        cutoff: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT COALESCE(SUM(value), 0)::text
+                 FROM zulip.analytics_realmcount
+                 WHERE realm_id = %s AND property = 'invites_sent::day'
+                   AND subgroup IS NULL AND end_time >= %s",
+                (realm_id, cutoff),
+            ),
+        )?;
+        invite_count(cursor)
+    }
+
+    #[pyfunction]
+    fn count_new_realm_invites<'py>(
+        cursor: &Bound<'py, PyAny>,
+        created_since: &Bound<'py, PyAny>,
+        default_max: &Bound<'py, PyInt>,
+        cutoff: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT COALESCE(SUM(counts.value), 0)::text
+                 FROM zulip.analytics_realmcount counts
+                 JOIN zulip.zerver_realm realm ON counts.realm_id = realm.id
+                 WHERE realm.date_created >= %s AND realm.max_invites <= %s
+                   AND counts.property = 'invites_sent::day' AND counts.subgroup IS NULL
+                   AND counts.end_time >= %s",
+                (created_since, default_max, cutoff),
+            ),
+        )?;
+        invite_count(cursor)
+    }
+
+    fn invite_count<'py>(cursor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        // PostgreSQL sums bigint into numeric. Preserve Django's unbounded integer result.
+        let total = cursor.call_method0("fetchone")?.get_item(0)?;
+        cursor.py().get_type::<PyInt>().call1((total,))
+    }
+
+    #[pyfunction]
     fn find_existing_email_accounts<'py>(
         cursor: &Bound<'py, PyAny>,
         realm_id: i32,
@@ -1141,6 +1188,7 @@ mod _zulip_backend {
         module.add("DEACTIVATION_NOTICE_READ_API", 1)?;
         module.add("EXISTING_EMAIL_READ_API", 1)?;
         module.add("EXISTING_EMAIL_BATCH_READ_API", 1)?;
+        module.add("INVITE_COUNT_READ_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;
