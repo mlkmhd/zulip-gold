@@ -10680,9 +10680,12 @@ miss, Rust looks up the session on the default PostgreSQL connection and
 returns a row only when its expiry is later than Django's current time.
 Django reconstructs the session row, decodes its contents and fills the
 cache for the remaining lifetime. Missing and expired rows reset the
-session key. Custom stores, routers, model initialization hooks and
-asynchronous reads use Django's lookup. Unset the switch and restart
-Django to roll back.
+session key. To use the same Rust lookup for asynchronous cache misses,
+also set `ZULIP_RUST_SESSION_ASYNC_DATABASE_READ=1`. The asynchronous
+engine keeps Django's cache APIs and runs the database lookup on Django's
+thread-sensitive executor. Custom stores, routers, model initialization
+hooks and other databases use Django's lookup. Unset the relevant switch
+and restart Django to roll back.
 
 ### Stage cached session database deletion
 

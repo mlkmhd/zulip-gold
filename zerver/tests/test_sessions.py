@@ -208,6 +208,43 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
             )
         read.assert_called_once()
 
+    async def test_native_async_read_cache_and_expiry(self) -> None:
+        source = DjangoSessionStore()
+        self.addCleanup(source.delete)
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        await source.aset("value", "فارسی")
+        await source.asave()
+        key = source.session_key
+        assert key is not None
+        cache_key = await source.acache_key()
+        await cache.adelete(cache_key)
+
+        with (
+            mock.patch.object(safe_session_cached_db, "_read_async_sessions", True),
+            mock.patch.object(
+                safe_session_cached_db,
+                "_load_session_native",
+                wraps=safe_session_cached_db._load_session_native,
+            ) as read,
+        ):
+            self.assertEqual(
+                await safe_session_cached_db.SessionStore(key).aload(), {"value": "فارسی"}
+            )
+            self.assertEqual(await cache.aget(cache_key), {"value": "فارسی"})
+            self.assertEqual(
+                await safe_session_cached_db.SessionStore(key).aload(), {"value": "فارسی"}
+            )
+            read.assert_called_once()
+
+            await cache.adelete(cache_key)
+            with time_machine.travel(timezone_now(), tick=False):
+                await Session.objects.filter(session_key=key).aupdate(expire_date=timezone_now())
+                expired = safe_session_cached_db.SessionStore(key)
+                self.assertEqual(await expired.aload(), {})
+                self.assertIsNone(expired.session_key)
+            self.assertEqual(read.call_count, 2)
+            self.assertIsNone(await cache.aget(cache_key))
+
     def test_native_read_resets_missing_and_expired_keys(self) -> None:
         source = DjangoSessionStore()
         self.addCleanup(source.delete)

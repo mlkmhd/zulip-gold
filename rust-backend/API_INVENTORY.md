@@ -104,7 +104,7 @@
 [ساخت هش Argon2 هنگام تغییر گذرواژه](README.md#stage-argon2-hashing-for-password-changes)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [خواندن نشست امضاشده در موتور کش‌شدهٔ Django](README.md#stage-cached-session-decoding)،
-[خواندن نشست از PostgreSQL هنگام نبودن در کش](README.md#stage-cached-session-database-reads)،
+[خواندن همزمان و غیرهمزمان نشست از PostgreSQL هنگام نبودن در کش](README.md#stage-cached-session-database-reads)،
 [ثبت و به‌روزرسانی نشست مرورگر](README.md#stage-cached-session-persistence)،
 [رزرو کلید هنگام ایجاد یا چرخش نشست](README.md#stage-cached-session-key-reservation)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،

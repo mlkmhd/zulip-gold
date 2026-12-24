@@ -5,6 +5,7 @@ from datetime import datetime
 from os import environ
 from typing import TYPE_CHECKING, Any
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.sessions.backends import base as session_base
 from django.contrib.sessions.backends.base import CreateError, UpdateError
@@ -33,8 +34,9 @@ if TYPE_CHECKING:
     from django.contrib.sessions.base_session import AbstractBaseSession
 
     class CachedDbSessionStore(DjangoCachedDbSessionStore):
-        # django-stubs omits the database lookup called by CachedDbSessionStore.load().
+        # django-stubs omits the database lookups used on a cache miss.
         def _get_session_from_db(self) -> AbstractBaseSession | None: ...
+        async def _aget_session_from_db(self) -> AbstractBaseSession | None: ...
 
 else:
     CachedDbSessionStore = DjangoCachedDbSessionStore
@@ -44,6 +46,7 @@ _decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
 _database_delete_flag = "ZULIP_RUST_SESSION_DATABASE_DELETE"
+_read_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_READ") == "1"
 _reserve_session_key = environ.get("ZULIP_RUST_SESSION_KEY_RESERVATION") == "1"
 _native_backend = (
     load_native_contract(_native_flag, "SESSION_ENCODING_API")
@@ -147,10 +150,10 @@ class SessionStore(CachedDbSessionStore):
                     pass
         return super().decode(session_data)
 
-    @override
-    def _get_session_from_db(self) -> "AbstractBaseSession | None":
+    def _try_load_native_session(
+        self, key: str | None, now: datetime
+    ) -> "tuple[bool, AbstractBaseSession | None]":
         load_native = _load_session_native
-        key = self.session_key
         if (
             load_native is None
             or type(self) is not SessionStore
@@ -160,23 +163,44 @@ class SessionStore(CachedDbSessionStore):
             or pre_init.has_listeners(self.model)
             or post_init.has_listeners(self.model)
         ):
-            return super()._get_session_from_db()
+            return False, None
 
         connection = connections[DEFAULT_DB_ALIAS]
         if connection.vendor != "postgresql":
-            return super()._get_session_from_db()
+            return False, None
         try:
             with connection.cursor() as cursor:
-                row = load_native(cursor, key, timezone_now())
+                row = load_native(cursor, key, now)
         except SuspiciousOperation as error:
             logging.getLogger(f"django.security.{type(error).__name__}").warning(str(error))
             row = None
         if row is None:
-            self._session_key = None
-            return None
-        return self.model.from_db(
+            return True, None
+        return True, self.model.from_db(
             DEFAULT_DB_ALIAS, ["session_key", "session_data", "expire_date"], list(row)
         )
+
+    @override
+    def _get_session_from_db(self) -> "AbstractBaseSession | None":
+        if _load_session_native is not None:
+            handled, session = self._try_load_native_session(self.session_key, timezone_now())
+            if handled:
+                if session is None:
+                    self._session_key = None
+                return session
+        return super()._get_session_from_db()
+
+    @override
+    async def _aget_session_from_db(self) -> "AbstractBaseSession | None":
+        if _read_async_sessions and _load_session_native is not None and type(self) is SessionStore:
+            handled, session = await sync_to_async(
+                self._try_load_native_session, thread_sensitive=True
+            )(self.session_key, timezone_now())
+            if handled:
+                if session is None:
+                    self._session_key = None
+                return session
+        return await super()._aget_session_from_db()
 
     @override
     def create(self) -> None:
