@@ -10588,10 +10588,12 @@ Django to roll back.
 Set `ZULIP_RUST_EXISTING_EMAIL_READ=1` on Django with the `python`
 extension exporting `EXISTING_EMAIL_READ_API`. For a single email, Rust
 reads the existing account state within the target organization using
-PostgreSQL's case-insensitive lookup. Django applies the reserved bot and
-mirror account rules and produces the existing validation result.
-Multi-address validation, custom routers, model initialization hooks and
-other databases use Django. Unset the flag and restart Django to roll back.
+PostgreSQL's case-insensitive lookup. With `EXISTING_EMAIL_BATCH_READ_API`,
+the same switch also enables one query with an array parameter for a group
+of addresses, including group invitations. Django applies the reserved bot
+and mirror account rules and produces the existing validation results.
+Empty lists, custom routers, model initialization hooks and other databases
+use Django. Unset the flag and restart Django to roll back.
 
 ### Stage audit reads for the deactivation notice
 

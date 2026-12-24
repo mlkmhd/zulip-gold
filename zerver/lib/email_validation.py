@@ -31,6 +31,13 @@ _read_existing_email: Callable[[CursorWrapper, int, str], list[tuple[str, bool, 
     if getattr(_backend, _contract, None) == 1
     else None
 )
+_read_existing_email_batch: (
+    Callable[[CursorWrapper, int, list[str]], list[tuple[str, bool, bool]]] | None
+) = (
+    getattr(_backend, "find_existing_email_accounts", None)
+    if getattr(_backend, "EXISTING_EMAIL_BATCH_READ_API", None) == 1
+    else None
+)
 _domains_flag = "ZULIP_RUST_SIGNUP_EMAIL_DOMAINS"
 _domains_contract = "SIGNUP_EMAIL_DOMAINS_API"
 _domains_backend = (
@@ -165,19 +172,31 @@ def email_reserved_for_system_bots_error(email: str) -> str:
 
 def _existing_email_rows(target_realm: Realm, emails: set[str]) -> Iterable[tuple[str, bool, bool]]:
     if (
-        _read_existing_email is not None
-        and len(emails) == 1
+        (
+            _read_existing_email_batch is not None
+            or (len(emails) == 1 and _read_existing_email is not None)
+        )
+        and emails
         and is_exact_runtime_type(target_realm, Realm)
         and target_realm.id is not None
         and not router.routers
         and not pre_init.has_listeners(UserProfile)
         and not post_init.has_listeners(UserProfile)
     ):
-        (email,) = emails
         connection = connections[router.db_for_read(UserProfile)]
-        if connection.vendor == "postgresql" and is_exact_runtime_type(email, str):
-            with connection.cursor() as cursor:
-                return _read_existing_email(cursor, target_realm.id, email.strip())
+        if connection.vendor == "postgresql":
+            if len(emails) == 1 and _read_existing_email is not None:
+                (email,) = emails
+                if is_exact_runtime_type(email, str):
+                    with connection.cursor() as cursor:
+                        return _read_existing_email(cursor, target_realm.id, email.strip())
+            elif _read_existing_email_batch is not None and all(
+                is_exact_runtime_type(email, str) for email in emails
+            ):
+                with connection.cursor() as cursor:
+                    return _read_existing_email_batch(
+                        cursor, target_realm.id, [email.strip() for email in emails]
+                    )
 
     users = get_users_by_delivery_email(emails, target_realm).only(
         "delivery_email", "is_active", "is_mirror_dummy"

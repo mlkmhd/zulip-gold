@@ -49,7 +49,7 @@ from zerver.actions.streams import do_change_stream_group_based_setting
 from zerver.actions.user_groups import check_add_user_group, do_change_user_group_permission_setting
 from zerver.actions.user_settings import do_change_full_name
 from zerver.actions.users import change_user_is_active
-from zerver.lib import rust_signup
+from zerver.lib import email_validation, rust_signup
 from zerver.lib.create_user import create_user
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.send_email import queue_scheduled_emails
@@ -1498,6 +1498,30 @@ earl-test@zulip.com""",
             PreregistrationUser.objects.filter(email__iexact=hamlet_email).exists(),
         )
         self.check_sent_emails([])
+
+    def test_native_invite_skips_existing_email_and_sends_the_rest(self) -> None:
+        native_lookup = email_validation._read_existing_email_batch
+        if native_lookup is None:
+            self.skipTest("Rust existing email batch reads are disabled")
+        self.login("hamlet")
+        existing_email = self.example_email("hamlet").swapcase()
+        new_email = self.nonreg_email("alice")
+
+        with patch.object(
+            email_validation, "_read_existing_email_batch", wraps=native_lookup
+        ) as lookup:
+            result = self.invite(f"{existing_email}, {new_email}", ["Denmark"])
+            lookup.assert_called_once()
+            assert lookup.call_args is not None
+            self.assertCountEqual(lookup.call_args.args[2], [existing_email, new_email])
+
+        self.assertEqual(result.status_code, 400)
+        data = orjson.loads(result.content)
+        self.assertTrue(data["sent_invitations"])
+        self.assertEqual(data["errors"], [[existing_email, "Already has an account.", False]])
+        self.assertFalse(PreregistrationUser.objects.filter(email__iexact=existing_email).exists())
+        self.assertTrue(find_key_by_email(new_email))
+        self.check_sent_emails([new_email])
 
     def normalize_string(self, s: str) -> str:
         s = s.strip()
