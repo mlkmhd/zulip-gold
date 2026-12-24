@@ -10406,6 +10406,20 @@ the anonymous desktop `next` value when that pilot is enabled. Requests
 with prefixes outside the configured list or unsupported session or
 query data use Django. Remove both localized includes to roll back.
 
+### Stage the active organization deactivation notice redirect
+
+With browser redirects configured on an isolated staging organization, set
+`ZULIP_RUST_DEACTIVATION_NOTICE_LOGIN_PATH` to Django's `reverse("login_page")`
+for the unprefixed notice. The listener accepts `/login/`, `/accounts/login/`
+or `/devlogin/`. Load `deactivation-notice-map.conf` and
+`deactivation-notice-routes.conf` alongside the browser redirect includes.
+Set the same HTTPS host in the map.
+
+Anonymous GET and HEAD requests on `/accounts/deactivated/` read the current
+organization status and redirect to the login path when it is active.
+Django handles the deactivated organization page and credentialed requests.
+Remove the two notice includes to roll back this route.
+
 ### Stage anonymous desktop sign-in
 
 With browser redirects configured, set

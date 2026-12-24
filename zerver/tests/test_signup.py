@@ -185,6 +185,9 @@ class DeactivationNoticeTestCase(ZulipTestCase):
     def test_deactivation_notice_when_realm_is_active(self) -> None:
         result = self.client_get("/accounts/deactivated/")
         self.assertRedirects(result, "/devlogin/", status_code=302)
+        result = self.client_head("/accounts/deactivated/?next=/help/")
+        self.assertRedirects(result, "/devlogin/", status_code=302)
+        self.assertEqual(result.content, b"")
 
     def test_deactivation_notice_when_deactivated(self) -> None:
         realm = get_realm("zulip")

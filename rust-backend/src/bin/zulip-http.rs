@@ -62,11 +62,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let browser_redirect_origin = optional_env("ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA")?;
     let desktop_login_path = optional_env("ZULIP_RUST_ANONYMOUS_DESKTOP_LOGIN_PATH")?;
     let browser_redirect_languages = optional_env("ZULIP_RUST_BROWSER_REDIRECT_LANGUAGES")?;
+    let deactivation_login_path = optional_env("ZULIP_RUST_DEACTIVATION_NOTICE_LOGIN_PATH")?;
     if browser_redirect_languages.is_some() && browser_redirect_origin.is_none() {
         return Err("Browser redirect languages require a browser redirect origin".into());
     }
     if desktop_login_path.is_some() && browser_redirect_origin.is_none() {
         return Err("Anonymous desktop redirects require the browser redirect origin".into());
+    }
+    if deactivation_login_path.is_some() && browser_redirect_origin.is_none() {
+        return Err("Deactivation notice redirects require the browser redirect origin".into());
     }
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
@@ -113,6 +117,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         &origin,
                         desktop_login_path.as_deref(),
                         browser_redirect_languages.as_deref(),
+                        deactivation_login_path.as_deref(),
                     )
                     .await?,
                 )
@@ -645,6 +650,7 @@ async fn browser_redirect_router(
     origin: &str,
     desktop_login_path: Option<&str>,
     languages: Option<&str>,
+    deactivation_login_path: Option<&str>,
 ) -> Result<Router, Box<dyn Error>> {
     let secret = PathBuf::from(
         env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
@@ -653,7 +659,7 @@ async fn browser_redirect_router(
     let subdomain = env::var("ZULIP_RUST_BROWSER_REDIRECT_REALM")?;
     let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
-    _zulip_backend::http::browser_redirect::router_with_languages(
+    _zulip_backend::http::browser_redirect::router_with_deactivation(
         database,
         SessionConfig {
             secret_file: &secret,
@@ -665,6 +671,7 @@ async fn browser_redirect_router(
         &subdomain,
         desktop_login_path,
         languages,
+        deactivation_login_path,
     )
     .await
 }

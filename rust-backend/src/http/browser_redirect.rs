@@ -22,6 +22,7 @@ use super::{
 const LOGIN: &str = "/accounts/login/";
 const SHORT_LOGIN: &str = "/login/";
 const DESKTOP: &str = "/desktop_home/";
+const DEACTIVATION: &str = "/accounts/deactivated/";
 
 struct BrowserRedirect {
     database: Database,
@@ -30,6 +31,7 @@ struct BrowserRedirect {
     host: HeaderValue,
     subdomain: String,
     desktop_login_path: Option<String>,
+    deactivation_login_path: Option<String>,
     languages: HashSet<String>,
 }
 
@@ -68,6 +70,27 @@ pub async fn router_with_languages(
     desktop_login_path: Option<&str>,
     languages: Option<&str>,
 ) -> Result<Router, Box<dyn Error>> {
+    router_with_deactivation(
+        database,
+        session,
+        canonical_origin,
+        subdomain,
+        desktop_login_path,
+        languages,
+        None,
+    )
+    .await
+}
+
+pub async fn router_with_deactivation(
+    database: &str,
+    session: SessionConfig<'_>,
+    canonical_origin: &str,
+    subdomain: &str,
+    desktop_login_path: Option<&str>,
+    languages: Option<&str>,
+    deactivation_login_path: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Browser redirects require an HTTPS origin".into());
     };
@@ -76,6 +99,11 @@ pub async fn router_with_languages(
     }
     if desktop_login_path.is_some_and(|path| !anonymous_home_login_path(path)) {
         return Err("The anonymous desktop redirect requires a local login path".into());
+    }
+    if deactivation_login_path
+        .is_some_and(|path| !matches!(path, LOGIN | SHORT_LOGIN | "/devlogin/"))
+    {
+        return Err("The deactivation notice redirect requires a supported login path".into());
     }
     let languages = languages
         .into_iter()
@@ -95,12 +123,17 @@ pub async fn router_with_languages(
         host: HeaderValue::from_str(host)?,
         subdomain: subdomain.to_owned(),
         desktop_login_path: desktop_login_path.map(str::to_owned),
+        deactivation_login_path: deactivation_login_path.map(str::to_owned),
         languages,
     };
     Ok(Router::new()
         .route(LOGIN, get(redirect))
         .route(SHORT_LOGIN, get(redirect))
         .route(DESKTOP, get(redirect))
+        .route(
+            DEACTIVATION,
+            get(redirect).fallback(|| async { fallback() }),
+        )
         .route("/{language}/accounts/login/", get(redirect))
         .route("/{language}/login/", get(redirect))
         .route("/{language}/desktop_home/", get(redirect))
@@ -124,6 +157,16 @@ async fn redirect(
     {
         return fallback();
     }
+    if uri.path() == DEACTIVATION {
+        return match &state.deactivation_login_path {
+            Some(location)
+                if !headers.contains_key(header::COOKIE) && active_realm(&state).await =>
+            {
+                redirect_response(&headers, None, location)
+            }
+            _ => fallback(),
+        };
+    }
     let Some((path, language)) = browser_path(uri.path(), &state.languages) else {
         return fallback();
     };
@@ -134,16 +177,7 @@ async fn redirect(
         let Some(location) = anonymous_desktop_destination(&uri, path) else {
             return fallback();
         };
-        let Ok(db) = state.database.client().await else {
-            return fallback();
-        };
-        let realm = db
-            .query_opt(
-                "SELECT 1 FROM zulip.zerver_realm WHERE string_id = $1 AND NOT deactivated",
-                &[&state.subdomain],
-            )
-            .await;
-        return if matches!(realm, Ok(Some(_))) {
+        return if active_realm(&state).await {
             redirect_response(&headers, language, &location)
         } else {
             fallback()
@@ -166,6 +200,20 @@ async fn redirect(
         user.subdomain
     );
     redirect_response(&headers, language, &location)
+}
+
+async fn active_realm(state: &BrowserRedirect) -> bool {
+    let Ok(db) = state.database.client().await else {
+        return false;
+    };
+    matches!(
+        db.query_opt(
+            "SELECT 1 FROM zulip.zerver_realm WHERE string_id = $1 AND NOT deactivated",
+            &[&state.subdomain],
+        )
+        .await,
+        Ok(Some(_))
+    )
 }
 
 fn browser_path<'a>(
