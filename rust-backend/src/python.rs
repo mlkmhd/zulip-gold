@@ -610,6 +610,27 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_auth_page_user_defaults(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+    ) -> PyResult<Option<(i16, String)>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT email_address_visibility, emojiset FROM zulip.zerver_realmuserdefault
+                 WHERE realm_id = %s LIMIT 2",
+                (realm_id,),
+            ),
+        )?;
+        let rows: Vec<(i16, String)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(if rows.len() == 1 {
+            rows.into_iter().next()
+        } else {
+            None
+        })
+    }
+
+    #[pyfunction]
     fn write_email_preference(
         cursor: &Bound<'_, PyAny>,
         setting: &str,
@@ -1592,6 +1613,7 @@ mod _zulip_backend {
         module.add("USER_TERMS_WRITE_API", 1)?;
         module.add("FIRST_LOGIN_PROFILE_WRITE_API", 1)?;
         module.add("EMAIL_PREFERENCE_WRITE_API", 1)?;
+        module.add("AUTH_PAGE_USER_DEFAULTS_READ_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

@@ -23,9 +23,10 @@ from zerver.lib.compatibility import is_banned_browser, is_outdated_desktop_app
 from zerver.lib.home import build_page_params_for_home_page_load, get_user_permission_info
 from zerver.lib.narrow_helpers import NeverNegatedNarrowTerm
 from zerver.lib.request import RequestNotes
+from zerver.lib.rust_realm_user_defaults import get_auth_page_user_defaults
 from zerver.lib.streams import access_stream_by_name
 from zerver.lib.subdomains import get_subdomain
-from zerver.models import Realm, RealmUserDefault, Stream, UserProfile
+from zerver.models import Realm, Stream, UserProfile
 
 DOC_PERMALINK_MAP: dict[str, str] = json.loads(
     (Path(__file__).parent.parent / "lib" / "doc_permalinks.json").read_text(encoding="utf-8")
@@ -98,8 +99,9 @@ def accounts_accept_terms(request: HttpRequest) -> HttpResponse:
     default_email_address_visibility = None
     first_time_login = request.user.tos_version == UserProfile.TOS_VERSION_BEFORE_FIRST_LOGIN
     if first_time_login:
-        realm_user_default = RealmUserDefault.objects.get(realm=request.user.realm)
-        default_email_address_visibility = realm_user_default.email_address_visibility
+        default_email_address_visibility = get_auth_page_user_defaults(
+            request.user.realm
+        ).email_address_visibility
 
     context = {
         "form": form,

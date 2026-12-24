@@ -83,6 +83,7 @@ from zerver.lib.queue import high_latency_queue_name, queue_json_publish_rollbac
 from zerver.lib.rate_limiter import rate_limit_request_by_ip, readable_expiry_string_for_html
 from zerver.lib.response import json_success
 from zerver.lib.rust_find_account import get_find_account_matches
+from zerver.lib.rust_realm_user_defaults import get_auth_page_user_defaults
 from zerver.lib.rust_signup import (
     get_multiuse_invite_from_key,
     get_realm_creation_from_key,
@@ -275,8 +276,9 @@ def render_registration_form(
 ) -> TemplateResponse:
     default_email_address_visibility = None
     if realm is not None:
-        realm_user_default = RealmUserDefault.objects.get(realm=realm)
-        default_email_address_visibility = realm_user_default.email_address_visibility
+        default_email_address_visibility = get_auth_page_user_defaults(
+            realm
+        ).email_address_visibility
 
     context = {
         "form": form,

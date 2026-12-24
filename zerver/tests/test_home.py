@@ -31,7 +31,15 @@ from zerver.lib.test_helpers import (
 )
 from zerver.lib.timestamp import datetime_to_timestamp
 from zerver.lib.users import max_message_id_for_user
-from zerver.models import DefaultStream, Draft, Realm, RealmAuditLog, UserActivity, UserProfile
+from zerver.models import (
+    DefaultStream,
+    Draft,
+    Realm,
+    RealmAuditLog,
+    RealmUserDefault,
+    UserActivity,
+    UserProfile,
+)
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_realm
 from zerver.models.streams import get_stream
@@ -947,6 +955,27 @@ class HomeTest(ZulipTestCase):
         # Check that date_joined is updated to the time when user accepts ToS
         # when logging in for the first time.
         self.assertEqual(user.date_joined, now)
+
+    def test_first_login_reads_current_realm_email_visibility(self) -> None:
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        user.tos_version = UserProfile.TOS_VERSION_BEFORE_FIRST_LOGIN
+        user.save(update_fields=["tos_version"])
+        defaults = RealmUserDefault.objects.filter(realm=user.realm)
+
+        defaults.update(email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_NOBODY)
+        response = self.client_get("/accounts/accept_terms/")
+        self.assert_in_response(
+            "Nobody in this Zulip organization will be able to see this email address.", response
+        )
+
+        defaults.update(email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_MODERATORS)
+        with self.settings(TERMS_OF_SERVICE_VERSION="99.99"):
+            response = self.client_post("/accounts/accept_terms/", {})
+        self.assert_in_response(
+            "Administrators and moderators of this Zulip organization will be able to see this email address.",
+            response,
+        )
 
     def test_native_first_login_profile_writes(self) -> None:
         native = rust_user_terms._write_first_login_field

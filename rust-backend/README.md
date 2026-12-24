@@ -10600,6 +10600,16 @@ events after each action commits. Custom routers, profile pre-save hooks,
 audit model hooks and other databases use Django. Unset the flag and
 restart Django to roll back.
 
+### Stage realm defaults for authentication pages
+
+Set `ZULIP_RUST_AUTH_PAGE_USER_DEFAULTS_READ=1` on Django with the `python`
+extension exporting `AUTH_PAGE_USER_DEFAULTS_READ_API`. Rust reads the
+organization's email visibility default for registration and first-login
+forms, and the default emoji set for the sign-in page, using PostgreSQL.
+Django renders the pages and handles missing defaults, model initialization
+hooks, custom routers and other databases. Unset the flag and restart
+Django to roll back.
+
 ### Stage anonymous login and registration pages
 
 Add `--auth-pages` when running `export_rust_public_pages` for the HTTPS

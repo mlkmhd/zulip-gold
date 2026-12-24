@@ -20,6 +20,7 @@ from zerver.lib.i18n import get_language_list
 from zerver.lib.realm_description import get_realm_rendered_description, get_realm_text_description
 from zerver.lib.realm_icon import get_realm_icon_url
 from zerver.lib.request import RequestNotes
+from zerver.lib.rust_realm_user_defaults import get_auth_page_user_defaults
 from zerver.lib.send_email import FromAddress
 from zerver.lib.subdomains import get_subdomain, is_root_domain_available
 from zerver.models import PreregistrationRealm, Realm, RealmUserDefault, UserProfile
@@ -253,8 +254,7 @@ def login_context(request: HttpRequest) -> dict[str, Any]:
     # Get realm default emojiset for rendering emojis in organization description
     if realm is not None:
         try:
-            realm_user_default = RealmUserDefault.objects.get(realm=realm)
-            realm_default_emojiset = realm_user_default.emojiset
+            realm_default_emojiset = get_auth_page_user_defaults(realm).emojiset
         except RealmUserDefault.DoesNotExist:  # nocoverage
             realm_default_emojiset = UserProfile.GOOGLE_EMOJISET
     else:

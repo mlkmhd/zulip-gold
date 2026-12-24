@@ -1827,6 +1827,10 @@ class UserSignUpTest(ZulipTestCase):
         confirmation_url = self.get_confirmation_url_from_outbox(email)
         result = self.client_get(confirmation_url)
         self.assertEqual(result.status_code, 200)
+        self.assert_in_response(
+            "Administrators of this Zulip organization will be able to see this email address.",
+            result,
+        )
 
         # Pick a password and agree to the ToS.
         result = self.submit_reg_form_for_user(
