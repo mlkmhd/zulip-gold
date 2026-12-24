@@ -37,6 +37,7 @@ def exercise(
     counters: dict[int, QuotaCounter],
     environment: dict[str, str],
 ) -> None:
+    from zerver.lib.message import access_message
     from zerver.lib.queue import mobile_notifications_queue_name
     from zerver.lib.retention import restore_data_from_archive
     from zerver.lib.streams import create_stream_if_needed
@@ -254,7 +255,8 @@ def exercise(
         assert events.channel.queue_declare(mobile, passive=True).method.message_count == 0
         if restore:
             assert restore_data_from_archive(deleted.archive_transaction) == 1
-            assert Message.objects.get(id=item.id).content == item.content
+            restored = access_message(item.sender, item.id, is_modifying_message=False)
+            assert restored.content == item.content
             assert (
                 set(
                     UserMessage.objects.filter(message=item).values_list(

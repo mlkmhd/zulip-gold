@@ -577,7 +577,7 @@ class TestOutgoingWebhookMessaging(ZulipTestCase):
             finally:
                 proxy.shutdown()
                 thread.join()
-        self.assertEqual(len(calls), 10)
+        self.assert_length(calls, 10)
 
     @responses.activate
     def test_multiple_services(self) -> None:

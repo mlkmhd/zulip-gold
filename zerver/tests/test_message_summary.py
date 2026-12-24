@@ -231,7 +231,7 @@ class MessagesSummaryTestCase(ZulipTestCase):
                                     )
                                 )
                             )
-                            self.assertEqual(len(statuses), 0)
+                            self.assert_length(statuses, 0)
                             self.assertEqual(requests[-2:], [expected_request, expected_request])
                             self.assertEqual(
                                 credits.current_month_accumulated_count_for_user(self.user),
@@ -248,7 +248,7 @@ class MessagesSummaryTestCase(ZulipTestCase):
                                 )
                             self.assertEqual(error.exception.request_id, "fixture-provider-request")
                             self.assertEqual(error.exception.code, "fixture")
-                            self.assertEqual(len(statuses), 0)
+                            self.assert_length(statuses, 0)
                             self.assertEqual(
                                 credits.current_month_accumulated_count_for_user(self.user),
                                 (index + 1) * credits_used,

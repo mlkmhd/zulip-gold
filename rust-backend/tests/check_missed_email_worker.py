@@ -206,7 +206,7 @@ def main() -> None:
 
         rust_started = now()
         with ExitStack() as workers:
-            with transaction.atomic():
+            with transaction.atomic(durable=True):
                 UserProfile.objects.select_for_update(no_key=True).get(id=rust.id)
                 workers.enter_context(worker_process(program, env))
                 workers.enter_context(worker_process(program, env))

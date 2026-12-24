@@ -464,6 +464,10 @@ python_rules = RuleList(
             "include_only": {"/management/commands/"},
             "description": "Raise CommandError to exit with failure in management commands",
             "exclude": {"zerver/management/commands/process_queue.py"},
+            "exclude_line": {
+                # The scheduled worker uses status 3 to report an idle queue.
+                ("zerver/management/commands/deliver_scheduled_messages.py", "sys.exit(3)"),
+            },
         },
         {
             "pattern": r"\.is_realm_admin =",

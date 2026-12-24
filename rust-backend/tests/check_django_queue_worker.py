@@ -37,6 +37,7 @@ def cases() -> Iterator[tuple[str, dict[str, object], Callable[[], bool]]]:
     from zerver.lib.addressee import Addressee
     from zerver.lib.create_user import create_user
     from zerver.lib.email_mirror_helpers import encode_email_address, get_channel_email_token
+    from zerver.lib.message import access_message
     from zerver.lib.streams import ensure_stream
     from zerver.lib.upload import upload_message_attachment
     from zerver.lib.users import add_service
@@ -126,7 +127,7 @@ def cases() -> Iterator[tuple[str, dict[str, object], Callable[[], bool]]]:
         ).exists(),
     )
 
-    message = Message.objects.get(id=message_id)
+    message = access_message(sender, message_id, is_modifying_message=False)
     rendered = message.rendered_content
     Message.objects.filter(id=message_id).update(rendered_content="<p>Pending replay</p>")
     yield (

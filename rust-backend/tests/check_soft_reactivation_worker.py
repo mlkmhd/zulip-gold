@@ -270,7 +270,7 @@ def main() -> None:
                 return cursor.fetchone() == (2,)
 
         with ExitStack() as workers:
-            with transaction.atomic():
+            with transaction.atomic(durable=True):
                 UserProfile.objects.select_for_update(no_key=True).get(id=rust.id)
                 first = workers.enter_context(worker_process(program, env))
                 second = workers.enter_context(worker_process(program, env))

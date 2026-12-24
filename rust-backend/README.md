@@ -1018,9 +1018,9 @@ their previews inside the item. Headings and table cells append them
 at the end of the document. Each URL must appear outside quotes at
 least once. The first occurrence in breadth-first order determines
 the preview's position and title. More than 24 distinct unquoted
-URLs suppress automatic previews. Explicit Markdown images such as
-`![Photo](/user_uploads/1/a/photo.png)` render in place each time,
-even when automatic previews are off. Both forms use a loading placeholder
+URLs suppress automatic previews. Explicit Markdown images pointing to a local
+upload such as `/user_uploads/1/a/photo.png` render in place each time, even
+when automatic previews are off. Both forms use a loading placeholder
 while the thumbnail is pending. For existing thumbnails the writer
 uses the repository's 840×560 WebP defaults, selects the animated
 variant for multiple frames and uses the largest stored pixel area
@@ -1827,7 +1827,7 @@ unsupported reminders and existing targets that fail the native access check.
 
 To roll back, resume the Django command `deliver_scheduled_messages`.
 The isolated replay is
-[check_scheduled_delivery.py](tests/check_scheduled_delivery.py).
+[check_scheduled_delivery.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_scheduled_delivery.py).
 
 ## Read scheduled messages and reminders through Rust
 
@@ -7347,7 +7347,7 @@ cargo build --locked --manifest-path rust-backend/Cargo.toml --features activity
 ```
 
 In the owner-private Django fixture with a disposable RabbitMQ vhost,
-replay with [check_soft_reactivation_worker.py](tests/check_soft_reactivation_worker.py).
+replay with [check_soft_reactivation_worker.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_soft_reactivation_worker.py).
 
 ## Schedule missed-message email notifications through Rust
 
@@ -7376,7 +7376,7 @@ cargo build --locked --manifest-path rust-backend/Cargo.toml --features activity
 ```
 
 In the owner-private Django fixture with a disposable RabbitMQ vhost,
-replay with [check_missed_email_worker.py](tests/check_missed_email_worker.py).
+replay with [check_missed_email_worker.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_missed_email_worker.py).
 
 ## Deliver notification email through Rust SMTP
 
@@ -7404,7 +7404,7 @@ in the native session return to Django before attempting delivery.
 Unset the flag to restore Django SMTP on all sends.
 
 The private replay in
-[`tests/check_smtp_transport.py`](tests/check_smtp_transport.py) verifies
+[`tests/check_smtp_transport.py`](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_smtp_transport.py) verifies
 the transport and replays accepted and retried notification messages
 through the existing email worker and a disposable RabbitMQ vhost.
 
@@ -7430,7 +7430,7 @@ rust-backend/target/debug/zulip-email-worker email_senders -- .venv/bin/python .
 On SIGTERM, the worker finishes the active delivery and closes the
 processor's input so it can also close its SMTP session. To roll back,
 stop the Rust process and resume `process_queue --queue_name email_senders`
-or its deferred counterpart. The [SMTP fixture](tests/check_smtp_transport.py)
+or its deferred counterpart. The [SMTP fixture](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_smtp_transport.py)
 accepts `--rust-worker` to replay both queues and the Django consumer.
 
 ## Send message summary requests through Rust
@@ -7492,10 +7492,10 @@ realm settings. An unsupported narrow or viewer delegates before
 sending anything to the provider. A render failure returns an error
 after recording usage. It does not repeat the provider call.
 
-The [nginx staging example](staging/nginx/message-summary-routes.conf)
-pairs with [the host map](staging/nginx/message-summary-map.conf).
+The [nginx staging example](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/staging/nginx/message-summary-routes.conf)
+pairs with [the host map](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/staging/nginx/message-summary-map.conf).
 Route both aliases to Django to roll back. The
-[summary replay](tests/check_message_summary.py) uses a local provider
+[summary replay](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_message_summary.py) uses a local provider
 and the private Django PostgreSQL fixture.
 
 ## Send outgoing webhooks through Rust
@@ -7520,7 +7520,7 @@ ZULIP_RUST_OUTGOING_WEBHOOK=1 ./tools/test-backend zerver.tests.test_outgoing_we
 ```
 
 In the owner-private Django fixture with a disposable RabbitMQ vhost,
-replay with [check_outgoing_webhook_transport.py](tests/check_outgoing_webhook_transport.py).
+replay with [check_outgoing_webhook_transport.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_outgoing_webhook_transport.py).
 
 ## Send mobile notifications to the push bouncer through Rust
 
@@ -7546,7 +7546,7 @@ organization registration and retry after `MISSING_REMOTE_REALM`.
 
 Other bouncer endpoints and custom proxy or trust settings use the existing
 Requests transport. Unset the flag to restore Requests for delivery.
-[`tests/check_push_bouncer_transport.py`](tests/check_push_bouncer_transport.py)
+[`tests/check_push_bouncer_transport.py`](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_push_bouncer_transport.py)
 replays notification and billing HTTPS requests through a private loopback
 CONNECT proxy.
 
@@ -7573,7 +7573,7 @@ cargo build --locked --manifest-path rust-backend/Cargo.toml --features mobile-n
 rust-backend/target/debug/zulip-mobile-notification-worker missedmessage_mobile_notifications -- .venv/bin/python ./manage.py process_mobile_notification_jobs --skip-checks missedmessage_mobile_notifications
 ```
 
-Pass `--rust-worker` to the [push bouncer replay](tests/check_push_bouncer_transport.py)
+Pass `--rust-worker` to the [push bouncer replay](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_push_bouncer_transport.py)
 to exercise the unsharded and sharded queues and the Django consumer.
 
 ## Consume outgoing webhook jobs through Rust
@@ -7600,7 +7600,7 @@ rust-backend/target/debug/zulip-outgoing-webhook-worker -- .venv/bin/python ./ma
 ```
 
 In the private fixture, pass `--rust-worker` to
-[check_outgoing_webhook_transport.py](tests/check_outgoing_webhook_transport.py)
+[check_outgoing_webhook_transport.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_outgoing_webhook_transport.py)
 to verify the Rust consumer and Django rollback with the same broker.
 
 ## Consume the other single-job queues through Rust
@@ -7630,7 +7630,7 @@ Keep the deployment's existing choice of whether to run the dedicated
 high-latency queue. On SIGTERM, the worker finishes the active delivery
 and closes the processor's input. To roll back, resume the corresponding
 `process_queue --queue_name` worker on the same queue. The
-[private replay](tests/check_django_queue_worker.py) checks job results
+[private replay](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_django_queue_worker.py) checks job results
 against the Django consumers using PostgreSQL and RabbitMQ.
 
 ## Serve long-poll connections through Rust
@@ -7670,8 +7670,8 @@ result. If the callback is unavailable, the client can poll again
 using its previous cursor.
 
 Replay against the owner-private Django fixture with
-[check_event_lifecycle.py](tests/check_event_lifecycle.py) using
-`--gateway`. Use [check_event_shards.py](tests/check_event_shards.py)
+[check_event_lifecycle.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_event_lifecycle.py) using
+`--gateway`. Use [check_event_shards.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_event_shards.py)
 with a disposable RabbitMQ vhost and Memcached for the two-shard replay.
 
 ## Consume Tornado event notifications through Rust
@@ -7704,7 +7704,7 @@ queue. Delivery is at least once, including when a process stops after
 processing a notice and before its acknowledgment reaches RabbitMQ.
 
 Pass `--notice-worker` to
-[`check_event_shards.py`](tests/check_event_shards.py) to verify exclusive
+[`check_event_shards.py`](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_event_shards.py) to verify exclusive
 consumption, ordering, retries, shard unavailability and rollback.
 
 ## Select event recipients through Rust
@@ -7729,7 +7729,7 @@ Tornado to restore Python selection. The queues and snapshots use the
 same formats in either mode.
 
 Pass `--exercise-message-fanout` to
-[`check_event_shards.py`](tests/check_event_shards.py) to replay a real
+[`check_event_shards.py`](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_event_shards.py) to replay a real
 direct-message notice and check recipient access, message narrows, and
 the jobs queued for offline email and mobile notifications. With the
 fanout flag set, Rust selects the notification triggers in the same
@@ -7755,9 +7755,9 @@ representation or a caller accesses its mutable Python containers.
 ZULIP_RUST_EVENT_STORAGE=1 ./tools/test-backend zerver.tests.test_event_queue zerver.tests.test_event_system
 ```
 
-Run [the queue comparison](tests/test_event_queue_parity.py) with the
+Run [the queue comparison](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/test_event_queue_parity.py) with the
 current extension to compare restored snapshots and cursor behavior.
-[The two-shard replay](tests/check_event_shards.py) restarts the owner
+[The two-shard replay](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_event_shards.py) restarts the owner
 of a populated queue. Pass `--restore-with-python` to test rollback.
 
 ### Run a separate Rust storage process
@@ -7828,7 +7828,7 @@ PYTHONPATH="$NATIVE_EXTENSION_DIR:$PWD" \
 ```
 
 In the owner-private Django fixture, replay the loopback HTTP connections
-with [check_event_lifecycle.py](tests/check_event_lifecycle.py). Set
+with [check_event_lifecycle.py](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_event_lifecycle.py). Set
 `ZULIP_RUST_EVENT_POLLING` to `0` and `1` in separate runs.
 
 ## Assemble user group memberships and responses through Rust

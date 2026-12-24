@@ -56,6 +56,7 @@ def main() -> None:
     from zerver.actions.scheduled_messages import check_schedule_message
     from zerver.lib.cache import cache_get, to_dict_cache_key_id
     from zerver.lib.create_user import create_user
+    from zerver.lib.message import access_message
     from zerver.lib.streams import create_stream_if_needed
     from zerver.lib.upload import upload_message_attachment
     from zerver.management.commands.deliver_scheduled_messages import Command
@@ -191,7 +192,7 @@ def main() -> None:
             job.refresh_from_db()
             assert job.delivered and not job.failed
             assert job.delivered_message_id is not None
-            message = Message.objects.get(id=job.delivered_message_id)
+            message = access_message(sender, job.delivered_message_id, is_modifying_message=False)
             assert message.rendered_content is not None
             assert (
                 message.sender_id == sender.id
@@ -385,7 +386,10 @@ def main() -> None:
                 assert native_status() == 0
                 delivered_link = ScheduledMessage.objects.get(id=watched_link.id)
                 assert delivered_link.delivered_message_id is not None
-                assert Message.objects.get(id=delivered_link.delivered_message_id).has_link
+                message = access_message(
+                    sender, delivered_link.delivered_message_id, is_modifying_message=False
+                )
+                assert message.has_link
                 assert len(announcements()) == 2
             finally:
                 realm.inline_url_embed_preview = preview_setting
@@ -408,7 +412,7 @@ def main() -> None:
                 document_state = state(candidate)
                 assert candidate.delivered_message_id is not None
                 message_id = candidate.delivered_message_id
-                assert Message.objects.get(id=message_id).has_attachment
+                assert access_message(sender, message_id, is_modifying_message=False).has_attachment
                 attachment.refresh_from_db()
                 assert attachment.is_realm_public is (stream is not None)
                 assert attachment.is_web_public is False
@@ -429,7 +433,10 @@ def main() -> None:
                 assert Command().deliver_one(None)
                 assert state(reference) == document_state
                 assert reference.delivered_message_id is not None
-                assert Message.objects.get(id=reference.delivered_message_id).has_attachment
+                reference_message = access_message(
+                    sender, reference.delivered_message_id, is_modifying_message=False
+                )
+                assert reference_message.has_attachment
                 assert announcements() == []
 
             upload, _ = upload_message_attachment(
@@ -634,7 +641,7 @@ def main() -> None:
             job.refresh_from_db()
             assert job.delivered and not job.failed
             assert job.delivered_message_id is not None
-            message = Message.objects.get(id=job.delivered_message_id)
+            message = access_message(sender, job.delivered_message_id, is_modifying_message=False)
             assert message.sender_id == notifier.id
             assert message.sending_client.name == "Internal"
             assert message.realm_id == sender.realm_id

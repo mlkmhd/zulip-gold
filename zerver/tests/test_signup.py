@@ -1891,7 +1891,7 @@ class UserSignUpTest(ZulipTestCase):
         with (
             patch.object(rust_signup, "generate_key", return_value=key),
             self.assertRaises(IntegrityError),
-            transaction.atomic(),
+            transaction.atomic(durable=True),
         ):
             rust_signup.try_create_signup_confirmation(email, realm)
         self.assertFalse(PreregistrationUser.objects.filter(email=email).exists())

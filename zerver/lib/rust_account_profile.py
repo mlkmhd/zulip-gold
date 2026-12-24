@@ -44,7 +44,7 @@ def try_insert_account_profile(profile: UserProfile) -> bool:
         return False
 
     # Match the related-object checks performed before Django inserts the row.
-    profile._prepare_related_fields_for_save(operation_name="save")  # type: ignore[attr-defined]
+    profile._prepare_related_fields_for_save(operation_name="save")  # type: ignore[attr-defined] # Django save hook
     fields = [
         field
         for field in UserProfile._meta.local_concrete_fields
@@ -83,8 +83,8 @@ def try_insert_account_profile(profile: UserProfile) -> bool:
         using=database,
         update_fields=None,
     )
-    raw_password: str | None = profile._password  # type: ignore[attr-defined]
+    raw_password: str | None = profile._password  # type: ignore[attr-defined] # Django password hook
     if raw_password is not None:
         password_validation.password_changed(raw_password, profile)
-        profile._password = None  # type: ignore[attr-defined]
+        profile._password = None  # type: ignore[attr-defined] # Django password hook
     return True

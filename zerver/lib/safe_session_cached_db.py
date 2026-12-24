@@ -194,7 +194,7 @@ class SessionStore(CachedDbSessionStore):
         if router.db_for_write(self.model, instance=obj) != DEFAULT_DB_ALIAS:
             return False
         try:
-            with transaction.atomic(), connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+            with transaction.atomic(durable=True), connections[DEFAULT_DB_ALIAS].cursor() as cursor:
                 saved = save_native(
                     cursor, obj.session_key, obj.session_data, obj.expire_date, must_create
                 )
