@@ -1058,6 +1058,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_invitation_admins(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        owner_role: i32,
+        admin_role: i32,
+    ) -> PyResult<Vec<i32>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT id FROM zulip.zerver_userprofile
+                 WHERE realm_id = %s AND is_active AND role IN (%s, %s)",
+                (realm_id, owner_role, admin_role),
+            ),
+        )?;
+        let rows: Vec<(i32,)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows.into_iter().map(|(id,)| id).collect())
+    }
+
+    #[pyfunction]
     fn increment_invite_count(
         cursor: &Bound<'_, PyAny>,
         realm_id: i32,
@@ -1371,6 +1390,7 @@ mod _zulip_backend {
         module.add("EXISTING_EMAIL_BATCH_READ_API", 1)?;
         module.add("INVITE_COUNT_READ_API", 1)?;
         module.add("INVITE_COUNT_WRITE_API", 1)?;
+        module.add("INVITATION_AUDIENCE_READ_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;

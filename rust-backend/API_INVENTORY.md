@@ -51,6 +51,7 @@
 [بررسی دامنهٔ ایمیل ثبت‌نام](README.md#stage-signup-email-domain-checks)،
 [خواندن شمارندهٔ سقف دعوت](README.md#stage-invitation-count-reads)،
 [ثبت شمارندهٔ ارسال دعوت](README.md#stage-invitation-send-counts)،
+[خواندن گیرندگان اعلان دعوت](README.md#stage-invitation-notification-audience-reads)،
 [ثبت رکورد تأیید دعوت](README.md#stage-invitation-confirmation-writes)،
 [ثبت پیش‌ثبت‌نام و ارتباط‌های دعوت](README.md#stage-invitation-preregistration-writes)،
 [ساخت دعوت‌نامهٔ چندبارمصرف](README.md#stage-multi-use-invitation-writes)،

@@ -10634,6 +10634,15 @@ returns the saved confirmation object to the existing email and link flows.
 Custom routers, confirmation model hooks and other databases use Django.
 Unset the flag and restart Django to roll back.
 
+### Stage invitation notification audience reads
+
+Set `ZULIP_RUST_INVITATION_AUDIENCE_READ=1` on Django with the `python`
+extension exporting `INVITATION_AUDIENCE_READ_API`. Rust reads the IDs of
+the organization's active owners and administrators, including bots.
+Django appends the referrer when needed and sends the event after commit.
+Custom routers, model initialization hooks and other databases use Django.
+Unset the flag and restart Django to roll back.
+
 ### Stage invitation send counts
 
 Set `ZULIP_RUST_INVITE_COUNT_WRITE=1` on Django with the `python` extension

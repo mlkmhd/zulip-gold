@@ -53,6 +53,7 @@ from zerver.actions.user_groups import check_add_user_group, do_change_user_grou
 from zerver.actions.user_settings import do_change_full_name
 from zerver.actions.users import change_user_is_active
 from zerver.lib import email_validation, rust_signup, send_email
+from zerver.lib import invites as invitation_events
 from zerver.lib.create_user import create_user
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.send_email import queue_scheduled_emails
@@ -2460,6 +2461,31 @@ so we didn't send them an invitation. We did send invitations to everyone else!"
 
 
 class InvitationsTestCase(InviteUserBase):
+    def test_native_invitation_audience_appends_only_non_admin_referrer(self) -> None:
+        native_read = invitation_events._read_invitation_admins
+        if native_read is None:
+            self.skipTest("Rust invitation audience reads are disabled")
+        referrer = self.example_user("hamlet")
+        admin_ids = [admin.id for admin in referrer.realm.get_admin_users_and_bots()]
+        admin = self.example_user("iago")
+        self.assertIn(admin.id, admin_ids)
+        self.assertNotIn(referrer.id, admin_ids)
+
+        with (
+            patch.object(invitation_events, "_read_invitation_admins", wraps=native_read) as read,
+            patch.object(invitation_events, "send_event_on_commit") as send,
+        ):
+            invitation_events.notify_invites_changed(
+                referrer.realm, changed_invite_referrer=referrer
+            )
+            invitation_events.notify_invites_changed(referrer.realm, changed_invite_referrer=admin)
+
+        self.assertEqual(read.call_count, 2)
+        first_event, second_event = send.call_args_list
+        self.assertCountEqual(first_event.args[2], [*admin_ids, referrer.id])
+        self.assertEqual(first_event.args[2][-1], referrer.id)
+        self.assertCountEqual(second_event.args[2], admin_ids)
+
     def test_do_get_invites_controlled_by_user(self) -> None:
         user_profile = self.example_user("iago")
         hamlet = self.example_user("hamlet")
