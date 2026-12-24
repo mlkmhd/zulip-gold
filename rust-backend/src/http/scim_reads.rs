@@ -22,16 +22,17 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, GenericClient, Row, types::ToSql};
 
 use super::{
-    ActivityConfig, ScheduledWriteConfig, SessionConfig, activity::ActivityPublisher, api_key_write::CacheManifest,
-    database::Database, form::Form, locale::Locales, session::Sessions, video_call_create::origin,
+    ActivityConfig, ScheduledWriteConfig, SessionConfig, activity::ActivityPublisher,
+    api_key_write::CacheManifest, database::Database, form::Form, locale::Locales,
+    session::Sessions, video_call_create::origin,
 };
 
 mod group_create;
 mod group_membership;
 mod group_rename;
 mod group_write;
-mod user_provision;
 mod user_patch;
+mod user_provision;
 
 const USERS: &str = "/scim/v2/Users";
 const USER_SEARCH: &str = "/scim/v2/Users/.search";

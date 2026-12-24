@@ -47,13 +47,13 @@ mod channel_send;
 mod channel_topics;
 mod compatibility;
 pub mod csp_report;
-mod doc_permalinks;
 mod csrf;
 mod custom_profile_fields;
 mod database;
 mod default_channels_write;
 mod dm_pin;
 mod dm_recipient;
+mod doc_permalinks;
 mod draft_writes;
 mod drafts;
 mod emoji_request;
@@ -124,8 +124,6 @@ mod profile_field_write;
 #[doc(hidden)]
 #[cfg(unix)]
 pub mod public_pages;
-pub mod readiness;
-pub mod registration_transfer;
 pub mod public_settings;
 pub mod push_e2ee_test;
 mod push_secret_box;
@@ -133,6 +131,7 @@ pub mod push_test;
 mod rate_limit;
 mod read_message;
 mod read_receipts;
+pub mod readiness;
 pub mod realm_asset_upload;
 mod realm_asset_write;
 #[doc(hidden)]
@@ -154,17 +153,18 @@ mod realm_settings_write;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
 mod realm_user_defaults_write;
-mod remote_sso_start;
 mod realm_write;
+pub mod registration_transfer;
 mod reminder_write;
 pub mod remote_push_registration;
+mod remote_sso_start;
+#[cfg(unix)]
+mod saml_metadata;
 mod saved_snippets;
 mod scheduled_attachments;
 mod scheduled_body;
 mod scheduled_channels;
 pub mod scheduled_delivery;
-#[cfg(unix)]
-mod saml_metadata;
 mod scheduled_emoji;
 #[cfg(unix)]
 pub mod social_auth_start;

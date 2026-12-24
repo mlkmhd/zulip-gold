@@ -842,7 +842,10 @@ async fn serve_llms_txt(
     let realm_url = branding.realm_url(subdomain);
     if hosts.next().is_some()
         || branding.realm_hosts.contains_key(subdomain)
-        || branding.realm_hosts.values().any(|mapped_host| mapped_host == host)
+        || branding
+            .realm_hosts
+            .values()
+            .any(|mapped_host| mapped_host == host)
         || realm_url.strip_prefix(&branding.external_uri_scheme) != Some(host)
     {
         return fallback();
@@ -865,7 +868,10 @@ async fn serve_llms_txt(
         status,
         [
             (header::CONTENT_TYPE, content_type),
-            (header::CONTENT_LANGUAGE, super::locale::Locales::for_request(&headers)),
+            (
+                header::CONTENT_LANGUAGE,
+                super::locale::Locales::for_request(&headers),
+            ),
             (header::VARY, "Accept-Language, Cookie"),
         ],
         body,

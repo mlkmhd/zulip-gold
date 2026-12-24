@@ -557,8 +557,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .ok_or("Registration transfer verification requires ZULIP_RUST_REDIS_URL")?;
         let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
         app.merge(
-            _zulip_backend::http::registration_transfer::router(&origin, &url, &prefix, &locale_dir)
-                .await?,
+            _zulip_backend::http::registration_transfer::router(
+                &origin,
+                &url,
+                &prefix,
+                &locale_dir,
+            )
+            .await?,
         )
     } else {
         app
