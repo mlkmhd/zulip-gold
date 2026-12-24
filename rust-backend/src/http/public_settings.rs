@@ -751,9 +751,9 @@ async fn serve_anonymous_home(
         return fallback();
     };
     if uri.path() != "/"
-        || !headers
+        || headers
             .get(header::HOST)
-            .is_some_and(|host| host == home.host.as_str())
+            .is_none_or(|host| host != home.host.as_str())
         || headers.get_all(header::HOST).iter().nth(1).is_some()
         || headers.contains_key(header::COOKIE)
         || headers.contains_key(header::AUTHORIZATION)

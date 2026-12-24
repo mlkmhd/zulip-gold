@@ -260,8 +260,7 @@ async fn wait_for_events(
         strip_proxy_headers(response.headers_mut());
         return response;
     }
-    if response.status() != StatusCode::ACCEPTED || !wait.is_some_and(|value| value == &poll.token)
-    {
+    if response.status() != StatusCode::ACCEPTED || wait.is_none_or(|value| value != &poll.token) {
         gateway.cancel(port, &poll.token).await;
         return unavailable();
     }
