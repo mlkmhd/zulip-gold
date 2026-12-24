@@ -9929,6 +9929,13 @@ name and reactivate the account in one transaction. The new name is
 recorded and its event is published before reactivation. Requests to
 rename an already active account use Django's private notification path.
 
+With both switches enabled and the `scim-user-patch` nginx includes, PATCH
+can perform the same update with two ordered `replace` operations,
+`name.formatted` followed by boolean `active: true`. Rust applies the name
+change first and uses the existing reactivation writer. Django handles the
+reverse order and other operation sequences. Remove the includes and unset
+the write switches to roll back.
+
 ### Stage SCIM user creation
 
 Export the organization policy with `export_rust_scim_reads --user-creation`.

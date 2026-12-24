@@ -14,12 +14,14 @@ from django.core.management import CommandError, call_command
 from typing_extensions import override
 
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
+from zerver.actions.users import do_deactivate_user
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.user_groups import get_user_group_direct_member_ids
-from zerver.models import UserProfile
+from zerver.models import RealmAuditLog, UserProfile
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
 from zerver.models.groups import NamedUserGroup
+from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_realm
 
 if TYPE_CHECKING:
@@ -841,6 +843,38 @@ class TestSCIMUser(SCIMTestCase):
         output_data = orjson.loads(result.content)
         expected_response_schema = self.generate_user_schema(hamlet)
         self.assertEqual(output_data, expected_response_schema)
+
+    def test_patch_rename_before_reactivating_user(self) -> None:
+        hamlet = self.example_user("hamlet")
+        do_deactivate_user(hamlet, acting_user=None)
+        self.assertFalse(hamlet.is_active)
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "replace", "path": "name.formatted", "value": "New Name"},
+                {"op": "replace", "path": "active", "value": True},
+            ],
+        }
+        result = self.json_patch(f"/scim/v2/Users/{hamlet.id}", payload, **self.scim_headers())
+        self.assertEqual(result.status_code, 200)
+        hamlet.refresh_from_db()
+        self.assertEqual(hamlet.full_name, "New Name")
+        self.assertTrue(hamlet.is_active)
+        self.assertEqual(orjson.loads(result.content), self.generate_user_schema(hamlet))
+        self.assertEqual(
+            list(
+                RealmAuditLog.objects.filter(
+                    realm=self.realm, modified_user=hamlet, id__gt=last_audit_id
+                )
+                .order_by("id")
+                .values_list("event_type", "acting_user_id")
+            ),
+            [
+                (AuditLogEventType.USER_FULL_NAME_CHANGED, None),
+                (AuditLogEventType.USER_REACTIVATED, None),
+            ],
+        )
 
     def test_patch_change_user_role(self) -> None:
         hamlet = self.example_user("hamlet")

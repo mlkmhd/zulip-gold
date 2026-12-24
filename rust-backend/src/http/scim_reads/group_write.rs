@@ -6,7 +6,7 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio_postgres::Transaction;
 
@@ -75,10 +75,10 @@ impl Put {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Patch {
+struct Patch<Operations> {
     schemas: Option<[String; 1]>,
     #[serde(rename = "Operations")]
-    operations: [PatchOperation; 1],
+    operations: Operations,
 }
 
 #[derive(Deserialize)]
@@ -91,16 +91,22 @@ pub(super) struct PatchOperation {
 
 impl PatchOperation {
     pub(super) fn parse(body: &[u8]) -> Option<Self> {
-        let patch: Patch = serde_json::from_slice(body).ok()?;
-        let [operation] = patch.operations;
-        if patch
-            .schemas
-            .is_some_and(|schemas| schemas[0] != PATCH_SCHEMA)
-        {
-            return None;
-        }
+        let [operation] = parse_patch_operations(body)?;
         Some(operation)
     }
+}
+
+pub(super) fn parse_patch_operations<Operations: DeserializeOwned>(
+    body: &[u8],
+) -> Option<Operations> {
+    let patch: Patch<Operations> = serde_json::from_slice(body).ok()?;
+    if patch
+        .schemas
+        .is_some_and(|schemas| schemas[0] != PATCH_SCHEMA)
+    {
+        return None;
+    }
+    Some(patch.operations)
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {

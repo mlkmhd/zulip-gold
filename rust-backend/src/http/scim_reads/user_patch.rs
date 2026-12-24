@@ -12,7 +12,7 @@ use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
     Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
-    group_write::{PatchOperation, lock_realm},
+    group_write::{PatchOperation, lock_realm, parse_patch_operations},
     read_user, respond,
 };
 use crate::draft_text::is_python_whitespace;
@@ -94,6 +94,13 @@ struct Change {
     active: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum UserPatchOperations {
+    Single([PatchOperation; 1]),
+    Pair([PatchOperation; 2]),
+}
+
 impl Change {
     fn name(raw: &str) -> Option<String> {
         let name = supported_name(raw)?;
@@ -115,6 +122,22 @@ impl Change {
                 active: Some(value.as_bool()?),
             }),
             _ => None,
+        }
+    }
+
+    fn parse_patch(body: &[u8]) -> Option<Self> {
+        match parse_patch_operations(body)? {
+            UserPatchOperations::Single([operation]) => Self::parse(&operation),
+            UserPatchOperations::Pair([first, second]) => {
+                // Django saves each operation in order. A rename after activation
+                // needs the active-account notification path.
+                let name = Self::parse(&first)?.name?;
+                let active = Self::parse(&second)?.active;
+                (active == Some(true)).then_some(Self {
+                    name: Some(name),
+                    active,
+                })
+            }
         }
     }
 }
@@ -156,10 +179,7 @@ pub(super) async fn update(
         };
         (change, Some(document.user_name))
     } else {
-        let Some(patch) = PatchOperation::parse(&body) else {
-            return fallback();
-        };
-        let Some(change) = Change::parse(&patch) else {
+        let Some(change) = Change::parse_patch(&body) else {
             return fallback();
         };
         (change, None)
@@ -203,6 +223,10 @@ pub(super) async fn update(
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
         return unavailable();
     };
+    let next_active = change.active.filter(|next| *next != active);
+    if next_active.is_some() && lifecycle_cache.is_none() {
+        return rollback(tx).await;
+    }
     let mut invalidations = Vec::new();
     let mut events = Vec::new();
     if let Some((name, cache)) = change.name.as_deref().zip(name_cache) {
@@ -231,10 +255,7 @@ pub(super) async fn update(
         }
     }
     let mut session_cleanup = None;
-    if let Some(next) = change.active.filter(|next| *next != active) {
-        let Some(cache) = lifecycle_cache else {
-            return rollback(tx).await;
-        };
+    if let Some((next, cache)) = next_active.zip(lifecycle_cache) {
         let update = if next {
             user_reactivate::apply(&tx, policy.realm_id, None, id, cache)
                 .await
@@ -359,6 +380,47 @@ async fn lock_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn patch_can_rename_before_reactivating() {
+        let rename = json!({"op": "replace", "path": "name.formatted", "value": "New Name"});
+        let reactivate = json!({"op": "replace", "path": "active", "value": true});
+        let encode = |operations: &[Value]| {
+            serde_json::to_vec(&json!({
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                "Operations": operations,
+            }))
+            .unwrap()
+        };
+
+        let body = encode(&[rename.clone(), reactivate.clone()]);
+        assert!(matches!(
+            Change::parse_patch(&body),
+            Some(Change { name: Some(name), active: Some(true) }) if name == "New Name"
+        ));
+        assert!(matches!(
+            Change::parse_patch(&encode(std::slice::from_ref(&reactivate))),
+            Some(Change {
+                name: None,
+                active: Some(true)
+            })
+        ));
+        for operations in [
+            vec![reactivate.clone(), rename.clone()],
+            vec![
+                rename.clone(),
+                json!({"op": "replace", "path": "active", "value": false}),
+            ],
+            vec![
+                rename.clone(),
+                json!({"op": "replace", "path": "role", "value": "member"}),
+            ],
+            vec![rename.clone(), reactivate, rename],
+        ] {
+            assert!(Change::parse_patch(&encode(&operations)).is_none());
+        }
+    }
 
     #[test]
     fn put_name_uses_the_configured_scim_name_fields() {

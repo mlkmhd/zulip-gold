@@ -79,6 +79,7 @@
 [تغییر نام نمایشی کاربران SCIM](README.md#stage-scim-profile-name-changes)،
 [تغییر نام نمایشی کاربران SCIM با PUT](README.md#stage-scim-profile-names-through-put)،
 [تغییر نام و فعال‌سازی دوباره در یک PUT](README.md#stage-scim-profile-names-through-put)،
+[تغییر نام و سپس فعال‌سازی دوباره در PATCH](README.md#stage-scim-profile-names-through-put)،
 [فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
 [غیرفعال‌سازی حساب SCIM](README.md#stage-scim-user-deactivation)،
 [تغییر وضعیت حساب SCIM با PUT](README.md#stage-scim-active-updates-with-put)،
