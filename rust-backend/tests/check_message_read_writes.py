@@ -50,6 +50,9 @@ def exercise(
         can_subscribe_group=nobody,
         can_add_subscribers_group=nobody,
     )
+    public_recipient = public.recipient_id
+    private_recipient = private.recipient_id
+    assert public_recipient is not None and private_recipient is not None
     mobile = mobile_notifications_queue_name(member.id)
     initial_push = events.channel.queue_declare(mobile, durable=True)
     assert initial_push.method.message_count == initial_push.method.consumer_count == 0
@@ -65,7 +68,7 @@ def exercise(
         return Message.objects.create(
             sender=admin.user,
             realm=realm,
-            recipient_id=public.recipient_id,
+            recipient_id=public_recipient,
             is_channel_message=True,
             subject=topic,
             content="Read flag proof",
@@ -192,6 +195,7 @@ def exercise(
         )
         request(API, upstream, topic="general chat", changed=[unrelated.id, empty.id])
         method, properties, payload = events.channel.basic_get(mobile, auto_ack=True)
+        assert properties is not None and payload is not None
         assert method is not None and not method.redelivered and properties.delivery_mode == 2
         assert json.loads(payload) == {
             "type": "remove",
@@ -251,7 +255,6 @@ def exercise(
             token.delete()
         restore_stats()
         Message.objects.filter(id__in=ids).delete()
-        recipients = [public.recipient_id, private.recipient_id]
         public.delete()
         private.delete()
-        Recipient.objects.filter(id__in=recipients).delete()
+        Recipient.objects.filter(id__in=[public_recipient, private_recipient]).delete()

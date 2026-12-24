@@ -87,9 +87,11 @@ def exercise(
     def dm_recipient(users: list[int]) -> int:
         previous = get_direct_message_group(users)
         group = get_or_create_direct_message_group(users)
+        recipient = group.recipient_id
+        assert recipient is not None
         if previous is None:
-            created_recipients.append(Recipient.objects.get(id=group.recipient_id))
-        return group.recipient_id
+            created_recipients.append(Recipient.objects.get(id=recipient))
+        return recipient
 
     whisper = dm_recipient([member.id, admin.id])
     saved = dm_recipient([member.id])
@@ -103,6 +105,7 @@ def exercise(
         push: bool = False,
     ) -> Message:
         recipient = channel.recipient_id if channel else (saved if solo else whisper)
+        assert recipient is not None
         item = Message.objects.create(
             realm=realm,
             sender=member.user,
@@ -236,7 +239,9 @@ def exercise(
             if first is not None:
                 assert channel.first_message_id == first
                 event = events.next()
-                assert set(event["users"]) == audience
+                users = event["users"]
+                assert isinstance(users, list)
+                assert set(users) == audience
                 assert event["event"] == {
                     "type": "stream",
                     "op": "update",
@@ -248,7 +253,9 @@ def exercise(
                 events.count += 1
             expected.update(message_type="stream", stream_id=channel.id, topic="mixed topic")
         event = events.next()
-        assert set(event["users"]) == audience
+        users = event["users"]
+        assert isinstance(users, list)
+        assert set(users) == audience
         assert event["event"] == expected
         events.count += 1
         events.assert_empty()

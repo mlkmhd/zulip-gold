@@ -85,8 +85,10 @@ def exercise(
         can_subscribe_group=nobody,
         can_add_subscribers_group=nobody,
     )
+    public_recipient = public.recipient_id
+    assert public_recipient is not None
     Subscription.objects.create(
-        user_profile=admin.user, recipient_id=public.recipient_id, active=True, is_user_active=True
+        user_profile=admin.user, recipient_id=public_recipient, active=True, is_user_active=True
     )
     mobile = mobile_notifications_queue_name(admin.id)
     assert events.channel.queue_declare(mobile, durable=True).method.message_count == 0
@@ -98,6 +100,7 @@ def exercise(
     admin.user.save(update_fields=["enable_offline_push_notifications"])
 
     def message(recipient: int | None) -> Message:
+        assert recipient is not None
         return Message.objects.create(
             sender=admin.user,
             realm=realm,
@@ -111,7 +114,7 @@ def exercise(
             sending_client=client,
         )
 
-    public_message = message(public.recipient_id)
+    public_message = message(public_recipient)
     hidden_message = message(private.recipient_id)
     receipts = UserMessage.objects.filter(user_profile=member.user, message=public_message)
     reactions = Reaction.objects.filter(message=public_message)
@@ -204,12 +207,14 @@ def exercise(
 
     def event(data: dict[str, object], audience: list[int]) -> None:
         packet = events.next()
-        assert sorted(packet["users"]) == audience
+        users = packet["users"]
+        assert isinstance(users, list)
+        assert sorted(users) == audience
         assert packet["event"] == data, (packet["event"], data)
         events.count += 1
 
     def reaction_event(add: bool, viewer: Actor, *, notify: bool = False) -> None:
-        data = {
+        data: dict[str, object] = {
             "type": "reaction",
             "op": "add" if add else "remove",
             "message_id": public_message.id,
@@ -263,6 +268,7 @@ def exercise(
         assert cache_get(cache_key) != b"stale fixture value"
         assert int(receipts.get().flags) == DEFAULT_HISTORICAL_FLAGS
         method, properties, payload = events.channel.basic_get(mobile, auto_ack=True)
+        assert properties is not None and payload is not None
         assert method is not None and not method.redelivered and properties.delivery_mode == 2
         assert json.loads(payload) == {
             "type": "reaction",
@@ -355,5 +361,6 @@ def exercise(
         cache_delete(cache_key)
         for channel in (public, private):
             recipient = channel.recipient_id
+            assert recipient is not None
             channel.delete()
             Recipient.objects.filter(id=recipient).delete()

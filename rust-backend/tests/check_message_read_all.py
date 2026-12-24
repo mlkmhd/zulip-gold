@@ -41,6 +41,8 @@ def exercise(
     realm = member.user.realm
     client = get_client("website")
     channel, _ = create_stream_if_needed(realm, "Stage three batched reads")
+    recipient = channel.recipient_id
+    assert recipient is not None
     now = timezone_now()
     message_count = 2001
     created = Message.objects.bulk_create(
@@ -48,7 +50,7 @@ def exercise(
             Message(
                 sender=admin.user,
                 realm=realm,
-                recipient_id=channel.recipient_id,
+                recipient_id=recipient,
                 is_channel_message=True,
                 subject="Read all proof",
                 content="Read all proof",
@@ -147,6 +149,7 @@ def exercise(
         assert rows.count() == message_count
         assert {row.message_id for row in rows if int(row.flags) & read} == set(ids)
         method, properties, payload = events.channel.basic_get(queue, auto_ack=True)
+        assert properties is not None and payload is not None
         assert method is not None and not method.redelivered and properties.delivery_mode == 2
         expected = json.loads(payload)
         assert set(expected.pop("message_ids")) == {ids[0], ids[-1]}
@@ -204,6 +207,5 @@ def exercise(
             row.flags = original_flags[row.id]
         UserMessage.objects.bulk_update(existing, ["flags"])
         Message.objects.filter(id__in=ids).delete()
-        recipient = channel.recipient_id
         channel.delete()
         Recipient.objects.filter(id=recipient).delete()

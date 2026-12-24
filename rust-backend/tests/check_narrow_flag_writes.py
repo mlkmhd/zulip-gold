@@ -48,9 +48,11 @@ def exercise(
     realm = admin.user.realm
     client = get_client("website")
     channel, _ = create_stream_if_needed(realm, "Stage three narrow flag writes")
+    channel_recipient = channel.recipient_id
+    assert channel_recipient is not None
     Subscription.objects.create(
         user_profile=member.user,
-        recipient_id=channel.recipient_id,
+        recipient_id=channel_recipient,
         active=True,
         is_user_active=True,
     )
@@ -68,7 +70,7 @@ def exercise(
         return Message.objects.create(
             sender=admin.user,
             realm=realm,
-            recipient_id=channel.recipient_id if direct_recipient is None else direct_recipient,
+            recipient_id=channel_recipient if direct_recipient is None else direct_recipient,
             is_channel_message=direct_recipient is None,
             subject=topic,
             content="Original narrow flag proof",
@@ -280,7 +282,7 @@ def exercise(
             middle.id: DEFAULT_HISTORICAL_FLAGS & ~read,
             last.id: read | star,
         }
-        dm_narrow = [{"operator": "dm", "operand": [admin.id]}]
+        dm_narrow: list[dict[str, object]] = [{"operator": "dm", "operand": [admin.id]}]
         request(
             API,
             upstream,
@@ -365,6 +367,5 @@ def exercise(
     finally:
         restore_stats()
         Message.objects.filter(id__in=[*ids, direct.id]).delete()
-        recipient = channel.recipient_id
         channel.delete()
-        Recipient.objects.filter(id=recipient).delete()
+        Recipient.objects.filter(id=channel_recipient).delete()

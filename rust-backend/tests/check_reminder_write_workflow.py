@@ -64,6 +64,16 @@ def exercise(
     conversation = get_or_create_direct_message_group([owner.id, othello.id, cordelia.id, iago.id])
     stream = Stream.objects.get(realm=participant.realm, name="Rome")
     private = Stream.objects.get(realm=participant.realm, name="core team")
+    group_recipient = group.recipient_id
+    pair_recipient = pair.recipient_id
+    conversation_recipient = conversation.recipient_id
+    stream_recipient = stream.recipient_id
+    private_recipient = private.recipient_id
+    assert group_recipient is not None
+    assert pair_recipient is not None
+    assert conversation_recipient is not None
+    assert stream_recipient is not None
+    assert private_recipient is not None
     shared_history = private.history_public_to_subscribers
     timestamp = int(time()) + 86400
     messages = Message.objects.bulk_create(
@@ -80,27 +90,27 @@ def exercise(
                 is_channel_message=subject != Message.DM_TOPIC,
             )
             for content, sender, recipient, subject in (
-                ("A synthetic note سلام.", participant, group.recipient_id, Message.DM_TOPIC),
-                ("First line\n\n```\ncode\n```", participant, group.recipient_id, Message.DM_TOPIC),
-                ("/poll Synthetic question", participant, group.recipient_id, Message.DM_TOPIC),
-                ("Without a receipt", participant, group.recipient_id, Message.DM_TOPIC),
-                ("Synthetic channel message", participant, stream.recipient_id, "Reminder pilot"),
-                ("A synthetic incoming DM", othello, pair.recipient_id, Message.DM_TOPIC),
+                ("A synthetic note سلام.", participant, group_recipient, Message.DM_TOPIC),
+                ("First line\n\n```\ncode\n```", participant, group_recipient, Message.DM_TOPIC),
+                ("/poll Synthetic question", participant, group_recipient, Message.DM_TOPIC),
+                ("Without a receipt", participant, group_recipient, Message.DM_TOPIC),
+                ("Synthetic channel message", participant, stream_recipient, "Reminder pilot"),
+                ("A synthetic incoming DM", othello, pair_recipient, Message.DM_TOPIC),
                 (
                     "/todo Synthetic group list",
                     cordelia,
-                    conversation.recipient_id,
+                    conversation_recipient,
                     Message.DM_TOPIC,
                 ),
-                ("Synthetic group text", participant, conversation.recipient_id, Message.DM_TOPIC),
-                ("A message on a protected topic", participant, private.recipient_id, "A [topic]"),
+                ("Synthetic group text", participant, conversation_recipient, Message.DM_TOPIC),
+                ("A message on a protected topic", participant, private_recipient, "A [topic]"),
                 (
                     "A protected message without a receipt",
                     participant,
-                    private.recipient_id,
+                    private_recipient,
                     "Hidden",
                 ),
-                ("/poll Synthetic channel poll", othello, stream.recipient_id, ""),
+                ("/poll Synthetic channel poll", othello, stream_recipient, ""),
             )
         ]
     )

@@ -76,6 +76,14 @@ def exercise(
         can_subscribe_group=nobody,
         can_add_subscribers_group=nobody,
     )
+    public_recipient = public.recipient_id
+    restricted_recipient = restricted.recipient_id
+    unsubscribed_recipient = unsubscribed.recipient_id
+    direct_recipient = direct_group.recipient_id
+    assert public_recipient is not None
+    assert restricted_recipient is not None
+    assert unsubscribed_recipient is not None
+    assert direct_recipient is not None
     existing_mask = int(UserMessage.flags.mentioned | UserMessage.flags.read)
     replies: list[dict[str, object]] = []
     mobile = mobile_notifications_queue_name(member.id)
@@ -101,10 +109,7 @@ def exercise(
             "messages_read_interactions::hour": interactions,
         }
 
-    def message(
-        recipient: int | None, *, topic: str = "Flag proof", channel: bool = True
-    ) -> Message:
-        assert recipient is not None
+    def message(recipient: int, *, topic: str = "Flag proof", channel: bool = True) -> Message:
         return Message.objects.create(
             sender=admin.user,
             realm=realm,
@@ -117,14 +122,14 @@ def exercise(
             sending_client=client,
         )
 
-    first = message(public.recipient_id)
-    history = message(public.recipient_id)
-    hidden = message(restricted.recipient_id)
-    unregistered = message(public.recipient_id)
-    registered = message(public.recipient_id)
-    historic = message(public.recipient_id, topic="AΣ")
-    ignored_message = message(unsubscribed.recipient_id)
-    dm = message(direct_group.recipient_id, channel=False, topic="")
+    first = message(public_recipient)
+    history = message(public_recipient)
+    hidden = message(restricted_recipient)
+    unregistered = message(public_recipient)
+    registered = message(public_recipient)
+    historic = message(public_recipient, topic="AΣ")
+    ignored_message = message(unsubscribed_recipient)
+    dm = message(direct_recipient, channel=False, topic="")
     all_ids = [
         item.id
         for item in (
@@ -295,6 +300,7 @@ def exercise(
             request(API, upstream, "read", "add", [registered.id], changed=[registered.id])
             assert int(rows.get(message=registered).flags) == read | push
             method, properties, payload = events.channel.basic_get(mobile, auto_ack=True)
+            assert properties is not None and payload is not None
             assert method is not None and not method.redelivered and properties.delivery_mode == 2
             assert json.loads(payload) == {
                 "type": "remove",
@@ -308,7 +314,7 @@ def exercise(
             token.delete()
         subscription = Subscription.objects.create(
             user_profile=member.user,
-            recipient_id=public.recipient_id,
+            recipient_id=public_recipient,
             active=True,
             is_user_active=True,
             is_muted=True,
@@ -316,7 +322,7 @@ def exercise(
         topic = UserTopic.objects.create(
             user_profile=member.user,
             stream=public,
-            recipient_id=public.recipient_id,
+            recipient_id=public_recipient,
             topic_name="aς",
             visibility_policy=UserTopic.VisibilityPolicy.FOLLOWED,
         )
@@ -407,11 +413,11 @@ def exercise(
     finally:
         restore_stats()
         Message.objects.filter(id__in=all_ids).delete()
-        recipients = [public.recipient_id, restricted.recipient_id, unsubscribed.recipient_id]
+        recipients = [public_recipient, restricted_recipient, unsubscribed_recipient]
         public.delete()
         restricted.delete()
         unsubscribed.delete()
         if original_group is None:
-            recipients.append(direct_group.recipient_id)
+            recipients.append(direct_recipient)
             direct_group.delete()
         Recipient.objects.filter(id__in=recipients).delete()
