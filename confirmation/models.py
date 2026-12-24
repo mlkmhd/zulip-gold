@@ -130,9 +130,8 @@ def try_read_native_confirmation(
     if model is None or object_type != model._meta.model_name:
         return None
     _check_confirmation_expiry(expiry_date)
-    try:
-        obj = model._base_manager.using(database).get(pk=object_id)
-    except model.DoesNotExist:
+    obj = model._base_manager.using(database).filter(pk=object_id).first()
+    if obj is None:
         return None
     return obj, confirmation_type
 

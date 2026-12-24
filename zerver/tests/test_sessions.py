@@ -4,9 +4,11 @@ from typing import Any
 from unittest import mock, skipUnless
 
 import time_machine
+from django.conf import settings
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.cached_db import SessionStore as DjangoSessionStore
 from django.contrib.sessions.models import Session
+from django.core.cache import caches
 from django.db import DatabaseError
 from django.db.models.signals import pre_delete
 from django.test import SimpleTestCase, TransactionTestCase
@@ -145,10 +147,11 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
     def test_native_cache_miss_reads_and_fills_cache(self) -> None:
         source = DjangoSessionStore()
         self.addCleanup(source.delete)
+        cache = caches[settings.SESSION_CACHE_ALIAS]
         session = {"value": "فارسی"}
         source["value"] = session["value"]
         source.save()
-        source._cache.delete(source.cache_key)
+        cache.delete(source.cache_key)
 
         with mock.patch.object(
             safe_session_cached_db,
@@ -158,7 +161,7 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
             self.assertEqual(
                 safe_session_cached_db.SessionStore(source.session_key).load(), session
             )
-            self.assertEqual(source._cache.get(source.cache_key), session)
+            self.assertEqual(cache.get(source.cache_key), session)
             self.assertEqual(
                 safe_session_cached_db.SessionStore(source.session_key).load(), session
             )
@@ -167,11 +170,12 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
     def test_native_read_resets_missing_and_expired_keys(self) -> None:
         source = DjangoSessionStore()
         self.addCleanup(source.delete)
+        cache = caches[settings.SESSION_CACHE_ALIAS]
         source["value"] = "expired"
         source.save()
         key = source.session_key
         assert key is not None
-        source._cache.delete(source.cache_key)
+        cache.delete(source.cache_key)
         with time_machine.travel(timezone_now(), tick=False):
             Session.objects.filter(session_key=key).update(expire_date=timezone_now())
             with mock.patch.object(
@@ -187,7 +191,7 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
                 self.assertEqual(read.call_count, 2)
 
         self.assertTrue(Session.objects.filter(session_key=key).exists())
-        self.assertIsNone(source._cache.get(source.cache_key))
+        self.assertIsNone(cache.get(source.cache_key))
 
 
 @skipUnless(

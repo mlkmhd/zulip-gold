@@ -386,10 +386,10 @@ def main() -> None:
                 assert native_status() == 0
                 delivered_link = ScheduledMessage.objects.get(id=watched_link.id)
                 assert delivered_link.delivered_message_id is not None
-                message = access_message(
+                link_message = access_message(
                     sender, delivered_link.delivered_message_id, is_modifying_message=False
                 )
-                assert message.has_link
+                assert link_message.has_link
                 assert len(announcements()) == 2
             finally:
                 realm.inline_url_embed_preview = preview_setting

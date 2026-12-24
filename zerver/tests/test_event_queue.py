@@ -2586,9 +2586,10 @@ class OfflineEventQueueTest(ZulipTestCase):
         now = time.time()
 
         # A connected handler should not be marked offline.
-        client.connect_handler(999, "test client")
-        self.assertFalse(client.should_mark_offline(now))
-        client.disconnect_handler()
+        with mock.patch("tornado.ioloop.IOLoop.current"):
+            client.connect_handler(999, "test client")
+            self.assertFalse(client.should_mark_offline(now))
+            client.disconnect_handler()
 
         # Already offline queues should not be re-marked.
         client.offline = True
