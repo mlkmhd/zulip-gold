@@ -778,6 +778,26 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_invitation_confirmation(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyTuple>,
+    ) -> PyResult<i64> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.confirmation_confirmation
+                    (content_type_id, object_id, date_sent, confirmation_key, expiry_date,
+                     realm_id, type)
+                 VALUES (%s, %s, %s, %s, %s, %s, %s)
+                 RETURNING id",
+                fields,
+            ),
+        )?;
+        let (id,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(id)
+    }
+
+    #[pyfunction]
     fn write_realm_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -1189,6 +1209,7 @@ mod _zulip_backend {
         module.add("EXISTING_EMAIL_READ_API", 1)?;
         module.add("EXISTING_EMAIL_BATCH_READ_API", 1)?;
         module.add("INVITE_COUNT_READ_API", 1)?;
+        module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;

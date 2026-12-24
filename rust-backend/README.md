@@ -10583,6 +10583,16 @@ applies the plus-address rule and handles disposable email checks.
 Custom routers and other databases use Django. Unset the flag and restart
 Django to roll back.
 
+### Stage invitation confirmation writes
+
+Set `ZULIP_RUST_INVITATION_CONFIRMATION_WRITE=1` on Django with the `python`
+extension exporting `INVITATION_CONFIRMATION_WRITE_API`. Rust inserts the
+confirmation row for ordinary invitations and multi-use links on Django's
+existing PostgreSQL connection. Django prepares the key and timestamps and
+returns the saved confirmation object to the existing email and link flows.
+Custom routers, confirmation model hooks and other databases use Django.
+Unset the flag and restart Django to roll back.
+
 ### Stage invitation count reads
 
 Set `ZULIP_RUST_INVITE_COUNT_READ=1` on Django with the `python` extension

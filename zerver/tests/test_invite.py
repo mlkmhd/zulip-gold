@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import patch
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import orjson
 import time_machine
@@ -17,6 +17,7 @@ from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
 from analytics.models import RealmCount
+from confirmation import models as confirmation_models
 from confirmation import settings as confirmation_settings
 from confirmation.models import (
     Confirmation,
@@ -1500,6 +1501,35 @@ earl-test@zulip.com""",
             PreregistrationUser.objects.filter(email__iexact=hamlet_email).exists(),
         )
         self.check_sent_emails([])
+
+    def test_native_invitation_confirmation_preserves_expiry(self) -> None:
+        native_write = confirmation_models._write_invitation_confirmation
+        if native_write is None:
+            self.skipTest("Rust invitation confirmation writes are disabled")
+        self.login("hamlet")
+        invitee = self.nonreg_email("alice")
+
+        with patch.object(
+            confirmation_models, "_write_invitation_confirmation", wraps=native_write
+        ) as write:
+            self.assert_json_success(
+                self.invite(invitee, ["Denmark"], invite_expires_in_minutes=60)
+            )
+            link = do_create_multiuse_invite_link(
+                self.example_user("hamlet"), PreregistrationUser.INVITE_AS["MEMBER"], None, False
+            )
+            self.assertEqual(write.call_count, 2)
+
+        preregistration = PreregistrationUser.objects.get(email=invitee)
+        confirmation = preregistration.confirmation.get()
+        self.assertEqual(confirmation.type, Confirmation.INVITATION)
+        self.assertEqual(confirmation.expiry_date, confirmation.date_sent + timedelta(hours=1))
+
+        key = urlsplit(link).path.rstrip("/").rsplit("/", 1)[-1]
+        multiuse_confirmation = Confirmation.objects.get(confirmation_key=key)
+        self.assertEqual(multiuse_confirmation.type, Confirmation.MULTIUSE_INVITE)
+        self.assertIsNone(multiuse_confirmation.expiry_date)
+        self.check_sent_emails([invitee])
 
     @override_settings(
         OPEN_REALM_CREATION=True,

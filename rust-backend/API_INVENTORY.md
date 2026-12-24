@@ -50,6 +50,7 @@
 [بررسی نشانی ایمیل موجود در ثبت‌نام](README.md#stage-existing-email-lookups-during-signup)،
 [بررسی دامنهٔ ایمیل ثبت‌نام](README.md#stage-signup-email-domain-checks)،
 [خواندن شمارندهٔ سقف دعوت](README.md#stage-invitation-count-reads)،
+[ثبت رکورد تأیید دعوت](README.md#stage-invitation-confirmation-writes)،
 [خواندن پیوندهای تغییر ایمیل و فعال‌سازی دوبارهٔ سازمان](README.md#stage-email-change-and-organization-reactivation-confirmation-lookups)،
 [یافتن حساب‌ها در `/accounts/find/`](README.md#stage-account-discovery-lookups)،
 [عضویت و ممیزی اولیه هنگام ساخت حساب](README.md#stage-initial-account-membership-and-audit-writes)،

@@ -12,9 +12,10 @@ from urllib.parse import urljoin
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
-from django.db import connections, models, router
+from django.db import connections, models, router, transaction
 from django.db.backends.utils import CursorWrapper
 from django.db.models import CASCADE
+from django.db.models.signals import post_init, post_save, pre_init, pre_save
 from django.http import HttpRequest, HttpResponse
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -100,6 +101,20 @@ def load_confirmation_reader(flag: str) -> NativeConfirmationReader | None:
 
 
 _account_read_native = load_confirmation_reader("ZULIP_RUST_ACCOUNT_CONFIRMATION_READ")
+_invitation_write_flag = "ZULIP_RUST_INVITATION_CONFIRMATION_WRITE"
+_invitation_write_contract = "INVITATION_CONFIRMATION_WRITE_API"
+_invitation_write_backend = (
+    load_native_contract(_invitation_write_flag, _invitation_write_contract)
+    if environ.get(_invitation_write_flag) == "1"
+    else None
+)
+_write_invitation_confirmation: (
+    Callable[[CursorWrapper, tuple[int, int, datetime, str, datetime | None, int, int]], int] | None
+) = (
+    getattr(_invitation_write_backend, "insert_invitation_confirmation", None)
+    if getattr(_invitation_write_backend, _invitation_write_contract, None) == 1
+    else None
+)
 
 
 def try_read_native_confirmation(
@@ -213,6 +228,68 @@ def default_confirmation_expiry_date(confirmation_type: int, date_sent: datetime
     return date_sent + timedelta(days=_properties[confirmation_type].validity_in_days)
 
 
+def _try_create_invitation_confirmation(
+    obj: ConfirmationObjT,
+    realm: Realm | None,
+    confirmation_type: int,
+    key: str,
+    date_sent: datetime,
+    expiry_date: datetime | None,
+) -> "Confirmation | None":
+    if _write_invitation_confirmation is None:
+        return None
+
+    model = _INVITATION_CONFIRMATION_MODELS.get(confirmation_type)
+    if (
+        model is None
+        or not is_exact_runtime_type(obj, model)
+        or realm is None
+        or not is_exact_runtime_type(realm, Realm)
+        or realm.id is None
+        or obj.id is None
+        or router.routers
+        or any(
+            signal.has_listeners(Confirmation)
+            for signal in (pre_init, post_init, pre_save, post_save)
+        )
+    ):
+        return None
+
+    database = router.db_for_write(Confirmation)
+    connection = connections[database]
+    if (
+        connection.vendor != "postgresql"
+        or obj._state.db != database
+        or realm._state.db != database
+    ):
+        return None
+
+    confirmation = Confirmation(
+        content_object=obj,
+        date_sent=date_sent,
+        confirmation_key=key,
+        realm=realm,
+        expiry_date=expiry_date,
+        type=confirmation_type,
+    )
+    with transaction.mark_for_rollback_on_error(using=database), connection.cursor() as cursor:
+        confirmation.id = _write_invitation_confirmation(
+            cursor,
+            (
+                confirmation.content_type_id,
+                confirmation.object_id,
+                date_sent,
+                key,
+                expiry_date,
+                realm.id,
+                confirmation_type,
+            ),
+        )
+    confirmation._state.adding = False
+    confirmation._state.db = database
+    return confirmation
+
+
 def create_confirmation_object(
     obj: ConfirmationObjT,
     confirmation_type: int,
@@ -244,6 +321,12 @@ def create_confirmation_object(
             expiry_date = current_time + timedelta(minutes=validity_in_minutes)
     else:
         expiry_date = default_confirmation_expiry_date(confirmation_type, current_time)
+
+    confirmation = _try_create_invitation_confirmation(
+        obj, realm, confirmation_type, key, current_time, expiry_date
+    )
+    if confirmation is not None:
+        return confirmation
 
     return Confirmation.objects.create(
         content_object=obj,
@@ -333,6 +416,10 @@ class Confirmation(models.Model):
 _ACCOUNT_CONFIRMATION_MODELS: dict[int, type[EmailChangeStatus | RealmReactivationStatus]] = {
     Confirmation.EMAIL_CHANGE: EmailChangeStatus,
     Confirmation.REALM_REACTIVATION: RealmReactivationStatus,
+}
+_INVITATION_CONFIRMATION_MODELS: dict[int, type[PreregistrationUser | MultiuseInvite]] = {
+    Confirmation.INVITATION: PreregistrationUser,
+    Confirmation.MULTIUSE_INVITE: MultiuseInvite,
 }
 
 
