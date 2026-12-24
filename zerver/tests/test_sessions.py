@@ -9,6 +9,7 @@ from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.cached_db import SessionStore as DjangoSessionStore
 from django.contrib.sessions.models import Session
 from django.core.cache import caches
+from django.core.management import call_command
 from django.db import DatabaseError
 from django.db.models.signals import pre_delete
 from django.test import SimpleTestCase, TransactionTestCase
@@ -445,6 +446,64 @@ class TestCachedSessionDatabaseDelete(TransactionTestCase):
         listener.assert_called_once()
         self.assertFalse(Session.objects.filter(session_key=key).exists())
         self.assertIsNone(store._cache.get(store.cache_key))
+
+
+@skipUnless(
+    safe_session_cached_db._clear_expired_native is not None, "Rust session cleanup is disabled"
+)
+class TestCachedSessionExpiredCleanup(TransactionTestCase):
+    def test_native_clearsessions_preserves_cutoff_and_cache(self) -> None:
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        expired, boundary, live = "e" * 32, "b" * 32, "l" * 32
+        cache_key = DjangoSessionStore.cache_key_prefix + expired
+        self.addCleanup(cache.delete, cache_key)
+        cache.set(cache_key, {"value": "cached"})
+
+        cutoff = timezone_now()
+        Session.objects.bulk_create(
+            [
+                Session(session_key=expired, expire_date=cutoff - timedelta(microseconds=1)),
+                Session(session_key=boundary, expire_date=cutoff),
+                Session(session_key=live, expire_date=cutoff + timedelta(microseconds=1)),
+            ]
+        )
+        with (
+            self.settings(SESSION_ENGINE="zerver.lib.safe_session_cached_db"),
+            time_machine.travel(cutoff, tick=False),
+            mock.patch.object(
+                safe_session_cached_db,
+                "_clear_expired_native",
+                wraps=safe_session_cached_db._clear_expired_native,
+            ) as clear,
+        ):
+            call_command("clearsessions")
+            clear.assert_called_once()
+        self.assertCountEqual(
+            Session.objects.values_list("session_key", flat=True), [boundary, live]
+        )
+        self.assertEqual(cache.get(cache_key), {"value": "cached"})
+
+    async def test_native_async_cleanup_preserves_cutoff(self) -> None:
+        expired, boundary = "e" * 32, "b" * 32
+        cutoff = timezone_now()
+        await Session.objects.abulk_create(
+            [
+                Session(session_key=expired, expire_date=cutoff - timedelta(microseconds=1)),
+                Session(session_key=boundary, expire_date=cutoff),
+            ]
+        )
+        with (
+            time_machine.travel(cutoff, tick=False),
+            mock.patch.object(
+                safe_session_cached_db,
+                "_clear_expired_native",
+                wraps=safe_session_cached_db._clear_expired_native,
+            ) as clear,
+        ):
+            await safe_session_cached_db.SessionStore.aclear_expired()
+            clear.assert_called_once()
+        self.assertFalse(await Session.objects.filter(session_key=expired).aexists())
+        self.assertTrue(await Session.objects.filter(session_key=boundary).aexists())
 
 
 class TestSessions(ZulipTestCase):

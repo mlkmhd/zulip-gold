@@ -10717,6 +10717,16 @@ or signal handling use the existing implementation. Asynchronous deletes
 inside a database transaction also use Django. Unset the relevant switch
 and restart Django to roll back.
 
+### Stage expired session cleanup
+
+Set `ZULIP_RUST_SESSION_EXPIRED_CLEANUP=1` on Django with the `python`
+extension exporting `SESSION_EXPIRED_CLEANUP_API`. The existing
+`clearsessions` command and the async cleanup method delete PostgreSQL
+rows with an expiry strictly earlier than the current time. They leave
+the session cache alone, as Django does. Custom stores, routers and
+models that require cascades or delete signals use Django's cleanup.
+Unset the switch and restart Django to roll back.
+
 ### Stage delivery email writes
 
 Set `ZULIP_RUST_USER_EMAIL_WRITE=1` on Django with the `python` extension

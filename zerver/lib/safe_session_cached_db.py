@@ -46,6 +46,7 @@ _decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
 _database_delete_flag = "ZULIP_RUST_SESSION_DATABASE_DELETE"
+_expired_cleanup_flag = "ZULIP_RUST_SESSION_EXPIRED_CLEANUP"
 _save_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_PERSISTENCE") == "1"
 _read_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_READ") == "1"
 _delete_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_DELETE") == "1"
@@ -98,6 +99,17 @@ _database_delete_backend = (
 _delete_session_native: Callable[[CursorWrapper, str], None] | None = (
     getattr(_database_delete_backend, "delete_django_session", None)
     if getattr(_database_delete_backend, "SESSION_DATABASE_DELETE_API", None) == 1
+    else None
+)
+_expired_cleanup_contract = "SESSION_EXPIRED_CLEANUP_API"
+_expired_cleanup_backend = (
+    load_native_contract(_expired_cleanup_flag, _expired_cleanup_contract)
+    if environ.get(_expired_cleanup_flag) == "1"
+    else None
+)
+_clear_expired_native: Callable[[CursorWrapper, datetime], None] | None = (
+    getattr(_expired_cleanup_backend, "clear_expired_django_sessions", None)
+    if getattr(_expired_cleanup_backend, _expired_cleanup_contract, None) == 1
     else None
 )
 logger = logging.getLogger("django.contrib.sessions")
@@ -356,13 +368,9 @@ class SessionStore(CachedDbSessionStore):
             delete_native is None
             or type(self) is not SessionStore
             or type(key) is not str
-            or router.routers
-            or self.model is not CachedDbSessionStore.get_model_class()
+            or not self._can_fast_delete_session_rows(self.model)
             or pre_init.has_listeners(self.model)
             or post_init.has_listeners(self.model)
-            or not Collector(using=DEFAULT_DB_ALIAS).can_fast_delete(
-                self.model._default_manager.all()
-            )
         ):
             return False
 
@@ -395,3 +403,49 @@ class SessionStore(CachedDbSessionStore):
             await self._cache.adelete(self.cache_key_prefix + key)
         else:
             await super().adelete(session_key)
+
+    @staticmethod
+    def _can_fast_delete_session_rows(model: "type[AbstractBaseSession]") -> bool:
+        return (
+            not router.routers
+            and model is CachedDbSessionStore.get_model_class()
+            and Collector(using=DEFAULT_DB_ALIAS).can_fast_delete(model._default_manager.all())
+        )
+
+    @classmethod
+    def _try_clear_expired_native(cls, cutoff: datetime) -> bool:
+        clear_native = _clear_expired_native
+        if (
+            clear_native is None
+            or cls is not SessionStore
+            or not cls._can_fast_delete_session_rows(cls.get_model_class())
+        ):
+            return False
+        connection = connections[DEFAULT_DB_ALIAS]
+        if connection.vendor != "postgresql":
+            return False
+
+        with (
+            transaction.atomic(using=DEFAULT_DB_ALIAS, savepoint=False),
+            connection.cursor() as cursor,
+        ):
+            clear_native(cursor, cutoff)
+        return True
+
+    @classmethod
+    @override
+    def clear_expired(cls) -> None:
+        if _clear_expired_native is None or not cls._try_clear_expired_native(timezone_now()):
+            super().clear_expired()
+
+    @classmethod
+    @override
+    async def aclear_expired(cls) -> None:
+        if (
+            _clear_expired_native is None
+            or cls is not SessionStore
+            or not await sync_to_async(cls._try_clear_expired_native, thread_sensitive=True)(
+                timezone_now()
+            )
+        ):
+            await super().aclear_expired()

@@ -108,6 +108,7 @@
 [ثبت و به‌روزرسانی همزمان و غیرهمزمان نشست مرورگر](README.md#stage-cached-session-persistence)،
 [رزرو کلید هنگام ایجاد یا چرخش همزمان و غیرهمزمان نشست](README.md#stage-cached-session-key-reservation)،
 [حذف همزمان و غیرهمزمان نشست هنگام خروج یا چرخش کلید](README.md#stage-cached-session-database-deletion)،
+[پاک‌سازی ردیف‌های نشست منقضی](README.md#stage-expired-session-cleanup)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [ساخت مستقیم حساب‌های عضو در SCIM](README.md#stage-scim-user-creation)،

@@ -457,6 +457,21 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn clear_expired_django_sessions(
+        cursor: &Bound<'_, PyAny>,
+        cutoff: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "DELETE FROM zulip.django_session WHERE expire_date < %s",
+                (cutoff,),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn insert_account_creation_memberships(
         cursor: &Bound<'_, PyAny>,
         target: i32,
@@ -1997,6 +2012,7 @@ mod _zulip_backend {
         module.add("SESSION_PERSISTENCE_API", 1)?;
         module.add("SESSION_DATABASE_READ_API", 1)?;
         module.add("SESSION_DATABASE_DELETE_API", 1)?;
+        module.add("SESSION_EXPIRED_CLEANUP_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("SIGNUP_GROUP_MEMBERSHIP_WRITE_API", 1)?;
         module.add("ACCOUNT_PROFILE_INSERT_API", 1)?;
