@@ -10727,6 +10727,13 @@ reads only keys. Django decodes and matches sessions and uses its existing
 per-session database deletion and cache invalidation path. The scan
 honors Django's setting for server-side cursors.
 
+With `SESSION_REVOCATION_ACCOUNT_STATUS_API`, the same switch batches
+account lookups for deactivated-session cleanup in groups of up to 2,000
+sessions. It reuses Django's cached profiles and reads only the combined
+account and organization deactivation status for cache misses. Missing
+profiles use Django's lookup and retain its error behavior. User or
+organization model initialization hooks use Django's account lookup.
+
 Custom session stores, routers, session initialization hooks and other
 databases use the Django iterator. Unset the switch and restart Django
 to roll back. The single-session delete switch remains independent.

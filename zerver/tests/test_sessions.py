@@ -5,6 +5,7 @@ from unittest import mock, skipUnless
 
 import time_machine
 from django.conf import settings
+from django.contrib.auth import SESSION_KEY
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.cached_db import SessionStore as DjangoSessionStore
 from django.contrib.sessions.models import Session
@@ -20,6 +21,7 @@ from zerver.actions.realm_settings import do_set_realm_property
 from zerver.actions.users import change_user_is_active
 from zerver.lib import safe_session_cached_db
 from zerver.lib import sessions as session_actions
+from zerver.lib.cache import cache_delete, user_profile_narrow_by_id_cache_key
 from zerver.lib.sessions import (
     delete_all_deactivated_user_sessions,
     delete_all_user_sessions,
@@ -644,6 +646,27 @@ class TestSessions(ZulipTestCase):
         result = self.client_get("/")
         self.assertEqual(result.status_code, 200)
         self.assertTrue('is_spectator":true' in str(result.content))
+
+    def test_deactivated_session_cleanup_preserves_active_organization(self) -> None:
+        active = self.example_user("othello")
+        deactivated = self.lear_user("cordelia")
+        active_session, deactivated_session = DjangoSessionStore(), DjangoSessionStore()
+        for user, store in ((active, active_session), (deactivated, deactivated_session)):
+            store[SESSION_KEY] = str(user.id)
+            store.save()
+            self.addCleanup(store.delete)
+            cache_key = user_profile_narrow_by_id_cache_key(user.id)
+            cache_delete(cache_key)
+            self.addCleanup(cache_delete, cache_key)
+        Realm.objects.filter(id=deactivated.realm_id).update(deactivated=True)
+
+        delete_all_deactivated_user_sessions()
+
+        self.assertTrue(Session.objects.filter(session_key=active_session.session_key).exists())
+        self.assertFalse(
+            Session.objects.filter(session_key=deactivated_session.session_key).exists()
+        )
+        self.assertIsNone(caches[settings.SESSION_CACHE_ALIAS].get(deactivated_session.cache_key))
 
 
 class TestExpirableSessionVars(ZulipTestCase):

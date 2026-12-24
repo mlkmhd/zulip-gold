@@ -1,7 +1,9 @@
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import closing
 from datetime import timedelta
 from importlib import import_module
+from itertools import islice
 from os import environ
 from typing import Any, Protocol, cast
 
@@ -17,6 +19,7 @@ from django.http import HttpRequest
 from django.utils.functional import LazyObject
 from django.utils.timezone import now as timezone_now
 
+from zerver.lib.cache import cache_get_many, user_profile_narrow_by_id_cache_key
 from zerver.lib.native_backend import load_native_contract
 from zerver.lib.request import RequestNotes
 from zerver.lib.safe_session_cached_db import SessionStore as SafeCachedSessionStore
@@ -42,6 +45,12 @@ _start_revocation_scan: Callable[[CursorWrapper, bool], None] | None = (
     if getattr(_revocation_scan_backend, _revocation_scan_contract, None) == 1
     else None
 )
+_read_revocation_status: Callable[[CursorWrapper, list[int]], dict[int, bool]] | None = (
+    getattr(_revocation_scan_backend, "read_session_revocation_account_status", None)
+    if getattr(_revocation_scan_backend, "SESSION_REVOCATION_ACCOUNT_STATUS_API", None) == 1
+    else None
+)
+_revocation_batch_size = 2000
 
 
 def get_session_dict_user(session_dict: Mapping[str, int]) -> int | None:
@@ -69,7 +78,9 @@ def _delete_session_key(key: str) -> None:
     session_engine.SessionStore(key).delete()
 
 
-def _iter_revocation_candidates(*, include_user: bool) -> Iterator[tuple[str, int | None]]:
+def _iter_revocation_candidates(
+    *, include_user: bool
+) -> Generator[tuple[str, int | None], None, None]:
     scan = _start_revocation_scan
     connection = connections[DEFAULT_DB_ALIAS]
     if (
@@ -93,7 +104,7 @@ def _iter_revocation_candidates(*, include_user: bool) -> Iterator[tuple[str, in
     # Match the ORM iterator's default batch size and keep one database snapshot.
     with cursor_factory() as cursor:
         scan(cursor, include_user)
-        while rows := cursor.fetchmany(2000):
+        while rows := cursor.fetchmany(_revocation_batch_size):
             for row in rows:
                 yield (
                     row[0],
@@ -119,13 +130,80 @@ def delete_all_user_sessions() -> None:
         _delete_session_key(key)
 
 
+def _session_account_deactivated(user_id: int) -> bool:
+    user = get_user_profile_narrow_by_id(user_id)
+    return not user.is_active or user.realm.deactivated
+
+
+def _resolve_deactivated_session_batch(
+    candidates: list[tuple[str, int | None]],
+    read_status: Callable[[CursorWrapper, list[int]], dict[int, bool]],
+) -> Iterator[tuple[str, int, bool]]:
+    cache_keys = {
+        user_id: user_profile_narrow_by_id_cache_key(user_id)
+        for _, user_id in candidates
+        if type(user_id) is int and -(2**31) <= user_id < 2**31
+    }
+    cached_profiles = cache_get_many(list(cache_keys.values())) if cache_keys else {}
+    states: dict[int, bool] = {}
+    uncached = []
+    for user_id, key in cache_keys.items():
+        cached = cached_profiles.get(key)
+        if cached is None:
+            uncached.append(user_id)
+        elif isinstance(cached, tuple) and len(cached) == 1 and isinstance(cached[0], UserProfile):
+            user = cached[0]
+            states[user_id] = not user.is_active or user.realm.deactivated
+
+    if uncached:
+        with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+            states.update(read_status(cursor, uncached))
+
+    for key, user_id in candidates:
+        if user_id is not None:
+            if user_id not in states:
+                # Preserve the cached Django lookup and its missing-account error.
+                states[user_id] = _session_account_deactivated(user_id)
+            yield key, user_id, states[user_id]
+
+
+def _iter_deactivated_session_states() -> Iterator[tuple[str, int, bool]]:
+    candidates = _iter_revocation_candidates(include_user=True)
+    read_status = _read_revocation_status
+    if (
+        read_status is None
+        or session_engine.SessionStore is not SafeCachedSessionStore
+        or router.routers
+        or connections[DEFAULT_DB_ALIAS].vendor != "postgresql"
+        or any(
+            signal.has_listeners(model)
+            for signal in (pre_init, post_init)
+            for model in (UserProfile, Realm)
+        )
+    ):
+        for key, user_id in candidates:
+            if user_id is not None:
+                yield key, user_id, _session_account_deactivated(user_id)
+        return
+
+    with closing(candidates):
+        while True:
+            batch: list[tuple[str, int | None]] = []
+            try:
+                batch.extend(islice(candidates, _revocation_batch_size))
+            except Exception:
+                # Revoke sessions already read before propagating a scan or decoding failure.
+                yield from _resolve_deactivated_session_batch(batch, read_status)
+                raise
+            if not batch:
+                return
+            yield from _resolve_deactivated_session_batch(batch, read_status)
+
+
 def delete_all_deactivated_user_sessions() -> None:
-    for key, user_profile_id in _iter_revocation_candidates(include_user=True):
-        if user_profile_id is None:  # nocoverage  # TODO: Investigate why we lost coverage on this
-            continue
-        user_profile = get_user_profile_narrow_by_id(user_profile_id)
-        if not user_profile.is_active or user_profile.realm.deactivated:
-            logging.info("Deactivating session for deactivated user %s", user_profile.id)
+    for key, user_id, deactivated in _iter_deactivated_session_states():
+        if deactivated:
+            logging.info("Deactivating session for deactivated user %s", user_id)
             _delete_session_key(key)
 
 

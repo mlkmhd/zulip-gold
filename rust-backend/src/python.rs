@@ -486,6 +486,25 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_session_revocation_account_status(
+        cursor: &Bound<'_, PyAny>,
+        user_ids: Vec<i32>,
+    ) -> PyResult<HashMap<i32, bool>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT profile.id, (NOT profile.is_active OR realm.deactivated)
+                 FROM zulip.zerver_userprofile AS profile
+                 JOIN zulip.zerver_realm AS realm ON realm.id = profile.realm_id
+                 WHERE profile.id = ANY(%s::integer[])",
+                (user_ids,),
+            ),
+        )?;
+        let rows: Vec<(i32, bool)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows.into_iter().collect())
+    }
+
+    #[pyfunction]
     fn insert_account_creation_memberships(
         cursor: &Bound<'_, PyAny>,
         target: i32,
@@ -2028,6 +2047,7 @@ mod _zulip_backend {
         module.add("SESSION_DATABASE_DELETE_API", 1)?;
         module.add("SESSION_EXPIRED_CLEANUP_API", 1)?;
         module.add("SESSION_REVOCATION_SCAN_API", 1)?;
+        module.add("SESSION_REVOCATION_ACCOUNT_STATUS_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("SIGNUP_GROUP_MEMBERSHIP_WRITE_API", 1)?;
         module.add("ACCOUNT_PROFILE_INSERT_API", 1)?;
