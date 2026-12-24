@@ -135,6 +135,59 @@ class TestCachedSessionPersistence(TransactionTestCase):
         self.assertIsNone(store._cache.get(store.cache_key))
 
 
+@skipUnless(
+    safe_session_cached_db._load_session_native is not None,
+    "Rust session database read is disabled",
+)
+class TestCachedSessionDatabaseRead(TransactionTestCase):
+    def test_native_cache_miss_reads_and_fills_cache(self) -> None:
+        source = DjangoSessionStore()
+        self.addCleanup(source.delete)
+        session = {"value": "فارسی"}
+        source["value"] = session["value"]
+        source.save()
+        source._cache.delete(source.cache_key)
+
+        with mock.patch.object(
+            safe_session_cached_db,
+            "_load_session_native",
+            wraps=safe_session_cached_db._load_session_native,
+        ) as read:
+            self.assertEqual(
+                safe_session_cached_db.SessionStore(source.session_key).load(), session
+            )
+            self.assertEqual(source._cache.get(source.cache_key), session)
+            self.assertEqual(
+                safe_session_cached_db.SessionStore(source.session_key).load(), session
+            )
+        read.assert_called_once()
+
+    def test_native_read_resets_missing_and_expired_keys(self) -> None:
+        source = DjangoSessionStore()
+        self.addCleanup(source.delete)
+        source["value"] = "expired"
+        source.save()
+        key = source.session_key
+        assert key is not None
+        source._cache.delete(source.cache_key)
+        with time_machine.travel(timezone_now(), tick=False):
+            Session.objects.filter(session_key=key).update(expire_date=timezone_now())
+            with mock.patch.object(
+                safe_session_cached_db,
+                "_load_session_native",
+                wraps=safe_session_cached_db._load_session_native,
+            ) as read:
+                for session_key in (key, "f" * 32):
+                    with self.subTest(session_key=session_key):
+                        store = safe_session_cached_db.SessionStore(session_key)
+                        self.assertEqual(store.load(), {})
+                        self.assertIsNone(store.session_key)
+                self.assertEqual(read.call_count, 2)
+
+        self.assertTrue(Session.objects.filter(session_key=key).exists())
+        self.assertIsNone(source._cache.get(source.cache_key))
+
+
 class TestSessions(ZulipTestCase):
     def do_test_session(
         self, user: UserProfile, action: Callable[[], Any], realm: Realm, expected_result: bool

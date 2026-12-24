@@ -400,6 +400,24 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn load_django_session<'py>(
+        cursor: &Bound<'py, PyAny>,
+        key: &str,
+        now: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT session_key, session_data, expire_date
+                 FROM zulip.django_session
+                 WHERE session_key = %s AND expire_date > %s",
+                (key, now),
+            ),
+        )?;
+        cursor.call_method0("fetchone")
+    }
+
+    #[pyfunction]
     fn insert_account_creation_memberships(
         cursor: &Bound<'_, PyAny>,
         target: i32,
@@ -900,6 +918,7 @@ mod _zulip_backend {
         module.add("SESSION_ENCODING_API", 1)?;
         module.add("SESSION_DECODING_API", 1)?;
         module.add("SESSION_PERSISTENCE_API", 1)?;
+        module.add("SESSION_DATABASE_READ_API", 1)?;
         module.add("ACCOUNT_CREATION_WRITE_API", 1)?;
         module.add("ACCOUNT_PROFILE_INSERT_API", 1)?;
         module.add("USER_EMAIL_WRITE_API", 1)?;

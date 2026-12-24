@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.contrib.sessions.backends.base import CreateError, UpdateError
-from django.contrib.sessions.backends.cached_db import SessionStore as CachedDbSessionStore
+from django.contrib.sessions.backends.cached_db import SessionStore as DjangoCachedDbSessionStore
 from django.contrib.sessions.serializers import JSONSerializer
 from django.core.cache.backends.base import BaseCache
+from django.core.exceptions import SuspiciousOperation
 from django.db import (
     DEFAULT_DB_ALIAS,
     DatabaseError,
@@ -19,15 +20,27 @@ from django.db import (
     transaction,
 )
 from django.db.backends.utils import CursorWrapper
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_init, post_save, pre_init, pre_save
 from django.db.transaction import get_connection
+from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
 from zerver.lib.native_backend import load_native_contract
 
+if TYPE_CHECKING:
+    from django.contrib.sessions.base_session import AbstractBaseSession
+
+    class CachedDbSessionStore(DjangoCachedDbSessionStore):
+        # django-stubs omits the database lookup called by CachedDbSessionStore.load().
+        def _get_session_from_db(self) -> AbstractBaseSession | None: ...
+
+else:
+    CachedDbSessionStore = DjangoCachedDbSessionStore
+
 _native_flag = "ZULIP_RUST_SESSION_ENCODING"
 _decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
+_database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
 _native_backend = (
     load_native_contract(_native_flag, "SESSION_ENCODING_API")
     if environ.get(_native_flag) == "1"
@@ -54,6 +67,18 @@ _persistence_backend = (
 _save_session_native: Callable[[CursorWrapper, str, str, datetime, bool], bool] | None = (
     getattr(_persistence_backend, "save_django_session", None)
     if getattr(_persistence_backend, "SESSION_PERSISTENCE_API", None) == 1
+    else None
+)
+_database_read_backend = (
+    load_native_contract(_database_read_flag, "SESSION_DATABASE_READ_API")
+    if environ.get(_database_read_flag) == "1"
+    else None
+)
+_load_session_native: (
+    Callable[[CursorWrapper, str, datetime], tuple[str, str, datetime] | None] | None
+) = (
+    getattr(_database_read_backend, "load_django_session", None)
+    if getattr(_database_read_backend, "SESSION_DATABASE_READ_API", None) == 1
     else None
 )
 logger = logging.getLogger("django.contrib.sessions")
@@ -107,6 +132,37 @@ class SessionStore(CachedDbSessionStore):
                 except Exception:
                     pass
         return super().decode(session_data)
+
+    @override
+    def _get_session_from_db(self) -> "AbstractBaseSession | None":
+        load_native = _load_session_native
+        key = self.session_key
+        if (
+            load_native is None
+            or type(self) is not SessionStore
+            or type(key) is not str
+            or router.routers
+            or self.model is not CachedDbSessionStore.get_model_class()
+            or pre_init.has_listeners(self.model)
+            or post_init.has_listeners(self.model)
+        ):
+            return super()._get_session_from_db()
+
+        connection = connections[DEFAULT_DB_ALIAS]
+        if connection.vendor != "postgresql":
+            return super()._get_session_from_db()
+        try:
+            with connection.cursor() as cursor:
+                row = load_native(cursor, key, timezone_now())
+        except SuspiciousOperation as error:
+            logging.getLogger(f"django.security.{type(error).__name__}").warning(str(error))
+            row = None
+        if row is None:
+            self._session_key = None
+            return None
+        return self.model.from_db(
+            DEFAULT_DB_ALIAS, ["session_key", "session_data", "expire_date"], list(row)
+        )
 
     @override
     def save(self, must_create: bool = False) -> None:

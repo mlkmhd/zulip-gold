@@ -10411,6 +10411,18 @@ envelopes retain Django's fallback-key and logging behavior. The decoding
 switch works independently of encoding and persistence. Unset it and
 restart Django to roll back.
 
+### Stage cached session database reads
+
+Set `ZULIP_RUST_SESSION_DATABASE_READ=1` on Django with the `python`
+extension exporting `SESSION_DATABASE_READ_API`. On a synchronous cache
+miss, Rust looks up the session on the default PostgreSQL connection and
+returns a row only when its expiry is later than Django's current time.
+Django reconstructs the session row, decodes its contents and fills the
+cache for the remaining lifetime. Missing and expired rows reset the
+session key. Custom stores, routers, model initialization hooks and
+asynchronous reads use Django's lookup. Unset the switch and restart
+Django to roll back.
+
 ### Stage delivery email writes
 
 Set `ZULIP_RUST_USER_EMAIL_WRITE=1` on Django with the `python` extension
