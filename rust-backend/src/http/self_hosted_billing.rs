@@ -35,6 +35,15 @@ pub(super) async fn may_manage(
     .try_get(0)
 }
 
+pub(super) fn django_fallback(redirect: bool) -> Response {
+    let target = if redirect {
+        "@zulip_django_self_hosted_billing_redirect"
+    } else {
+        "@zulip_django_self_hosted_billing"
+    };
+    (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use tokio_postgres::NoTls;
@@ -89,13 +98,4 @@ mod tests {
         drop(client);
         driver.await.unwrap().unwrap();
     }
-}
-
-pub(super) fn django_fallback(redirect: bool) -> Response {
-    let target = if redirect {
-        "@zulip_django_self_hosted_billing_redirect"
-    } else {
-        "@zulip_django_self_hosted_billing"
-    };
-    (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
 }
