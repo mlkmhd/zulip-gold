@@ -46,6 +46,7 @@ _decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
 _database_delete_flag = "ZULIP_RUST_SESSION_DATABASE_DELETE"
+_save_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_PERSISTENCE") == "1"
 _read_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_READ") == "1"
 _delete_async_sessions = environ.get("ZULIP_RUST_SESSION_ASYNC_DATABASE_DELETE") == "1"
 _reserve_session_key = environ.get("ZULIP_RUST_SESSION_KEY_RESERVATION") == "1"
@@ -119,6 +120,7 @@ class SessionStore(CachedDbSessionStore):
         _session: dict[str, Any]
 
         def _get_session(self, no_load: bool = False) -> dict[str, Any]: ...
+        async def _aget_session(self, no_load: bool = False) -> dict[str, Any]: ...
 
     @override
     def encode(self, session_dict: dict[str, Any]) -> str:
@@ -240,6 +242,32 @@ class SessionStore(CachedDbSessionStore):
         except Exception:
             logger.exception("Error saving to cache (%s)", self._cache)
 
+    @override
+    async def asave(self, must_create: bool = False) -> None:
+        if (
+            not _save_async_sessions
+            or _save_session_native is None
+            or router.routers
+            or not self._can_save_native()
+        ):
+            await super().asave(must_create)
+            return
+
+        if self.session_key is None:
+            await self.acreate()
+        else:
+            data = await self._aget_session(no_load=must_create)
+            obj = await self.acreate_model_instance(data)
+            await sync_to_async(self._save_prepared_async_session, thread_sensitive=True)(
+                obj, must_create
+            )
+        try:
+            await self._cache.aset(
+                await self.acache_key(), self._session, await self.aget_expiry_age()
+            )
+        except Exception:
+            logger.exception("Error saving to cache (%s)", self._cache)
+
     def _can_save_native(self) -> bool:
         return (
             type(self) is SessionStore
@@ -250,8 +278,7 @@ class SessionStore(CachedDbSessionStore):
         )
 
     def _save_native(self, must_create: bool) -> bool:
-        save_native = _save_session_native
-        if save_native is None or not self._can_save_native():
+        if _save_session_native is None or not self._can_save_native():
             return False
         if self.session_key is None:
             self.create()
@@ -260,13 +287,33 @@ class SessionStore(CachedDbSessionStore):
         obj = self.create_model_instance(data)
         if router.db_for_write(self.model, instance=obj) != DEFAULT_DB_ALIAS:
             return False
+        self._write_prepared_session(obj, must_create, DEFAULT_DB_ALIAS, native=True)
+        return True
+
+    def _save_prepared_async_session(self, obj: "AbstractBaseSession", must_create: bool) -> None:
+        using = router.db_for_write(self.model, instance=obj)
+        native = (
+            using == DEFAULT_DB_ALIAS
+            and self._can_save_native()
+            and connections[using].get_autocommit()
+        )
+        self._write_prepared_session(obj, must_create, using, native=native)
+
+    def _write_prepared_session(
+        self, obj: "AbstractBaseSession", must_create: bool, using: str, *, native: bool
+    ) -> None:
+        save_native = _save_session_native if native else None
         try:
-            with transaction.atomic(durable=True), connections[DEFAULT_DB_ALIAS].cursor() as cursor:
-                saved = save_native(
-                    cursor, obj.session_key, obj.session_data, obj.expire_date, must_create
-                )
-                if not must_create and not saved:
-                    raise DatabaseError("Forced update did not affect any rows.")
+            with transaction.atomic(using=using, durable=save_native is not None):
+                if save_native is None:
+                    obj.save(force_insert=must_create, force_update=not must_create, using=using)
+                else:
+                    with connections[using].cursor() as cursor:
+                        saved = save_native(
+                            cursor, obj.session_key, obj.session_data, obj.expire_date, must_create
+                        )
+                        if not must_create and not saved:
+                            raise DatabaseError("Forced update did not affect any rows.")
         except IntegrityError:
             if must_create:
                 raise CreateError
@@ -275,7 +322,6 @@ class SessionStore(CachedDbSessionStore):
             if not must_create:
                 raise UpdateError
             raise
-        return True
 
     def _try_delete_native_session(self, key: str | None) -> bool:
         delete_native = _delete_session_native

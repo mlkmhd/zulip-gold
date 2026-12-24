@@ -96,6 +96,36 @@ class TestCachedSessionEncoding(SimpleTestCase):
     safe_session_cached_db._save_session_native is not None, "Rust session persistence is disabled"
 )
 class TestCachedSessionPersistence(TransactionTestCase):
+    async def test_native_async_create_update_and_rotate(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        self.addCleanup(store.delete)
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        await store.aset("value", "first")
+
+        with (
+            mock.patch.object(safe_session_cached_db, "_save_async_sessions", True),
+            mock.patch.object(
+                safe_session_cached_db,
+                "_save_session_native",
+                wraps=safe_session_cached_db._save_session_native,
+            ) as write,
+        ):
+            await store.asave()
+            first_key = store.session_key
+            first_cache_key = await store.acache_key()
+            await store.aset("value", "second")
+            await store.asave()
+            await store.acycle_key()
+            self.assertEqual([call.args[-1] for call in write.call_args_list], [True, False, True])
+
+        self.assertNotEqual(store.session_key, first_key)
+        self.assertFalse(await Session.objects.filter(session_key=first_key).aexists())
+        self.assertIsNone(await cache.aget(first_cache_key))
+        cache_key = await store.acache_key()
+        self.assertEqual(await cache.aget(cache_key), {"value": "second"})
+        await cache.adelete(cache_key)
+        self.assertEqual(await DjangoSessionStore(store.session_key).aget("value"), "second")
+
     def test_create_update_and_rotate_session(self) -> None:
         store = safe_session_cached_db.SessionStore()
         self.addCleanup(store.delete)

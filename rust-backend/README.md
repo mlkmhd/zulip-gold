@@ -10643,8 +10643,15 @@ extension exporting `SESSION_PERSISTENCE_API`. The cached database session
 engine writes new and updated sessions to PostgreSQL using Rust on the
 default Django connection. Django chooses and rotates keys and updates
 the cache after the write commits. A deleted session cannot be restored by
-an update. Custom stores, save signal handlers, other databases and
-asynchronous saves follow Django's implementation.
+an update.
+
+Also set `ZULIP_RUST_SESSION_ASYNC_PERSISTENCE=1` to write asynchronous
+sessions through the same Rust persistence operation. Django prepares
+the session data and expiry, sends the write to its thread-sensitive
+executor, and updates the cache with its async API after a successful
+write. Asynchronous writes inside an existing transaction use the Django
+model save. Custom stores, save signal handlers and other databases use
+Django's implementation.
 
 Use the persistence and encoding switches independently. Unset the
 persistence switch and restart Django to roll back.
