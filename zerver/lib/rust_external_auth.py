@@ -1,8 +1,9 @@
 from collections.abc import Callable
 from datetime import datetime
+from logging import Logger
 from os import environ
 
-from django.db import connections, router, transaction
+from django.db import DatabaseError, IntegrityError, connections, router, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.utils import CursorWrapper
 from django.db.models import Model
@@ -19,6 +20,17 @@ _backend = load_native_contract(_flag, _contract) if environ.get(_flag) == "1" e
 _insert: Callable[[CursorWrapper, int, int, list[str], list[str], list[datetime]], None] | None = (
     getattr(_backend, "insert_external_auth_ids", None)
     if getattr(_backend, _contract, None) == 1
+    else None
+)
+_ldap_sync_contract = "LDAP_EXTERNAL_AUTH_ID_SYNC_API"
+_read_for_ldap_sync: Callable[[CursorWrapper, int, str], list[tuple[int, str]]] | None = (
+    getattr(_backend, "read_external_auth_id_for_user", None)
+    if getattr(_backend, _ldap_sync_contract, None) == 1
+    else None
+)
+_update_for_ldap_sync: Callable[[CursorWrapper, int, str], bool] | None = (
+    getattr(_backend, "update_ldap_external_auth_id", None)
+    if getattr(_backend, _ldap_sync_contract, None) == 1
     else None
 )
 _read_flag = "ZULIP_RUST_EXTERNAL_AUTH_ID_READ"
@@ -153,3 +165,82 @@ def try_insert_external_auth_ids(
             [timezone_now() for _ in external_ids],
         )
     return True
+
+
+def _log_ldap_identity_change(user_id: int, old_id: str, new_id: str, logger: Logger) -> None:
+    logger.warning(
+        "User %s had mismatched ExternalAuthID record. Updating %s => %s",
+        user_id,
+        old_id,
+        new_id,
+    )
+
+
+def _try_sync_ldap_external_auth_id(
+    user: UserProfile, method: str, external_id: str, logger: Logger
+) -> bool:
+    if (
+        _insert is None
+        or _read_for_ldap_sync is None
+        or _update_for_ldap_sync is None
+        or not is_exact_runtime_type(user, UserProfile)
+        or not is_exact_runtime_type(method, str)
+        or not is_exact_runtime_type(external_id, str)
+        or router.routers
+        or any(
+            signal.has_listeners(ExternalAuthID)
+            for signal in (pre_init, post_init, pre_save, post_save)
+        )
+    ):
+        return False
+    database = router.db_for_write(ExternalAuthID)
+    connection = connections[database]
+    if connection.vendor != "postgresql" or user._state.db != database or user._state.adding:
+        return False
+    realm = user.realm
+    if realm._state.db != database or realm._state.adding:
+        return False
+
+    with connection.cursor() as cursor:
+        rows = _read_for_ldap_sync(cursor, user.id, method)
+        if not rows:
+            try:
+                with transaction.atomic(using=database):
+                    _insert(cursor, user.id, realm.id, [method], [external_id], [timezone_now()])
+            except IntegrityError:
+                # Match get_or_create's retry on the write database. A uniqueness
+                # conflict with a different user can still leave this lookup empty.
+                rows = _read_for_ldap_sync(cursor, user.id, method)
+                if not rows:
+                    raise
+            else:
+                return True
+
+        if len(rows) != 1:
+            return False
+        row_id, previous_id = rows[0]
+        if previous_id != external_id:
+            _log_ldap_identity_change(user.id, previous_id, external_id, logger)
+            with transaction.mark_for_rollback_on_error(using=database):
+                if not _update_for_ldap_sync(cursor, row_id, external_id):
+                    raise DatabaseError("Save with update_fields did not affect any rows.")
+    return True
+
+
+def sync_ldap_external_auth_id(
+    user: UserProfile, method: str, external_id: str, logger: Logger
+) -> None:
+    if _try_sync_ldap_external_auth_id(user, method, external_id, logger):
+        return
+
+    link, created = ExternalAuthID.objects.get_or_create(
+        external_auth_method_name=method,
+        user=user,
+        defaults={"external_auth_id": external_id, "realm": user.realm},
+    )
+    if created or link.external_auth_id == external_id:
+        return
+
+    _log_ldap_identity_change(user.id, link.external_auth_id, external_id, logger)
+    link.external_auth_id = external_id
+    link.save(update_fields=["external_auth_id"])

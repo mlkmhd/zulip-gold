@@ -10298,6 +10298,13 @@ matching. The insert keeps both uniqueness constraints and uses the
 current database transaction. A batch of signup identities uses one
 statement.
 
+An extension exporting `LDAP_EXTERNAL_AUTH_ID_SYNC_API` also handles the
+stored identity during LDAP synchronization. It uses the write database
+for the lookup and retries after a conflicting insert, as Django does.
+It updates a changed identifier in place and preserves the creation time
+and existing warning. Django continues to supply the identity read from
+LDAP.
+
 Custom routers, identity model hooks, other databases and batches outside
 a transaction use Django. Unset the flag and restart Django to roll back.
 

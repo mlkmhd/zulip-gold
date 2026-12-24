@@ -1385,6 +1385,22 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn update_ldap_external_auth_id(
+        cursor: &Bound<'_, PyAny>,
+        row_id: i64,
+        external_id: &str,
+    ) -> PyResult<bool> {
+        cursor.call_method1(
+            "execute",
+            (
+                "UPDATE zulip.zerver_externalauthid SET external_auth_id = %s WHERE id = %s",
+                (external_id, row_id),
+            ),
+        )?;
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
     fn insert_external_auth_ids(
         cursor: &Bound<'_, PyAny>,
         user_id: i32,
@@ -2030,6 +2046,7 @@ mod _zulip_backend {
         module.add("EXTERNAL_AUTH_ID_WRITE_API", 1)?;
         module.add("EXTERNAL_AUTH_ID_READ_API", 1)?;
         module.add("EXTERNAL_AUTH_ID_USER_READ_API", 1)?;
+        module.add("LDAP_EXTERNAL_AUTH_ID_SYNC_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_WRITE_API", 1)?;

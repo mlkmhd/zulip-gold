@@ -9823,7 +9823,7 @@ class TestZulipLDAPUserPopulator(ZulipLDAPTestCase):
     def test_sync_external_auth_id_stale_value(self) -> None:
         hamlet = self.example_user("hamlet")
         # Create ExternalAuthID with a stale value that doesn't match LDAP.
-        ExternalAuthID.objects.create(
+        original_link = ExternalAuthID.objects.create(
             user=hamlet,
             realm=hamlet.realm,
             external_auth_method_name="ldap",
@@ -9837,6 +9837,8 @@ class TestZulipLDAPUserPopulator(ZulipLDAPTestCase):
             sync_user_from_ldap(hamlet, mock.Mock())
 
         external_auth_id_obj = ExternalAuthID.objects.get(user=hamlet)
+        self.assertEqual(external_auth_id_obj.id, original_link.id)
+        self.assertEqual(external_auth_id_obj.date_created, original_link.date_created)
         self.assertEqual(external_auth_id_obj.external_auth_id, "123456789")
         self.assertIn(
             f"WARNING:zulip.auth.ldap:User {hamlet.id} had mismatched ExternalAuthID record. "

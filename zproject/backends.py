@@ -103,6 +103,7 @@ from zerver.lib.request import RequestNotes
 from zerver.lib.rust_external_auth import (
     find_account_external_auth_id,
     get_external_auth_linked_email,
+    sync_ldap_external_auth_id,
     try_insert_external_auth_ids,
 )
 from zerver.lib.rust_find_account import get_login_account_locations
@@ -1194,26 +1195,9 @@ class ZulipLDAPAuthBackendBase(ZulipAuthMixin, LDAPBackend):
         if not ldap_external_auth_id_sync_enabled():
             return
 
-        ldap_external_auth_id = ldap_user.get_external_auth_id()
-        external_auth_id_obj, created = ExternalAuthID.objects.get_or_create(
-            external_auth_method_name=self.name,
-            user=user_profile,
-            defaults={
-                "external_auth_id": ldap_external_auth_id,
-                "realm": user_profile.realm,
-            },
+        sync_ldap_external_auth_id(
+            user_profile, self.name, ldap_user.get_external_auth_id(), self.logger
         )
-        if created or external_auth_id_obj.external_auth_id == ldap_external_auth_id:
-            return
-
-        self.logger.warning(
-            "User %s had mismatched ExternalAuthID record. Updating %s => %s",
-            user_profile.id,
-            external_auth_id_obj.external_auth_id,
-            ldap_external_auth_id,
-        )
-        external_auth_id_obj.external_auth_id = ldap_external_auth_id
-        external_auth_id_obj.save(update_fields=["external_auth_id"])
 
 
 class ZulipLDAPAuthBackend(ZulipLDAPAuthBackendBase):
