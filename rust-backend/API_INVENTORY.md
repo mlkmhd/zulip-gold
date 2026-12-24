@@ -70,6 +70,7 @@
 [خواندن فهرست حساب‌ها در فرم ثبت‌نام](README.md#stage-registration-account-list-reads)،
 [کپی قدم‌های راهنمای حساب مبدأ](README.md#stage-signup-onboarding-step-copies)،
 [درج تاریخچهٔ پیام‌های حساب تازه](README.md#stage-signup-message-history-writes)،
+[درج عضویت کانال و ممیزی حساب تازه](README.md#stage-signup-channel-subscription-writes)،
 [پاک‌سازی گیرندگان ایمیل‌های زمان‌بندی‌شده](README.md#stage-scheduled-email-recipient-cleanup)،
 [ثبت تنظیمات ایمیل و ممیزی](README.md#stage-email-preference-and-audit-writes)،
 [یافتن حساب‌ها در `/accounts/find/`](README.md#stage-account-discovery-lookups)،

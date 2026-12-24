@@ -10473,6 +10473,20 @@ Duplicate onboarding tracking rows, custom routers, model initialization
 hooks and calls outside a PostgreSQL transaction use Django. Unset the flag
 and restart Django to roll back.
 
+### Stage signup channel subscription writes
+
+Set `ZULIP_RUST_SIGNUP_SUBSCRIPTION_WRITE=1` on Django with the `python`
+extension exporting `SIGNUP_SUBSCRIPTION_WRITE_API`. For newly added
+channel subscriptions during account creation, Rust inserts the prepared
+subscriptions and their audit records in the same PostgreSQL transaction.
+It reads the system-wide latest message ID when recording the audit rows.
+Django chooses the channels, colors and notification settings and updates
+subscriber counts and peer events.
+
+Batches that reactivate existing subscriptions, custom routers, audit model
+initialization hooks and other databases use Django. Unset the flag and
+restart Django to roll back.
+
 ### Stage redirects for signed-in browsers
 
 On an isolated staging organization using `EmailAuthBackend` with

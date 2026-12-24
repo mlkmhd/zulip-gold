@@ -48,6 +48,7 @@ from zerver.lib.native_channel_payload import (
     prepare_subscription_setting_write,
 )
 from zerver.lib.queue import queue_event_on_commit
+from zerver.lib.rust_signup_subscriptions import try_write_signup_subscriptions
 from zerver.lib.stream_color import pick_colors
 from zerver.lib.stream_subscription import (
     SubInfo,
@@ -578,7 +579,16 @@ def bulk_add_subs_to_db_with_logging(
     acting_user: UserProfile | None,
     subs_to_add: list[SubInfo],
     subs_to_activate: list[SubInfo],
+    *,
+    from_user_creation: bool = False,
 ) -> None:
+    if (
+        from_user_creation
+        and not subs_to_activate
+        and try_write_signup_subscriptions(realm, acting_user, subs_to_add)
+    ):
+        return
+
     Subscription.objects.bulk_create(info.sub for info in subs_to_add)
     sub_ids = [info.sub.id for info in subs_to_activate]
     Subscription.objects.filter(id__in=sub_ids).update(active=True)
@@ -917,6 +927,7 @@ def bulk_add_subscriptions(
         acting_user=acting_user,
         subs_to_add=subs_to_add,
         subs_to_activate=subs_to_activate,
+        from_user_creation=from_user_creation,
     )
     bulk_update_subscriber_counts(direction=1, streams=subscriber_count_changes)
 

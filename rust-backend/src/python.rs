@@ -648,6 +648,66 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_signup_subscriptions(
+        cursor: &Bound<'_, PyAny>,
+        user_id: i32,
+        user_active: bool,
+        rows: Vec<(i32, String, Option<bool>)>,
+    ) -> PyResult<HashMap<i32, i64>> {
+        let mut recipients = Vec::with_capacity(rows.len());
+        let mut colors = Vec::with_capacity(rows.len());
+        let mut push_notifications = Vec::with_capacity(rows.len());
+        for (recipient_id, color, push) in rows {
+            recipients.push(recipient_id);
+            colors.push(color);
+            push_notifications.push(push);
+        }
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_subscription
+                    (user_profile_id, recipient_id, active, is_user_active, color,
+                     is_muted, pin_to_top, push_notifications)
+                 SELECT %s, recipient_id, true, %s, color, false, false, push
+                 FROM unnest(%s::integer[], %s::text[], %s::boolean[])
+                     WITH ORDINALITY AS prepared(recipient_id, color, push, position)
+                 ORDER BY position RETURNING recipient_id, id",
+                (user_id, user_active, recipients, colors, push_notifications),
+            ),
+        )?;
+        let rows: Vec<(i32, i64)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows.into_iter().collect())
+    }
+
+    #[pyfunction]
+    fn insert_signup_subscription_audit(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        actor_id: Option<i32>,
+        user_id: i32,
+        event_time: &Bound<'_, PyAny>,
+        event_type: i16,
+        stream_ids: Vec<i32>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, event_type, event_time,
+                     modified_stream_id, event_last_message_id, extra_data, backfilled)
+                 SELECT %s, %s, %s, %s, %s, stream_id,
+                        coalesce((SELECT max(id) FROM zulip.zerver_message), -1), '{}'::jsonb, false
+                 FROM unnest(%s::integer[]) WITH ORDINALITY AS prepared(stream_id, position)
+                 ORDER BY position",
+                (
+                    realm_id, actor_id, user_id, event_type, event_time, stream_ids,
+                ),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn write_signup_history(
         cursor: &Bound<'_, PyAny>,
         realm_id: i32,
@@ -1758,6 +1818,7 @@ mod _zulip_backend {
         module.add("SIGNUP_STREAM_GROUP_READ_API", 1)?;
         module.add("SIGNUP_ONBOARDING_COPY_API", 1)?;
         module.add("SIGNUP_HISTORY_WRITE_API", 1)?;
+        module.add("SIGNUP_SUBSCRIPTION_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

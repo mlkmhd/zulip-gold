@@ -72,6 +72,7 @@ from zerver.models import (
     RealmAuditLog,
     ScheduledEmail,
     Stream,
+    Subscription,
     UserMessage,
     UserProfile,
 )
@@ -106,6 +107,31 @@ class StreamSetupTest(ZulipTestCase):
             realm=realm,
             full_name="full_name",
         )
+
+    def test_new_user_channel_subscription_and_audit(self) -> None:
+        realm = get_realm("zulip")
+        stream = ensure_stream(realm, "signup-channel", acting_user=None)
+        stream.default_push_notifications = True
+        stream.save(update_fields=["default_push_notifications"])
+        do_add_default_stream(stream)
+        new_user = self.create_simple_new_user(realm, "alice@zulip.com")
+
+        set_up_streams_and_groups_for_new_human_user(user_profile=new_user)
+
+        subscription = Subscription.objects.get(user_profile=new_user, recipient=stream.recipient)
+        self.assertTrue(subscription.active)
+        self.assertTrue(subscription.is_user_active)
+        self.assertIs(subscription.push_notifications, True)
+        stream.refresh_from_db()
+        self.assertEqual(stream.subscriber_count, 1)
+        audit = RealmAuditLog.objects.get(
+            realm=realm,
+            modified_user=new_user,
+            modified_stream=stream,
+            event_type=AuditLogEventType.SUBSCRIPTION_CREATED,
+        )
+        self.assertIsNone(audit.acting_user)
+        self.assertIsNotNone(audit.event_last_message_id)
 
     def test_query_counts_for_new_user_using_default_streams(self) -> None:
         DefaultStream.objects.all().delete()
