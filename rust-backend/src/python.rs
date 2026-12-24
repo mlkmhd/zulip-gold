@@ -1346,6 +1346,55 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn link_realm_signup_record(
+        cursor: &Bound<'_, PyAny>,
+        preregistration_id: i64,
+        related_id: i32,
+        status: Option<i32>,
+    ) -> PyResult<bool> {
+        if let Some(status) = status {
+            cursor.call_method1(
+                "execute",
+                (
+                    "UPDATE zulip.zerver_preregistrationrealm SET created_realm_id = %s, status = %s
+                     WHERE id = %s",
+                    (related_id, status, preregistration_id),
+                ),
+            )?;
+        } else {
+            cursor.call_method1(
+                "execute",
+                (
+                    "UPDATE zulip.zerver_preregistrationrealm SET created_user_id = %s WHERE id = %s",
+                    (related_id, preregistration_id),
+                ),
+            )?;
+        }
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn attribute_realm_signup_audit(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        owner_id: i32,
+        event_type: i16,
+    ) -> PyResult<bool> {
+        cursor.call_method1(
+            "execute",
+            (
+                "UPDATE zulip.zerver_realmauditlog SET acting_user_id = %s
+                 WHERE id = (
+                     SELECT id FROM zulip.zerver_realmauditlog
+                     WHERE realm_id = %s AND event_type = %s ORDER BY id DESC LIMIT 1
+                 )",
+                (owner_id, realm_id, event_type),
+            ),
+        )?;
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
     fn read_signup_confirmation<'py>(
         cursor: &Bound<'py, PyAny>,
         key: &str,
@@ -1914,6 +1963,7 @@ mod _zulip_backend {
         module.add("SIGNUP_ACCOUNT_LIST_READ_API", 1)?;
         module.add("LOGIN_ACCOUNT_LOCATIONS_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
+        module.add("REALM_SIGNUP_COMPLETION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_WRITE_API", 1)?;

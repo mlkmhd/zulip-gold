@@ -10337,6 +10337,19 @@ option. Django validates the form, sends the email and uses the confirmed
 request to create the organization or start an import.
 Unset the switch and restart Django to roll back.
 
+### Stage organization signup completion writes
+
+With `ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE=1` and an extension exporting
+`REALM_SIGNUP_COMPLETION_WRITE_API`, Rust links the new organization to its
+preregistration and records that the confirmation was used. During account
+creation, it attributes the latest creation audit to the initial owner and
+links the owner to the preregistration. The writes run at their existing
+points in Django's organization and account creation flow.
+
+Custom routers, relevant model hooks and other databases use Django. If a
+row is missing, Django applies its existing error handling. Unset the flag
+and restart Django to roll back.
+
 ### Stage signup confirmation lookups
 
 Set `ZULIP_RUST_SIGNUP_CONFIRMATION_READ=1` on Django with the `python`

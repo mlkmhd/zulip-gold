@@ -3,8 +3,10 @@ from os import environ
 from typing import TypeVar
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import connections, router
+from django.db import connections, router, transaction
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.utils import CursorWrapper
+from django.db.models.signals import post_init, post_save, pre_init, pre_save
 from django.utils.timezone import now as timezone_now
 
 from confirmation import settings as confirmation_settings
@@ -24,9 +26,11 @@ from zerver.models import (
     PreregistrationRealm,
     PreregistrationUser,
     Realm,
+    RealmAuditLog,
     UserProfile,
 )
 from zerver.models.prereg_users import RealmCreationStatus
+from zerver.models.realm_audit_logs import AuditLogEventType
 
 _flag = "ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE"
 _contract = "SIGNUP_CONFIRMATION_WRITE_API"
@@ -44,6 +48,17 @@ _consume_native: Callable[[CursorWrapper, dict[str, object]], bool] | None = (
 _write_realm_native: Callable[[CursorWrapper, dict[str, object]], None] | None = (
     getattr(_module, "write_realm_signup_confirmation", None)
     if getattr(_module, "REALM_SIGNUP_CONFIRMATION_WRITE_API", None) == 1
+    else None
+)
+_realm_completion_contract = "REALM_SIGNUP_COMPLETION_WRITE_API"
+_link_realm_native: Callable[[CursorWrapper, int, int, int | None], bool] | None = (
+    getattr(_module, "link_realm_signup_record", None)
+    if getattr(_module, _realm_completion_contract, None) == 1
+    else None
+)
+_attribute_realm_native: Callable[[CursorWrapper, int, int, int], bool] | None = (
+    getattr(_module, "attribute_realm_signup_audit", None)
+    if getattr(_module, _realm_completion_contract, None) == 1
     else None
 )
 _read_native = load_confirmation_reader("ZULIP_RUST_SIGNUP_CONFIRMATION_READ")
@@ -223,3 +238,73 @@ def try_consume_signup_confirmation(
         preregistration.status = confirmation_settings.STATUS_USED
         preregistration.created_user = user
     return consumed
+
+
+def _realm_signup_connection(
+    model: type[PreregistrationRealm] | type[RealmAuditLog],
+    *records: Realm | UserProfile | PreregistrationRealm,
+) -> BaseDatabaseWrapper | None:
+    if router.routers or pre_save.has_listeners(model) or post_save.has_listeners(model):
+        return None
+    database = router.db_for_write(model)
+    connection = connections[database]
+    if connection.vendor != "postgresql" or any(
+        record._state.db != database or record._state.adding for record in records
+    ):
+        return None
+    return connection
+
+
+def try_link_signup_realm(preregistration: PreregistrationRealm, realm: Realm) -> bool:
+    if (
+        _link_realm_native is None
+        or not is_exact_runtime_type(preregistration, PreregistrationRealm)
+        or not is_exact_runtime_type(realm, Realm)
+    ):
+        return False
+    connection = _realm_signup_connection(PreregistrationRealm, preregistration, realm)
+    if connection is None:
+        return False
+    with (
+        transaction.mark_for_rollback_on_error(using=connection.alias),
+        connection.cursor() as cursor,
+    ):
+        return _link_realm_native(cursor, preregistration.id, realm.id, preregistration.status)
+
+
+def try_link_signup_realm_owner(preregistration: PreregistrationRealm, owner: UserProfile) -> bool:
+    if (
+        _link_realm_native is None
+        or not is_exact_runtime_type(preregistration, PreregistrationRealm)
+        or not is_exact_runtime_type(owner, UserProfile)
+        or preregistration.created_realm_id != owner.realm_id
+    ):
+        return False
+    connection = _realm_signup_connection(PreregistrationRealm, preregistration, owner)
+    if connection is None:
+        return False
+    with (
+        transaction.mark_for_rollback_on_error(using=connection.alias),
+        connection.cursor() as cursor,
+    ):
+        return _link_realm_native(cursor, preregistration.id, owner.id, None)
+
+
+def try_attribute_signup_realm_creation(realm: Realm, owner: UserProfile) -> bool:
+    if (
+        _attribute_realm_native is None
+        or not is_exact_runtime_type(realm, Realm)
+        or not is_exact_runtime_type(owner, UserProfile)
+        or realm.id != owner.realm_id
+        or pre_init.has_listeners(RealmAuditLog)
+        or post_init.has_listeners(RealmAuditLog)
+    ):
+        return False
+    connection = _realm_signup_connection(RealmAuditLog, realm, owner)
+    if connection is None or not connection.in_atomic_block:
+        return False
+    with (
+        transaction.mark_for_rollback_on_error(using=connection.alias),
+        connection.cursor() as cursor,
+    ):
+        return _attribute_realm_native(cursor, realm.id, owner.id, AuditLogEventType.REALM_CREATED)

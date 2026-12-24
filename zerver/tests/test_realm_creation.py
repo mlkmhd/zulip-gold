@@ -252,6 +252,7 @@ class RealmCreationTest(ZulipTestCase):
         self.assertEqual(prereg_realm.org_type, Realm.ORG_TYPES["business"]["id"])
         self.assertEqual(prereg_realm.default_language, "en")
         self.assertEqual(prereg_realm.string_id, string_id)
+        original_import_metadata = prereg_realm.data_import_metadata
 
         # Check confirmation email has the correct subject and body, extract
         # confirmation link and visit it
@@ -291,6 +292,7 @@ class RealmCreationTest(ZulipTestCase):
         self.assertEqual(prereg_realm.created_realm, realm)
         self.assertEqual(prereg_realm.created_user, user)
         self.assertEqual(prereg_realm.status, confirmation_settings.STATUS_USED)
+        self.assertEqual(prereg_realm.data_import_metadata, original_import_metadata)
 
         # Check initial realm messages for onboarding
         greetings_message_content = "a great place to say “hi”"

@@ -43,7 +43,11 @@ from zerver.lib.internal_event_types import InternalRealmUserAddEvent
 from zerver.lib.invites import notify_invites_changed
 from zerver.lib.mention import silent_mention_syntax_for_user
 from zerver.lib.rust_account_creation import try_write_account_creation
-from zerver.lib.rust_signup import try_consume_signup_confirmation
+from zerver.lib.rust_signup import (
+    try_attribute_signup_realm_creation,
+    try_consume_signup_confirmation,
+    try_link_signup_realm_owner,
+)
 from zerver.lib.rust_signup_history import try_add_signup_history, try_record_signup_welcome
 from zerver.lib.send_email import clear_scheduled_invitation_emails
 from zerver.lib.streams import can_access_stream_history
@@ -577,7 +581,7 @@ def do_create_user(
     event_time = user_profile.date_joined
     if not acting_user:
         acting_user = user_profile
-    if realm_creation:
+    if realm_creation and not try_attribute_signup_realm_creation(realm, user_profile):
         # If this user just created a realm, make sure they are
         # properly tagged as the creator of the realm.
         realm_creation_audit_log = (
@@ -654,7 +658,8 @@ def do_create_user(
 
     if prereg_realm is not None:
         prereg_realm.created_user = user_profile
-        prereg_realm.save(update_fields=["created_user"])
+        if not try_link_signup_realm_owner(prereg_realm, user_profile):
+            prereg_realm.save(update_fields=["created_user"])
 
     if realm_creation:
         from zerver.lib.onboarding import send_initial_realm_messages

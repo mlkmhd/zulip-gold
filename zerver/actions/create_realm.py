@@ -19,6 +19,7 @@ from zerver.lib.exceptions import RealmSubdomainUnavailableError
 from zerver.lib.push_notifications import sends_notifications_directly
 from zerver.lib.realm_description import render_realm_description
 from zerver.lib.remote_server import maybe_enqueue_audit_log_upload
+from zerver.lib.rust_signup import try_link_signup_realm
 from zerver.lib.server_initialization import create_internal_realm, server_initialized
 from zerver.lib.sessions import delete_realm_user_sessions
 from zerver.lib.streams import ensure_stream
@@ -395,7 +396,8 @@ def do_create_realm(
     if prereg_realm is not None:
         prereg_realm.status = confirmation_settings.STATUS_USED
         prereg_realm.created_realm = realm
-        prereg_realm.save(update_fields=["status", "created_realm"])
+        if not try_link_signup_realm(prereg_realm, realm):
+            prereg_realm.save(update_fields=["status", "created_realm"])
 
     if settings.CORPORATE_ENABLED:
         # Send a notification to the admin realm when a new organization registers.
