@@ -67,6 +67,7 @@ from zerver.models import (
     Message,
     MultiuseInvite,
     NamedUserGroup,
+    OnboardingStep,
     PreregistrationUser,
     Realm,
     RealmAuditLog,
@@ -2363,6 +2364,15 @@ so we didn't send them an invitation. We did send invitations to everyone else!"
         )
         self.assertEqual(received_welcome_bot_custom_message.sender.email, "welcome-bot@zulip.com")
         self.assertIn(welcome_message_custom_text, received_welcome_bot_custom_message.content)
+        new_user = self.nonreg_user("alice")
+        for message in (received_initial_direct_message, received_welcome_bot_custom_message):
+            user_message = UserMessage.objects.get(user_profile=new_user, message=message)
+            self.assertTrue(user_message.flags.starred.is_set)
+        self.assertTrue(
+            OnboardingStep.objects.filter(
+                user=new_user, onboarding_step="visibility_policy_banner"
+            ).exists()
+        )
 
         # Invites when `welcome_message_custom_text` is not provided.
         invitee = self.nonreg_email("bob")

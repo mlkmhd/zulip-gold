@@ -10486,6 +10486,18 @@ Duplicate onboarding tracking rows, custom routers, model initialization
 hooks and calls outside a PostgreSQL transaction use Django. Unset the flag
 and restart Django to roll back.
 
+### Stage signup welcome message writes
+
+Set `ZULIP_RUST_SIGNUP_WELCOME_WRITE=1` on Django with the `python`
+extension exporting `SIGNUP_WELCOME_WRITE_API`. Django sends the welcome
+messages as usual and passes their IDs to Rust. Rust stars the new user's
+message rows and records that the visibility policy banner was seen. A
+banner record copied from an existing account keeps its original timestamp.
+The banner insert uses the existing savepoint behavior for integrity errors.
+
+Custom routers, onboarding model hooks and calls outside a PostgreSQL
+transaction use Django. Unset the flag and restart Django to roll back.
+
 ### Stage signup channel subscription writes
 
 Set `ZULIP_RUST_SIGNUP_SUBSCRIPTION_WRITE=1` on Django with the `python`

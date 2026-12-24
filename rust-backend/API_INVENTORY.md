@@ -70,6 +70,7 @@
 [خواندن فهرست حساب‌ها در فرم ثبت‌نام](README.md#stage-registration-account-list-reads)،
 [کپی قدم‌های راهنمای حساب مبدأ](README.md#stage-signup-onboarding-step-copies)،
 [درج تاریخچهٔ پیام‌های حساب تازه](README.md#stage-signup-message-history-writes)،
+[ثبت ستارهٔ پیام خوشامدگویی و وضعیت بنر](README.md#stage-signup-welcome-message-writes)،
 [درج عضویت کانال و ممیزی حساب تازه](README.md#stage-signup-channel-subscription-writes)،
 [درج عضویت گروه‌های دعوت‌نامه و ممیزی](README.md#stage-signup-invitation-group-membership-writes)،
 [پاک‌سازی گیرندگان ایمیل‌های زمان‌بندی‌شده](README.md#stage-scheduled-email-recipient-cleanup)،

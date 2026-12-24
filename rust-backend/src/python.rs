@@ -733,6 +733,42 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn star_signup_welcome_messages(
+        cursor: &Bound<'_, PyAny>,
+        user_id: i32,
+        message_ids: Vec<i32>,
+        starred: i64,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "UPDATE zulip.zerver_usermessage SET flags = flags | %s::bigint
+                 WHERE user_profile_id = %s AND message_id = ANY(%s::integer[])",
+                (starred, user_id, message_ids),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
+    fn record_signup_visibility_banner(
+        cursor: &Bound<'_, PyAny>,
+        user_id: i32,
+        timestamp: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_onboardingstep (user_id, onboarding_step, timestamp)
+                 VALUES (%s, 'visibility_policy_banner', %s)
+                 ON CONFLICT (user_id, onboarding_step) DO NOTHING",
+                (user_id, timestamp),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn write_signup_history(
         cursor: &Bound<'_, PyAny>,
         realm_id: i32,
@@ -1844,6 +1880,7 @@ mod _zulip_backend {
         module.add("SIGNUP_STREAM_GROUP_READ_API", 1)?;
         module.add("SIGNUP_ONBOARDING_COPY_API", 1)?;
         module.add("SIGNUP_HISTORY_WRITE_API", 1)?;
+        module.add("SIGNUP_WELCOME_WRITE_API", 1)?;
         module.add("SIGNUP_SUBSCRIPTION_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;

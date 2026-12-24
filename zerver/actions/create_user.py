@@ -44,7 +44,7 @@ from zerver.lib.invites import notify_invites_changed
 from zerver.lib.mention import silent_mention_syntax_for_user
 from zerver.lib.rust_account_creation import try_write_account_creation
 from zerver.lib.rust_signup import try_consume_signup_confirmation
-from zerver.lib.rust_signup_history import try_add_signup_history
+from zerver.lib.rust_signup_history import try_add_signup_history, try_record_signup_welcome
 from zerver.lib.send_email import clear_scheduled_invitation_emails
 from zerver.lib.streams import can_access_stream_history
 from zerver.lib.subscription_info import bulk_get_subscriber_peer_info
@@ -382,6 +382,9 @@ def process_new_human_user(
     message_id_list = [initial_direct_message_ids.welcome_bot_intro_message_id]
     if initial_direct_message_ids.welcome_bot_custom_message_id is not None:
         message_id_list.append(initial_direct_message_ids.welcome_bot_custom_message_id)
+
+    if try_record_signup_welcome(user_profile, message_id_list):
+        return
 
     UserMessage.objects.filter(user_profile=user_profile, message_id__in=message_id_list).update(
         flags=F("flags").bitor(UserMessage.flags.starred)
