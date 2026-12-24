@@ -14,7 +14,6 @@ from django.contrib.sessions.backends.base import SessionBase
 from django.core import validators
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 from django.db.utils import IntegrityError
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
@@ -83,6 +82,7 @@ from zerver.lib.pysa import mark_sanitized
 from zerver.lib.queue import high_latency_queue_name, queue_json_publish_rollback_unsafe
 from zerver.lib.rate_limiter import rate_limit_request_by_ip, readable_expiry_string_for_html
 from zerver.lib.response import json_success
+from zerver.lib.rust_find_account import get_find_account_matches
 from zerver.lib.rust_signup import (
     get_multiuse_invite_from_key,
     get_realm_creation_from_key,
@@ -2002,38 +2002,29 @@ def find_account(request: HttpRequest) -> HttpResponse:
                         status=429,
                     )
 
-            # Django doesn't support __iexact__in lookup with EmailField, so we have
-            # to use Qs to get around that without needing to do multiple queries.
-            emails_q = Q()
-            for email in emails:
-                emails_q |= Q(delivery_email__iexact=email)
-
-            user_profiles = UserProfile.objects.filter(
-                emails_q, is_active=True, is_bot=False, realm__deactivated=False
-            )
-
             # We organize the data in preparation for sending exactly
             # one outgoing email per provided email address, with each
             # email listing all of the accounts that email address has
             # with the current Zulip server.
             emails_account_found: set[str] = set()
             context: dict[str, dict[str, Any]] = {}
-            for user in user_profiles:
-                key = user.delivery_email.lower()
+            for user_id, delivery_email, realm_name, subdomain in get_find_account_matches(emails):
+                key = delivery_email.lower()
+                realm_host = mark_sanitized(Realm.host_for_subdomain(subdomain))
                 context.setdefault(key, {})
                 context[key].setdefault("realms", [])
                 context[key]["realms"].append(
                     {
-                        "name": user.realm.name,
-                        "host": user.realm.host,
-                        "url": user.realm.url,
+                        "name": realm_name,
+                        "host": realm_host,
+                        "url": settings.EXTERNAL_URI_SCHEME + realm_host,
                     }
                 )
                 # This value will end up being the last user ID among
                 # matching accounts; since it's only used for minor
                 # details like language, that arbitrary choice is OK.
-                context[key]["to_user_id"] = user.id
-                emails_account_found.add(user.delivery_email)
+                context[key]["to_user_id"] = user_id
+                emails_account_found.add(delivery_email)
 
             # Links in find_team emails use the server's information
             # and not any particular realm's information.

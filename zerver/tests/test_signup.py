@@ -35,7 +35,7 @@ from zerver.actions.realm_settings import (
 from zerver.actions.users import change_user_is_active, do_deactivate_user
 from zerver.decorator import do_two_factor_login
 from zerver.forms import HomepageForm
-from zerver.lib import rust_password_hasher, rust_signup
+from zerver.lib import rust_find_account, rust_password_hasher, rust_signup
 from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.email_notifications import enqueue_welcome_emails
 from zerver.lib.exceptions import RealmSubdomainUnavailableError
@@ -4026,6 +4026,34 @@ class TestFindMyTeam(ZulipTestCase):
         self.assert_length(outbox, 1)
         message = outbox[0]
         self.assertIn("Unfortunately, no Zulip Cloud accounts", message.body)
+
+    def test_native_account_lookup_preserves_discovery_emails(self) -> None:
+        from django.core.mail import outbox
+
+        native_find = rust_find_account._find_native
+        if native_find is None:
+            self.skipTest("Rust account lookup is disabled")
+
+        submitted = "cordeliA@zulip.com,missing@example.com"
+        with patch.object(rust_find_account, "_find_native", None):
+            reference = self.client_post("/accounts/find/", {"emails": submitted})
+        reference_messages = [(message.to, message.subject, message.body) for message in outbox]
+        outbox.clear()
+
+        with patch.object(rust_find_account, "_find_native", wraps=native_find) as find:
+            result = self.client_post("/accounts/find/", {"emails": submitted})
+        find.assert_called_once()
+        self.assertEqual(reference.status_code, 200)
+        self.assertEqual(result.status_code, 200)
+        self.assert_in_response("Emails sent! The addresses entered on", result)
+        self.assert_in_response("cordeliA@zulip.com", result)
+        self.assert_in_response("missing@example.com", result)
+        self.assertNotContains(result, "Lear &amp; Co")
+        self.assert_length(reference_messages, 2)
+        self.assertEqual(
+            [(message.to, message.subject, message.body) for message in outbox],
+            reference_messages,
+        )
 
     def test_find_team_reject_invalid_email(self) -> None:
         result = self.client_post("/accounts/find/", dict(emails="invalid_string"))

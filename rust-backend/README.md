@@ -10277,6 +10277,19 @@ and retains responsibility for form handling and any writes. Deployments
 with custom database routers use the Django lookup. The switch is independent
 of confirmation writes. Unset the flag and restart Django to roll back.
 
+### Stage account discovery lookups
+
+Set `ZULIP_RUST_FIND_ACCOUNT_MATCHES=1` on Django with the `python`
+extension exporting `FIND_ACCOUNT_MATCHES_API`. After validation and rate
+limiting, `/accounts/find/` uses one PostgreSQL query to find active human
+accounts in active organizations for the submitted email addresses.
+Django constructs the organization URLs, groups the matches by email,
+and sends the existing discovery messages. Browser responses show the
+submitted addresses. Both lookups use account ID order to select the
+account that supplies the delivery language when the address matches more
+than one organization. Custom database routers use the Django query.
+Unset the flag and restart Django to roll back.
+
 ### Stage initial account membership and audit writes
 
 Set `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` on Django with the `python`

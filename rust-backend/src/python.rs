@@ -777,6 +777,28 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn find_account_matches<'py>(
+        cursor: &Bound<'py, PyAny>,
+        emails: Vec<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT account.id, account.delivery_email, realm.name, realm.string_id
+                 FROM zulip.zerver_userprofile account
+                 JOIN zulip.zerver_realm realm ON realm.id = account.realm_id
+                 WHERE account.is_active AND NOT account.is_bot AND NOT realm.deactivated
+                   AND UPPER(account.delivery_email::text) IN (
+                       SELECT UPPER(email) FROM unnest(%s::text[]) AS requested(email)
+                   )
+                 ORDER BY account.id",
+                (emails,),
+            ),
+        )?;
+        cursor.call_method0("fetchall")
+    }
+
+    #[pyfunction]
     fn consume_signup_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
@@ -870,6 +892,7 @@ mod _zulip_backend {
         module.add("JWT_EMAIL_VERIFICATION_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_WRITE_API", 2)?;
         module.add("SIGNUP_CONFIRMATION_READ_API", 1)?;
+        module.add("FIND_ACCOUNT_MATCHES_API", 1)?;
         module.add("REALM_SIGNUP_CONFIRMATION_WRITE_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
