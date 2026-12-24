@@ -1,10 +1,15 @@
-from collections.abc import Iterable
+import json
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from enum import Enum
+from os import environ
 
 from django.conf import settings
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, connections, router, transaction
+from django.db.backends.utils import CursorWrapper
 from django.db.models import F
+from django.db.models.signals import post_init, pre_init
+from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import now as timezone_now
 
 from confirmation.models import Confirmation, create_confirmation_link
@@ -31,6 +36,7 @@ from zerver.lib.event_types import (
     UserSettingsUpdateEvent,
 )
 from zerver.lib.i18n import get_language_name
+from zerver.lib.native_backend import load_native_contract
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.rust_user_email import try_write_delivery_email, try_write_email_change_audit
 from zerver.lib.rust_user_terms import try_write_first_login_profile, try_write_terms_version
@@ -461,6 +467,77 @@ def update_scheduled_email_notifications_time(
     )
 
 
+_email_preference_flag = "ZULIP_RUST_EMAIL_PREFERENCE_WRITE"
+_email_preference_contract = "EMAIL_PREFERENCE_WRITE_API"
+_email_preference_backend = (
+    load_native_contract(_email_preference_flag, _email_preference_contract)
+    if environ.get(_email_preference_flag) == "1"
+    else None
+)
+_write_email_preference: Callable[[CursorWrapper, str, bool, dict[str, object]], None] | None = (
+    getattr(_email_preference_backend, "write_email_preference", None)
+    if getattr(_email_preference_backend, _email_preference_contract, None) == 1
+    else None
+)
+_email_preferences = {
+    "enable_digest_emails",
+    "enable_login_emails",
+    "enable_marketing_emails",
+    "enable_offline_email_notifications",
+}
+
+
+def _is_saved_email_preference_user(user: UserProfile) -> bool:
+    # The settings action has already accessed the authenticated profile.
+    resolved: object = user
+    while type(resolved) is SimpleLazyObject:
+        resolved = resolved._wrapped
+    return (
+        type(resolved) is UserProfile
+        and not resolved._state.adding
+        and resolved._state.db == DEFAULT_DB_ALIAS
+    )
+
+
+def _try_write_email_preference(
+    user: UserProfile,
+    setting: str,
+    value: bool | str | int,
+    audit: RealmAuditLog,
+    acting_user: UserProfile | None,
+) -> bool:
+    if (
+        _write_email_preference is None
+        or setting not in _email_preferences
+        or not isinstance(value, bool)
+        or router.routers
+        or pre_init.has_listeners(RealmAuditLog)
+        or post_init.has_listeners(RealmAuditLog)
+        or not _is_saved_email_preference_user(user)
+        or (acting_user is not None and not _is_saved_email_preference_user(acting_user))
+        or not isinstance(audit.extra_data.get(RealmAuditLog.OLD_VALUE), bool)
+    ):
+        return False
+    connection = connections[DEFAULT_DB_ALIAS]
+    if connection.vendor != "postgresql" or not connection.in_atomic_block:
+        return False
+    with connection.cursor() as cursor:
+        _write_email_preference(
+            cursor,
+            setting,
+            value,
+            {
+                "target": user.id,
+                "realm": audit.realm_id,
+                "actor": audit.acting_user_id,
+                "event_type": audit.event_type,
+                "event_time": audit.event_time,
+                "extra_data": json.dumps(audit.extra_data),
+            },
+        )
+    return True
+
+
 def do_change_user_setting(
     user_profile: UserProfile,
     setting_name: str,
@@ -527,8 +604,11 @@ def bulk_change_user_setting(
             )
         )
 
-    UserProfile.objects.bulk_update(user_profiles, [setting_name])
-    RealmAuditLog.objects.bulk_create(audit_logs)
+    if len(user_profiles) != 1 or not _try_write_email_preference(
+        user_profiles[0], setting_name, db_setting_value, audit_logs[0], acting_user
+    ):
+        UserProfile.objects.bulk_update(user_profiles, [setting_name])
+        RealmAuditLog.objects.bulk_create(audit_logs)
 
     # Disabling digest emails should clear a user's email queue
     if setting_name == "enable_digest_emails" and not db_setting_value:

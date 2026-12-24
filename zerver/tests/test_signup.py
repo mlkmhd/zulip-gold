@@ -23,6 +23,7 @@ from django.utils.timezone import now as timezone_now
 from confirmation import models as confirmation_models
 from confirmation import settings as confirmation_settings
 from confirmation.models import Confirmation, create_confirmation_link, one_click_unsubscribe_link
+from zerver.actions import user_settings
 from zerver.actions.create_realm import do_change_realm_subdomain, do_create_realm
 from zerver.actions.create_user import add_new_user_history, do_create_user
 from zerver.actions.default_streams import do_add_default_stream, do_create_default_stream_group
@@ -1322,6 +1323,43 @@ https://www.google.com/images/srpr/logo4w.png</a></p>"""
 
 
 class EmailUnsubscribeTests(ZulipTestCase):
+    def test_native_digest_unsubscribe_keeps_other_recipients(self) -> None:
+        native = user_settings._write_email_preference
+        if native is None:
+            self.skipTest("Rust email preference writes are disabled")
+        user = self.example_user("hamlet")
+        other = self.example_user("iago")
+        self.assertTrue(user.enable_digest_emails)
+        email = ScheduledEmail.objects.create(
+            type=ScheduledEmail.DIGEST,
+            realm=user.realm,
+            data="{}",
+            scheduled_timestamp=timezone_now() + timedelta(hours=1),
+        )
+        email.users.add(user, other)
+
+        link = one_click_unsubscribe_link(user, "digest")
+        with patch.object(user_settings, "_write_email_preference", wraps=native) as write:
+            result = self.client_get(urlsplit(link).path)
+        self.assert_in_response("unsubscribed", result)
+        write.assert_called_once()
+
+        user.refresh_from_db()
+        self.assertFalse(user.enable_digest_emails)
+        self.assertEqual(list(email.users.values_list("id", flat=True)), [other.id])
+        audit = RealmAuditLog.objects.filter(
+            realm=user.realm, modified_user=user, event_type=AuditLogEventType.USER_SETTING_CHANGED
+        ).latest("id")
+        self.assertEqual(audit.acting_user_id, user.id)
+        self.assertEqual(
+            audit.extra_data,
+            {
+                RealmAuditLog.OLD_VALUE: True,
+                RealmAuditLog.NEW_VALUE: False,
+                "property": "enable_digest_emails",
+            },
+        )
+
     def test_native_unsubscribe_with_multiple_confirmations(self) -> None:
         native = confirmation_models._unsubscribe_read_native
         if native is None:

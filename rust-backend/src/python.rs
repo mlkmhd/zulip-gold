@@ -610,6 +610,46 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn write_email_preference(
+        cursor: &Bound<'_, PyAny>,
+        setting: &str,
+        value: bool,
+        audit: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        let query = match setting {
+            "enable_digest_emails" => {
+                "UPDATE zulip.zerver_userprofile SET enable_digest_emails = %s WHERE id = %s"
+            }
+            "enable_login_emails" => {
+                "UPDATE zulip.zerver_userprofile SET enable_login_emails = %s WHERE id = %s"
+            }
+            "enable_marketing_emails" => {
+                "UPDATE zulip.zerver_userprofile SET enable_marketing_emails = %s WHERE id = %s"
+            }
+            "enable_offline_email_notifications" => {
+                "UPDATE zulip.zerver_userprofile SET enable_offline_email_notifications = %s WHERE id = %s"
+            }
+            _ => return Err(PyValueError::new_err("Unsupported email preference")),
+        };
+        let target = audit
+            .get_item("target")?
+            .ok_or_else(|| PyValueError::new_err("Missing email preference user ID"))?;
+        cursor.call_method1("execute", (query, (value, target)))?;
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, modified_user_id, event_type, event_time, extra_data,
+                     backfilled)
+                 VALUES (%(realm)s, %(actor)s, %(target)s, %(event_type)s, %(event_time)s,
+                         %(extra_data)s::jsonb, false)",
+                audit,
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn write_first_login_field(
         cursor: &Bound<'_, PyAny>,
         target: i32,
@@ -1551,6 +1591,7 @@ mod _zulip_backend {
         module.add("USER_EMAIL_WRITE_API", 1)?;
         module.add("USER_TERMS_WRITE_API", 1)?;
         module.add("FIRST_LOGIN_PROFILE_WRITE_API", 1)?;
+        module.add("EMAIL_PREFERENCE_WRITE_API", 1)?;
         module.add("ROLE_MEMBERSHIP_WRITE_API", 1)?;
         module.add("PASSWORD_RESET_TOKEN_API", 1)?;
         module.add("PASSWORD_RESET_ACCOUNT_LOOKUP_API", 1)?;

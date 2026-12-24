@@ -66,6 +66,7 @@
 [خواندن تأییدیهٔ لغو اشتراک ایمیل](README.md#stage-email-unsubscribe-confirmation-lookups)،
 [ثبت داده‌ها و ممیزی نخستین ورود](README.md#stage-first-login-profile-and-audit-writes)،
 [پاک‌سازی گیرندگان ایمیل‌های زمان‌بندی‌شده](README.md#stage-scheduled-email-recipient-cleanup)،
+[ثبت تنظیمات ایمیل و ممیزی](README.md#stage-email-preference-and-audit-writes)،
 [یافتن حساب‌ها در `/accounts/find/`](README.md#stage-account-discovery-lookups)،
 [عضویت و ممیزی اولیه هنگام ساخت حساب](README.md#stage-initial-account-membership-and-audit-writes)،
 [درج پروفایل هنگام ساخت حساب](README.md#stage-initial-account-profile-inserts)،

@@ -10404,6 +10404,17 @@ selected recipients, and deletes only emails that have no recipients left.
 Custom routers, delete hooks, custom relations and other databases use
 Django. Unset the flag and restart Django to roll back.
 
+### Stage email preference and audit writes
+
+Set `ZULIP_RUST_EMAIL_PREFERENCE_WRITE=1` on Django with the `python`
+extension exporting `EMAIL_PREFERENCE_WRITE_API`. For a single user, Rust
+writes the digest, login, marketing or missed-message email preference and
+the corresponding audit row in the same PostgreSQL transaction. Django
+validates the change, prepares the audit data, handles digest queue cleanup,
+and runs cache invalidation and user events after commit. Updates for
+multiple users, custom database routers, audit initialization hooks and
+other databases use Django. Unset the flag and restart Django to roll back.
+
 ### Stage initial account membership and audit writes
 
 Set `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` on Django with the `python`
