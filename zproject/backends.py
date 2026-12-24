@@ -101,6 +101,7 @@ from zerver.lib.rate_limiter import RateLimitedObject, client_is_exempt_from_rat
 from zerver.lib.redis_utils import get_dict_from_redis, get_redis_client, put_dict_in_redis
 from zerver.lib.request import RequestNotes
 from zerver.lib.rust_external_auth import (
+    find_account_external_auth_id,
     get_external_auth_linked_email,
     try_insert_external_auth_ids,
 )
@@ -842,10 +843,11 @@ def get_and_sync_user_profile_by_external_auth_id(
         if user_profile is None:
             return None
 
-        existing_external_auth_id = ExternalAuthID.objects.filter(
-            user=user_profile, external_auth_method_name=external_auth_method_name
-        ).first()
-        if existing_external_auth_id is not None:
+        existing_link = find_account_external_auth_id(
+            user_profile, external_auth_method_name, first=True
+        )
+        if existing_link is not None:
+            _, existing_external_auth_id = existing_link
             # The account with the matching email is already linked to a different
             # external_auth_id. This can mean the account was recreated in the external
             # auth directory, but it can also mean the email address was reassigned
@@ -854,7 +856,7 @@ def get_and_sync_user_profile_by_external_auth_id(
                 "Can't log in user %s via ExternalAuthID %s: account is already linked to ExternalAuthID %s",
                 user_profile.id,
                 external_auth_id,
-                existing_external_auth_id.external_auth_id,
+                existing_external_auth_id,
             )
             return_data["external_auth_id_conflict"] = True
             return None
@@ -1650,17 +1652,13 @@ def prepare_ldap_user_for_sync_by_external_auth_id(
     in order to facilitate the rest of the sync codepath being able to successfully do
     its job.
     """
-    try:
-        external_auth_id_obj = ExternalAuthID.objects.get(
-            user=user_profile,
-            external_auth_method_name=ZulipLDAPAuthBackendBase.name,
-        )
-    except ExternalAuthID.DoesNotExist:
+    external_auth_link = find_account_external_auth_id(user_profile, ZulipLDAPAuthBackendBase.name)
+    if external_auth_link is None:
         # This UserProfile doesn't have any records connecting it to an LDAP user entry.
         # We can't do anything here.
         return None
 
-    ldap_external_auth_id = external_auth_id_obj.external_auth_id
+    external_auth_row_id, ldap_external_auth_id = external_auth_link
 
     attr_name = settings.AUTH_LDAP_USER_ATTR_MAP.get("unique_account_id")
     assert attr_name is not None
@@ -1689,7 +1687,7 @@ def prepare_ldap_user_for_sync_by_external_auth_id(
                 # via their email address will fix up the record.
                 logger.warning(
                     "ExternalAuthID %s for user %s is not a valid value of the binary attribute %s",
-                    external_auth_id_obj.id,
+                    external_auth_row_id,
                     user_profile.id,
                     attr_name,
                 )

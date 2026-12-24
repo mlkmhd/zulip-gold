@@ -5805,6 +5805,7 @@ class GenericOpenIdConnectTest(SocialAuthBaseWithSyncAttrTest):
         data = load_subdomain_token(result)
         self.assertEqual(data["email"], hamlet.delivery_email)
 
+        original_link = ExternalAuthID.objects.get(user=hamlet)
         account_data_dict["sub"] = "new_sub"
         with (
             self.settings(SOCIAL_AUTH_OIDC_ENABLED_IDPS=idps_config_dict),
@@ -5829,7 +5830,7 @@ class GenericOpenIdConnectTest(SocialAuthBaseWithSyncAttrTest):
 
         external_auth_ids = list(ExternalAuthID.objects.filter(realm=realm))
         self.assert_length(external_auth_ids, 1)
-        self.assertEqual(external_auth_ids[0].user, hamlet)
+        self.assertEqual(external_auth_ids[0], original_link)
         self.assertEqual(external_auth_ids[0].external_auth_id, "original_sub")
 
     @override_settings(TERMS_OF_SERVICE_VERSION=None)

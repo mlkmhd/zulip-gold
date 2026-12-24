@@ -10278,8 +10278,15 @@ provider and external identifier. Django still decides whether that
 account may log in, handles email changes, and checks whether a new
 identity can be linked when no record exists.
 
-Custom routers, model initialization hooks, ambiguous records and other
-databases use Django. Unset the flag and restart Django to roll back.
+An extension exporting `EXTERNAL_AUTH_ID_USER_READ_API` also reads the
+stored identity by user and provider. Django uses that result to reject
+conflicting first links and to prepare the existing LDAP sync search.
+The first-link check keeps Django's primary-key order. An ambiguous
+LDAP lookup uses Django's existing error handling.
+
+Custom routers, model initialization hooks, ambiguous linked-account
+lookups and other databases use Django. Unset the flag and restart Django
+to roll back.
 
 ### Stage external authentication identity writes
 

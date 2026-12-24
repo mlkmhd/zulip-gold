@@ -1368,6 +1368,23 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_external_auth_id_for_user(
+        cursor: &Bound<'_, PyAny>,
+        user_id: i32,
+        method: &str,
+    ) -> PyResult<Vec<(i64, String)>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT id, external_auth_id FROM zulip.zerver_externalauthid
+                 WHERE user_id = %s AND external_auth_method_name = %s ORDER BY id LIMIT 2",
+                (user_id, method),
+            ),
+        )?;
+        cursor.call_method0("fetchall")?.extract()
+    }
+
+    #[pyfunction]
     fn insert_external_auth_ids(
         cursor: &Bound<'_, PyAny>,
         user_id: i32,
@@ -2012,6 +2029,7 @@ mod _zulip_backend {
         module.add("REALM_SIGNUP_COMPLETION_WRITE_API", 1)?;
         module.add("EXTERNAL_AUTH_ID_WRITE_API", 1)?;
         module.add("EXTERNAL_AUTH_ID_READ_API", 1)?;
+        module.add("EXTERNAL_AUTH_ID_USER_READ_API", 1)?;
         module.add("SIGNUP_CONFIRMATION_CONSUMPTION_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_API", 1)?;
         module.add("EXTERNAL_LOGIN_STATE_WRITE_API", 1)?;

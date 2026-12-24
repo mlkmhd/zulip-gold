@@ -3,7 +3,9 @@ from datetime import datetime
 from os import environ
 
 from django.db import connections, router, transaction
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.utils import CursorWrapper
+from django.db.models import Model
 from django.db.models.signals import post_init, post_save, pre_init, pre_save
 from django.utils.timezone import now as timezone_now
 
@@ -29,25 +31,38 @@ _read: Callable[[CursorWrapper, int, str, str], list[tuple[str | None]]] | None 
     if getattr(_read_backend, _read_contract, None) == 1
     else None
 )
+_read_for_user: Callable[[CursorWrapper, int, str], list[tuple[int, str]]] | None = (
+    getattr(_read_backend, "read_external_auth_id_for_user", None)
+    if getattr(_read_backend, "EXTERNAL_AUTH_ID_USER_READ_API", None) == 1
+    else None
+)
+
+
+def _read_connection(
+    record: Realm | UserProfile, *models: type[Model]
+) -> BaseDatabaseWrapper | None:
+    if (
+        record._state.adding
+        or router.routers
+        or any(signal.has_listeners(model) for signal in (pre_init, post_init) for model in models)
+    ):
+        return None
+    database = router.db_for_read(ExternalAuthID)
+    connection = connections[database]
+    if connection.vendor != "postgresql" or record._state.db != database:
+        return None
+    return connection
 
 
 def get_external_auth_linked_email(realm: Realm, method: str, external_id: str) -> str:
     if (
         _read is not None
         and is_exact_runtime_type(realm, Realm)
-        and not realm._state.adding
         and is_exact_runtime_type(method, str)
         and is_exact_runtime_type(external_id, str)
-        and not router.routers
-        and not any(
-            signal.has_listeners(model)
-            for signal in (pre_init, post_init)
-            for model in (ExternalAuthID, UserProfile)
-        )
     ):
-        database = router.db_for_read(ExternalAuthID)
-        connection = connections[database]
-        if connection.vendor == "postgresql" and realm._state.db == database:
+        connection = _read_connection(realm, ExternalAuthID, UserProfile)
+        if connection is not None:
             with connection.cursor() as cursor:
                 rows = _read(cursor, realm.id, method, external_id)
             if not rows:
@@ -60,6 +75,36 @@ def get_external_auth_linked_email(realm: Realm, method: str, external_id: str) 
     return ExternalAuthID.objects.get(
         realm=realm, external_auth_method_name=method, external_auth_id=external_id
     ).user.delivery_email
+
+
+def find_account_external_auth_id(
+    user: UserProfile, method: str, *, first: bool = False
+) -> tuple[int, str] | None:
+    if (
+        _read_for_user is not None
+        and is_exact_runtime_type(user, UserProfile)
+        and is_exact_runtime_type(method, str)
+    ):
+        connection = _read_connection(user, ExternalAuthID)
+        if connection is not None:
+            with connection.cursor() as cursor:
+                rows = _read_for_user(cursor, user.id, method)
+            if not rows:
+                return None
+            if first or len(rows) == 1:
+                return rows[0]
+
+    queryset = ExternalAuthID.objects.filter(user=user, external_auth_method_name=method)
+    if first:
+        link = queryset.first()
+        if link is None:
+            return None
+    else:
+        try:
+            link = queryset.get()
+        except ExternalAuthID.DoesNotExist:
+            return None
+    return link.id, link.external_auth_id
 
 
 def try_insert_external_auth_ids(
