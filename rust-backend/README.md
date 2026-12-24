@@ -10593,6 +10593,16 @@ validates recipients and permissions, creates the confirmation and runs
 the existing email and notification flow. Custom routers, model save hooks
 and relationship hooks use Django. Unset the flag and restart Django to roll back.
 
+### Stage invitation revocation writes in Django
+
+Set `ZULIP_RUST_INVITATION_REVOCATION_WRITE=1` on Django with the `python`
+extension exporting `INVITATION_REVOCATION_WRITE_API`. Rust updates revoked
+status and inserts the audit records for email and multi-use invitations
+in the existing Django transaction. Django still looks up the confirmation,
+clears pending reminders and schedules the invitations-changed event.
+Custom routers, model hooks and other databases use Django. Unset the flag
+and restart Django to roll back.
+
 ### Stage invitation reminder cleanup
 
 Set `ZULIP_RUST_INVITATION_REMINDER_CLEAR=1` on Django with the `python`

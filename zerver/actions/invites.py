@@ -8,11 +8,11 @@ from typing import Any, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
-from django.db import connections, router, transaction
+from django.db import DatabaseError, connections, router, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.utils import CursorWrapper
 from django.db.models import Q, QuerySet, Sum
-from django.db.models.signals import m2m_changed, post_save, pre_save
+from django.db.models.signals import m2m_changed, post_init, post_save, pre_init, pre_save
 from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 from zxcvbn import zxcvbn
@@ -92,6 +92,23 @@ _multiuse_write_backend = (
 _write_multiuse_invitation: Callable[[CursorWrapper, dict[str, object]], int] | None = (
     getattr(_multiuse_write_backend, "insert_multiuse_invitation", None)
     if getattr(_multiuse_write_backend, _multiuse_write_contract, None) == 1
+    else None
+)
+_revocation_flag = "ZULIP_RUST_INVITATION_REVOCATION_WRITE"
+_revocation_contract = "INVITATION_REVOCATION_WRITE_API"
+_revocation_backend = (
+    load_native_contract(_revocation_flag, _revocation_contract)
+    if environ.get(_revocation_flag) == "1"
+    else None
+)
+_write_revoked_invitation_status: Callable[[CursorWrapper, int, int, bool], bool] | None = (
+    getattr(_revocation_backend, "update_revoked_invitation_status", None)
+    if getattr(_revocation_backend, _revocation_contract, None) == 1
+    else None
+)
+_write_invitation_revocation_audit: Callable[[CursorWrapper, dict[str, object]], None] | None = (
+    getattr(_revocation_backend, "insert_invitation_revocation_audit", None)
+    if getattr(_revocation_backend, _revocation_contract, None) == 1
     else None
 )
 
@@ -671,6 +688,99 @@ def do_create_multiuse_invite_link(
     )
 
 
+def _set_invitation_revoked(invitation: PreregistrationUser | MultiuseInvite) -> None:
+    invitation.status = confirmation_settings.STATUS_REVOKED
+    model = type(invitation)
+    if (
+        _write_revoked_invitation_status is not None
+        and model in (PreregistrationUser, MultiuseInvite)
+        and invitation.id is not None
+        and not invitation._state.adding
+        and not router.routers
+        and not pre_save.has_listeners(model)
+        and not post_save.has_listeners(model)
+    ):
+        database = router.db_for_write(model, instance=invitation)
+        connection = connections[database]
+        if (
+            connection.vendor == "postgresql"
+            and connection.in_atomic_block
+            and invitation._state.db == database
+        ):
+            with (
+                transaction.mark_for_rollback_on_error(using=database),
+                connection.cursor() as cursor,
+            ):
+                updated = _write_revoked_invitation_status(
+                    cursor, invitation.id, invitation.status, model is MultiuseInvite
+                )
+                if not updated:
+                    raise DatabaseError("Save with update_fields did not affect any rows.")
+            return
+
+    invitation.save(update_fields=["status"])
+
+
+def _record_invitation_revocation(
+    realm: Realm,
+    acting_user: UserProfile | None,
+    confirmation: Confirmation,
+    invitation_type: int,
+    invitation_id: int,
+) -> None:
+    event_time = timezone_now()
+    extra_data = {
+        "confirmation_id": confirmation.id,
+        "invitation_type": invitation_type,
+        "invitation_object_id": invitation_id,
+    }
+    if (
+        _write_invitation_revocation_audit is not None
+        and is_exact_runtime_type(realm, Realm)
+        and realm.id is not None
+        and (
+            acting_user is None
+            or (is_exact_runtime_type(acting_user, UserProfile) and acting_user.id is not None)
+        )
+        and not router.routers
+        and not any(
+            signal.has_listeners(RealmAuditLog)
+            for signal in (pre_init, post_init, pre_save, post_save)
+        )
+    ):
+        database = router.db_for_write(RealmAuditLog)
+        connection = connections[database]
+        if (
+            connection.vendor == "postgresql"
+            and connection.in_atomic_block
+            and realm._state.db == database
+            and (acting_user is None or acting_user._state.db == database)
+        ):
+            with (
+                transaction.mark_for_rollback_on_error(using=database),
+                connection.cursor() as cursor,
+            ):
+                _write_invitation_revocation_audit(
+                    cursor,
+                    {
+                        **extra_data,
+                        "realm": realm.id,
+                        "actor": acting_user.id if acting_user is not None else None,
+                        "event_type": AuditLogEventType.INVITATION_REVOKED,
+                        "event_time": event_time,
+                    },
+                )
+            return
+
+    RealmAuditLog.objects.create(
+        realm=realm,
+        event_type=AuditLogEventType.INVITATION_REVOKED,
+        event_time=event_time,
+        acting_user=acting_user,
+        extra_data=extra_data,
+    )
+
+
 @transaction.atomic(durable=True)
 def do_revoke_user_invite(
     prereg_user: PreregistrationUser, *, acting_user: UserProfile | None = None
@@ -679,8 +789,7 @@ def do_revoke_user_invite(
     realm = prereg_user.realm
     assert realm is not None
 
-    prereg_user.status = confirmation_settings.STATUS_REVOKED
-    prereg_user.save(update_fields=["status"])
+    _set_invitation_revoked(prereg_user)
     clear_scheduled_invitation_emails(email)
 
     confirmation = Confirmation.objects.get(
@@ -691,16 +800,8 @@ def do_revoke_user_invite(
     # Defensive assert.
     assert confirmation.content_object == prereg_user
 
-    RealmAuditLog.objects.create(
-        realm=realm,
-        event_type=AuditLogEventType.INVITATION_REVOKED,
-        event_time=timezone_now(),
-        acting_user=acting_user,
-        extra_data={
-            "confirmation_id": confirmation.id,
-            "invitation_type": Confirmation.INVITATION,
-            "invitation_object_id": prereg_user.id,
-        },
+    _record_invitation_revocation(
+        realm, acting_user, confirmation, Confirmation.INVITATION, prereg_user.id
     )
 
     notify_invites_changed(realm, changed_invite_referrer=prereg_user.referred_by)
@@ -712,8 +813,7 @@ def do_revoke_multi_use_invite(
 ) -> None:
     realm = multiuse_invite.referred_by.realm
 
-    multiuse_invite.status = confirmation_settings.STATUS_REVOKED
-    multiuse_invite.save(update_fields=["status"])
+    _set_invitation_revoked(multiuse_invite)
 
     confirmation = Confirmation.objects.get(
         type=Confirmation.MULTIUSE_INVITE,
@@ -723,16 +823,8 @@ def do_revoke_multi_use_invite(
     # Defensive assert.
     assert confirmation.content_object == multiuse_invite
 
-    RealmAuditLog.objects.create(
-        realm=realm,
-        event_type=AuditLogEventType.INVITATION_REVOKED,
-        event_time=timezone_now(),
-        acting_user=acting_user,
-        extra_data={
-            "confirmation_id": confirmation.id,
-            "invitation_type": Confirmation.MULTIUSE_INVITE,
-            "invitation_object_id": multiuse_invite.id,
-        },
+    _record_invitation_revocation(
+        realm, acting_user, confirmation, Confirmation.MULTIUSE_INVITE, multiuse_invite.id
     )
 
     notify_invites_changed(realm, changed_invite_referrer=multiuse_invite.referred_by)

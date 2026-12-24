@@ -818,6 +818,42 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn update_revoked_invitation_status(
+        cursor: &Bound<'_, PyAny>,
+        invitation_id: i64,
+        status: i32,
+        multiuse: bool,
+    ) -> PyResult<bool> {
+        let query = if multiuse {
+            "UPDATE zulip.zerver_multiuseinvite SET status = %s WHERE id = %s"
+        } else {
+            "UPDATE zulip.zerver_preregistrationuser SET status = %s WHERE id = %s"
+        };
+        cursor.call_method1("execute", (query, (status, invitation_id)))?;
+        Ok(cursor.getattr("rowcount")?.extract::<i64>()? == 1)
+    }
+
+    #[pyfunction]
+    fn insert_invitation_revocation_audit(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.zerver_realmauditlog
+                    (realm_id, acting_user_id, event_type, event_time, backfilled, scrubbed, extra_data)
+                 VALUES (%(realm)s, %(actor)s, %(event_type)s, %(event_time)s, false, false,
+                         jsonb_build_object('confirmation_id', %(confirmation_id)s::bigint,
+                                            'invitation_type', %(invitation_type)s::smallint,
+                                            'invitation_object_id', %(invitation_object_id)s::bigint))",
+                fields,
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn clear_invitation_reminders(
         cursor: &Bound<'_, PyAny>,
         email: &Bound<'_, PyString>,
@@ -1318,6 +1354,7 @@ mod _zulip_backend {
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;
         module.add("INVITATION_REMINDER_CLEAR_API", 1)?;
+        module.add("INVITATION_REVOCATION_WRITE_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;

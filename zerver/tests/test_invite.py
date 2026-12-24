@@ -2827,6 +2827,60 @@ class InvitationsTestCase(InviteUserBase):
         )
         self.assertTrue(ScheduledEmail.objects.filter(id=unrelated.id).exists())
 
+    def test_native_invitation_revocation_records_status_and_audit(self) -> None:
+        native_status = invites._write_revoked_invitation_status
+        native_audit = invites._write_invitation_revocation_audit
+        if native_status is None or native_audit is None:
+            self.skipTest("Rust invitation revocation writes are disabled")
+        actor = self.example_user("iago")
+        self.login_user(actor)
+        email = self.nonreg_email("alice")
+        self.assert_json_success(self.invite(email, ["Denmark"]))
+        preregistration = PreregistrationUser.objects.get(email=email)
+        link = do_create_multiuse_invite_link(
+            actor, PreregistrationUser.INVITE_AS["MEMBER"], 60, False
+        )
+        key = urlsplit(link).path.rstrip("/").rsplit("/", 1)[-1]
+        multiuse_confirmation = Confirmation.objects.get(confirmation_key=key)
+        multiuse = multiuse_confirmation.content_object
+        assert isinstance(multiuse, MultiuseInvite)
+
+        with (
+            patch.object(
+                invites, "_write_revoked_invitation_status", wraps=native_status
+            ) as update,
+            patch.object(
+                invites, "_write_invitation_revocation_audit", wraps=native_audit
+            ) as audit,
+        ):
+            self.assert_json_success(self.client_delete(f"/json/invites/{preregistration.id}"))
+            self.assert_json_success(self.client_delete(f"/json/invites/multiuse/{multiuse.id}"))
+            self.assertEqual(update.call_count, 2)
+            self.assertEqual(audit.call_count, 2)
+
+        preregistration.refresh_from_db()
+        multiuse.refresh_from_db()
+        self.assertEqual(preregistration.status, confirmation_settings.STATUS_REVOKED)
+        self.assertEqual(multiuse.status, confirmation_settings.STATUS_REVOKED)
+        records = RealmAuditLog.objects.filter(
+            realm=actor.realm, event_type=AuditLogEventType.INVITATION_REVOKED, acting_user=actor
+        )
+        self.assertEqual(
+            list(records.values_list("extra_data", flat=True)),
+            [
+                {
+                    "confirmation_id": preregistration.confirmation.get().id,
+                    "invitation_object_id": preregistration.id,
+                    "invitation_type": Confirmation.INVITATION,
+                },
+                {
+                    "confirmation_id": multiuse_confirmation.id,
+                    "invitation_object_id": multiuse.id,
+                    "invitation_type": Confirmation.MULTIUSE_INVITE,
+                },
+            ],
+        )
+
     def test_delete_multiuse_invite(self) -> None:
         """
         A DELETE call to /json/invites/multiuse<ID> should delete the
