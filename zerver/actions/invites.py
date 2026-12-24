@@ -82,6 +82,18 @@ _write_invitation_preregistration: Callable[[CursorWrapper, dict[str, object]], 
     if getattr(_preregistration_write_backend, _preregistration_write_contract, None) == 1
     else None
 )
+_multiuse_write_flag = "ZULIP_RUST_MULTIUSE_INVITATION_WRITE"
+_multiuse_write_contract = "MULTIUSE_INVITATION_WRITE_API"
+_multiuse_write_backend = (
+    load_native_contract(_multiuse_write_flag, _multiuse_write_contract)
+    if environ.get(_multiuse_write_flag) == "1"
+    else None
+)
+_write_multiuse_invitation: Callable[[CursorWrapper, dict[str, object]], int] | None = (
+    getattr(_multiuse_write_backend, "insert_multiuse_invitation", None)
+    if getattr(_multiuse_write_backend, _multiuse_write_contract, None) == 1
+    else None
+)
 
 
 def _invite_count_connection() -> BaseDatabaseWrapper | None:
@@ -253,42 +265,60 @@ def check_invite_limit(realm: Realm, num_invitees: int) -> None:
             )
 
 
+def _invitation_write_connection(
+    invitation: PreregistrationUser | MultiuseInvite,
+    streams: Collection[Stream],
+    user_groups: Collection[NamedUserGroup],
+) -> BaseDatabaseWrapper | None:
+    model = type(invitation)
+    if (
+        invitation.id is not None
+        or invitation.realm_id is None
+        or invitation.referred_by_id is None
+        or router.routers
+        or pre_save.has_listeners(model)
+        or post_save.has_listeners(model)
+        or m2m_changed.has_listeners(model.streams.through)
+        or m2m_changed.has_listeners(model.groups.through)
+        or type(streams) not in (list, tuple)
+        or type(user_groups) not in (list, tuple)
+    ):
+        return None
+
+    database = router.db_for_write(model, instance=invitation)
+    connection = connections[database]
+    if (
+        connection.vendor != "postgresql"
+        or not connection.in_atomic_block
+        or invitation._state.db != database
+    ):
+        return None
+    if not all(
+        is_exact_runtime_type(stream, Stream)
+        and stream.id is not None
+        and stream._state.db == database
+        for stream in streams
+    ):
+        return None
+    if not all(
+        is_exact_runtime_type(group, NamedUserGroup)
+        and group.id is not None
+        and group._state.db == database
+        for group in user_groups
+    ):
+        return None
+    return connection
+
+
 def _try_write_invitation_preregistration(
     prereg_user: PreregistrationUser,
     streams: Collection[Stream],
     user_groups: Collection[NamedUserGroup],
 ) -> bool:
-    if (
-        _write_invitation_preregistration is None
-        or prereg_user.id is not None
-        or prereg_user.realm_id is None
-        or prereg_user.referred_by_id is None
-        or router.routers
-        or pre_save.has_listeners(PreregistrationUser)
-        or post_save.has_listeners(PreregistrationUser)
-        or m2m_changed.has_listeners(PreregistrationUser.streams.through)
-        or m2m_changed.has_listeners(PreregistrationUser.groups.through)
-        or type(streams) not in (list, tuple)
-        or type(user_groups) not in (list, tuple)
-    ):
+    if _write_invitation_preregistration is None:
         return False
-
-    database = router.db_for_write(PreregistrationUser, instance=prereg_user)
-    connection = connections[database]
-    if (
-        connection.vendor != "postgresql"
-        or not connection.in_atomic_block
-        or prereg_user._state.db != database
-    ):
-        return False
-    if not all(
-        is_exact_runtime_type(stream, Stream) and stream.id is not None for stream in streams
-    ):
-        return False
-    if not all(
-        is_exact_runtime_type(group, NamedUserGroup) and group.id is not None
-        for group in user_groups
-    ):
+    connection = _invitation_write_connection(prereg_user, streams, user_groups)
+    if connection is None:
         return False
 
     invited_at = PreregistrationUser._meta.get_field("invited_at").pre_save(prereg_user, add=True)
@@ -314,10 +344,13 @@ def _try_write_invitation_preregistration(
         "streams": [stream.id for stream in streams],
         "groups": [group.id for group in user_groups],
     }
-    with transaction.mark_for_rollback_on_error(using=database), connection.cursor() as cursor:
+    with (
+        transaction.mark_for_rollback_on_error(using=connection.alias),
+        connection.cursor() as cursor,
+    ):
         prereg_user.id = _write_invitation_preregistration(cursor, fields)
     prereg_user._state.adding = False
-    prereg_user._state.db = database
+    prereg_user._state.db = connection.alias
     return True
 
 
@@ -573,6 +606,39 @@ def do_get_invites_controlled_by_user(user_profile: UserProfile) -> list[dict[st
     return _assemble_invitation_list(invites)
 
 
+def _try_write_multiuse_invitation(
+    invite: MultiuseInvite,
+    invited_as: int,
+    streams: Sequence[Stream],
+    user_groups: Sequence[NamedUserGroup],
+) -> bool:
+    if _write_multiuse_invitation is None or not is_exact_runtime_type(invited_as, int):
+        return False
+    connection = _invitation_write_connection(invite, streams, user_groups)
+    if connection is None:
+        return False
+
+    fields = {
+        "realm": invite.realm_id,
+        "referred_by": invite.referred_by_id,
+        "role": invited_as,
+        "include_defaults": invite.include_realm_default_subscriptions,
+        "welcome_text": invite.welcome_message_custom_text,
+        "status": invite.status,
+        "streams": [stream.id for stream in streams],
+        "groups": [group.id for group in user_groups],
+    }
+    with (
+        transaction.mark_for_rollback_on_error(using=connection.alias),
+        connection.cursor() as cursor,
+    ):
+        invite.id = _write_multiuse_invitation(cursor, fields)
+    invite.invited_as = invited_as
+    invite._state.adding = False
+    invite._state.db = connection.alias
+    return True
+
+
 @transaction.atomic(durable=True)
 def do_create_multiuse_invite_link(
     referred_by: UserProfile,
@@ -584,18 +650,21 @@ def do_create_multiuse_invite_link(
     welcome_message_custom_text: str | None = None,
 ) -> str:
     realm = referred_by.realm
-    invite = MultiuseInvite.objects.create(
+    invite = MultiuseInvite(
         realm=realm,
         referred_by=referred_by,
         include_realm_default_subscriptions=include_realm_default_subscriptions,
         welcome_message_custom_text=welcome_message_custom_text,
     )
-    if streams:
-        invite.streams.set(streams)
-    if user_groups:
-        invite.groups.set(user_groups)
-    invite.invited_as = invited_as
-    invite.save()
+    if not _try_write_multiuse_invitation(invite, invited_as, streams, user_groups):
+        # Match the routing of QuerySet.create() for the initial save.
+        invite.save(force_insert=True, using=router.db_for_write(MultiuseInvite))
+        if streams:
+            invite.streams.set(streams)
+        if user_groups:
+            invite.groups.set(user_groups)
+        invite.invited_as = invited_as
+        invite.save()
     notify_invites_changed(referred_by.realm, changed_invite_referrer=referred_by)
     return create_confirmation_link(
         invite, Confirmation.MULTIUSE_INVITE, validity_in_minutes=invite_expires_in_minutes

@@ -10593,6 +10593,16 @@ validates recipients and permissions, creates the confirmation and runs
 the existing email and notification flow. Custom routers, model save hooks
 and relationship hooks use Django. Unset the flag and restart Django to roll back.
 
+### Stage multi-use invitation writes
+
+Set `ZULIP_RUST_MULTIUSE_INVITATION_WRITE=1` on Django with the `python`
+extension exporting `MULTIUSE_INVITATION_WRITE_API`. Rust inserts the
+multi-use invitation and its channel and group relationships together
+within Django's transaction. Django creates the confirmation link and
+schedules the invitations-changed event. Model save hooks, relationship
+hooks, custom routers and other databases use Django. Unset the flag and
+restart Django to roll back.
+
 ### Stage invitation confirmation writes
 
 Set `ZULIP_RUST_INVITATION_CONFIRMATION_WRITE=1` on Django with the `python`

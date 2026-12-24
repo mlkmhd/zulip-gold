@@ -818,6 +818,38 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn insert_multiuse_invitation(
+        cursor: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyDict>,
+    ) -> PyResult<i64> {
+        cursor.call_method1(
+            "execute",
+            (
+                "WITH invitation AS (
+                    INSERT INTO zulip.zerver_multiuseinvite
+                        (realm_id, referred_by_id, invited_as, include_realm_default_subscriptions,
+                         welcome_message_custom_text, status)
+                    VALUES (%(realm)s, %(referred_by)s, %(role)s, %(include_defaults)s,
+                            %(welcome_text)s, %(status)s)
+                    RETURNING id
+                 ), channels AS (
+                    INSERT INTO zulip.zerver_multiuseinvite_streams (multiuseinvite_id, stream_id)
+                    SELECT DISTINCT invitation.id, channel_id
+                    FROM invitation CROSS JOIN unnest(%(streams)s::bigint[]) AS channel_id
+                 ), user_groups AS (
+                    INSERT INTO zulip.zerver_multiuseinvite_groups (multiuseinvite_id, namedusergroup_id)
+                    SELECT DISTINCT invitation.id, group_id
+                    FROM invitation CROSS JOIN unnest(%(groups)s::bigint[]) AS group_id
+                 )
+                 SELECT id FROM invitation",
+                fields,
+            ),
+        )?;
+        let (id,) = cursor.call_method0("fetchone")?.extract()?;
+        Ok(id)
+    }
+
+    #[pyfunction]
     fn insert_invitation_confirmation(
         cursor: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyTuple>,
@@ -1251,6 +1283,7 @@ mod _zulip_backend {
         module.add("INVITE_COUNT_READ_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
+        module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;
         module.add("SIGNUP_EMAIL_DOMAINS_API", 1)?;
         module.add("DESKTOP_DOWNLOAD_LINK_API", 1)?;
         module.add("OAUTH_AUTHORIZATION_QUERY_API", 1)?;

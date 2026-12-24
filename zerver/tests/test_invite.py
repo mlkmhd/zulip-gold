@@ -3219,6 +3219,40 @@ class MultiuseInviteTest(ZulipTestCase):
 
         mail.outbox.pop()
 
+    def test_native_multiuse_invitation_creates_link_with_options(self) -> None:
+        native_write = invites._write_multiuse_invitation
+        if native_write is None:
+            self.skipTest("Rust multi-use invitation writes are disabled")
+        owner = self.example_user("iago")
+        stream = get_stream("Rome", self.realm)
+        group = check_add_user_group(self.realm, "Welcome group", [], acting_user=owner)
+
+        with patch.object(invites, "_write_multiuse_invitation", wraps=native_write) as write:
+            link = do_create_multiuse_invite_link(
+                owner,
+                PreregistrationUser.INVITE_AS["GUEST_USER"],
+                60,
+                True,
+                streams=[stream],
+                user_groups=[group],
+                welcome_message_custom_text="Welcome to the organization.",
+            )
+            write.assert_called_once()
+
+        key = urlsplit(link).path.rstrip("/").rsplit("/", 1)[-1]
+        confirmation = Confirmation.objects.get(
+            confirmation_key=key, type=Confirmation.MULTIUSE_INVITE
+        )
+        invite = confirmation.content_object
+        assert isinstance(invite, MultiuseInvite)
+        self.assertEqual(invite.referred_by, owner)
+        self.assertEqual(invite.invited_as, PreregistrationUser.INVITE_AS["GUEST_USER"])
+        self.assertTrue(invite.include_realm_default_subscriptions)
+        self.assertEqual(invite.welcome_message_custom_text, "Welcome to the organization.")
+        self.assertEqual(list(invite.streams.all()), [stream])
+        self.assertEqual(list(invite.groups.all()), [group])
+        self.assertEqual(confirmation.expiry_date, confirmation.date_sent + timedelta(hours=1))
+
     def test_native_multiuse_signup_preserves_invitation_options(self) -> None:
         native_write = rust_signup._write_native
         if native_write is None:
