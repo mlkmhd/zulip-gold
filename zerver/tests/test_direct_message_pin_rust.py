@@ -183,6 +183,7 @@ class DirectMessagePinHTTPTest(ZulipTransactionTestCase, LiveServerTestCase):
             assert group.recipient is not None
             cleanup.callback(group.recipient.delete)
             cleanup.callback(group.delete)
+        assert group.recipient_id is not None
         rows = Subscription.objects.filter(recipient_id=group.recipient_id)
         own = rows.get(user_profile=owner)
         other = rows.get(user_profile=peer)
@@ -230,7 +231,7 @@ class DirectMessagePinHTTPTest(ZulipTransactionTestCase, LiveServerTestCase):
             def exercise(port: int, path: str, headers: dict[str, str]) -> list[tuple[int, object]]:
                 rows.filter(id=own.id).update(pin_to_top=False)
                 results = []
-                cases = (
+                cases: tuple[tuple[dict[str, str], int, bool, bool], ...] = (
                     ({}, 400, False, False),
                     ({"user_ids": "[true]", "pinned": "true"}, 400, False, False),
                     ({"user_ids": "[9223372036854775808]", "pinned": "true"}, 400, False, False),

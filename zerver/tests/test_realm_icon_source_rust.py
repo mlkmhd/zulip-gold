@@ -2,9 +2,11 @@ from itertools import product
 from unittest import TestCase
 from unittest.mock import patch
 
+from django.contrib.staticfiles.storage import staticfiles_storage
 from django.test import override_settings
 
 from zerver.lib import realm_icon
+from zerver.lib.avatar_hash import gravatar_hash
 from zerver.models import Realm
 
 
@@ -23,13 +25,13 @@ class RealmIconSourceRustTest(TestCase):
                         return_value="/uploads/icon.png?version=7",
                     ) as uploaded,
                     patch.object(
-                        realm_icon.staticfiles_storage, "url", return_value="/static/default.png"
+                        staticfiles_storage, "url", return_value="/static/default.png"
                     ) as static,
                 ):
                     if source == "U":
                         expected = "/uploads/icon.png?version=7"
                     elif gravatar:
-                        expected = f"https://secure.gravatar.com/avatar/{realm_icon.gravatar_hash('example')}?d=identicon"
+                        expected = f"https://secure.gravatar.com/avatar/{gravatar_hash('example')}?d=identicon"
                     elif default is not None:
                         expected = default
                     else:

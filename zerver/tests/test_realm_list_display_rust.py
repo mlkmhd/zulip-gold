@@ -5,8 +5,10 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from django.core.management import call_command
+from typing_extensions import override
 
 from zerver.management.commands import list_realms
+from zerver.models import Realm
 
 
 class RealmListDisplayTest(TestCase):
@@ -34,14 +36,14 @@ class RealmListDisplayTest(TestCase):
 
         output = StringIO()
         exit_code = None
-        with patch.object(list_realms.Realm.objects, "all", return_value=rows) as select:
+        with patch.object(Realm.objects, "all", return_value=rows) as select:
             with redirect_stdout(output):
                 try:
                     call_command(
                         "list_realms", all=all_fields, force_color=colors, no_color=not colors
                     )
                 except SystemExit as exc:
-                    self.assertIsInstance(exc.code, int)
+                    assert isinstance(exc.code, int)
                     exit_code = exc.code
             select.assert_called_once_with()
         return output.getvalue(), exit_code
@@ -94,6 +96,7 @@ class RealmListDisplayTest(TestCase):
 
     def test_setting_preserves_python_format_hooks(self) -> None:
         class Custom:
+            @override
             def __format__(self, spec: str) -> str:
                 return f"hook({spec})"
 

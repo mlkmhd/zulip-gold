@@ -16,6 +16,7 @@ from django.test import override_settings
 from typing_extensions import override
 
 from zerver.lib import native_thumbnail_status, thumbnail
+from zerver.lib.mime_types import INLINE_MIME_TYPES
 from zerver.lib.native_backend import supports_default_rust_backend
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import (
@@ -1577,7 +1578,7 @@ class ThumbnailStatusEndpointTest(ZulipTestCase):
                 )
                 self.assertEqual(thumbnail.needs_transcoded_format(attachment), expected)
                 computed = native_thumbnail_status.readiness_transcode_required(
-                    content_type, thumbnail.INLINE_MIME_TYPES
+                    content_type, INLINE_MIME_TYPES
                 )
                 self.assertEqual(computed, expected if callable(probe) and supported else None)
                 self.assertEqual(
@@ -1587,7 +1588,7 @@ class ThumbnailStatusEndpointTest(ZulipTestCase):
         with patch.object(native_thumbnail_status, "_backend", SimpleNamespace()):
             self.assertIsNone(
                 native_thumbnail_status.readiness_transcode_required(
-                    "image/tiff", thumbnail.INLINE_MIME_TYPES
+                    "image/tiff", INLINE_MIME_TYPES
                 )
             )
 
