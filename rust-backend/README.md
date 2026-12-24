@@ -10423,6 +10423,18 @@ session key. Custom stores, routers, model initialization hooks and
 asynchronous reads use Django's lookup. Unset the switch and restart
 Django to roll back.
 
+### Stage cached session database deletion
+
+Set `ZULIP_RUST_SESSION_DATABASE_DELETE=1` on Django with the `python`
+extension exporting `SESSION_DATABASE_DELETE_API`. On synchronous
+logout, session rotation and other single-session invalidations, Rust
+deletes the row by key from the default PostgreSQL connection. Django
+then invalidates the corresponding cache entry, including when the row
+was already absent. A database error leaves the cache entry untouched.
+Custom stores, routers, model initialization hooks, deletes that need
+Django's cascade or signal handling, and asynchronous deletes use
+Django's implementation. Unset the switch and restart Django to roll back.
+
 ### Stage delivery email writes
 
 Set `ZULIP_RUST_USER_EMAIL_WRITE=1` on Django with the `python` extension

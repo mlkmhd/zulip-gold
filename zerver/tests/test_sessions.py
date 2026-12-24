@@ -7,6 +7,8 @@ import time_machine
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.cached_db import SessionStore as DjangoSessionStore
 from django.contrib.sessions.models import Session
+from django.db import DatabaseError
+from django.db.models.signals import pre_delete
 from django.test import SimpleTestCase, TransactionTestCase
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
@@ -186,6 +188,68 @@ class TestCachedSessionDatabaseRead(TransactionTestCase):
 
         self.assertTrue(Session.objects.filter(session_key=key).exists())
         self.assertIsNone(source._cache.get(source.cache_key))
+
+
+@skipUnless(
+    safe_session_cached_db._delete_session_native is not None,
+    "Rust session database delete is disabled",
+)
+class TestCachedSessionDatabaseDelete(TransactionTestCase):
+    def test_native_delete_and_cache_invalidation(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        store["value"] = "فارسی"
+        store.save()
+        self.addCleanup(store.delete)
+        key = store.session_key
+        assert key is not None
+        cache_key = store.cache_key
+
+        with mock.patch.object(
+            safe_session_cached_db,
+            "_delete_session_native",
+            wraps=safe_session_cached_db._delete_session_native,
+        ) as delete:
+            safe_session_cached_db.SessionStore().delete()
+            delete.assert_not_called()
+            safe_session_cached_db.SessionStore().delete(key)
+            delete.assert_called_once()
+            self.assertFalse(Session.objects.filter(session_key=key).exists())
+            self.assertIsNone(store._cache.get(cache_key))
+
+            store._cache.set(cache_key, {"value": "stale"})
+            store.delete()
+            self.assertIsNone(store._cache.get(cache_key))
+            self.assertEqual(delete.call_count, 2)
+
+    def test_native_failure_preserves_cache_and_delete_signal_uses_django(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        store["value"] = "existing"
+        store.save()
+        self.addCleanup(store.delete)
+        key = store.session_key
+        assert key is not None
+
+        with (
+            mock.patch.object(
+                safe_session_cached_db, "_delete_session_native", side_effect=DatabaseError
+            ),
+            self.assertRaises(DatabaseError),
+        ):
+            store.delete()
+        self.assertTrue(Session.objects.filter(session_key=key).exists())
+        self.assertEqual(store._cache.get(store.cache_key), {"value": "existing"})
+
+        listener = mock.Mock()
+        pre_delete.connect(listener, sender=Session)
+        try:
+            with mock.patch.object(safe_session_cached_db, "_delete_session_native") as delete:
+                store.delete()
+                delete.assert_not_called()
+        finally:
+            pre_delete.disconnect(listener, sender=Session)
+        listener.assert_called_once()
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        self.assertIsNone(store._cache.get(store.cache_key))
 
 
 class TestSessions(ZulipTestCase):

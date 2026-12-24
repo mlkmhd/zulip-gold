@@ -20,6 +20,7 @@ from django.db import (
     transaction,
 )
 from django.db.backends.utils import CursorWrapper
+from django.db.models.deletion import Collector
 from django.db.models.signals import post_init, post_save, pre_init, pre_save
 from django.db.transaction import get_connection
 from django.utils.timezone import now as timezone_now
@@ -41,6 +42,7 @@ _native_flag = "ZULIP_RUST_SESSION_ENCODING"
 _decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
+_database_delete_flag = "ZULIP_RUST_SESSION_DATABASE_DELETE"
 _native_backend = (
     load_native_contract(_native_flag, "SESSION_ENCODING_API")
     if environ.get(_native_flag) == "1"
@@ -79,6 +81,16 @@ _load_session_native: (
 ) = (
     getattr(_database_read_backend, "load_django_session", None)
     if getattr(_database_read_backend, "SESSION_DATABASE_READ_API", None) == 1
+    else None
+)
+_database_delete_backend = (
+    load_native_contract(_database_delete_flag, "SESSION_DATABASE_DELETE_API")
+    if environ.get(_database_delete_flag) == "1"
+    else None
+)
+_delete_session_native: Callable[[CursorWrapper, str], None] | None = (
+    getattr(_database_delete_backend, "delete_django_session", None)
+    if getattr(_database_delete_backend, "SESSION_DATABASE_DELETE_API", None) == 1
     else None
 )
 logger = logging.getLogger("django.contrib.sessions")
@@ -213,4 +225,27 @@ class SessionStore(CachedDbSessionStore):
     @override
     def delete(self, session_key: str | None = None) -> None:
         assert not get_connection().in_atomic_block
-        super().delete(session_key)
+        key = self.session_key if session_key is None else session_key
+        delete_native = _delete_session_native
+        if (
+            delete_native is None
+            or type(self) is not SessionStore
+            or type(key) is not str
+            or router.routers
+            or self.model is not CachedDbSessionStore.get_model_class()
+            or pre_init.has_listeners(self.model)
+            or post_init.has_listeners(self.model)
+            or not Collector(using=DEFAULT_DB_ALIAS).can_fast_delete(
+                self.model._default_manager.all()
+            )
+        ):
+            super().delete(session_key)
+            return
+
+        connection = connections[DEFAULT_DB_ALIAS]
+        if connection.vendor != "postgresql" or not connection.get_autocommit():
+            super().delete(session_key)
+            return
+        with connection.cursor() as cursor:
+            delete_native(cursor, key)
+        self._cache.delete(self.cache_key_prefix + key)
