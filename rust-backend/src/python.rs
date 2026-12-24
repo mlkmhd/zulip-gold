@@ -1058,6 +1058,26 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn increment_invite_count(
+        cursor: &Bound<'_, PyAny>,
+        realm_id: i32,
+        property: &str,
+        end_time: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        cursor.call_method1(
+            "execute",
+            (
+                "INSERT INTO zulip.analytics_realmcount (realm_id, property, subgroup, end_time, value)
+                 VALUES (%s, %s, NULL, %s, 1)
+                 ON CONFLICT (property, end_time, realm_id) WHERE subgroup IS NULL
+                 DO UPDATE SET value = analytics_realmcount.value + EXCLUDED.value",
+                (realm_id, property, end_time),
+            ),
+        )?;
+        Ok(())
+    }
+
+    #[pyfunction]
     fn count_realm_invites<'py>(
         cursor: &Bound<'py, PyAny>,
         realm_id: i32,
@@ -1350,6 +1370,7 @@ mod _zulip_backend {
         module.add("EXISTING_EMAIL_READ_API", 1)?;
         module.add("EXISTING_EMAIL_BATCH_READ_API", 1)?;
         module.add("INVITE_COUNT_READ_API", 1)?;
+        module.add("INVITE_COUNT_WRITE_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;
         module.add("MULTIUSE_INVITATION_WRITE_API", 1)?;

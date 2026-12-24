@@ -17,7 +17,7 @@ from django.utils.timezone import now as timezone_now
 from django.utils.translation import gettext as _
 from zxcvbn import zxcvbn
 
-from analytics.lib.counts import COUNT_STATS, do_increment_logging_stat
+from analytics.lib.counts import COUNT_STATS, CountStat, do_increment_logging_stat
 from analytics.models import RealmCount
 from confirmation import settings as confirmation_settings
 from confirmation.models import (
@@ -37,7 +37,7 @@ from zerver.lib.invites import notify_invites_changed
 from zerver.lib.native_backend import is_exact_runtime_type, load_native_contract
 from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.send_email import FromAddress, clear_scheduled_invitation_emails, send_future_email
-from zerver.lib.timestamp import datetime_to_timestamp
+from zerver.lib.timestamp import ceiling_to_day, datetime_to_timestamp
 from zerver.lib.types import Invitee
 from zerver.lib.utils import assert_is_not_none
 from zerver.models import (
@@ -68,6 +68,18 @@ _recent_realm_invite_count: Callable[[CursorWrapper, int, datetime], int] | None
 _recent_new_realm_invite_count: Callable[[CursorWrapper, datetime, int, datetime], int] | None = (
     getattr(_invite_count_backend, "count_new_realm_invites", None)
     if getattr(_invite_count_backend, _invite_count_contract, None) == 1
+    else None
+)
+_invite_count_write_flag = "ZULIP_RUST_INVITE_COUNT_WRITE"
+_invite_count_write_contract = "INVITE_COUNT_WRITE_API"
+_invite_count_write_backend = (
+    load_native_contract(_invite_count_write_flag, _invite_count_write_contract)
+    if environ.get(_invite_count_write_flag) == "1"
+    else None
+)
+_increment_invite_count: Callable[[CursorWrapper, int, str, datetime], None] | None = (
+    getattr(_invite_count_write_backend, "increment_invite_count", None)
+    if getattr(_invite_count_write_backend, _invite_count_write_contract, None) == 1
     else None
 )
 _preregistration_write_flag = "ZULIP_RUST_INVITATION_PREREGISTRATION_WRITE"
@@ -830,6 +842,31 @@ def do_revoke_multi_use_invite(
     notify_invites_changed(realm, changed_invite_referrer=multiuse_invite.referred_by)
 
 
+def _record_invitation_send(realm: Realm, event_time: datetime) -> None:
+    stat = COUNT_STATS["invites_sent::day"]
+    if (
+        _increment_invite_count is not None
+        and is_exact_runtime_type(realm, Realm)
+        and realm.id is not None
+        and not router.routers
+        and stat.data_collector.output_table is RealmCount
+        and stat.frequency == CountStat.DAY
+    ):
+        # Match the default connection used by do_increment_logging_stat.
+        connection = connections["default"]
+        if (
+            connection.vendor == "postgresql"
+            and connection.in_atomic_block
+            and realm._state.db == connection.alias
+        ):
+            end_time = ceiling_to_day(event_time)
+            with connection.cursor() as cursor:
+                _increment_invite_count(cursor, realm.id, stat.property, end_time)
+            return
+
+    do_increment_logging_stat(realm, stat, None, event_time)
+
+
 @transaction.atomic(savepoint=False)
 def do_send_user_invite_email(
     prereg_user: PreregistrationUser,
@@ -846,7 +883,7 @@ def do_send_user_invite_email(
 
     if event_time is None:
         event_time = prereg_user.invited_at
-    do_increment_logging_stat(realm, COUNT_STATS["invites_sent::day"], None, event_time)
+    _record_invitation_send(realm, event_time)
 
     if confirmation is None:
         confirmation = prereg_user.confirmation.get()

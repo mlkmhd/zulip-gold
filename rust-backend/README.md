@@ -10634,6 +10634,15 @@ returns the saved confirmation object to the existing email and link flows.
 Custom routers, confirmation model hooks and other databases use Django.
 Unset the flag and restart Django to roll back.
 
+### Stage invitation send counts
+
+Set `ZULIP_RUST_INVITE_COUNT_WRITE=1` on Django with the `python` extension
+exporting `INVITE_COUNT_WRITE_API`. Rust increments the analytics count for
+an initial send or resend on the existing Django transaction. Django
+checks the invitation limit and supplies the same UTC day boundary. The
+confirmation expiry and reminder scheduling use the existing behavior.
+Unset the flag and restart Django to roll back.
+
 ### Stage invitation count reads
 
 Set `ZULIP_RUST_INVITE_COUNT_READ=1` on Django with the `python` extension

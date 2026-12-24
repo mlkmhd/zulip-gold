@@ -3028,6 +3028,36 @@ class InvitationsTestCase(InviteUserBase):
 
         self.check_sent_emails([invitee])
 
+    def test_native_invite_send_counts_preserve_daily_boundary(self) -> None:
+        native_write = invites._increment_invite_count
+        if native_write is None:
+            self.skipTest("Rust invitation count writes are disabled")
+        self.login("iago")
+        invitee = self.nonreg_email("alice")
+        midnight = timezone_now().replace(hour=0, minute=0, second=0, microsecond=0)
+        realm = get_realm("zulip")
+
+        with patch.object(invites, "_increment_invite_count", wraps=native_write) as write:
+            with time_machine.travel(midnight, tick=False):
+                self.assert_json_success(self.invite(invitee, ["Denmark"]))
+            preregistration = PreregistrationUser.objects.get(email=invitee)
+            initial_expiry = preregistration.confirmation.get().expiry_date
+            with (
+                time_machine.travel(midnight + timedelta(microseconds=1), tick=False),
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = self.client_post(f"/json/invites/{preregistration.id}/resend")
+                self.assert_json_success(response)
+            self.assertEqual(write.call_count, 2)
+
+        counts = RealmCount.objects.filter(realm=realm, property="invites_sent::day", subgroup=None)
+        self.assertCountEqual(
+            counts.values_list("end_time", "value"),
+            [(midnight, 1), (midnight + timedelta(days=1), 1)],
+        )
+        self.assertEqual(preregistration.confirmation.get().expiry_date, initial_expiry)
+        self.check_sent_emails([invitee, invitee])
+
     def test_successful_member_resend_invitation(self) -> None:
         """A POST call from member a account to /json/invites/<ID>/resend
         should send an invitation reminder email and delete any
