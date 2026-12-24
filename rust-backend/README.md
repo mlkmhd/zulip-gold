@@ -10290,6 +10290,18 @@ account that supplies the delivery language when the address matches more
 than one organization. Custom database routers use the Django query.
 Unset the flag and restart Django to roll back.
 
+### Stage email-change and organization reactivation confirmation lookups
+
+Set `ZULIP_RUST_ACCOUNT_CONFIRMATION_READ=1` on Django with the `python`
+extension exporting `SIGNUP_CONFIRMATION_READ_API`. Rust reads confirmation
+metadata from PostgreSQL for `/accounts/confirm_new_email/` and `/reactivate/`
+and their link-preview routes. Django loads the matched object, checks expiry
+and status, marks a submitted link as used, and applies the email or
+organization change. Requests with custom database routers, malformed or
+ambiguous keys, or several confirmation types use the Django lookup.
+Unset the flag and restart Django to roll back. Signup lookups have their own
+switch.
+
 ### Stage initial account membership and audit writes
 
 Set `ZULIP_RUST_ACCOUNT_CREATION_WRITE=1` on Django with the `python`

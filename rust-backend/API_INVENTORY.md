@@ -47,6 +47,7 @@
 [تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
 [ثبت درخواست و پیوند تأیید حساب یا سازمان](README.md#stage-signup-confirmation-writes)،
 [خواندن پیوندهای ثبت‌نام، دعوت و ساخت سازمان](README.md#stage-signup-confirmation-lookups)،
+[خواندن پیوندهای تغییر ایمیل و فعال‌سازی دوبارهٔ سازمان](README.md#stage-email-change-and-organization-reactivation-confirmation-lookups)،
 [یافتن حساب‌ها در `/accounts/find/`](README.md#stage-account-discovery-lookups)،
 [عضویت و ممیزی اولیه هنگام ساخت حساب](README.md#stage-initial-account-membership-and-audit-writes)،
 [درج پروفایل هنگام ساخت حساب](README.md#stage-initial-account-profile-inserts)،

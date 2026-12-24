@@ -1,6 +1,7 @@
 from datetime import timedelta
 from email.headerregistry import Address
 from typing import Any
+from unittest.mock import patch
 
 import orjson
 import time_machine
@@ -10,6 +11,7 @@ from django.http import HttpRequest
 from django.utils.html import escape
 from django.utils.timezone import now
 
+from confirmation import models as confirmation_models
 from confirmation.models import (
     Confirmation,
     confirmation_url,
@@ -139,6 +141,32 @@ class EmailChangeTestCase(ZulipTestCase):
 
         response = self.use_email_change_confirmation_link(activation_url)
         self.assertEqual(response.status_code, 404)
+
+    def test_native_confirmation_read_preserves_email_change(self) -> None:
+        native_read = confirmation_models._account_read_native
+        if native_read is None:
+            self.skipTest("Rust account confirmation reads are disabled")
+
+        user = self.example_user("hamlet")
+        self.login_user(user)
+        new_email = "hamlet-new@zulip.com"
+        url = self.generate_email_change_link(new_email)
+        with patch.object(confirmation_models, "_account_read_native", None):
+            reference = self.client_get(url)
+        with patch.object(confirmation_models, "_account_read_native", wraps=native_read) as read:
+            preview = self.client_get(url)
+            result = self.use_email_change_confirmation_link(url)
+            reused = self.use_email_change_confirmation_link(url)
+
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(reference.status_code, 200)
+        self.assert_in_success_response(["Confirming your email address"], preview)
+        self.assertEqual(result.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.delivery_email, new_email)
+        self.assertEqual(EmailChangeStatus.objects.get(user_profile=user).status, STATUS_USED)
+        self.assertEqual(reused.status_code, 404)
+        self.assert_in_response("The confirmation link has expired or been deactivated.", reused)
 
     def test_change_email_revokes(self) -> None:
         user_profile = self.example_user("hamlet")

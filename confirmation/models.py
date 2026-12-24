@@ -99,6 +99,9 @@ def load_confirmation_reader(flag: str) -> NativeConfirmationReader | None:
     return getattr(module, "read_signup_confirmation", None)
 
 
+_account_read_native = load_confirmation_reader("ZULIP_RUST_ACCOUNT_CONFIRMATION_READ")
+
+
 def try_read_native_confirmation(
     read_native: NativeConfirmationReader | None,
     key: str,
@@ -172,22 +175,35 @@ def get_object_from_key(
     # Confirmation keys used to be 40 characters
     if len(confirmation_key) not in (24, 40):
         raise ConfirmationKeyError(ConfirmationKeyError.WRONG_LENGTH)
-    try:
-        confirmation = Confirmation.objects.get(
-            confirmation_key=confirmation_key, type__in=confirmation_types
-        )
-    except Confirmation.DoesNotExist:
-        raise ConfirmationKeyError(ConfirmationKeyError.DOES_NOT_EXIST)
-    _check_confirmation_expiry(confirmation.expiry_date)
-    obj = confirmation.content_object
-    assert obj is not None
+    lookup = None
+    if _account_read_native is not None and len(confirmation_types) == 1:
+        confirmation_type = confirmation_types[0]
+        model = _ACCOUNT_CONFIRMATION_MODELS.get(confirmation_type)
+        if model is not None:
+            lookup = try_read_native_confirmation(
+                _account_read_native, confirmation_key, {confirmation_type: model}
+            )
+
+    if lookup is None:
+        try:
+            confirmation = Confirmation.objects.get(
+                confirmation_key=confirmation_key, type__in=confirmation_types
+            )
+        except Confirmation.DoesNotExist:
+            raise ConfirmationKeyError(ConfirmationKeyError.DOES_NOT_EXIST)
+        _check_confirmation_expiry(confirmation.expiry_date)
+        obj = confirmation.content_object
+        assert obj is not None
+        confirmation_type = confirmation.type
+    else:
+        obj, confirmation_type = lookup
 
     check_confirmation_status(obj, allow_used=allow_used)
 
     if mark_object_used:
         # MultiuseInvite objects do not use the STATUS_USED status, since they are
         # intended to be used more than once.
-        assert confirmation.type != Confirmation.MULTIUSE_INVITE
+        assert confirmation_type != Confirmation.MULTIUSE_INVITE
         assert hasattr(obj, "status")
         obj.status = getattr(settings, "STATUS_USED", 1)
         obj.save(update_fields=["status"])
@@ -313,6 +329,12 @@ class Confirmation(models.Model):
     @override
     def __str__(self) -> str:
         return f"{self.content_object!r}"
+
+
+_ACCOUNT_CONFIRMATION_MODELS: dict[int, type[EmailChangeStatus | RealmReactivationStatus]] = {
+    Confirmation.EMAIL_CHANGE: EmailChangeStatus,
+    Confirmation.REALM_REACTIVATION: RealmReactivationStatus,
+}
 
 
 class ConfirmationType:
