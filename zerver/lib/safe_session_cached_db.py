@@ -6,6 +6,7 @@ from os import environ
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
+from django.contrib.sessions.backends import base as session_base
 from django.contrib.sessions.backends.base import CreateError, UpdateError
 from django.contrib.sessions.backends.cached_db import SessionStore as DjangoCachedDbSessionStore
 from django.contrib.sessions.serializers import JSONSerializer
@@ -43,6 +44,7 @@ _decoding_flag = "ZULIP_RUST_SESSION_DECODING"
 _persistence_flag = "ZULIP_RUST_SESSION_PERSISTENCE"
 _database_read_flag = "ZULIP_RUST_SESSION_DATABASE_READ"
 _database_delete_flag = "ZULIP_RUST_SESSION_DATABASE_DELETE"
+_reserve_session_key = environ.get("ZULIP_RUST_SESSION_KEY_RESERVATION") == "1"
 _native_backend = (
     load_native_contract(_native_flag, "SESSION_ENCODING_API")
     if environ.get(_native_flag) == "1"
@@ -177,6 +179,32 @@ class SessionStore(CachedDbSessionStore):
         )
 
     @override
+    def create(self) -> None:
+        if (
+            not _reserve_session_key
+            or _save_session_native is None
+            or not self._can_save_native()
+            or router.routers
+            or not connections[DEFAULT_DB_ALIAS].get_autocommit()
+        ):
+            super().create()
+            return
+
+        # A cache-only key is still occupied. PostgreSQL reserves candidates
+        # atomically when the create-only save inserts the session row.
+        while True:
+            key = session_base.get_random_string(32, session_base.VALID_KEY_CHARS)
+            if self.cache_key_prefix + key in self._cache:
+                continue
+            self._session_key = key
+            try:
+                self.save(must_create=True)
+            except CreateError:
+                continue
+            self.modified = True
+            return
+
+    @override
     def save(self, must_create: bool = False) -> None:
         assert not get_connection().in_atomic_block
         if not self._save_native(must_create):
@@ -187,16 +215,18 @@ class SessionStore(CachedDbSessionStore):
         except Exception:
             logger.exception("Error saving to cache (%s)", self._cache)
 
+    def _can_save_native(self) -> bool:
+        return (
+            type(self) is SessionStore
+            and connections[DEFAULT_DB_ALIAS].vendor == "postgresql"
+            and self.model is CachedDbSessionStore.get_model_class()
+            and not pre_save.has_listeners(self.model)
+            and not post_save.has_listeners(self.model)
+        )
+
     def _save_native(self, must_create: bool) -> bool:
         save_native = _save_session_native
-        if (
-            save_native is None
-            or type(self) is not SessionStore
-            or connections[DEFAULT_DB_ALIAS].vendor != "postgresql"
-            or self.model is not CachedDbSessionStore.get_model_class()
-            or pre_save.has_listeners(self.model)
-            or post_save.has_listeners(self.model)
-        ):
+        if save_native is None or not self._can_save_native():
             return False
         if self.session_key is None:
             self.create()

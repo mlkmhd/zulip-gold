@@ -106,6 +106,7 @@
 [خواندن نشست امضاشده در موتور کش‌شدهٔ Django](README.md#stage-cached-session-decoding)،
 [خواندن نشست از PostgreSQL هنگام نبودن در کش](README.md#stage-cached-session-database-reads)،
 [ثبت و به‌روزرسانی نشست مرورگر](README.md#stage-cached-session-persistence)،
+[رزرو کلید هنگام ایجاد یا چرخش نشست](README.md#stage-cached-session-key-reservation)،
 [ساخت پاسخ SCIM](README.md#stage-scim-resource-responses)،
 [خواندن مستقیم و صفحه‌بندی فهرست کاربران و گروه‌های SCIM](README.md#stage-individual-scim-reads)،
 [ساخت مستقیم حساب‌های عضو در SCIM](README.md#stage-scim-user-creation)،

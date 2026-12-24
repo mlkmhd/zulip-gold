@@ -118,6 +118,47 @@ class TestCachedSessionPersistence(TransactionTestCase):
         store._cache.delete(store.cache_key)
         self.assertEqual(DjangoSessionStore(store.session_key)["value"], "second")
 
+    def test_native_key_reservation_retries_database_and_cache_collisions(self) -> None:
+        store = safe_session_cached_db.SessionStore()
+        store["value"] = "retain on rotation"
+        store.save()
+        self.addCleanup(store.delete)
+        old_key = store.session_key
+        cache_only, expired, available = "c" * 32, "d" * 32, "e" * 32
+        cached_key = store.cache_key_prefix + cache_only
+        store._cache.set(cached_key, {"value": "cache only"})
+        self.addCleanup(store._cache.delete, cached_key)
+        Session.objects.create(
+            session_key=expired,
+            session_data="preserve expired row",
+            expire_date=timezone_now() - timedelta(days=1),
+        )
+
+        with (
+            mock.patch.object(safe_session_cached_db, "_reserve_session_key", True),
+            mock.patch(
+                "django.contrib.sessions.backends.base.get_random_string",
+                side_effect=[cache_only, expired, available],
+            ),
+            mock.patch.object(store, "exists", wraps=store.exists) as exists,
+            mock.patch.object(
+                safe_session_cached_db,
+                "_save_session_native",
+                wraps=safe_session_cached_db._save_session_native,
+            ) as save,
+        ):
+            store.cycle_key()
+            exists.assert_not_called()
+            self.assertEqual([call.args[1] for call in save.call_args_list], [expired, available])
+
+        self.assertEqual(store.session_key, available)
+        self.assertFalse(Session.objects.filter(session_key=old_key).exists())
+        self.assertEqual(
+            Session.objects.get(session_key=expired).session_data, "preserve expired row"
+        )
+        self.assertEqual(store._cache.get(cached_key), {"value": "cache only"})
+        self.assertEqual(DjangoSessionStore(available)["value"], "retain on rotation")
+
     def test_failed_write_does_not_change_cache(self) -> None:
         store = safe_session_cached_db.SessionStore()
         store["value"] = "existing"

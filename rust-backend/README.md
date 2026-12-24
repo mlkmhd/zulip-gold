@@ -10649,6 +10649,18 @@ asynchronous saves follow Django's implementation.
 Use the persistence and encoding switches independently. Unset the
 persistence switch and restart Django to roll back.
 
+### Stage cached session key reservation
+
+Set `ZULIP_RUST_SESSION_KEY_RESERVATION=1` together with
+`ZULIP_RUST_SESSION_PERSISTENCE=1`. For synchronous creation and rotation,
+Django generates candidates and checks the session cache. The existing
+Rust persistence insert reserves each candidate in PostgreSQL and a key
+collision retries with a fresh candidate. This saves the separate database
+existence check. Rotation continues to write the replacement before deleting
+the old session. Custom stores, routers and save hooks use Django's
+reservation path. Unset the reservation switch and restart Django to roll
+back while retaining the other session switches.
+
 ### Stage cached session decoding
 
 Set `ZULIP_RUST_SESSION_DECODING=1` on Django with the `python` extension
