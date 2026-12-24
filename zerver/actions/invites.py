@@ -544,6 +544,20 @@ _invitation_list_backend = load_native_contract(
 _assemble_prepared_invitation_list = getattr(
     _invitation_list_backend, "assemble_prepared_invitation_list", None
 )
+_email_invite_list_flag = "ZULIP_RUST_EMAIL_INVITATION_LIST_READ"
+_email_invite_list_contract = "EMAIL_INVITATION_LIST_READ_API"
+_email_invite_list_backend = (
+    load_native_contract(_email_invite_list_flag, _email_invite_list_contract)
+    if environ.get(_email_invite_list_flag) == "1"
+    else None
+)
+_read_email_invitation_expiries: (
+    Callable[[CursorWrapper, int, list[int], list[int]], dict[int, datetime | None]] | None
+) = (
+    getattr(_email_invite_list_backend, "read_email_invitation_expiries", None)
+    if getattr(_email_invite_list_backend, _email_invite_list_contract, None) == 1
+    else None
+)
 _multiuse_list_flag = "ZULIP_RUST_MULTIUSE_INVITATION_LIST_READ"
 _multiuse_list_contract = "MULTIUSE_INVITATION_LIST_READ_API"
 _multiuse_list_backend = (
@@ -572,6 +586,39 @@ def _assemble_invitation_list(
         if result is not None:
             return result
     return [asdict(invite) for invite in invites]
+
+
+def _email_invitation_expiries(
+    invitees: list[PreregistrationUser],
+) -> dict[int, datetime | None]:
+    if (
+        _read_email_invitation_expiries is None
+        or not invitees
+        or router.routers
+        or any(
+            signal.has_listeners(model)
+            for model in (Confirmation, PreregistrationUser, UserProfile)
+            for signal in (pre_init, post_init)
+        )
+    ):
+        return {}
+    database = router.db_for_read(Confirmation)
+    connection = connections[database]
+    if connection.vendor != "postgresql" or any(
+        invitee._state.db != database for invitee in invitees
+    ):
+        return {}
+
+    referrers = {
+        invitee.id: invitee.referred_by_id
+        for invitee in invitees
+        if invitee.referred_by_id is not None
+    }
+    content_type = ContentType.objects.db_manager(database).get_for_model(PreregistrationUser)
+    with connection.cursor() as cursor:
+        return _read_email_invitation_expiries(
+            cursor, content_type.id, list(referrers), list(referrers.values())
+        )
 
 
 def _multiuse_invitation_details(
@@ -617,14 +664,23 @@ def do_get_invites_controlled_by_user(user_profile: UserProfile) -> list[dict[st
 
     invites: list[PreregistrationInviteData | MultiuseInviteData] = []
 
-    for invitee in prereg_users:
-        assert invitee.referred_by is not None
+    email_invitees = list(prereg_users)
+    expiry_dates = _email_invitation_expiries(email_invitees)
+    for invitee in email_invitees:
+        referrer_id = invitee.referred_by_id
+        if referrer_id is None or invitee.id not in expiry_dates:
+            assert invitee.referred_by is not None
+            referrer_id = invitee.referred_by.id
+            expiry_date = get_invitation_expiry_date(invitee.confirmation.get())
+        else:
+            expiry = expiry_dates[invitee.id]
+            expiry_date = None if expiry is None else datetime_to_timestamp(expiry)
         invites.append(
             PreregistrationInviteData(
                 email=invitee.email,
-                invited_by_user_id=invitee.referred_by.id,
+                invited_by_user_id=referrer_id,
                 invited=datetime_to_timestamp(invitee.invited_at),
-                expiry_date=get_invitation_expiry_date(invitee.confirmation.get()),
+                expiry_date=expiry_date,
                 id=invitee.id,
                 invited_as=invitee.invited_as,
                 is_multiuse=False,

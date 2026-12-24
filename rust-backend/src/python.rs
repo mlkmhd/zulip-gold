@@ -1094,6 +1094,29 @@ mod _zulip_backend {
     }
 
     #[pyfunction]
+    fn read_email_invitation_expiries(
+        cursor: &Bound<'_, PyAny>,
+        content_type_id: i32,
+        invitation_ids: &Bound<'_, PyList>,
+        referrer_ids: &Bound<'_, PyList>,
+    ) -> PyResult<HashMap<i64, Py<PyAny>>> {
+        cursor.call_method1(
+            "execute",
+            (
+                "SELECT requested.id, MIN(c.expiry_date)
+                 FROM unnest(%s::bigint[], %s::integer[]) AS requested(id, referrer_id)
+                 JOIN zulip.zerver_userprofile AS u ON u.id = requested.referrer_id
+                 JOIN zulip.confirmation_confirmation AS c
+                   ON c.object_id = requested.id AND c.content_type_id = %s
+                 GROUP BY requested.id HAVING COUNT(*) = 1",
+                (invitation_ids, referrer_ids, content_type_id),
+            ),
+        )?;
+        let rows: Vec<(i64, Py<PyAny>)> = cursor.call_method0("fetchall")?.extract()?;
+        Ok(rows.into_iter().collect())
+    }
+
+    #[pyfunction]
     fn read_multiuse_invitation_details(
         cursor: &Bound<'_, PyAny>,
         invitation_ids: &Bound<'_, PyList>,
@@ -1429,6 +1452,7 @@ mod _zulip_backend {
         module.add("INVITE_COUNT_WRITE_API", 1)?;
         module.add("INVITATION_AUDIENCE_READ_API", 1)?;
         module.add("DEACTIVATED_USER_INVITATION_EXPIRY_API", 1)?;
+        module.add("EMAIL_INVITATION_LIST_READ_API", 1)?;
         module.add("MULTIUSE_INVITATION_LIST_READ_API", 1)?;
         module.add("INVITATION_CONFIRMATION_WRITE_API", 1)?;
         module.add("INVITATION_PREREGISTRATION_WRITE_API", 1)?;

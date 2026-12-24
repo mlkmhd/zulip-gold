@@ -10664,6 +10664,16 @@ Django builds the links using the existing confirmation URLs. Custom routers,
 model initialization hooks and other databases use the existing ORM path.
 Unset the flag and restart Django to roll back.
 
+### Stage email invitation list reads in Django
+
+Set `ZULIP_RUST_EMAIL_INVITATION_LIST_READ=1` on Django with the `python`
+extension exporting `EMAIL_INVITATION_LIST_READ_API`. Django selects the
+email invitations in their existing order. Rust reads the expiry dates for
+the selected invitations with an existing inviter and exactly one confirmation.
+Rows with missing or duplicate confirmations use Django's per-invitation
+lookups. Custom routers, model initialization hooks and other databases also
+use the ORM. Unset the flag and restart Django to roll back.
+
 ### Stage invitation send counts
 
 Set `ZULIP_RUST_INVITE_COUNT_WRITE=1` on Django with the `python` extension

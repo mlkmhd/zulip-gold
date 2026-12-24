@@ -2549,9 +2549,25 @@ class InvitationsTestCase(InviteUserBase):
             with self.subTest(viewer=viewer):
                 result = do_get_invites_controlled_by_user(viewer)
                 self.assert_length(result, count)
-                if invites._read_multiuse_invitation_details is not None:
-                    with patch.object(invites, "_read_multiuse_invitation_details", None):
-                        self.assertEqual(result, do_get_invites_controlled_by_user(viewer))
+                with patch.multiple(
+                    invites,
+                    _read_email_invitation_expiries=None,
+                    _read_multiuse_invitation_details=None,
+                ):
+                    self.assertEqual(result, do_get_invites_controlled_by_user(viewer))
+
+    def test_get_email_invitation_with_missing_or_duplicate_confirmation(self) -> None:
+        referrer = self.example_user("hamlet")
+        preregistration = PreregistrationUser.objects.create(
+            email="new-user@example.com", realm=referrer.realm, referred_by=referrer
+        )
+        with self.assertRaises(Confirmation.DoesNotExist):
+            do_get_invites_controlled_by_user(referrer)
+
+        for _ in range(2):
+            create_confirmation_link(preregistration, Confirmation.INVITATION)
+        with self.assertRaises(Confirmation.MultipleObjectsReturned):
+            do_get_invites_controlled_by_user(referrer)
 
     def test_successful_get_open_invitations(self) -> None:
         """
