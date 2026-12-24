@@ -53,6 +53,7 @@
 [ثبت شمارندهٔ ارسال دعوت](README.md#stage-invitation-send-counts)،
 [خواندن گیرندگان اعلان دعوت](README.md#stage-invitation-notification-audience-reads)،
 [تغییرمسیر اعلان غیرفعال‌سازی برای سازمان فعال](README.md#stage-the-active-organization-deactivation-notice-redirect)،
+[تغییرمسیر صفحه‌های معرفی وابسته به استقرار](README.md#stage-deployment-specific-landing-redirects)،
 [خواندن فهرست دعوت‌های چندبارمصرف](README.md#stage-reusable-invitation-list-reads-in-django)،
 [خواندن فهرست دعوت‌های ایمیلی](README.md#stage-email-invitation-list-reads-in-django)،
 [ثبت رکورد تأیید دعوت](README.md#stage-invitation-confirmation-writes)،

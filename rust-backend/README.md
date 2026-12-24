@@ -10088,6 +10088,22 @@ Django serves the documentation articles and handles session-bearing
 requests. Add new paths to the staging map when routing them through Rust.
 Remove both nginx includes to roll back.
 
+### Stage deployment-specific landing redirects
+
+Set `ZULIP_RUST_DEPLOYMENT_REDIRECT_ORIGIN` to the canonical HTTPS origin
+of the isolated deployment. Set `ZULIP_RUST_DEPLOYMENT_REDIRECT_MODE`
+to `corporate` where the corporate landing pages are installed, or to
+`self-hosted` where Django redirects `/apps/` to `https://zulip.com/apps/`.
+Include `deployment-redirects-map.conf` and `deployment-redirects-routes.conf`
+and set the same host in the map. Enable these includes on a host where Django
+resolves these paths to the built-in redirects.
+
+The listener serves anonymous GET and HEAD requests on literal paths for
+the selected deployment. It uses the same fixed destinations as Django and
+discards the incoming query string. Localized URLs, authenticated requests
+and routes outside the selected deployment use Django. Remove both nginx
+includes to roll back routing.
+
 ### Stage desktop app download links
 
 Set `ZULIP_RUST_DESKTOP_DOWNLOAD_LINK=1` on Django with the `python`

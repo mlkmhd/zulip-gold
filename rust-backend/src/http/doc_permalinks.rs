@@ -1,18 +1,19 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, error::Error, sync::LazyLock};
 
 use axum::{
     Router,
-    extract::Path,
-    http::{HeaderMap, StatusCode, Uri, header},
+    extract::{Path, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{any, get},
 };
 use serde::Deserialize;
 
-use super::locale::Locales;
+use super::{locale::Locales, video_call_create::origin};
 
 pub(super) const PATH: &str = "/doc-permalinks/{doc_id}";
 pub(super) const LEGACY_PREFIX: &str = "/_zulip_rust/documentation-redirect";
+const DEPLOYMENT_PREFIX: &str = "/_zulip_rust/deployment-redirect";
 
 static DESTINATIONS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../zerver/lib/doc_permalinks.json"))
@@ -25,6 +26,8 @@ struct LegacyRedirects {
     policies: HashMap<String, String>,
     help: HashMap<String, String>,
     integration_categories: Vec<String>,
+    corporate_landing: HashMap<String, String>,
+    self_hosted_landing: HashMap<String, String>,
 }
 
 static LEGACY_REDIRECTS: LazyLock<LegacyRedirects> = LazyLock::new(|| {
@@ -53,6 +56,70 @@ pub(super) fn legacy_router() -> Router<Locales> {
         );
     }
     router
+}
+
+type DeploymentRedirect = Option<(HeaderValue, &'static HashMap<String, String>)>;
+
+pub fn deployment_redirect_router(
+    canonical_origin: Option<&str>,
+    deployment: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
+    let policy = match (canonical_origin, deployment) {
+        (None, None) => None,
+        (Some(canonical), Some(mode)) => {
+            let host = canonical
+                .strip_prefix("https://")
+                .filter(|_| origin(canonical).as_deref() == Some(canonical))
+                .ok_or("Deployment redirects require a canonical HTTPS origin")?;
+            let redirects = match mode {
+                "corporate" => &LEGACY_REDIRECTS.corporate_landing,
+                "self-hosted" => &LEGACY_REDIRECTS.self_hosted_landing,
+                _ => {
+                    return Err("Deployment redirects require corporate or self-hosted mode".into());
+                }
+            };
+            Some((HeaderValue::from_str(host)?, redirects))
+        }
+        _ => return Err("Deployment redirects require both an origin and a mode".into()),
+    };
+    Ok(Router::new()
+        .route(
+            &format!("{DEPLOYMENT_PREFIX}/{{*path}}"),
+            any(deployment_redirect),
+        )
+        .with_state(policy))
+}
+
+async fn deployment_redirect(
+    State(policy): State<DeploymentRedirect>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if let Some((host, destinations)) = policy
+        && matches!(method, Method::GET | Method::HEAD)
+        && headers.get(header::HOST) == Some(&host)
+        && headers.get_all(header::HOST).iter().nth(1).is_none()
+        && anonymous(&headers)
+        && !headers.contains_key(header::TRANSFER_ENCODING)
+        && headers
+            .get(header::CONTENT_LENGTH)
+            .is_none_or(|value| value == "0")
+        && let Some(path) = uri.path().strip_prefix(DEPLOYMENT_PREFIX)
+        && let Some(location) = destinations.get(path)
+    {
+        return redirect_response(
+            StatusCode::MOVED_PERMANENTLY,
+            location,
+            &headers,
+            "Accept-Language, Cookie",
+        );
+    }
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", "@zulip_django_deployment_redirect")],
+    )
+        .into_response()
 }
 
 pub(super) async fn redirect(Path(id): Path<String>, uri: Uri, headers: HeaderMap) -> Response {
@@ -145,6 +212,47 @@ fn redirect_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn deployment_modes_select_their_own_redirects() {
+        let host = HeaderValue::from_static("zulip.testserver");
+        for (destinations, path, expected) in [
+            (
+                &LEGACY_REDIRECTS.corporate_landing,
+                "/try-zulip/?source=legacy",
+                Some("https://chat.zulip.org/?show_try_zulip_modal"),
+            ),
+            (&LEGACY_REDIRECTS.corporate_landing, "/apps/", None),
+            (
+                &LEGACY_REDIRECTS.self_hosted_landing,
+                "/apps/?source=legacy",
+                Some("https://zulip.com/apps/"),
+            ),
+            (&LEGACY_REDIRECTS.self_hosted_landing, "/new-user/", None),
+            (&LEGACY_REDIRECTS.corporate_landing, "/%6eew-user/", None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, host.clone());
+            let uri = format!("{DEPLOYMENT_PREFIX}{path}").parse().unwrap();
+            let response = deployment_redirect(
+                State(Some((host.clone(), destinations))),
+                Method::HEAD,
+                uri,
+                headers,
+            )
+            .await;
+            if let Some(expected) = expected {
+                assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY);
+                assert_eq!(response.headers()[header::LOCATION], expected);
+            } else {
+                assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+                assert_eq!(
+                    response.headers()["x-accel-redirect"],
+                    "@zulip_django_deployment_redirect"
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn literal_public_permalink_redirects_with_the_requested_language() {

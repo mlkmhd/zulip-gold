@@ -12,6 +12,7 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 pub use csrf::WebPostScheme;
+pub use doc_permalinks::deployment_redirect_router;
 pub use rate_limit::ClientIpSource;
 
 mod activity;

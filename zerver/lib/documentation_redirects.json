@@ -21,6 +21,16 @@
         "project-management",
         "version-control"
     ],
+    "corporate_landing": {
+        "/new-user/": "/hello/",
+        "/developer-community/": "/development-community",
+        "/for/companies/": "/for/business",
+        "/for/working-groups-and-communities/": "/for/communities",
+        "/try-zulip/": "https://chat.zulip.org/?show_try_zulip_modal"
+    },
+    "self_hosted_landing": {
+        "/apps/": "https://zulip.com/apps/"
+    },
     "policies": {
         "/privacy/": "/policies/privacy",
         "/terms/": "/policies/terms"

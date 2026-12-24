@@ -205,3 +205,8 @@ class RedirectURLTest(ZulipTestCase):
             result = self.client_get(redirect.old_url)
             self.assertEqual(result.status_code, 301)
             self.assertIn(redirect.new_url, result["Location"])
+
+            head = self.client_head(f"{redirect.old_url}?source=legacy")
+            self.assertEqual(head.status_code, 301)
+            self.assertEqual(head["Location"], redirect.new_url)
+            self.assertEqual(head.content, b"")

@@ -17,7 +17,11 @@ from django.views.generic import RedirectView
 from zerver.forms import LoggingSetPasswordForm
 from zerver.lib.integrations import INCOMING_WEBHOOK_INTEGRATIONS
 from zerver.lib.rest import rest_path
-from zerver.lib.url_redirects import DOCUMENTATION_REDIRECTS, get_integration_category_redirects
+from zerver.lib.url_redirects import (
+    DOCUMENTATION_REDIRECTS,
+    SELF_HOSTED_LANDING_PAGE_REDIRECTS,
+    get_integration_category_redirects,
+)
 from zerver.views.alert_words import add_alert_words, list_alert_words, remove_alert_words
 from zerver.views.antispam import get_challenge
 from zerver.views.attachments import list_by_user, remove
@@ -1031,7 +1035,10 @@ if not settings.CORPORATE_ENABLED:  # nocoverage
     # urls.py is not readily reloaded in Django tests. See the block
     # comment inside apps_view for details.
     urls += [
-        path("apps/", RedirectView.as_view(url="https://zulip.com/apps/", permanent=True)),
+        path(
+            redirect.old_url.lstrip("/"), RedirectView.as_view(url=redirect.new_url, permanent=True)
+        )
+        for redirect in SELF_HOSTED_LANDING_PAGE_REDIRECTS
     ]
 
 # Two-factor URLs

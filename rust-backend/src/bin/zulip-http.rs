@@ -600,6 +600,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         app
     };
+    let app = app.merge(_zulip_backend::http::deployment_redirect_router(
+        optional_env("ZULIP_RUST_DEPLOYMENT_REDIRECT_ORIGIN")?.as_deref(),
+        optional_env("ZULIP_RUST_DEPLOYMENT_REDIRECT_MODE")?.as_deref(),
+    )?);
     let listener = TcpListener::bind(address).await?;
     eprintln!("Zulip HTTP listening on {}", listener.local_addr()?);
     axum::serve(
