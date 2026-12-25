@@ -1854,6 +1854,9 @@ class UserSignUpTest(ZulipTestCase):
         confirmation_url = self.get_confirmation_url_from_outbox(email)
         result = self.client_get(confirmation_url)
         self.assertEqual(result.status_code, 200)
+        result = self.submit_reg_form_for_user(
+            email, None, from_confirmation="1", key=confirmation_url.split("/")[-1]
+        )
         self.assert_in_response(
             "Administrators of this Zulip organization will be able to see this email address.",
             result,
@@ -2261,6 +2264,10 @@ class UserSignUpTest(ZulipTestCase):
         do_create_default_stream_group(realm, "group 1", "group 1 description", group1_streams)
 
         result = self.client_get(confirmation_url)
+        self.assertEqual(result.status_code, 200)
+        result = self.submit_reg_form_for_user(
+            email, None, from_confirmation="1", key=confirmation_url.split("/")[-1]
+        )
         self.assert_in_success_response(
             ["group 1", "group 1 description", "#Denmark", "#Scotland"], result
         )
