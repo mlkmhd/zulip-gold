@@ -64,6 +64,7 @@ pub(super) struct BotProfile<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AccountRole {
+    Moderator,
     Member,
     Guest,
 }
@@ -71,8 +72,17 @@ pub(super) enum AccountRole {
 impl AccountRole {
     pub(super) fn id(self) -> i16 {
         match self {
+            Self::Moderator => 300,
             Self::Member => 400,
             Self::Guest => 600,
+        }
+    }
+
+    pub(super) fn primary_group(self) -> &'static str {
+        match self {
+            Self::Moderator => "role:moderators",
+            Self::Member => "role:members",
+            Self::Guest => "role:everyone",
         }
     }
 }

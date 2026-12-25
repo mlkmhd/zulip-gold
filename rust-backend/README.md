@@ -10098,6 +10098,8 @@ realm with public profile email addresses, standard defaults, and no
 initial channel subscriptions. It uses the scoped bearer policy, inserts
 a profile with an unusable password, records membership and audit as the
 created account, stores the welcome message, and queues the account email.
+The same staged writer accepts the explicit `moderator` role in those
+realms and records its direct `role:moderators` membership.
 With `create_guests_without_streams` enabled in the realm's SCIM settings,
 re-export the policy to stage guest creation. In the same supported realm
 configuration, a guest joins `role:everyone` and receives the welcome

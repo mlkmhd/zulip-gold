@@ -727,6 +727,35 @@ class TestSCIMUser(SCIMTestCase):
             ["role:everyone"],
         )
 
+    def test_post_creates_moderator_with_system_membership(self) -> None:
+        email = "scim-moderator@example.org"
+        result = self.client_post(
+            "/scim/v2/Users",
+            {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "userName": email,
+                "name": {"formatted": "SCIM Moderator"},
+                "active": True,
+                "role": "moderator",
+            },
+            content_type="application/json",
+            **self.scim_headers(),
+        )
+        self.assertEqual(result.status_code, 201)
+        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+        self.assertEqual(user.role, UserProfile.ROLE_MODERATOR)
+        self.assertFalse(user.is_realm_admin)
+        self.assertFalse(user.is_realm_owner)
+        self.assertEqual(orjson.loads(result.content), self.generate_user_schema(user))
+        self.assertEqual(
+            list(
+                UserGroupMembership.objects.filter(user_profile=user).values_list(
+                    "user_group__named_user_group__name", flat=True
+                )
+            ),
+            ["role:moderators"],
+        )
+
     def test_post_with_no_name_formatted_included_config(self) -> None:
         # A payload for creating a new user with the specified account details.
         payload = {

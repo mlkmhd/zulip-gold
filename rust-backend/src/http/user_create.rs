@@ -197,13 +197,12 @@ async fn prepare_locked<'a>(
         return Ok(None);
     }
     let Some(row) = transaction.query_opt(
-        "SELECT r.name, members.usergroup_ptr_id, full_members.usergroup_ptr_id,
+        "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
              workplace.name, bot.id, internal.id
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
-         JOIN zulip.zerver_namedusergroup members ON members.realm_id=r.id
-            AND members.name=CASE WHEN $7::smallint=600 THEN 'role:everyone' ELSE 'role:members' END
-            AND members.is_system_group
+         JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
+            AND primary_group.name=$8 AND primary_group.is_system_group
          JOIN zulip.zerver_namedusergroup full_members ON full_members.realm_id=r.id
             AND full_members.name='role:fullmembers' AND full_members.is_system_group
          JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
@@ -222,7 +221,7 @@ async fn prepare_locked<'a>(
            AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
            AND r.org_type NOT IN (30,35) AND defaults.email_address_visibility=1
-           AND ($7=600 OR NOT EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=$2))
+           AND ($7::smallint=600 OR NOT EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=$2))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=$2)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
               upper(u.delivery_email::text)=upper($3::text))
@@ -231,7 +230,7 @@ async fn prepare_locked<'a>(
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
-          &checked_domain_restriction, &checked_disposable_restriction, &role.id()],
+          &checked_domain_restriction, &checked_disposable_restriction, &role.id(), &role.primary_group()],
     ).await? else {
         return Ok(None);
     };
