@@ -137,6 +137,10 @@ pub async fn router_with_deactivation(
         .route("/{language}/accounts/login/", get(redirect))
         .route("/{language}/login/", get(redirect))
         .route("/{language}/desktop_home/", get(redirect))
+        .route(
+            "/{language}/accounts/deactivated/",
+            get(redirect).fallback(|| async { fallback() }),
+        )
         .with_state(Arc::new(state)))
 }
 
@@ -157,19 +161,19 @@ async fn redirect(
     {
         return fallback();
     }
-    if uri.path() == DEACTIVATION {
+    let Some((path, language)) = browser_path(uri.path(), &state.languages) else {
+        return fallback();
+    };
+    if path == DEACTIVATION {
         return match &state.deactivation_login_path {
             Some(location)
                 if !headers.contains_key(header::COOKIE) && active_realm(&state).await =>
             {
-                redirect_response(&headers, None, location)
+                redirect_response(&headers, language, location)
             }
             _ => fallback(),
         };
     }
-    let Some((path, language)) = browser_path(uri.path(), &state.languages) else {
-        return fallback();
-    };
     if path == DESKTOP
         && !headers.contains_key(header::COOKIE)
         && let Some(path) = &state.desktop_login_path
@@ -220,13 +224,13 @@ fn browser_path<'a>(
     path: &'a str,
     languages: &HashSet<String>,
 ) -> Option<(&'a str, Option<&'a str>)> {
-    if matches!(path, DESKTOP | LOGIN | SHORT_LOGIN) {
+    if matches!(path, DESKTOP | LOGIN | SHORT_LOGIN | DEACTIVATION) {
         return Some((path, None));
     }
     let tail = path.strip_prefix('/')?;
     let (language, _) = tail.split_once('/')?;
     let path = tail.strip_prefix(language)?;
-    (languages.contains(language) && matches!(path, DESKTOP | LOGIN | SHORT_LOGIN))
+    (languages.contains(language) && matches!(path, DESKTOP | LOGIN | SHORT_LOGIN | DEACTIVATION))
         .then_some((path, Some(language)))
 }
 
@@ -348,6 +352,11 @@ mod tests {
             ("/fr/accounts/login/", Some((LOGIN, Some("fr")))),
             ("/pt-br/desktop_home/", Some((DESKTOP, Some("pt-br")))),
             ("/fr/login/", Some((SHORT_LOGIN, Some("fr")))),
+            (
+                "/fr/accounts/deactivated/",
+                Some((DEACTIVATION, Some("fr"))),
+            ),
+            ("/de/accounts/deactivated/", None),
             (LOGIN, Some((LOGIN, None))),
             ("/de/login/", None),
             ("/fr-CA/login/", None),

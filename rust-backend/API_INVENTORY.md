@@ -2202,6 +2202,13 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   از طریق nginx محلی بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-redirects-for-signed-in-browsers)
 
+## تغییرمسیر اعلان غیرفعال‌سازی برای سازمان فعال
+
+- Rust درخواست ناشناس `GET` و `HEAD` را روی
+  `/accounts/deactivated/` و همان مسیر با پیشوند زبان پیکربندی‌شده
+  به صفحهٔ ورود هدایت می‌کند. صفحهٔ سازمان غیرفعال در Django اجرا می‌شود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-localized-deactivation-notice-redirects)
+
 ## آغاز ورود با REMOTE_USER در Rust
 
 - Rust درخواست ناشناس `GET` و `HEAD` روی `/accounts/login/start/sso/`

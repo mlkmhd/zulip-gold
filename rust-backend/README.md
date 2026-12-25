@@ -10722,6 +10722,22 @@ organization status and redirect to the login path when it is active.
 Django handles the deactivated organization page and credentialed requests.
 Remove the two notice includes to roll back this route.
 
+#### Stage localized deactivation notice redirects
+
+With the deactivation notice redirect enabled, set
+`ZULIP_RUST_BROWSER_REDIRECT_LANGUAGES` to the exact Django language codes
+to serve, such as `fr,pt-br`. Load
+`localized-deactivation-notice-map.conf` and
+`localized-deactivation-notice-routes.conf` with the same HTTPS host and
+language codes. Rust uses the URL prefix for the response language and
+returns the same unprefixed login destination as Django.
+
+Remove the two localized notice includes to return these routes to Django
+while keeping the unprefixed notice and other browser redirects enabled.
+To compare the listener with Django, point `ZULIP_RUST_HTTP_BIN` at a
+local `zulip-http` build and run
+`tools/test-backend --include-transaction-tests zerver.tests.test_rust_deactivation_notice`.
+
 ### Stage anonymous desktop sign-in
 
 With browser redirects configured, set
