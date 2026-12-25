@@ -25,7 +25,7 @@ use super::{
     locale::Locales,
     password_api_key,
     rate_limit::RateLimiter,
-    session::{EMAIL_BACKEND, Sessions},
+    session::{EMAIL_BACKEND, SessionCache, Sessions},
     user_reads::NEVER_CACHE,
     user_settings_write::UserCache,
     video_call_create::origin,
@@ -45,6 +45,7 @@ struct Policy {
     session_cookie_name: String,
     csrf_cookie_name: String,
     cache_manifest: PathBuf,
+    session_cache: Option<SessionCache>,
     password: password_api_key::Config,
 }
 
@@ -54,6 +55,7 @@ struct Login {
     sessions: Sessions,
     limiter: RateLimiter,
     cache: CacheManifest,
+    session_cache: Option<SessionCache>,
     host: HeaderValue,
     realm_id: i32,
     realm_subdomain: String,
@@ -84,12 +86,16 @@ pub async fn router(
     if !password.enabled() || !sessions.allows_backend(EMAIL_BACKEND) {
         return Err("Browser login requires the standard email and password policy".into());
     }
+    if let Some(cache) = &policy.session_cache {
+        cache.validate()?;
+    }
     let state = Arc::new(Login {
         database: Database::connect(database, false).await?,
         password,
         sessions,
         limiter: RateLimiter::connect(rate_limit).await?,
         cache: CacheManifest::load(&policy.cache_manifest)?,
+        session_cache: policy.session_cache,
         host: host.parse()?,
         realm_id: policy.realm_id,
         realm_subdomain: policy.realm_subdomain,
@@ -256,7 +262,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     {
         return unavailable();
     }
-    let Ok(Some(cookies)) = state
+    let Ok(Some(session)) = state
         .sessions
         .new_authenticated_session(
             &tx,
@@ -264,6 +270,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             &django_hash,
             EMAIL_BACKEND,
             state.session_age,
+            state.session_cache.as_ref(),
         )
         .await
     else {
@@ -272,6 +279,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     if tx.commit().await.is_err() || state.cache.invalidate(&cache).await.is_err() {
         return unavailable();
     }
+    let cookies = session.cache_after_commit().await;
     eprintln!(
         "Browser email login realm={} user_id={}",
         state.realm_id, account.id

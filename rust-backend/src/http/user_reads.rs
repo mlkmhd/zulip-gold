@@ -3241,13 +3241,14 @@ pub(super) async fn fetch_dev_key(State(state): State<UserReads>, request: Reque
     {
         return unavailable();
     }
-    let Ok(Some(cookies)) = sessions
+    let Ok(Some(session)) = sessions
         .new_authenticated_session(
             &tx,
             account.id,
             &account.password,
             dev_api_key::BACKEND,
             policy.session_age,
+            None,
         )
         .await
     else {
@@ -3294,7 +3295,7 @@ pub(super) async fn fetch_dev_key(State(state): State<UserReads>, request: Reque
         ],
         format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{key},\"email\":{email},\"user_id\":{}{extra}}}\n", account.id),
     ).into_response();
-    for cookie in cookies {
+    for cookie in session.cookies {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
     response

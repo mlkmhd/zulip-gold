@@ -52,11 +52,27 @@ pub(crate) fn ping(address: SocketAddr) -> io::Result<bool> {
 
 #[cfg(feature = "http")]
 pub(crate) fn set_bytes(address: SocketAddr, key: &str, bytes: &[u8]) -> io::Result<()> {
+    // python-binary-memcached's uncompressed binary flag, no expiry.
+    store(address, key, 16, 0, bytes)
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn set_pickled_object(
+    address: SocketAddr,
+    key: &str,
+    expiry: u32,
+    bytes: &[u8],
+) -> io::Result<()> {
+    // python-binary-memcached's uncompressed object flag.
+    store(address, key, 1, expiry, bytes)
+}
+
+#[cfg(feature = "http")]
+fn store(address: SocketAddr, key: &str, flags: u8, expiry: u32, bytes: &[u8]) -> io::Result<()> {
     validate_address(address)?;
     validate_key(key)?;
     let mut stream = connect(address)?;
-    // python-binary-memcached's uncompressed binary flag, no expiry.
-    let mut command = format!("set {key} 16 0 {}\r\n", bytes.len()).into_bytes();
+    let mut command = format!("set {key} {flags} {expiry} {}\r\n", bytes.len()).into_bytes();
     command.extend_from_slice(bytes);
     command.extend_from_slice(b"\r\n");
     stream.write_all(&command)?;
@@ -66,6 +82,26 @@ pub(crate) fn set_bytes(address: SocketAddr, key: &str, bytes: &[u8]) -> io::Res
         return Err(io::Error::other("Memcached store failed"));
     }
     Ok(())
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn contains_key(address: SocketAddr, key: &str) -> io::Result<bool> {
+    validate_address(address)?;
+    validate_key(key)?;
+    let mut stream = connect(address)?;
+    write!(stream, "mg {key}\r\n")?;
+    let mut reply = Vec::new();
+    BufReader::new(stream)
+        .take(4)
+        .read_until(b'\n', &mut reply)?;
+    match reply.as_slice() {
+        b"HD\r\n" => Ok(true),
+        b"EN\r\n" => Ok(false),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Memcached did not acknowledge the key lookup",
+        )),
+    }
 }
 
 #[cfg(feature = "http")]

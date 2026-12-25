@@ -19,6 +19,9 @@ use crate::django_signing::{
 
 use super::{SessionConfig, csrf, database::Database};
 
+mod cache;
+pub(super) use cache::SessionCache;
+
 fn session_user_id(session: &Value) -> Option<i32> {
     match session.get("_auth_user_id")? {
         Value::String(id) => id.parse::<i32>().ok(),
@@ -56,6 +59,22 @@ pub(super) struct SessionUser {
 pub(super) enum SessionLookup {
     User(SessionUser, Arc<Client>),
     Anonymous { clear_cookie: bool },
+}
+
+pub(super) struct NewSession {
+    pub cookies: [HeaderValue; 2],
+    cached: Option<cache::PreparedSessionCache>,
+}
+
+impl NewSession {
+    pub(super) async fn cache_after_commit(self) -> [HeaderValue; 2] {
+        if let Some(cached) = self.cached
+            && let Err(error) = cached.store().await
+        {
+            eprintln!("Error saving browser session to cache: {error}");
+        }
+        self.cookies
+    }
 }
 
 impl Sessions {
@@ -269,7 +288,8 @@ impl Sessions {
         password: &str,
         backend: &str,
         age: u32,
-    ) -> Result<Option<[HeaderValue; 2]>, tokio_postgres::Error> {
+        cache: Option<&SessionCache>,
+    ) -> Result<Option<NewSession>, tokio_postgres::Error> {
         use std::fmt::Write as _;
 
         const SESSION_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
@@ -285,11 +305,17 @@ impl Sessions {
         {
             write!(&mut auth, "{byte:02x}").expect("writing to String is infallible");
         }
-        let data = serde_json::to_vec(&serde_json::json!({
-            "_auth_user_id": user_id.to_string(),
-            "_auth_user_backend": backend,
-            "_auth_user_hash": auth,
-        }))
+        let id = user_id.to_string();
+        let fields = [
+            ("_auth_user_id", id.as_str()),
+            ("_auth_user_backend", backend),
+            ("_auth_user_hash", auth.as_str()),
+        ];
+        let data = serde_json::to_vec(
+            &fields
+                .into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )
         .expect("session fields serialize");
         let data = sign_session_payload(&self.signing_key, &data, timestamp.as_secs(), false);
         let expiry = now + Duration::from_secs(u64::from(age));
@@ -297,6 +323,16 @@ impl Sessions {
             let key: String = (0..32)
                 .map(|_| char::from(SESSION_CHARS[rand::random_range(0..SESSION_CHARS.len())]))
                 .collect();
+            if let Some(cache) = cache {
+                match cache.contains(&key).await {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => {
+                        eprintln!("Error checking a browser session cache key: {error}");
+                        return Ok(None);
+                    }
+                }
+            }
             if tx
                 .execute(
                     "INSERT INTO zulip.django_session (session_key,session_data,expire_date)
@@ -312,7 +348,10 @@ impl Sessions {
                 let cookie = HeaderValue::try_from(format!(
                     "{name}={key}; expires={expires}; HttpOnly; Max-Age={age}; Path=/; SameSite=Lax{secure}"
                 )).expect("validated session attributes");
-                return Ok(Some([cookie, self.new_csrf_cookie(now)]));
+                return Ok(Some(NewSession {
+                    cookies: [cookie, self.new_csrf_cookie(now)],
+                    cached: cache.map(|cache| cache.prepare(&key, fields, age, expiry)),
+                }));
             }
         }
         Ok(None)

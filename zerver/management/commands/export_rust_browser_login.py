@@ -1,3 +1,5 @@
+import os
+from ipaddress import ip_address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
@@ -5,13 +7,60 @@ from urllib.parse import urlsplit
 import orjson
 from django.conf import settings
 from django.contrib.auth.hashers import Argon2PasswordHasher, get_hasher
+from django.core.cache import caches
+from django.core.cache.backends.base import default_key_func
 from django.core.management.base import CommandError, CommandParser
 from django.http.request import validate_host
 from typing_extensions import override
 
 from zerver.lib.management import ZulipBaseCommand
+from zerver.lib.safe_session_cached_db import SessionStore
 from zerver.lib.subdomains import get_subdomain_from_hostname
 from zerver.models import Realm
+
+
+def session_cache_config() -> dict[str, str] | None:
+    if settings.SESSION_ENGINE == "django.contrib.sessions.backends.db":
+        return None
+    if settings.SESSION_ENGINE != "zerver.lib.safe_session_cached_db":
+        raise CommandError("Browser sign-in requires database-backed sessions")
+    alias = settings.SESSION_CACHE_ALIAS
+    config = settings.CACHES.get(alias, {})
+    location = config.get("LOCATION")
+    options = config.get("OPTIONS", {})
+    if (
+        config.get("BACKEND")
+        not in {
+            "zerver.lib.singleton_bmemcached.SingletonBMemcached",
+            "django_bmemcached.memcached.BMemcached",
+        }
+        or not isinstance(location, str)
+        or not isinstance(options, dict)
+        or options.get("username", config.get("USERNAME", os.environ.get("MEMCACHE_USERNAME")))
+        or options.get("password", config.get("PASSWORD", os.environ.get("MEMCACHE_PASSWORD")))
+        or options.get("pickler") is not None
+        or options.get("unpickler") is not None
+    ):
+        raise CommandError("Browser sign-in requires unauthenticated local session Memcached")
+    try:
+        endpoint = urlsplit(f"//{location}")
+        address = ip_address(endpoint.hostname or "")
+        port = endpoint.port
+    except ValueError as exc:
+        raise CommandError(
+            "Expected a numeric loopback session Memcached address and port"
+        ) from exc
+    if (
+        endpoint.netloc != location
+        or endpoint.username is not None
+        or not address.is_loopback
+        or not port
+    ):
+        raise CommandError("Expected a numeric loopback session Memcached address and port")
+    backend = caches[alias]
+    if backend.key_func is not default_key_func:
+        raise CommandError("Browser sign-in requires Django's default session cache key function")
+    return {"address": location, "key_prefix": backend.make_key(SessionStore.cache_key_prefix)}
 
 
 class Command(ZulipBaseCommand):
@@ -61,6 +110,7 @@ class Command(ZulipBaseCommand):
         if (
             email_auth not in settings.AUTHENTICATION_BACKENDS
             or set(settings.AUTHENTICATION_BACKENDS) - supported
+            or set(settings.EXTRA_INSTALLED_APPS) - {"analytics", "corporate", "zilencer"}
             or settings.CUSTOM_AUTHENTICATION_WRAPPER_FUNCTION is not None
             or settings.TWO_FACTOR_AUTHENTICATION_ENABLED
             or not settings.RATE_LIMITING
@@ -72,8 +122,8 @@ class Command(ZulipBaseCommand):
                 "Browser sign-in requires standard email authentication and rate limits"
             )
         if (
-            settings.SESSION_ENGINE != "django.contrib.sessions.backends.db"
-            or settings.AUTH_USER_MODEL != "zerver.UserProfile"
+            settings.AUTH_USER_MODEL != "zerver.UserProfile"
+            or settings.DATABASE_ROUTERS
             or settings.USE_X_FORWARDED_HOST
             or settings.FORCE_SCRIPT_NAME is not None
             or settings.SESSION_SERIALIZER != "django.contrib.sessions.serializers.JSONSerializer"
@@ -92,10 +142,10 @@ class Command(ZulipBaseCommand):
             or settings.CSRF_COOKIE_PATH != "/"
             or settings.SESSION_COOKIE_SAMESITE != "Lax"
             or settings.CSRF_COOKIE_SAMESITE != "Lax"
-            or settings.SESSION_COOKIE_SECURE
-            != settings.SESSION_COOKIE_NAME.startswith(("__Host-", "__Secure-"))
-            or settings.CSRF_COOKIE_SECURE
-            != settings.CSRF_COOKIE_NAME.startswith(("__Host-", "__Secure-"))
+            or settings.SESSION_COOKIE_NAME.startswith(("__Host-", "__Secure-"))
+            != settings.SESSION_COOKIE_SECURE
+            or settings.CSRF_COOKIE_NAME.startswith(("__Host-", "__Secure-"))
+            != settings.CSRF_COOKIE_SECURE
         ):
             raise CommandError("Browser sign-in requires compatible database sessions and cookies")
         policy = {
@@ -106,6 +156,7 @@ class Command(ZulipBaseCommand):
             "session_cookie_name": settings.SESSION_COOKIE_NAME,
             "csrf_cookie_name": settings.CSRF_COOKIE_NAME,
             "cache_manifest": str(cache.absolute()),
+            "session_cache": session_cache_config(),
             "password": {
                 "email_authentication": True,
                 "custom_authentication_wrapper": False,

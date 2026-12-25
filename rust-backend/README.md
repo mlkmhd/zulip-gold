@@ -10842,10 +10842,14 @@ includes to roll back routing.
 
 Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST` for
 an English-language HTTPS staging organization using the standard email
-authentication backend and `django.contrib.sessions.backends.db`. Set
-`ZULIP_RUST_BROWSER_LOGIN_POLICY=PATH`, the Django signing key, backend
-list and cookie names used by browser logout. Configure the Redis URL,
-key prefix and rate-limit settings used for staged password authentication.
+authentication backend, built-in apps and default database routing. The
+exporter accepts Django's database session
+engine and Zulip's `zerver.lib.safe_session_cached_db` with unauthenticated
+loopback BMemcached, the standard Django cache key function, and a Memcached
+server that supports the `mg` command. Set
+`ZULIP_RUST_BROWSER_LOGIN_POLICY=PATH`, the Django signing key, backend list
+and cookie names used by browser logout. Configure the Redis URL, key prefix
+and rate-limit settings used for staged password authentication.
 
 Include `browser-login-map.conf` and `browser-login-routes.conf` with the
 exported organization host. If the vhost already uses the browser redirect
@@ -10858,7 +10862,11 @@ The listener accepts ordinary anonymous email and password forms on
 authentication quota, verifies the current password format, rechecks
 the account, updates its last sign-in time and creates a Django-readable
 session and fresh CSRF cookie. It invalidates the profile cache and
-redirects to a supported local destination. Django handles unsuccessful
+redirects to a supported local destination. For the cached engine it checks
+key occupancy, commits the signed database row, and stores the authenticated
+session in Django's Memcached namespace with the session expiry. If that
+store fails after commit, the signed row is still available in PostgreSQL.
+Django handles unsuccessful
 or unsupported forms, existing sessions and accounts that require a
 sign-in email. Unset the policy and remove the nginx routing to roll back.
 
