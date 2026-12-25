@@ -10937,6 +10937,22 @@ option. Django validates the form, sends the email and uses the confirmed
 request to create the organization or start an import.
 Unset the switch and restart Django to roll back.
 
+### Stage anonymous signup confirmation forms
+
+Add `--signup-confirmation` with `--auth-pages` to `export_rust_public_pages`.
+Load `signup-confirmation-map.conf` and `signup-confirmation-routes.conf`
+with the public page includes for the exported organization. The database
+role needs read access to the confirmation, preregistration and content
+type tables.
+
+Rust serves anonymous GET and HEAD on `/accounts/do_confirm/<key>` for
+current, unused account signup and invitation links on that organization.
+It checks the key in PostgreSQL, renders the exported form with the request's
+key and a fresh CSRF token, and leaves the confirmation available for
+the registration POST. Django handles expired links, query parameters,
+organization creation and registration. Remove the confirmation routing to
+roll back independently of the other exported pages.
+
 ### Stage organization signup completion writes
 
 With `ZULIP_RUST_SIGNUP_CONFIRMATION_WRITE=1` and an extension exporting

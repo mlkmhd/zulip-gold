@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import time
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import orjson
@@ -17,7 +18,7 @@ from typing_extensions import override
 from zerver.lib.integrations import CATEGORIES
 from zerver.lib.management import ZulipBaseCommand
 from zerver.lib.subdomains import get_subdomain_from_hostname
-from zerver.models import Realm
+from zerver.models import PreregistrationUser, Realm
 from zproject.backends import password_auth_enabled
 
 if TYPE_CHECKING:
@@ -43,6 +44,9 @@ RECOVERY_STATUS_PATHS = ("/accounts/password/reset/done/", "/accounts/password/d
 RECOVERY_PATHS = (*RECOVERY_FORM_PATHS, *RECOVERY_STATUS_PATHS)
 CREATION_PATHS = ("/new/", "/new/demo/")
 ARTICLE_PATH = re.compile(r"/(?:api|policies|integrations)/[A-Za-z0-9_-]{1,100}")
+SIGNUP_CONFIRMATION = "/accounts/do_confirm/{key}"
+SIGNUP_SAMPLE_KEY = "zulipconfirmationsample2"
+SIGNUP_KEY_SLOT = "{{ZULIP_SIGNUP_CONFIRMATION_KEY}}"
 CSRF_SLOT = b' name="csrfmiddlewaretoken" value="{{ZULIP_CSRF_TOKEN}}"'
 CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"')
 
@@ -69,7 +73,8 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
     repeat = Client().get(path, secure=True, headers=repeat_headers)
     head = Client().head(path, secure=True, headers=headers)
     base_path = unprefixed_path if localized else path
-    is_auth_page = base_path in (*AUTH_PATHS, *CREATION_PATHS)
+    signup_confirmation = path == SIGNUP_CONFIRMATION.format(key=SIGNUP_SAMPLE_KEY)
+    is_auth_page = signup_confirmation or base_path in (*AUTH_PATHS, *CREATION_PATHS)
     dynamic_headers = {"content-length"}
     if base_path in LOGIN_PATHS:
         dynamic_headers.add("expires")
@@ -110,6 +115,19 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
         raise CommandError(
             f"{path} did not return a stable anonymous page in {language} for {platform}"
         )
+    if signup_confirmation:
+        sample = SIGNUP_SAMPLE_KEY.encode()
+        key_field = f'value="{SIGNUP_SAMPLE_KEY}" name="key"'.encode()
+        canonical_url = f'content="https://{host}{path}"'.encode()
+        if (
+            contents.count(sample) != 2
+            or contents.count(key_field) != 1
+            or contents.count(canonical_url) != 1
+            or SIGNUP_KEY_SLOT.encode() in contents
+        ):
+            raise CommandError("The signup confirmation key slots did not match the Django page")
+        contents = contents.replace(SIGNUP_SAMPLE_KEY.encode(), SIGNUP_KEY_SLOT.encode())
+        path = SIGNUP_CONFIRMATION
     return {
         "path": path,
         "language": language,
@@ -194,6 +212,12 @@ class Command(ZulipBaseCommand):
             help="Include open organization and demo creation forms with and without language prefixes",
         )
 
+        parser.add_argument(
+            "--signup-confirmation",
+            action="store_true",
+            help="Include the anonymous signup confirmation form",
+        )
+
     @override
     def handle(self, *args: object, **options: object) -> None:
         output = options["output"]
@@ -210,6 +234,15 @@ class Command(ZulipBaseCommand):
             raise CommandError("Localized login and signup pages require --auth-pages")
         if options["organization_creation"] and not options["auth_pages"]:
             raise CommandError("Organization creation forms require --auth-pages")
+        if options["signup_confirmation"]:
+            if not options["auth_pages"]:
+                raise CommandError("Signup confirmation forms require --auth-pages")
+            if settings.DATABASE_ROUTERS or set(settings.EXTRA_INSTALLED_APPS) - {
+                "analytics",
+                "corporate",
+                "zilencer",
+            }:
+                raise CommandError("Signup confirmation forms require standard Django routing")
         languages = list(dict.fromkeys(requested_languages or [settings.LANGUAGE_CODE]))
         realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
         if realm is None:
@@ -291,6 +324,25 @@ class Command(ZulipBaseCommand):
         if options["localized_login_and_signup"]:
             localized_paths.extend(ENTRY_PATHS)
         localized_paths.extend(creation_paths)
+        pages = [
+            render_page(origin.netloc, language, path, platform)
+            for language in languages
+            for path in [*paths, *(f"/{language}{page}" for page in localized_paths)]
+            for platform in PLATFORMS
+        ]
+        if options["signup_confirmation"]:
+            sample_path = SIGNUP_CONFIRMATION.format(key=SIGNUP_SAMPLE_KEY)
+            # Only the form is exported. The listener checks the real database
+            # confirmation before substituting a request's key.
+            with patch(
+                "zerver.views.registration.check_prereg_key",
+                return_value=(PreregistrationUser(realm=realm), False),
+            ):
+                pages.extend(
+                    render_page(origin.netloc, language, sample_path, platform)
+                    for language in languages
+                    for platform in PLATFORMS
+                )
         snapshot = orjson.dumps(
             {
                 "format": 1,
@@ -305,12 +357,7 @@ class Command(ZulipBaseCommand):
                     else {}
                 ),
                 **auth,
-                "pages": [
-                    render_page(origin.netloc, language, path, platform)
-                    for language in languages
-                    for path in [*paths, *(f"/{language}{page}" for page in localized_paths)]
-                    for platform in PLATFORMS
-                ],
+                "pages": pages,
             },
             option=orjson.OPT_APPEND_NEWLINE,
         )

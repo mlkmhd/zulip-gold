@@ -37,6 +37,9 @@ const RECOVERY_FORMS: [&str; 3] = [
     "/accounts/go/",
 ];
 const RECOVERY_STATUS: [&str; 2] = ["/accounts/password/reset/done/", "/accounts/password/done/"];
+const SIGNUP_CONFIRMATION_PREFIX: &str = "/accounts/do_confirm/";
+const SIGNUP_CONFIRMATION: &str = "/accounts/do_confirm/{key}";
+const SIGNUP_KEY_SLOT: &str = "{{ZULIP_SIGNUP_CONFIRMATION_KEY}}";
 const CSRF_FIELD: &str = " name=\"csrfmiddlewaretoken\" value=\"{{ZULIP_CSRF_TOKEN}}\"";
 
 #[derive(Deserialize)]
@@ -143,6 +146,11 @@ pub async fn router_with_browser_redirects(
     let routes = paths.into_iter().fold(Router::new(), |router, path| {
         router.route(path, get(serve).fallback(fallback))
     });
+    let routes = if state.pages.pages.contains_key(SIGNUP_CONFIRMATION) {
+        routes.route(SIGNUP_CONFIRMATION, get(serve).fallback(fallback))
+    } else {
+        routes
+    };
     let routes = routes.route(
         &format!("{CATEGORIES}{{slug}}"),
         get(serve).fallback(fallback),
@@ -211,7 +219,9 @@ impl PublicPages {
             let path = localized.map(|(_, path)| path).unwrap_or(&page.path);
             let login = LOGIN.contains(&path);
             let creation = CREATION_FORMS.contains(&path);
+            let signup_confirmation = path == SIGNUP_CONFIRMATION;
             let auth_form = login
+                || signup_confirmation
                 || ACCOUNT_FORMS.contains(&path)
                 || RECOVERY_FORMS.contains(&path)
                 || creation;
@@ -231,6 +241,8 @@ impl PublicPages {
                 || (creation && pages.creation_root_realm_exists.is_none())
                 || page.html.matches(CSRF_FIELD).count()
                     != if login { 2 } else { usize::from(auth_form) }
+                || page.html.matches(SIGNUP_KEY_SLOT).count()
+                    != if signup_confirmation { 2 } else { 0 }
                 || !valid_slug(&page.language)
                 || page.html.is_empty()
                 || page.headers.get("content-language") != Some(&page.language)
@@ -332,10 +344,20 @@ impl PublicPages {
                 return None;
             }
         }
-        let variants = self
-            .pages
-            .get(uri.path_and_query()?.as_str())?
-            .get(language)?;
+        let lookup_path = if let Some(token) = uri.path().strip_prefix(SIGNUP_CONFIRMATION_PREFIX) {
+            if uri.query().is_some()
+                || token.len() != 24
+                || !token
+                    .bytes()
+                    .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+            {
+                return None;
+            }
+            SIGNUP_CONFIRMATION
+        } else {
+            uri.path_and_query()?.as_str()
+        };
+        let variants = self.pages.get(lookup_path)?.get(language)?;
         match headers.get(header::USER_AGENT) {
             None => variants.unspecified.as_ref(),
             Some(value) => {
@@ -361,7 +383,7 @@ impl AuthSettings {
             && matches!(self.same_site.as_str(), "Lax" | "Strict")
     }
 
-    fn render(&self, page: &Page) -> Option<Response> {
+    fn render(&self, page: &Page, signup_key: Option<&str>) -> Option<Response> {
         let (secret, token) = csrf::new_cookie_and_form_token();
         let now = SystemTime::now();
         let expires =
@@ -383,6 +405,10 @@ impl AuthSettings {
             CSRF_FIELD,
             &format!(" name=\"csrfmiddlewaretoken\" value=\"{token}\""),
         );
+        let html = match signup_key {
+            Some(key) => html.replace(SIGNUP_KEY_SLOT, key),
+            None => html,
+        };
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(html.len()));
         Some((headers, html).into_response())
     }
@@ -481,8 +507,31 @@ async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<
     )
     .await
     .ok()??;
+    let signup_key = uri.path().strip_prefix(SIGNUP_CONFIRMATION_PREFIX);
+    if let Some(key) = signup_key {
+        db.query_opt(
+            "SELECT 1 FROM zulip.confirmation_confirmation c
+             JOIN zulip.django_content_type t ON t.id = c.content_type_id
+             JOIN zulip.zerver_preregistrationuser u ON u.id = c.object_id
+             WHERE c.confirmation_key = $1 AND c.type IN (1, 2)
+               AND c.realm_id = $2 AND u.realm_id = $2
+               AND t.app_label = 'zerver' AND t.model = 'preregistrationuser'
+               AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp())
+               AND u.status = 0 AND u.created_user_id IS NULL
+               AND (SELECT count(*) FROM zulip.confirmation_confirmation
+                    WHERE confirmation_key = $1 AND type IN (1, 2, 7)) = 1
+               AND NOT EXISTS (
+                   SELECT 1 FROM zulip.confirmation_confirmation other
+                   WHERE other.content_type_id = c.content_type_id
+                     AND other.object_id = c.object_id AND other.id <> c.id
+               )",
+            &[&key, &pages.realm_id],
+        )
+        .await
+        .ok()??;
+    }
     if page.auth_form {
-        return state.pages.auth.as_ref()?.render(page);
+        return state.pages.auth.as_ref()?.render(page, signup_key);
     }
     Some((page.headers.clone(), page.html.clone()).into_response())
 }

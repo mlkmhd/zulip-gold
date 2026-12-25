@@ -1,5 +1,7 @@
 import os
 import re
+from contextlib import ExitStack
+from datetime import timedelta
 from http.cookies import SimpleCookie
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,12 +9,15 @@ from unittest import skipUnless
 
 import orjson
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.test import Client
+from django.utils.timezone import now
 
+from confirmation.models import Confirmation, generate_key
 from zerver.lib.test_classes import ZulipTransactionTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
-from zerver.models import Realm
+from zerver.models import PreregistrationUser, Realm
 
 CSRF_TOKEN = re.compile(rb'(?<= name="csrfmiddlewaretoken" value=")[A-Za-z0-9]{64}(?=")')
 
@@ -109,6 +114,85 @@ class RustCreationPagesTest(ZulipTransactionTestCase):
                         )
                 finally:
                     realms.update(string_id=existing.string_id)
+
+    def test_signup_confirmation_form_validates_each_key(self) -> None:
+        realm = self.example_user("hamlet").realm
+        headers = {"User-Agent": "Mozilla/5.0", "Accept-Language": "en"}
+        with (
+            ExitStack() as cleanups,
+            TemporaryDirectory() as directory,
+            self.settings(EXTERNAL_URI_SCHEME="https://", CSRF_COOKIE_SECURE=True),
+        ):
+            snapshot = Path(directory) / "pages.json"
+            call_command(
+                "export_rust_public_pages",
+                str(snapshot),
+                realm.subdomain,
+                language=["en"],
+                auth_pages=True,
+                signup_confirmation=True,
+            )
+
+            def issue_confirmation(email: str) -> tuple[PreregistrationUser, Confirmation]:
+                preregistration = PreregistrationUser.objects.create(email=email, realm=realm)
+                cleanups.callback(preregistration.delete)
+                content_type = ContentType.objects.get_for_model(PreregistrationUser)
+                confirmation = Confirmation.objects.create(
+                    content_type=content_type,
+                    object_id=preregistration.id,
+                    date_sent=now(),
+                    expiry_date=now() + timedelta(days=1),
+                    confirmation_key=generate_key(),
+                    realm=realm,
+                    type=Confirmation.USER_REGISTRATION,
+                )
+                return preregistration, confirmation
+
+            pairs = [
+                issue_confirmation(f"signup-confirmation-{index}@example.org") for index in range(2)
+            ]
+            with rust_http_service({"ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT": str(snapshot)}) as port:
+                for preregistration, confirmation in pairs:
+                    path = f"/accounts/do_confirm/{confirmation.confirmation_key}"
+                    for method in ("GET", "HEAD"):
+                        django = Client().generic(
+                            method, path, secure=True, headers={**headers, "Host": realm.host}
+                        )
+                        status, body, response_headers, _ = request_test_http(
+                            port, method, realm.host, headers, path
+                        )
+                        self.assertEqual((status, django.status_code), (200, 200))
+                        self.assertEqual(
+                            CSRF_TOKEN.sub(b"CSRF", body),
+                            CSRF_TOKEN.sub(b"CSRF", django.content),
+                        )
+                        for name, value in response_headers.items():
+                            if name != "Set-Cookie":
+                                self.assertEqual(value, django.headers.get(name), name)
+                        self.assert_csrf_cookie(response_headers["Set-Cookie"], django.cookies)
+                    preregistration.refresh_from_db()
+                    self.assertEqual(preregistration.status, 0)
+                    self.assertIsNone(preregistration.created_user_id)
+
+                _, expired = pairs[0]
+                path = f"/accounts/do_confirm/{expired.confirmation_key}"
+                self.assert_falls_back(port, "GET", realm.host, headers, path + "?next=/")
+                expired.expiry_date = now() - timedelta(seconds=10)
+                expired.save(update_fields=["expiry_date"])
+                self.assert_falls_back(port, "GET", realm.host, headers, path)
+
+                _, valid = pairs[1]
+                Confirmation.objects.create(
+                    content_type=valid.content_type,
+                    object_id=valid.object_id,
+                    date_sent=now(),
+                    expiry_date=now() + timedelta(days=1),
+                    confirmation_key=generate_key(),
+                    realm=realm,
+                    type=Confirmation.USER_REGISTRATION,
+                )
+                path = f"/accounts/do_confirm/{valid.confirmation_key}"
+                self.assert_falls_back(port, "GET", realm.host, headers, path)
 
     def assert_csrf_cookie(self, raw_cookie: str | None, expected: SimpleCookie) -> None:
         assert raw_cookie is not None

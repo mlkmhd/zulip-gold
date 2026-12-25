@@ -46,6 +46,7 @@
 عبور آزمون‌های یک خانواده فقط همان دامنهٔ پشتیبانی‌شده را پوشش می‌دهد.
 [تنظیمات آزمایشی ثبت‌نام و صورتحساب](README.md#stage-registration-and-self-hosted-billing)،
 [ثبت درخواست و پیوند تأیید حساب یا سازمان](README.md#stage-signup-confirmation-writes)،
+[فرم ناشناس تأیید ثبت‌نام](README.md#stage-anonymous-signup-confirmation-forms)،
 [ثبت تکمیل ساخت سازمان و مالک آن](README.md#stage-organization-signup-completion-writes)،
 [خواندن پیوندهای ثبت‌نام، دعوت و ساخت سازمان](README.md#stage-signup-confirmation-lookups)،
 [بررسی نشانی ایمیل موجود در ثبت‌نام](README.md#stage-existing-email-lookups-during-signup)،
