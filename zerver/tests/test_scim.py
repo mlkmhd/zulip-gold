@@ -2410,8 +2410,11 @@ class TestSCIMUser(SCIMTestCase):
         self.realm.waiting_period_threshold = 0
         self.realm.save(update_fields=["waiting_period_threshold"])
         unsubscribed = self.make_stream("scim-guest-unsubscribed")
-        unsubscribed.deactivated = True
-        unsubscribed.save(update_fields=["deactivated"])
+        subscriber = self.example_user("hamlet")
+        self.subscribe(subscriber, unsubscribed.name)
+        inactive_subscriber = self.example_user("othello")
+        self.subscribe(inactive_subscriber, unsubscribed.name)
+        do_deactivate_user(inactive_subscriber, acting_user=None)
         Stream.objects.filter(realm=self.realm).update(
             can_add_subscribers_group=nobody,
             can_administer_channel_group=nobody,
@@ -2423,11 +2426,8 @@ class TestSCIMUser(SCIMTestCase):
             ("guest", members, everyone),
         ):
             with self.subTest(role=role):
-                if role == "guest":
-                    unsubscribed.deactivated = False
-                    unsubscribed.save(update_fields=["deactivated"])
                 with self.capture_send_event_calls(
-                    expected_num_events=5 if role == "guest" else 4
+                    expected_num_events=5 if role == "guest" else 6
                 ) as events:
                     response = self.json_patch(
                         f"/scim/v2/Users/{user.id}",
@@ -2448,8 +2448,8 @@ class TestSCIMUser(SCIMTestCase):
                 self.assertEqual(
                     events[3]["event"]["op"], "remove_members" if role == "guest" else "add_members"
                 )
+                self.assertEqual(events[4]["users"], [user.id])
                 if role == "guest":
-                    self.assertEqual(events[4]["users"], [user.id])
                     self.assertEqual(
                         events[4]["event"],
                         {
@@ -2458,6 +2458,23 @@ class TestSCIMUser(SCIMTestCase):
                             "streams": [{"stream_id": unsubscribed.id}],
                             "stream_ids": [unsubscribed.id],
                             "for_archiving": False,
+                        },
+                    )
+                else:
+                    self.assertEqual(events[4]["event"]["op"], "create")
+                    self.assertFalse(events[4]["event"]["for_unarchiving"])
+                    self.assertEqual(
+                        [stream["stream_id"] for stream in events[4]["event"]["streams"]],
+                        [unsubscribed.id],
+                    )
+                    self.assertEqual(events[5]["users"], [user.id])
+                    self.assertEqual(
+                        events[5]["event"],
+                        {
+                            "type": "subscription",
+                            "op": "peer_add",
+                            "stream_ids": [unsubscribed.id],
+                            "user_ids": [subscriber.id],
                         },
                     )
         user.refresh_from_db()

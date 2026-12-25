@@ -110,6 +110,30 @@ pub(super) async fn load_created_channel(
     Ok(serde_json::to_value(channel)?)
 }
 
+pub(super) async fn load_channel_access_event(
+    db: &impl tokio_postgres::GenericClient,
+    realm: i32,
+    id: i64,
+) -> Result<Option<Value>, tokio_postgres::Error> {
+    let Some(row) = db.query_opt(CREATED_CHANNEL_SQL, &[&realm, &id]).await? else {
+        return Ok(None);
+    };
+    let Ok(channel) = project(&row, None) else {
+        return Ok(None);
+    };
+    // Django gets anonymous permission group members from an unordered union.
+    if channel
+        .fields
+        .values()
+        .filter_map(Value::as_object)
+        .flat_map(Map::values)
+        .any(|members| members.as_array().is_some_and(|ids| ids.len() > 1))
+    {
+        return Ok(None);
+    }
+    Ok(serde_json::to_value(channel).ok())
+}
+
 const DETAILS_SQL: &str = projection_query!(
     concat!(
         "WITH RECURSIVE actor AS (

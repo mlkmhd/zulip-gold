@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
 use crate::http::{
-    user_create_profile::AccountRole, user_reactivate::role_count_for_realm,
-    user_settings_write::UserCache,
+    channel_details::load_channel_access_event, user_create_profile::AccountRole,
+    user_reactivate::role_count_for_realm, user_settings_write::UserCache,
 };
 
 use super::{group_write::active_recipients, user_audiences::profile_audiences};
@@ -49,7 +49,7 @@ pub(super) async fn change_inactive_role(
                WHERE user_profile_id=$2 AND user_group_id=new_group.usergroup_ptr_id)
            AND ($5 OR NOT EXISTS (
                SELECT 1 FROM zulip.zerver_stream s WHERE s.realm_id=r.id
-                 AND (s.invite_only OR $6) AND NOT s.is_web_public AND NOT s.deactivated
+                 AND s.invite_only AND NOT s.is_web_public AND NOT s.deactivated
                  AND NOT EXISTS (SELECT 1 FROM zulip.zerver_subscription sub
                      WHERE sub.user_profile_id=$2 AND sub.recipient_id=s.recipient_id AND sub.active)))",
         &[
@@ -58,15 +58,17 @@ pub(super) async fn change_inactive_role(
             &current.primary_group(),
             &next.primary_group(),
             &(current.is_admin() && next.is_admin()),
-            &gains_public_access,
         ],
     ).await? else {
         return Ok(None);
     };
-    let lost_channel = if next == AccountRole::Guest {
+    let public_channel = if gains_public_access || next == AccountRole::Guest {
         let channels = tx
             .query(
-                "SELECT s.id::bigint, s.recipient_id IS NOT NULL AS has_recipient
+                "SELECT s.id::bigint, EXISTS (
+                 SELECT 1 FROM zulip.zerver_recipient r
+                 WHERE r.id=s.recipient_id AND r.type=2 AND r.type_id=s.id
+             ) AS has_recipient
              FROM zulip.zerver_stream s
              WHERE s.realm_id=$1 AND NOT s.invite_only AND NOT s.is_web_public AND NOT s.deactivated
                AND NOT EXISTS (SELECT 1 FROM zulip.zerver_subscription sub
@@ -83,6 +85,14 @@ pub(super) async fn change_inactive_role(
             }
             _ => return Ok(None),
         }
+    } else {
+        None
+    };
+    let gained_channel = if let Some(channel) = public_channel.filter(|_| gains_public_access) {
+        let Some(events) = gained_channel_events(tx, realm, channel).await? else {
+            return Ok(None);
+        };
+        Some(events)
     } else {
         None
     };
@@ -200,7 +210,9 @@ pub(super) async fn change_inactive_role(
             json!({"type":"user_group","op":op,"group_id":group,"user_ids":[user]}),
         ));
     }
-    if let Some(channel) = lost_channel {
+    if let Some(channel_events) = gained_channel {
+        events.extend(channel_events.map(|event| (vec![user], event)));
+    } else if let Some(channel) = public_channel {
         events.push((
             vec![user],
             json!({"type":"stream","op":"delete","streams":[{"stream_id":channel}],
@@ -208,6 +220,38 @@ pub(super) async fn change_inactive_role(
         ));
     }
     Ok(Some(Update { cache, events }))
+}
+
+async fn gained_channel_events(
+    tx: &Transaction<'_>,
+    realm: i32,
+    channel: i64,
+) -> Result<Option<[Value; 2]>, Error> {
+    let Some(stream) = load_channel_access_event(tx, realm, channel).await? else {
+        return Ok(None);
+    };
+    let mut subscribers = Vec::new();
+    for row in tx
+        .query(
+            "SELECT DISTINCT sub.user_profile_id, u.realm_id
+             FROM zulip.zerver_subscription sub
+             JOIN zulip.zerver_recipient r ON r.id=sub.recipient_id
+             JOIN zulip.zerver_userprofile u ON u.id=sub.user_profile_id
+             WHERE r.type=2 AND r.type_id=$1::bigint AND sub.active AND sub.is_user_active
+             ORDER BY sub.user_profile_id",
+            &[&channel],
+        )
+        .await?
+    {
+        if row.try_get::<_, i32>("realm_id")? != realm {
+            return Ok(None);
+        }
+        subscribers.push(row.try_get::<_, i32>("user_profile_id")?);
+    }
+    Ok(Some([
+        json!({"type":"stream","op":"create","streams":[stream],"for_unarchiving":false}),
+        json!({"type":"subscription","op":"peer_add","stream_ids":[channel],"user_ids":subscribers}),
+    ]))
 }
 
 async fn full_membership(
