@@ -811,6 +811,49 @@ class TestSCIMUser(SCIMTestCase):
         expected_response_schema = self.generate_user_schema(hamlet)
         self.assertEqual(output_data, expected_response_schema)
 
+    def test_put_changes_name_before_public_delivery_email(self) -> None:
+        user = self.example_user("hamlet")
+        do_deactivate_user(user, acting_user=None)
+        user.email_address_visibility = UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE
+        user.avatar_source = UserProfile.AVATAR_FROM_JDENTICON
+        user.save(update_fields=["email_address_visibility", "avatar_source"])
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        new_email = "hamlet_changed@zulip.com"
+        new_name = "New Name"
+        payload = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": new_email,
+            "name": {"formatted": new_name},
+        }
+
+        with self.capture_send_event_calls(expected_num_events=3) as events:
+            response = self.json_put(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.full_name, new_name)
+        self.assertEqual(user.delivery_email, new_email)
+        self.assertEqual(user.email, new_email)
+        self.assertEqual(
+            [notice["event"]["person"] for notice in events],
+            [
+                {"user_id": user.id, "full_name": new_name},
+                {"user_id": user.id, "delivery_email": new_email},
+                {"user_id": user.id, "new_email": new_email},
+            ],
+        )
+        self.assertEqual(
+            list(
+                RealmAuditLog.objects.filter(modified_user=user, id__gt=last_audit_id)
+                .order_by("id")
+                .values_list("event_type", "acting_user_id")
+            ),
+            [
+                (AuditLogEventType.USER_FULL_NAME_CHANGED, None),
+                (AuditLogEventType.USER_EMAIL_CHANGED, None),
+            ],
+        )
+
     def test_put_change_name_only(self) -> None:
         hamlet = self.example_user("hamlet")
         hamlet_email = hamlet.delivery_email

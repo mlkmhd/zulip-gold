@@ -83,7 +83,7 @@ impl Put {
             None => None,
             Some(name) => Some(Change::name(&name.format(name_formatted))?),
         };
-        (name.is_some() || self.active.is_some()).then_some(Change {
+        Some(Change {
             name,
             active: self.active,
             ..Change::default()
@@ -101,6 +101,7 @@ struct Change {
 
 enum Step {
     Name,
+    Email,
     SetActive,
 }
 
@@ -207,11 +208,11 @@ impl Change {
         }
     }
 
-    fn steps(&self) -> [Step; 2] {
+    fn steps(&self) -> [Step; 3] {
         if self.deactivate_before_name {
-            [Step::SetActive, Step::Name]
+            [Step::SetActive, Step::Name, Step::Email]
         } else {
-            [Step::Name, Step::SetActive]
+            [Step::Name, Step::Email, Step::SetActive]
         }
     }
 }
@@ -244,7 +245,7 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let (change, existing_email) = if parts.method == Method::PUT {
+    let (mut change, put_email) = if parts.method == Method::PUT {
         let Some(document) = Put::parse(&body, id) else {
             return fallback();
         };
@@ -272,7 +273,10 @@ pub(super) async fn update(
     };
     if (change.name.is_some() && name_cache.is_none())
         || (change.email.is_some() && email_cache.is_none())
-        || (change.name.is_none() && change.email.is_none() && lifecycle_cache.is_none())
+        || (change.name.is_none()
+            && change.email.is_none()
+            && lifecycle_cache.is_none()
+            && put_email.as_deref().zip(email_cache).is_none())
     {
         return fallback();
     }
@@ -288,12 +292,15 @@ pub(super) async fn update(
         Ok(None) => return rollback(tx).await,
         Err(_) => return unavailable(),
     };
-    if let Some(email) = existing_email {
+    if let Some(email) = put_email {
         let Ok(current) = profile.try_get::<_, &str>("delivery_email") else {
             return unavailable();
         };
-        if email != current {
-            return rollback(tx).await;
+        if email != current || (change.name.is_none() && lifecycle_cache.is_none()) {
+            if email_cache.is_none() || !user_email::supported_address(&email) {
+                return rollback(tx).await;
+            }
+            change.email = Some(email);
         }
     }
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
@@ -305,25 +312,6 @@ pub(super) async fn update(
     }
     let mut invalidations = Vec::new();
     let mut events = Vec::new();
-    if let Some((email, cache)) = change.email.as_deref().zip(email_cache) {
-        match user_email::prepare(&tx, policy.realm_id, id, email, cache).await {
-            Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
-            Ok(Some(user_email::EmailUpdate::Changed {
-                keys,
-                recipients,
-                events: email_events,
-            })) => {
-                invalidations.push((cache, keys));
-                events.extend(
-                    email_events
-                        .into_iter()
-                        .map(|event| (recipients.clone(), event)),
-                );
-            }
-            Ok(None) => return rollback(tx).await,
-            Err(_) => return unavailable(),
-        }
-    }
     let mut session_cleanup = None;
     for step in change.steps() {
         match step {
@@ -361,6 +349,27 @@ pub(super) async fn update(
                         };
                         invalidations.push((cache, keys));
                         events.push((recipients, event));
+                    }
+                }
+            }
+            Step::Email => {
+                if let Some((email, cache)) = change.email.as_deref().zip(email_cache) {
+                    match user_email::prepare(&tx, policy.realm_id, id, email, cache).await {
+                        Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
+                        Ok(Some(user_email::EmailUpdate::Changed {
+                            keys,
+                            recipients,
+                            events: email_events,
+                        })) => {
+                            invalidations.push((cache, keys));
+                            events.extend(
+                                email_events
+                                    .into_iter()
+                                    .map(|event| (recipients.clone(), event)),
+                            );
+                        }
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
                     }
                 }
             }

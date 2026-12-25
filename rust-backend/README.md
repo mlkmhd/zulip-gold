@@ -10007,10 +10007,16 @@ columns and the audit record change in one
 transaction. Rust evicts profile and recipient caches and publishes
 the delivery-email update before the public-email update.
 
+The same switch supports `PUT /scim/v2/Users/<id>` with a new `userName`.
+When the matching name or account lifecycle switches are enabled, a PUT
+can apply the supported name and active-state changes in the same
+transaction. Rust applies the name, then the email, then the active
+state. Unsupported attributes use Django.
+
 Django handles duplicate addresses, restricted email or profile access
 policies, Gravatars, cross-realm bots, other address formats, and mixed
-updates. To roll back, unset the switch. Remove the nginx includes when
-no other staged user PATCH uses them.
+PATCH updates. To roll back, unset the switch. Remove the nginx includes
+when no other staged user PUT or PATCH uses them.
 
 ### Stage SCIM user creation
 
