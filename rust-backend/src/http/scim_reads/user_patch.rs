@@ -175,21 +175,6 @@ impl Change {
             }
         }
 
-        // Only stage renames on the inactive side of lifecycle changes.
-        if let (Some(active), Some(name_position), Some(active_position)) = (
-            change.active,
-            change
-                .patch_steps
-                .iter()
-                .position(|step| *step == Step::Name),
-            change
-                .patch_steps
-                .iter()
-                .position(|step| *step == Step::SetActive),
-        ) && (name_position < active_position) != active
-        {
-            return None;
-        }
         Some(change)
     }
 
@@ -355,9 +340,6 @@ pub(super) async fn update(
                     else {
                         return rollback(tx).await;
                     };
-                    if change.email.is_some() || next_active.is_some() {
-                        return rollback(tx).await;
-                    }
                     let Ok(profile_language) = profile.try_get("default_language") else {
                         return unavailable();
                     };
@@ -488,9 +470,9 @@ pub(super) async fn update(
                 else {
                     return rollback(tx).await;
                 };
-                if change.email.is_some() || next_active.is_some() {
-                    return rollback(tx).await;
-                }
+                let Ok(active) = profile.try_get::<_, bool>("is_active") else {
+                    return unavailable();
+                };
                 let notice = if active {
                     let Some(messages) = state
                         .users
@@ -676,7 +658,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn patch_can_rename_before_reactivating_or_after_deactivating() {
+    fn patch_preserves_name_and_activation_order() {
         let rename = json!({"op": "replace", "path": "name.formatted", "value": "New Name"});
         let reactivate = json!({"op": "replace", "path": "active", "value": true});
         let deactivate = json!({"op": "replace", "path": "active", "value": false});
@@ -694,7 +676,7 @@ mod tests {
             Some(Change { name: Some(name), active: Some(true), .. }) if name == "New Name"
         ));
         assert!(matches!(
-            Change::parse_patch(&encode(&[deactivate, rename.clone()])),
+            Change::parse_patch(&encode(&[deactivate.clone(), rename.clone()])),
             Some(Change { name: Some(name), active: Some(false), .. }) if name == "New Name"
         ));
         assert!(matches!(
@@ -705,12 +687,19 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            Change::parse_patch(&encode(&[reactivate.clone(), rename.clone()]))
+                .unwrap()
+                .steps(),
+            [Step::SetActive, Step::Name]
+        ));
+        assert!(matches!(
+            Change::parse_patch(&encode(&[rename.clone(), deactivate]))
+                .unwrap()
+                .steps(),
+            [Step::Name, Step::SetActive]
+        ));
         for operations in [
-            vec![reactivate.clone(), rename.clone()],
-            vec![
-                rename.clone(),
-                json!({"op": "replace", "path": "active", "value": false}),
-            ],
             vec![
                 rename.clone(),
                 json!({"op": "replace", "path": "department", "value": "Sales"}),
@@ -748,9 +737,19 @@ mod tests {
             parse(r#"{"name.formatted":"New Name"}"#),
             Some(Change { name: Some(name), active: None, .. }) if name == "New Name"
         ));
+        assert!(matches!(
+            parse(r#"{"active":true,"name.formatted":"New Name"}"#)
+                .unwrap()
+                .steps(),
+            [Step::SetActive, Step::Name]
+        ));
+        assert!(matches!(
+            parse(r#"{"name.formatted":"New Name","active":false}"#)
+                .unwrap()
+                .steps(),
+            [Step::Name, Step::SetActive]
+        ));
         for value in [
-            r#"{"active":true,"name.formatted":"New Name"}"#,
-            r#"{"name.formatted":"New Name","active":false}"#,
             r#"{"name.formatted":null,"active":true}"#,
             r#"{"active":true,"active":false}"#,
             r#"{"name.formatted":"New Name","active":true,"department":"Sales"}"#,

@@ -9982,15 +9982,15 @@ recorded and its event is published before reactivation.
 With both switches enabled and the `scim-user-patch` nginx includes, PATCH
 can perform the same update with two ordered `replace` operations,
 `name.formatted` followed by boolean `active: true`. Rust applies the name
-change first and uses the existing reactivation writer. Django handles the
-reverse order and other operation sequences. Remove the includes and unset
-the write switches to roll back.
+change first and uses the existing reactivation writer. To reactivate first
+and rename the now-active account, also enable rename notifications.
+Remove the includes and unset the write switches to roll back.
 
 The same switches accept a `replace` operation without a `path`. Its
 `value` object can contain one supported attribute, or `name.formatted`
 followed by `active: true`. Rust preserves the JSON key order because
-Django applies each attribute as an individual operation. The reverse order,
-duplicate keys, and objects with unsupported attributes use Django.
+Django applies each attribute as an individual operation. Duplicate keys
+and objects with unsupported attributes use Django.
 
 ### Stage SCIM notices for active account renames
 
@@ -10006,13 +10006,26 @@ as the name change and publishes it after the profile event.
 
 To change the name and role in the same request, enable both notification
 switches and use the shared `scim-user-patch` includes in place of the
-profile-name includes. The request retains the delivery email and active
-status. PUT applies the name first. PATCH follows the request order,
-including attribute order for a pathless replacement.
+profile-name includes. PUT applies the name first. PATCH follows the
+request order, including attribute order for a pathless replacement.
 
 Re-export without `--user-name-notifications` to restore Django's rename
 notification path on a running listener. Remove the environment switch
 before restarting with that policy.
+
+### Stage combined SCIM user updates
+
+Use the shared `scim-user-patch` includes and configure the writer for each
+requested change. Rust can update an eligible account's name, delivery email,
+role and active status in one transaction. PUT applies them in that order.
+PATCH follows the order of its operations and the attributes in a pathless
+replacement.
+
+Enable the relevant notification switches to change the name or role while
+the account is active. If a request reactivates the account first, later
+name and role changes send a private notice. If it deactivates the account
+first, later changes record the audit and publish the profile events.
+The eligibility checks for each writer also apply to combined requests.
 
 ### Stage SCIM delivery email changes
 
@@ -10229,8 +10242,9 @@ With the profile-name and deactivation switches enabled, PATCH can also
 deactivate an account and then change its name. Send `active: false`
 before `name.formatted` in ordered `replace` operations or in a pathless
 `value` object. Rust uses the updated inactive profile for the rename and
-preserves the order of the audit records and events. A rename of an
-active account before deactivation uses Django's private notification path.
+preserves the order of the audit records and events. Enable rename
+notifications to send the private message when the rename comes before
+deactivation.
 
 ### Stage SCIM active updates with PUT
 
@@ -10238,8 +10252,8 @@ The account reactivation and deactivation switches also support a SCIM
 `PUT` containing the User schema, `userName`, `active`, and an optional
 matching `id`. Rust compares `userName` with the stored delivery address
 inside the transaction and uses the same writers, audit, cache cleanup
-and events as the corresponding PATCH. Django handles username changes,
-additional fields and unsupported accounts.
+and events as the corresponding PATCH. Configure the individual writers
+to [stage additional profile changes in the same PUT](#stage-combined-scim-user-updates).
 
 ### Stage SCIM role changes for inactive accounts
 

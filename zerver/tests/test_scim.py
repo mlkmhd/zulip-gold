@@ -2384,6 +2384,49 @@ class TestSCIMUser(SCIMTestCase):
                 self.assertEqual(user.role, UserProfile.ROLE_REALM_OWNER)
                 self.assertTrue(user.is_active)
 
+    def test_role_notice_uses_account_status_at_each_patch_operation(self) -> None:
+        Stream.objects.filter(realm=self.realm, invite_only=True).update(deactivated=True)
+        role = {"op": "replace", "path": "role", "value": "moderator"}
+        deactivate = {"op": "replace", "path": "active", "value": False}
+        for deactivate_first in (True, False):
+            with self.subTest(deactivate_first=deactivate_first):
+                user = do_create_user(
+                    f"scim-status-{deactivate_first}@example.org",
+                    None,
+                    self.realm,
+                    "SCIM Administrator",
+                    role=UserProfile.ROLE_REALM_ADMINISTRATOR,
+                    add_initial_stream_subscriptions=False,
+                    acting_user=None,
+                )
+                with self.capture_send_event_calls(
+                    expected_num_events=4 if deactivate_first else 5
+                ) as events:
+                    response = self.json_patch(
+                        f"/scim/v2/Users/{user.id}",
+                        {
+                            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                            "Operations": [deactivate, role]
+                            if deactivate_first
+                            else [role, deactivate],
+                        },
+                        **self.scim_headers(),
+                    )
+                self.assertEqual(response.status_code, 200)
+                event_types = [notice["event"]["type"] for notice in events]
+                if deactivate_first:
+                    self.assertEqual(
+                        event_types, ["realm_user", "realm_user", "user_group", "user_group"]
+                    )
+                else:
+                    self.assertEqual(
+                        event_types,
+                        ["realm_user", "message", "user_group", "user_group", "realm_user"],
+                    )
+                user.refresh_from_db()
+                self.assertEqual(user.role, UserProfile.ROLE_MODERATOR)
+                self.assertFalse(user.is_active)
+
     def test_patch_changes_inactive_moderator_role_and_audits_group_swap(self) -> None:
         user = do_create_user(
             "inactive-scim-moderator@example.org",
