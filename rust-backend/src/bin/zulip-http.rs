@@ -119,6 +119,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let realm_selector = env::var_os("ZULIP_RUST_REALM_SELECTOR_CONFIG");
     let browser_login_policy = env::var_os("ZULIP_RUST_BROWSER_LOGIN_POLICY");
     let browser_jwt_policy = env::var_os("ZULIP_RUST_BROWSER_JWT_POLICY");
+    let browser_handoff_policy = env::var_os("ZULIP_RUST_BROWSER_HANDOFF_POLICY");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -181,7 +182,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 app
             };
             let app = if let Some(path) = browser_jwt_policy {
-                app.merge(browser_jwt_router(&database, Path::new(&path)).await?)
+                app.merge(browser_external_auth_router(&database, Path::new(&path), false).await?)
+            } else {
+                app
+            };
+            let app = if let Some(path) = browser_handoff_policy {
+                app.merge(browser_external_auth_router(&database, Path::new(&path), true).await?)
             } else {
                 app
             };
@@ -341,7 +347,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Err(env::VarError::NotPresent) => {
-            if browser_login_policy.is_some() || browser_jwt_policy.is_some() {
+            if browser_login_policy.is_some()
+                || browser_jwt_policy.is_some()
+                || browser_handoff_policy.is_some()
+            {
                 return Err("Browser sign-in requires ZULIP_RUST_DATABASE_URL".into());
             }
             if public_pages.is_some() {
@@ -795,32 +804,38 @@ async fn browser_login_router(database: &str, policy: &Path) -> Result<Router, B
     .await
 }
 
-async fn browser_jwt_router(database: &str, policy: &Path) -> Result<Router, Box<dyn Error>> {
+async fn browser_external_auth_router(
+    database: &str,
+    policy: &Path,
+    handoff: bool,
+) -> Result<Router, Box<dyn Error>> {
     let secret = PathBuf::from(
         env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
-            .ok_or("Browser JWT sign-in requires a Django signing key")?,
+            .ok_or("External browser sign-in requires a Django signing key")?,
     );
     let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
     let amqp_url = env::var("ZULIP_RUST_AMQP_URL")?;
     let shards =
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
-    _zulip_backend::http::browser_jwt::router(
-        database,
-        SessionConfig {
-            secret_file: &secret,
-            backends: r#"["zproject.backends.ZulipDummyBackend"]"#,
-            cookie_name: &cookie_name,
-            csrf_cookie_name: &csrf_cookie_name,
-        },
-        ActivityConfig {
-            url: &amqp_url,
-            shards,
-            tornado_routing_file: None,
-        },
-        policy,
-    )
-    .await
+    let session = SessionConfig {
+        secret_file: &secret,
+        backends: r#"["zproject.backends.ZulipDummyBackend"]"#,
+        cookie_name: &cookie_name,
+        csrf_cookie_name: &csrf_cookie_name,
+    };
+    let activity = ActivityConfig {
+        url: &amqp_url,
+        shards,
+        tornado_routing_file: None,
+    };
+    use _zulip_backend::http::browser_external_auth;
+    if handoff {
+        let redis = env::var("ZULIP_RUST_REDIS_URL")?;
+        browser_external_auth::handoff_router(database, session, activity, &redis, policy).await
+    } else {
+        browser_external_auth::jwt_router(database, session, activity, policy).await
+    }
 }
 
 #[cfg(unix)]

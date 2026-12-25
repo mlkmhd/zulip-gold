@@ -102,6 +102,7 @@
 [تولید و بررسی state نشست ارائه‌دهندگان OAuth](README.md#stage-provider-oauth-session-state)،
 [فرادادهٔ عمومی SAML](README.md#stage-public-saml-metadata)،
 [مصرف وضعیت ورود بین زیردامنه‌ها](README.md#stage-external-login-state-consumption)،
+[ورود یک‌بارمصرف مرورگر بین زیردامنه‌ها](README.md#stage-one-time-browser-sign-in-handoff)،
 [ذخیرهٔ وضعیت ورود بین زیردامنه‌ها](README.md#stage-external-login-state-writes)،
 [خواندن پیوند هویت خارجی هنگام ورود و همگام‌سازی LDAP](README.md#stage-external-authentication-identity-lookups)،
 [ثبت شناسهٔ هویت نزد ارائه‌دهندهٔ ورود و همگام‌سازی LDAP](README.md#stage-external-authentication-identity-writes)،

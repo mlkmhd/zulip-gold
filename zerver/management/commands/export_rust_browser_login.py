@@ -66,14 +66,18 @@ def session_cache_config() -> dict[str, str] | None:
 
 
 class Command(ZulipBaseCommand):
-    help = "Export the policy for staged browser email sign-in."
+    help = "Export the policy for staged browser sign-in."
 
     @override
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument("cache_manifest", type=Path, help="Rust profile cache configuration")
-        parser.add_argument("--jwt", action="store_true", help="Export the browser JWT policy")
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--jwt", action="store_true", help="Export the browser JWT policy")
+        mode.add_argument(
+            "--handoff", action="store_true", help="Export the browser login handoff policy"
+        )
         parser.add_argument(
             "--language", action="append", default=[], help="Exact staged language code"
         )
@@ -86,8 +90,8 @@ class Command(ZulipBaseCommand):
         assert isinstance(cache, Path)
         languages = options["language"]
         assert isinstance(languages, list)
-        if options["jwt"] and languages:
-            raise CommandError("The staged browser JWT route uses the unprefixed path")
+        if (options["jwt"] or options["handoff"]) and languages:
+            raise CommandError("The staged external browser routes use the unprefixed path")
         for code in languages:
             assert isinstance(code, str)
             try:
@@ -136,7 +140,13 @@ class Command(ZulipBaseCommand):
         ):
             raise CommandError("Browser sign-in requires standard authentication")
         authentication: dict[str, object]
-        if options["jwt"]:
+        if options["handoff"]:
+            if dummy_auth not in settings.AUTHENTICATION_BACKENDS or not settings.USING_RABBITMQ:
+                raise CommandError(
+                    "Browser sign-in handoff requires the dummy backend and RabbitMQ"
+                )
+            authentication = {"handoff": True, "send_login_emails": settings.SEND_LOGIN_EMAILS}
+        elif options["jwt"]:
             jwt_key_settings = settings.JWT_AUTH_KEYS.get(subdomain)
             key = jwt_key_settings.get("key") if jwt_key_settings is not None else None
             if (

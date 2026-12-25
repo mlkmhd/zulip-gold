@@ -10,9 +10,9 @@ use axum::{
     Router,
     body::to_bytes,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use serde::Deserialize;
 
@@ -22,6 +22,7 @@ use super::{
     ActivityConfig, SessionConfig,
     activity::{ActivityPublisher, client_name},
     api_key_write::CacheManifest,
+    browser_handoff::{HandoffClaim, HandoffStore},
     database::Database,
     form::Form,
     locale::Locales,
@@ -30,7 +31,11 @@ use super::{
     video_call_create::origin,
 };
 
-const PATH: &str = "/accounts/login/jwt/";
+const JWT_PATH: &str = "/accounts/login/jwt/";
+const HANDOFF_PATH: &str = "/accounts/login/subdomain/{token}";
+const HANDOFF_PREFIX: &str = "/accounts/login/subdomain/";
+const JWT_FALLBACK: &str = "@zulip_django_browser_jwt";
+const HANDOFF_FALLBACK: &str = "@zulip_django_browser_handoff";
 pub(super) const BACKEND: &str = "zproject.backends.ZulipDummyBackend";
 
 #[derive(Deserialize)]
@@ -44,11 +49,13 @@ struct Policy {
     csrf_cookie_name: String,
     cache_manifest: PathBuf,
     session_cache: Option<SessionCache>,
-    jwt_key: String,
+    jwt_key: Option<String>,
+    #[serde(default)]
+    handoff: bool,
     send_login_emails: bool,
 }
 
-struct BrowserJwt {
+struct ExternalSignIn {
     database: Database,
     sessions: Sessions,
     cache: CacheManifest,
@@ -59,19 +66,69 @@ struct BrowserJwt {
     realm_id: i32,
     realm_subdomain: String,
     session_age: u32,
-    jwt_key: String,
     send_login_emails: bool,
 }
 
-pub async fn router(
+struct JwtSignIn {
+    sign_in: ExternalSignIn,
+    key: String,
+}
+
+struct HandoffSignIn {
+    sign_in: ExternalSignIn,
+    pending: HandoffStore,
+}
+
+enum Credential<'a> {
+    Jwt(&'a str),
+    Handoff(HandoffClaim),
+}
+
+pub async fn jwt_router(
     database: &str,
     session: SessionConfig<'_>,
     activity: ActivityConfig<'_>,
     policy: &Path,
 ) -> Result<Router, Box<dyn Error>> {
+    let mut policy: Policy = serde_json::from_slice(&fs::read(policy)?)?;
+    let Some(key) = policy.jwt_key.take().filter(|key| !key.is_empty()) else {
+        return Err("Browser JWT sign-in requires a realm signing key".into());
+    };
+    if policy.handoff {
+        return Err("Browser JWT and handoff policies are separate".into());
+    }
+    let sign_in = configure(database, session, activity, policy).await?;
+    Ok(Router::new()
+        .route(JWT_PATH, post(jwt))
+        .with_state(Arc::new(JwtSignIn { sign_in, key })))
+}
+
+pub async fn handoff_router(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    redis_url: &str,
+    policy: &Path,
+) -> Result<Router, Box<dyn Error>> {
     let policy: Policy = serde_json::from_slice(&fs::read(policy)?)?;
+    if !policy.handoff || policy.jwt_key.is_some() {
+        return Err("Browser handoff requires its own sign-in policy".into());
+    }
+    let sign_in = configure(database, session, activity, policy).await?;
+    let pending = HandoffStore::connect(redis_url).await?;
+    Ok(Router::new()
+        .route(HANDOFF_PATH, get(handoff))
+        .with_state(Arc::new(HandoffSignIn { sign_in, pending })))
+}
+
+async fn configure(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    policy: Policy,
+) -> Result<ExternalSignIn, Box<dyn Error>> {
     let Some(host) = policy.origin.strip_prefix("https://") else {
-        return Err("Browser JWT login requires a canonical HTTPS organization origin".into());
+        return Err("External browser login requires a canonical HTTPS organization origin".into());
     };
     if origin(&policy.origin).as_deref() != Some(&policy.origin)
         || policy.realm_id <= 0
@@ -79,18 +136,17 @@ pub async fn router(
         || policy.session_age == 0
         || policy.session_cookie_name != session.cookie_name
         || policy.csrf_cookie_name != session.csrf_cookie_name
-        || policy.jwt_key.is_empty()
     {
-        return Err("Invalid browser JWT login policy".into());
+        return Err("Invalid external browser login policy".into());
     }
     let sessions = Sessions::new(session)?;
     if !sessions.allows_backend(BACKEND) {
-        return Err("Browser JWT login requires the standard Zulip dummy backend".into());
+        return Err("External browser login requires the standard Zulip dummy backend".into());
     }
     if let Some(cache) = &policy.session_cache {
         cache.validate()?;
     }
-    let state = Arc::new(BrowserJwt {
+    Ok(ExternalSignIn {
         database: Database::connect(database, false).await?,
         sessions,
         cache: CacheManifest::load(&policy.cache_manifest)?,
@@ -110,44 +166,122 @@ pub async fn router(
         realm_id: policy.realm_id,
         realm_subdomain: policy.realm_subdomain,
         session_age: policy.session_age,
-        jwt_key: policy.jwt_key,
         send_login_emails: policy.send_login_emails,
-    });
-    Ok(Router::new().route(PATH, post(login)).with_state(state))
+    })
 }
 
-async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Response {
+fn ordinary_request(sign_in: &ExternalSignIn, uri: &Uri, headers: &HeaderMap) -> bool {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    hosts.next() == Some(&sign_in.host)
+        && hosts.next().is_none()
+        && uri.query().is_none()
+        && !headers.contains_key(header::AUTHORIZATION)
+        && !headers.contains_key(header::COOKIE)
+}
+
+async fn jwt(State(state): State<Arc<JwtSignIn>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    let mut hosts = parts.headers.get_all(header::HOST).iter();
-    if hosts.next() != Some(&state.host)
-        || hosts.next().is_some()
-        || parts.uri.query().is_some()
-        || parts.headers.contains_key(header::AUTHORIZATION)
-        || parts.headers.contains_key(header::COOKIE)
+    if !ordinary_request(&state.sign_in, &parts.uri, &parts.headers)
         || parts.headers.get_all(header::CONTENT_TYPE).iter().count() != 1
         || parts
             .headers
             .get(header::CONTENT_TYPE)
             .is_none_or(|value| value != "application/x-www-form-urlencoded")
     {
-        return fallback();
+        return fallback(JWT_FALLBACK);
     }
     let Ok(body) = to_bytes(body, 8192).await else {
-        return fallback();
+        return fallback(JWT_FALLBACK);
     };
     let Ok(form) = Form::from_urlencoded(None, &body) else {
-        return fallback();
+        return fallback(JWT_FALLBACK);
     };
     if !form.ignored_parameters(&["token"]).is_empty() {
-        return fallback();
+        return fallback(JWT_FALLBACK);
     }
     let Some(token) = form.post_value("token") else {
-        return fallback();
+        return fallback(JWT_FALLBACK);
     };
     let Claims::Authenticated(email) =
-        api_jwt_token::authenticate(token, state.jwt_key.as_bytes(), SystemTime::now())
+        api_jwt_token::authenticate(token, state.key.as_bytes(), SystemTime::now())
     else {
-        return fallback();
+        return fallback(JWT_FALLBACK);
+    };
+    complete(
+        &state.sign_in,
+        &parts.headers,
+        &state.sign_in.origin,
+        Credential::Jwt(&email),
+    )
+    .await
+}
+
+async fn handoff(State(state): State<Arc<HandoffSignIn>>, request: Request) -> Response {
+    let (parts, _) = request.into_parts();
+    if parts.method != Method::GET
+        || !ordinary_request(&state.sign_in, &parts.uri, &parts.headers)
+        || parts.headers.contains_key(header::TRANSFER_ENCODING)
+        || parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .is_some_and(|value| value != "0")
+    {
+        return fallback(HANDOFF_FALLBACK);
+    }
+    let Some(token) = parts.uri.path().strip_prefix(HANDOFF_PREFIX) else {
+        return fallback(HANDOFF_FALLBACK);
+    };
+    let claim = match state
+        .pending
+        .peek(token, &state.sign_in.realm_subdomain)
+        .await
+    {
+        Ok(Some(claim)) => claim,
+        Ok(None) => return fallback(HANDOFF_FALLBACK),
+        Err(_) => return unavailable(),
+    };
+    let Some(location) = handoff_location(&state.sign_in.origin, &claim.redirect_to) else {
+        return fallback(HANDOFF_FALLBACK);
+    };
+    complete(
+        &state.sign_in,
+        &parts.headers,
+        &location,
+        Credential::Handoff(claim),
+    )
+    .await
+}
+
+fn handoff_location(origin: &str, path: &str) -> Option<String> {
+    if path.is_empty() {
+        return Some(origin.to_owned());
+    }
+    let without_suffix = path.split(['?', '#']).next()?;
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || without_suffix
+            .split('/')
+            .any(|part| matches!(part, "." | ".."))
+        || !path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.~?&=#:".contains(&byte))
+    {
+        return None;
+    }
+    Some(format!("{origin}{path}"))
+}
+
+async fn complete(
+    state: &ExternalSignIn,
+    headers: &HeaderMap,
+    location: &str,
+    credential: Credential<'_>,
+) -> Response {
+    let (email, query, fallback_location) = match &credential {
+        Credential::Jwt(email) => (*email, "remote_user_jwt", JWT_FALLBACK),
+        Credential::Handoff(claim) => {
+            (claim.email.as_str(), "log_into_subdomain", HANDOFF_FALLBACK)
+        }
     };
     let Ok(mut writer) = state.database.writer().await else {
         return unavailable();
@@ -168,7 +302,7 @@ async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Respon
         .await;
     let account = match account {
         Ok(Some(account)) => account,
-        Ok(None) => return fallback(),
+        Ok(None) => return fallback(fallback_location),
         Err(_) => return unavailable(),
     };
     let (Ok(id), Ok(email), Ok(delivery), Ok(key), Ok(password), Ok(login_emails)) = (
@@ -182,7 +316,14 @@ async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Respon
         return unavailable();
     };
     if state.send_login_emails && login_emails {
-        return fallback();
+        return fallback(fallback_location);
+    }
+    if let Credential::Handoff(claim) = credential {
+        match claim.take().await {
+            Ok(true) => {}
+            Ok(false) => return fallback(fallback_location),
+            Err(_) => return unavailable(),
+        }
     }
     let cache = UserCache::from_keys(UserCache::profile_keys(
         id,
@@ -216,7 +357,7 @@ async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Respon
     else {
         return unavailable();
     };
-    let client = client_name(None, None, &parts.headers);
+    let client = client_name(None, None, headers);
     let client = if client.starts_with("Zulip") {
         client.as_str()
     } else {
@@ -225,12 +366,7 @@ async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Respon
     let Ok(db) = state.database.client().await else {
         return unavailable();
     };
-    if state
-        .activity
-        .record(&db, id, "remote_user_jwt", client)
-        .await
-        .is_err()
-    {
+    if state.activity.record(&db, id, query, client).await.is_err() {
         return unavailable();
     }
 
@@ -241,12 +377,9 @@ async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Respon
     let mut response = (
         StatusCode::FOUND,
         [
-            (header::LOCATION, state.origin.as_str()),
+            (header::LOCATION, location),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (
-                header::CONTENT_LANGUAGE,
-                Locales::for_request(&parts.headers),
-            ),
+            (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
             (header::VARY, "Cookie, Accept-Language"),
         ],
     )
@@ -257,10 +390,10 @@ async fn login(State(state): State<Arc<BrowserJwt>>, request: Request) -> Respon
     response
 }
 
-fn fallback() -> Response {
+fn fallback(location: &str) -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
-        [("x-accel-redirect", "@zulip_django_browser_jwt")],
+        [("x-accel-redirect", location)],
     )
         .into_response()
 }

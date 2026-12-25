@@ -10902,6 +10902,21 @@ the browser to the realm. Django handles unsupported claims, account
 registration, existing sessions and requests that require sign-in email.
 Remove the JWT routing and unset the policy to roll back.
 
+### Stage one-time browser sign-in handoff
+
+Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST --handoff`
+for the destination HTTPS organization. Set `ZULIP_RUST_BROWSER_HANDOFF_POLICY=PATH`,
+use the signing key, session cookies and RabbitMQ settings from browser JWT
+sign-in, and set `ZULIP_RUST_REDIS_URL` to Django's Redis database 0. Enable
+`browser-handoff-map.conf` and `browser-handoff-routes.conf` for that host.
+
+Rust accepts ordinary browser GET requests without cookies for existing
+accounts. It claims the current one-time Redis value atomically, issues a
+Django-readable session, records user activity and redirects to the realm
+or a supported local path. Django handles provider-specific session data,
+account registration, desktop and mobile OTP flows, and unsupported tokens.
+Remove both nginx includes and unset the policy to roll back.
+
 ### Stage signup confirmation writes
 
 Build the Python extension with the `python` feature, and set
