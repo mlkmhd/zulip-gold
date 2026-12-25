@@ -34,6 +34,11 @@ class Command(ZulipBaseCommand):
             help="Include the configured custom profile fields in staged user responses.",
         )
         parser.add_argument(
+            "--custom-profile-field-writes",
+            action="store_true",
+            help="Include the notification bot for staged custom profile updates.",
+        )
+        parser.add_argument(
             "--user-creation",
             action="store_true",
             help="Include the policy for staged account creation.",
@@ -147,6 +152,12 @@ class Command(ZulipBaseCommand):
                     raise CommandError("Rust SCIM reads require distinct custom attribute names")
                 names.add(attribute.lower())
             policy["custom_profile_fields"] = custom_fields
+        if options["custom_profile_field_writes"]:
+            if not custom_fields or not is_cross_realm_bot_email(settings.NOTIFICATION_BOT):
+                raise CommandError(
+                    "Rust SCIM custom profile updates require a field mapping and a cross-realm notification bot"
+                )
+            policy["custom_profile_notification_bot"] = settings.NOTIFICATION_BOT
         if options["user_email_avatar_updates"]:
             if settings.GRAVATAR_REALM_OVERRIDE.get(realm.id, settings.ENABLE_GRAVATAR):
                 policy["user_email_avatar"] = {

@@ -35,6 +35,7 @@ mod group_write;
 mod patch;
 mod user_audiences;
 mod user_custom_fields;
+mod user_custom_write;
 mod user_email;
 mod user_notice;
 mod user_patch;
@@ -102,6 +103,7 @@ struct Policy {
     user_role_changes: bool,
     role_notification_bot: Option<String>,
     name_notification_bot: Option<String>,
+    custom_profile_notification_bot: Option<String>,
     #[serde(default)]
     user_deactivation: Option<UserDeactivationPolicy>,
     #[serde(default)]
@@ -240,6 +242,7 @@ pub struct ProfileMessages {
     locales: Locales,
     roles: bool,
     names: bool,
+    custom_fields: bool,
 }
 
 impl ProfileMessages {
@@ -248,6 +251,7 @@ impl ProfileMessages {
         locale_dir: &Path,
         roles: bool,
         names: bool,
+        custom_fields: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let locales = if locale_dir.try_exists()? {
             Locales::load(locale_dir)?
@@ -259,6 +263,7 @@ impl ProfileMessages {
             locales,
             roles,
             names,
+            custom_fields,
         })
     }
 }
@@ -431,6 +436,9 @@ async fn router_with_activity(
             && (users.role_cache.is_none() || policy.role_notification_bot.is_none()))
             || (messages.names
                 && (users.name_cache.is_none() || policy.name_notification_bot.is_none()))
+            || (messages.custom_fields
+                && (policy.custom_profile_fields.is_empty()
+                    || policy.custom_profile_notification_bot.is_none()))
             || messages
                 .settings
                 .send_cache
@@ -475,6 +483,10 @@ async fn router_with_activity(
         || users.email.is_some()
         || users.reactivation_cache.is_some()
         || users.deactivation.is_some()
+        || users
+            .profile_messages
+            .as_ref()
+            .is_some_and(|messages| messages.custom_fields)
     {
         user_resource = user_resource
             .patch(user_patch::update)
@@ -1835,6 +1847,7 @@ mod tests {
             user_role_changes: false,
             role_notification_bot: None,
             name_notification_bot: None,
+            custom_profile_notification_bot: None,
             user_deactivation: None,
             user_email_avatar: None,
         }

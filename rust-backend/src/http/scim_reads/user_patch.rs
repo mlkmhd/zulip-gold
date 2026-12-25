@@ -1,4 +1,8 @@
-use std::{borrow::Cow, collections::HashSet, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use axum::{
     body::to_bytes,
@@ -15,7 +19,7 @@ use super::{
     group_write::lock_realm,
     missing_update_response,
     patch::{Operation, parse_patch_operations},
-    read_user, respond, scim_error, user_email,
+    read_user, respond, scim_error, user_audiences, user_custom_write, user_email,
     user_notice::{Notification, ProfileNotice, localized_change},
     user_role, user_role_name,
 };
@@ -107,6 +111,7 @@ struct Change {
     active: Option<bool>,
     email: Option<String>,
     role: Option<String>,
+    custom: Option<(String, String)>,
     patch_steps: Vec<Step>,
 }
 
@@ -116,6 +121,7 @@ enum Step {
     Email,
     Role,
     SetActive,
+    Custom,
 }
 
 impl Change {
@@ -124,7 +130,12 @@ impl Change {
         (raw.is_empty() || !name.is_empty()).then(|| name.to_owned())
     }
 
-    fn push_replace(&mut self, path: &str, value: &Value) -> Option<()> {
+    fn push_replace(
+        &mut self,
+        path: &str,
+        value: &Value,
+        custom_fields: Option<&BTreeMap<String, String>>,
+    ) -> Option<()> {
         let step = match path {
             "name.formatted" if self.name.is_none() => {
                 self.name = Some(Self::name(value.as_str()?)?);
@@ -146,13 +157,20 @@ impl Change {
                 self.role = Some(value.as_str()?.to_owned());
                 Step::Role
             }
+            _ if path != "name.formatted"
+                && self.custom.is_none()
+                && custom_fields.is_some_and(|fields| fields.values().any(|attr| attr == path)) =>
+            {
+                self.custom = Some((path.to_owned(), value.as_str()?.to_owned()));
+                Step::Custom
+            }
             _ => return None,
         };
         self.patch_steps.push(step);
         Some(())
     }
 
-    fn parse_patch(body: &[u8]) -> Option<Self> {
+    fn parse_patch(body: &[u8], custom_fields: Option<&BTreeMap<String, String>>) -> Option<Self> {
         let operations: Vec<Operation> = parse_patch_operations(body)?;
         if !(1..=3).contains(&operations.len()) {
             return None;
@@ -161,14 +179,19 @@ impl Change {
         for operation in operations {
             match operation {
                 Operation::WithPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
-                    change.push_replace(&operation.path, operation.value.as_ref()?)?;
+                    change.push_replace(
+                        &operation.path,
+                        operation.value.as_ref()?,
+                        custom_fields,
+                    )?;
                 }
                 Operation::WithoutPath(operation)
                     if operation.op.eq_ignore_ascii_case("replace")
                         && !operation.value.0.is_empty() =>
                 {
+                    let fields = custom_fields.filter(|_| operation.value.0.len() == 1);
                     for (path, value) in operation.value.0 {
-                        change.push_replace(&path, &value)?;
+                        change.push_replace(&path, &value, fields)?;
                     }
                 }
                 _ => return None,
@@ -221,6 +244,9 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
+    let custom_messages = state.users.profile_messages.as_ref().filter(|messages| {
+        messages.custom_fields && policy.custom_profile_notification_bot.is_some()
+    });
     let (mut change, put_email) = if parts.method == Method::PUT {
         let Some(document) = Put::parse(&body, id) else {
             return fallback();
@@ -230,7 +256,10 @@ pub(super) async fn update(
         };
         (change, Some(document.user_name))
     } else {
-        let Some(change) = Change::parse_patch(&body) else {
+        let Some(change) = Change::parse_patch(
+            &body,
+            custom_messages.map(|_| &policy.custom_profile_fields),
+        ) else {
             return fallback();
         };
         (change, None)
@@ -252,6 +281,7 @@ pub(super) async fn update(
         || (change.name.is_none()
             && change.email.is_none()
             && change.role.is_none()
+            && change.custom.is_none()
             && lifecycle_cache.is_none()
             && put_email.as_deref().zip(email_writes).is_none())
     {
@@ -306,7 +336,7 @@ pub(super) async fn update(
     }
     let mut session_cleanup = None;
     for step in change.steps() {
-        if !invalidations.is_empty() && matches!(step, Step::Name | Step::Role) {
+        if !invalidations.is_empty() && matches!(step, Step::Name | Step::Role | Step::Custom) {
             profile = match lock_profile(&tx, &policy, id).await {
                 Ok(Some(profile)) => profile,
                 Ok(None) => return rollback(tx).await,
@@ -551,6 +581,72 @@ pub(super) async fn update(
                     }
                 }
             }
+            Step::Custom => {
+                let (Some((attribute, value)), Some(messages)) =
+                    (change.custom.as_ref(), custom_messages)
+                else {
+                    return rollback(tx).await;
+                };
+                let update = match user_custom_write::Replacement::prepare(
+                    &tx, &policy, id, attribute, value,
+                )
+                .await
+                {
+                    Ok(Some(update)) => update,
+                    Ok(None) => return rollback(tx).await,
+                    Err(_) => return unavailable(),
+                };
+                if !update.changed() {
+                    continue;
+                }
+                let Ok(public) = profile.try_get("public_profiles") else {
+                    return unavailable();
+                };
+                let recipients =
+                    match user_audiences::profile_audiences(&tx, policy.realm_id, id, public).await
+                    {
+                        Ok(Some((_, recipients))) => recipients,
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
+                    };
+                let Ok(active) = profile.try_get::<_, bool>("is_active") else {
+                    return unavailable();
+                };
+                let notice = if active {
+                    match update.notice(&tx, &policy, messages, &profile, id).await {
+                        Ok(Some(notice)) => Some(notice),
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
+                    }
+                } else {
+                    None
+                };
+                match update.store(&tx, id).await {
+                    Ok(Some(event)) => events.push(Notification::Event(recipients, event)),
+                    Ok(None) => return rollback(tx).await,
+                    Err(error) => {
+                        eprintln!(
+                            "Could not update SCIM custom profile field for user {id}: {error}"
+                        );
+                        return unavailable();
+                    }
+                }
+                if let Some(notice) = notice {
+                    match notice.stage(tx, policy.realm_id, &messages.settings).await {
+                        Ok(Some((transaction, event))) => {
+                            tx = transaction;
+                            events.push(event);
+                        }
+                        Ok(None) => return fallback(),
+                        Err(error) => {
+                            eprintln!(
+                                "Could not stage SCIM custom profile notice for user {id}: {error}"
+                            );
+                            return unavailable();
+                        }
+                    }
+                }
+            }
         }
     }
     let location = format!("{}{path}", policy.origin);
@@ -559,7 +655,7 @@ pub(super) async fn update(
         Ok(None) => return rollback(tx).await,
         Err(_) => return unavailable(),
     };
-    if !invalidations.is_empty() {
+    if !invalidations.is_empty() || !events.is_empty() {
         let mut notifications = Vec::new();
         for event in events {
             let recipients = event.recipients();
@@ -657,6 +753,36 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn parse_patch(body: &[u8]) -> Option<Change> {
+        Change::parse_patch(body, None)
+    }
+
+    #[test]
+    fn configured_custom_fields_accept_single_replace() {
+        let fields = BTreeMap::from([("phone_number".to_owned(), "phoneNumber".to_owned())]);
+        for operation in [
+            json!({"op":"replace", "path":"phoneNumber", "value":"12345"}),
+            json!({"op":"replace", "value":{"phoneNumber":"12345"}}),
+        ] {
+            let body = serde_json::to_vec(&json!({"Operations": [operation]})).unwrap();
+            assert!(parse_patch(&body).is_none());
+            let change = Change::parse_patch(&body, Some(&fields)).unwrap();
+            assert!(matches!(change.steps(), [Step::Custom]));
+            assert_eq!(
+                change.custom,
+                Some(("phoneNumber".to_owned(), "12345".to_owned()))
+            );
+        }
+        for operation in [
+            json!({"op":"replace", "path":"phoneNumber", "value":12345}),
+            json!({"op":"replace", "value":{"phoneNumber":"12345", "active":false}}),
+            json!({"op":"replace", "path":"phoneNumber.type", "value":"12345"}),
+        ] {
+            let body = serde_json::to_vec(&json!({"Operations": [operation]})).unwrap();
+            assert!(Change::parse_patch(&body, Some(&fields)).is_none());
+        }
+    }
+
     #[test]
     fn patch_preserves_name_and_activation_order() {
         let rename = json!({"op": "replace", "path": "name.formatted", "value": "New Name"});
@@ -672,15 +798,15 @@ mod tests {
 
         let body = encode(&[rename.clone(), reactivate.clone()]);
         assert!(matches!(
-            Change::parse_patch(&body),
+            parse_patch(&body),
             Some(Change { name: Some(name), active: Some(true), .. }) if name == "New Name"
         ));
         assert!(matches!(
-            Change::parse_patch(&encode(&[deactivate.clone(), rename.clone()])),
+            parse_patch(&encode(&[deactivate.clone(), rename.clone()])),
             Some(Change { name: Some(name), active: Some(false), .. }) if name == "New Name"
         ));
         assert!(matches!(
-            Change::parse_patch(&encode(std::slice::from_ref(&reactivate))),
+            parse_patch(&encode(std::slice::from_ref(&reactivate))),
             Some(Change {
                 name: None,
                 active: Some(true),
@@ -688,13 +814,13 @@ mod tests {
             })
         ));
         assert!(matches!(
-            Change::parse_patch(&encode(&[reactivate.clone(), rename.clone()]))
+            parse_patch(&encode(&[reactivate.clone(), rename.clone()]))
                 .unwrap()
                 .steps(),
             [Step::SetActive, Step::Name]
         ));
         assert!(matches!(
-            Change::parse_patch(&encode(&[rename.clone(), deactivate]))
+            parse_patch(&encode(&[rename.clone(), deactivate]))
                 .unwrap()
                 .steps(),
             [Step::Name, Step::SetActive]
@@ -706,14 +832,14 @@ mod tests {
             ],
             vec![rename.clone(), reactivate, rename],
         ] {
-            assert!(Change::parse_patch(&encode(&operations)).is_none());
+            assert!(parse_patch(&encode(&operations)).is_none());
         }
     }
 
     #[test]
     fn pathless_patch_preserves_json_attribute_order() {
         let parse = |value| {
-            Change::parse_patch(
+            parse_patch(
                 format!(r#"{{"Operations":[{{"op":"replace","value":{value}}}]}}"#).as_bytes(),
             )
         };
@@ -763,7 +889,7 @@ mod tests {
     #[test]
     fn patch_stages_standard_email_replacement_with_optional_rename() {
         let parse = |operations: &[Value]| {
-            Change::parse_patch(&serde_json::to_vec(&json!({"Operations": operations})).unwrap())
+            parse_patch(&serde_json::to_vec(&json!({"Operations": operations})).unwrap())
         };
         let direct = json!({"op":"replace","path":"userName","value":"New.User+sync@example.test"});
         let pathless = json!({"op":"replace","value":{"userName":"New.User+sync@example.test"}});
@@ -784,7 +910,7 @@ mod tests {
             assert!(change.email.is_some());
             assert_eq!(matches!(change.steps()[0], Step::Email), email_first);
         }
-        let pathless = Change::parse_patch(
+        let pathless = parse_patch(
             br#"{"Operations":[{"op":"replace","value":{"userName":"new@example.test","name.formatted":"New Name"}}]}"#,
         )
         .unwrap();
@@ -811,7 +937,7 @@ mod tests {
                 assert_eq!(matches!(change.steps()[0], Step::SetActive), active_first);
             }
         }
-        let pathless = Change::parse_patch(
+        let pathless = parse_patch(
             br#"{"Operations":[{"op":"replace","value":{"active":true,"userName":"new@example.test"}}]}"#,
         ).unwrap();
         assert!(matches!(pathless.steps(), [Step::SetActive, Step::Email]));
@@ -828,11 +954,11 @@ mod tests {
     #[test]
     fn role_can_accompany_other_attributes_once() {
         let patch = br#"{"Operations":[{"op":"replace","value":{"role":"member","name.formatted":"Name"}}]}"#;
-        let change = Change::parse_patch(patch).unwrap();
+        let change = parse_patch(patch).unwrap();
         assert_eq!(change.role.as_deref(), Some("member"));
         assert!(matches!(change.steps(), [Step::Role, Step::Name]));
         let repeated = br#"{"Operations":[{"op":"replace","path":"role","value":"member"},{"op":"replace","path":"role","value":"member"}]}"#;
-        assert!(Change::parse_patch(repeated).is_none());
+        assert!(parse_patch(repeated).is_none());
     }
 
     #[test]

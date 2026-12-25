@@ -239,6 +239,14 @@ impl Item {
     }
 }
 
+pub(super) fn render_sync_text(value: &str, field: &Row) -> Result<Option<Option<String>>, Error> {
+    let kind = field.try_get("field_type")?;
+    if !matches!(kind, SHORT_TEXT | PARAGRAPH | DATE) {
+        return Ok(None);
+    }
+    text_value(value, kind, field)
+}
+
 fn text_value(value: &str, kind: i16, field: &Row) -> Result<Option<Option<String>>, Error> {
     if value.contains('\0') {
         return Ok(None);

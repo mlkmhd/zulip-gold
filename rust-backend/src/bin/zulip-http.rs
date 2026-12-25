@@ -86,6 +86,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
     let scim_user_create_config = env::var_os("ZULIP_RUST_SCIM_USER_CREATE_CONFIG");
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
+    let scim_custom_fields = enabled("ZULIP_RUST_SCIM_CUSTOM_PROFILE_FIELD_WRITES")?;
     let scim_user_role_cache = env::var_os("ZULIP_RUST_SCIM_USER_ROLE_CACHE_MANIFEST");
     let scim_user_email_cache = env::var_os("ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST");
     let scim_disposable_domains = env::var_os("ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS");
@@ -98,6 +99,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || scim_group_membership
         || scim_user_create_config.is_some()
         || scim_user_name_cache.is_some()
+        || scim_custom_fields
         || scim_user_role_cache.is_some()
         || scim_user_email_cache.is_some()
         || scim_user_reactivation_cache.is_some()
@@ -187,7 +189,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             _zulip_backend::http::scim_reads::UserWrites {
                                 name_cache: scim_user_name_cache.as_deref().map(Path::new),
                                 role_cache: scim_user_role_cache.as_deref().map(Path::new),
-                                profile_messages: scim_profile_messages(&locale_dir)?,
+                                profile_messages: scim_profile_messages(
+                                    &locale_dir,
+                                    scim_custom_fields,
+                                )?,
                                 email: scim_user_email_cache.as_deref().map(|cache| {
                                     _zulip_backend::http::scim_reads::UserEmailFiles {
                                         cache: Path::new(cache),
@@ -808,17 +813,24 @@ async fn scim_write_router(
 #[cfg(unix)]
 fn scim_profile_messages(
     locale_dir: &Path,
+    custom_fields: bool,
 ) -> Result<Option<_zulip_backend::http::scim_reads::ProfileMessages>, Box<dyn Error>> {
     let roles = enabled("ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS")?;
     let names = enabled("ZULIP_RUST_SCIM_USER_NAME_NOTIFICATIONS")?;
-    if !roles && !names {
+    if !roles && !names && !custom_fields {
         return Ok(None);
     }
     let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
     let settings = scheduled_write_config(emoji_url_base.as_deref())?
         .ok_or("SCIM profile notices require the message-send settings")?;
-    _zulip_backend::http::scim_reads::ProfileMessages::load(settings, locale_dir, roles, names)
-        .map(Some)
+    _zulip_backend::http::scim_reads::ProfileMessages::load(
+        settings,
+        locale_dir,
+        roles,
+        names,
+        custom_fields,
+    )
+    .map(Some)
 }
 
 fn scheduled_write_config(

@@ -251,6 +251,20 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
                 )
             self.assertEqual(orjson.loads(path.read_bytes())["custom_profile_fields"], fields)
 
+    def test_export_custom_profile_updates_includes_notification_bot(self) -> None:
+        with TemporaryDirectory() as directory, self.settings(EXTERNAL_URI_SCHEME="https://"):
+            path = Path(directory) / "scim.json"
+            options = ("--custom-profile-field-reads", "--custom-profile-field-writes")
+            with self.assertRaisesMessage(CommandError, "require a field mapping"):
+                call_command("export_rust_scim_reads", str(path), "zulip", *options)
+            self.assertFalse(path.exists())
+            with self.mock_custom_profile_field_map({"phone_number": "phoneNumber"}):
+                call_command("export_rust_scim_reads", str(path), "zulip", *options)
+            self.assertEqual(
+                orjson.loads(path.read_bytes())["custom_profile_notification_bot"],
+                settings.NOTIFICATION_BOT,
+            )
+
     @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
     def test_scim_http_listener_matches_django(self) -> None:
         # Use the committed test fixtures so both database connections see the same rows.

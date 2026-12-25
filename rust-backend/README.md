@@ -9886,11 +9886,36 @@ using one extra query for a page of users. It omits attributes with no
 stored value. The exporter requires distinct SCIM attribute names that
 do not overlap standard user attributes. If two stored fields for one
 user normalize to the same configured name, Django handles the response.
-Django handles filters and writes on the custom attributes.
+Django handles filters on the custom attributes. The
+[custom field writer](#stage-scim-custom-profile-patch) is enabled separately.
 
 Re-export the policy after changing the configured mapping. To roll back
 these reads for an organization with custom attributes, remove the SCIM
 read nginx includes or restore its previous Django routing.
+
+### Stage SCIM custom profile PATCH
+
+Export the policy with both `--custom-profile-field-reads` and
+`--custom-profile-field-writes`. Set
+`ZULIP_RUST_SCIM_CUSTOM_PROFILE_FIELD_WRITES=1` with the same message-send
+and RabbitMQ settings used by [active account renames](#stage-scim-notices-for-active-account-renames).
+Use the SCIM user PATCH nginx includes before the SCIM read locations.
+Grant the listener's PostgreSQL role write access to custom profile
+field values and the tables used for the account notice.
+
+The staged writer accepts one mapped short text, paragraph, or date
+attribute per request, using either a literal replace path or a single
+attribute in a pathless replace. Text accepts ordinary ASCII letters,
+digits and spaces with the existing field limits. The update stages the
+stored value, its rendered value and any active-account notice together.
+It publishes the profile event and the notice after commit in that order.
+Repeating a request with the stored value leaves the account and its
+events unchanged. A display-name replacement in a separate operation
+uses the usual name writer and retains the request order.
+
+Django handles custom field PUT, POST, multiple custom attributes,
+unsupported values, and ambiguous field mappings. Unset the writer
+switch and restart the listener to roll back custom profile writes.
 
 ### Stage SCIM group creation
 
