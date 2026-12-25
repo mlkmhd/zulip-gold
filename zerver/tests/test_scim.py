@@ -220,6 +220,37 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
                 call_command("export_rust_scim_reads", str(path), "zulip")
             self.assertFalse(path.exists())
 
+    def test_export_custom_resource_fields(self) -> None:
+        with TemporaryDirectory() as directory, self.settings(EXTERNAL_URI_SCHEME="https://"):
+            path = Path(directory) / "scim.json"
+            fields = {"phone_number": "phoneNumber", "department": "customDepartment"}
+            with self.mock_custom_profile_field_map(fields):
+                call_command(
+                    "export_rust_scim_reads", str(path), "zulip", "--custom-profile-field-reads"
+                )
+            self.assertEqual(orjson.loads(path.read_bytes())["custom_profile_fields"], fields)
+            for invalid in (
+                {"phone_number": "Username"},
+                {"phone_number": ""},
+                {"phone_number": "Office", "department": "office"},
+            ):
+                with (
+                    self.subTest(invalid=invalid),
+                    self.mock_custom_profile_field_map(invalid),
+                    self.assertRaisesMessage(CommandError, "distinct custom attribute names"),
+                ):
+                    call_command(
+                        "export_rust_scim_reads", str(path), "zulip", "--custom-profile-field-reads"
+                    )
+            with (
+                self.mock_custom_profile_field_map({"phone_number": "a" * 4096}),
+                self.assertRaisesMessage(CommandError, "exceeds 4096 bytes"),
+            ):
+                call_command(
+                    "export_rust_scim_reads", str(path), "zulip", "--custom-profile-field-reads"
+                )
+            self.assertEqual(orjson.loads(path.read_bytes())["custom_profile_fields"], fields)
+
     @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
     def test_scim_http_listener_matches_django(self) -> None:
         # Use the committed test fixtures so both database connections see the same rows.

@@ -29,6 +29,11 @@ class Command(ZulipBaseCommand):
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument(
+            "--custom-profile-field-reads",
+            action="store_true",
+            help="Include the configured custom profile fields in staged user responses.",
+        )
+        parser.add_argument(
             "--user-creation",
             action="store_true",
             help="Include the policy for staged account creation.",
@@ -89,10 +94,11 @@ class Command(ZulipBaseCommand):
             "GET_OBJECT_POST_PROCESSOR_GETTER",
             "GET_EXTRA_MODEL_EXCLUDE_KWARGS_GETTER",
         }
+        custom_fields = config.get("custom_profile_field_map", {})
         if (
             any(provider.get(key) != value for key, value in expected.items())
             or not overrides.isdisjoint(provider)
-            or config.get("custom_profile_field_map")
+            or (custom_fields and not options["custom_profile_field_reads"])
             or settings.AUTH_USER_MODEL != "zerver.UserProfile"
             or settings.USE_X_FORWARDED_HOST
             or settings.FORCE_SCRIPT_NAME is not None
@@ -134,6 +140,13 @@ class Command(ZulipBaseCommand):
             "authorization_digest": list(sha256(f"Bearer {token}".encode("ascii")).digest()),
             "name_formatted": formatted,
         }
+        if custom_fields:
+            names = {"schemas", "id", "username", "name", "displayname", "active", "role", "meta"}
+            for field, attribute in custom_fields.items():
+                if not field or not attribute or attribute.lower() in names:
+                    raise CommandError("Rust SCIM reads require distinct custom attribute names")
+                names.add(attribute.lower())
+            policy["custom_profile_fields"] = custom_fields
         if options["user_email_avatar_updates"]:
             if settings.GRAVATAR_REALM_OVERRIDE.get(realm.id, settings.ENABLE_GRAVATAR):
                 policy["user_email_avatar"] = {
@@ -188,7 +201,9 @@ class Command(ZulipBaseCommand):
             policy["role_notification_bot"] = settings.NOTIFICATION_BOT
         if options["user_name_notifications"]:
             if not is_cross_realm_bot_email(settings.NOTIFICATION_BOT):
-                raise CommandError("Rust SCIM name notifications require a cross-realm notification bot")
+                raise CommandError(
+                    "Rust SCIM name notifications require a cross-realm notification bot"
+                )
             policy["name_notification_bot"] = settings.NOTIFICATION_BOT
         if options["user_deactivation"]:
             cached_sessions = settings.SESSION_ENGINE == "zerver.lib.safe_session_cached_db"
@@ -210,11 +225,15 @@ class Command(ZulipBaseCommand):
             policy["user_deactivation"] = {
                 "session_cache_key_prefix": KEY_PREFIX if cached_sessions else None,
             }
+        exported = orjson.dumps(policy, option=orjson.OPT_APPEND_NEWLINE)
+        if len(exported) > 4096:
+            raise CommandError("The SCIM read policy exceeds 4096 bytes")
+
         staged: Path | None = None
         try:
             with NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
                 staged = Path(temporary.name)
-                temporary.write(orjson.dumps(policy, option=orjson.OPT_APPEND_NEWLINE))
+                temporary.write(exported)
             staged.replace(output)
         except OSError as exc:
             raise CommandError(f"Unable to write the SCIM read policy: {exc}") from exc

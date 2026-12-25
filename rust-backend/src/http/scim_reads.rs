@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs::File,
     io::{self, Read, Write},
@@ -33,6 +34,7 @@ mod group_rename;
 mod group_write;
 mod patch;
 mod user_audiences;
+mod user_custom_fields;
 mod user_email;
 mod user_notice;
 mod user_patch;
@@ -87,6 +89,8 @@ struct Policy {
     authorization_digest: [u8; 32],
     name_formatted: bool,
     #[serde(default)]
+    custom_profile_fields: BTreeMap<String, String>,
+    #[serde(default)]
     user_creation: bool,
     #[serde(default)]
     restricted_user_profile: Option<super::user_create::RestrictedProfile>,
@@ -133,6 +137,7 @@ impl Policy {
             || policy.client_name.is_empty()
             || policy.client_name.chars().any(char::is_control)
             || policy.authorization_digest == [0; 32]
+            || !user_custom_fields::valid(&policy.custom_profile_fields)
         {
             return Err(io::Error::other("Invalid SCIM read policy"));
         }
@@ -1379,6 +1384,8 @@ struct User<'a> {
     active: bool,
     role: &'static str,
     meta: UserMeta<'a>,
+    #[serde(flatten)]
+    custom_fields: user_custom_fields::CustomFields,
 }
 
 #[derive(Serialize)]
@@ -1416,7 +1423,21 @@ async fn read_user(
     else {
         return Ok(None);
     };
-    Ok(user_from_row(&row, policy, id, location.to_owned())?.map(|user| json(&user)))
+    let Some(mut user) = user_from_row(&row, policy, id, location.to_owned())? else {
+        return Ok(None);
+    };
+    let Some(mut fields) = user_custom_fields::read(
+        database,
+        policy.realm_id,
+        &policy.custom_profile_fields,
+        &[id],
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    user.custom_fields = fields.remove(&id).unwrap_or_default();
+    Ok(Some(json(&user)))
 }
 
 fn user_role_name(role: i16) -> Option<&'static str> {
@@ -1466,6 +1487,7 @@ fn user_from_row<'a>(
             last_modified: created,
             location,
         },
+        custom_fields: BTreeMap::new(),
     }))
 }
 
@@ -1535,14 +1557,30 @@ async fn read_users(
         let Some(user) = user_from_row(row, policy, id, location)? else {
             return Ok(None);
         };
-        users.push(user);
+        users.push((id, user));
+    }
+    if !policy.custom_profile_fields.is_empty() {
+        let ids = users.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let Some(mut fields) = user_custom_fields::read(
+            database,
+            policy.realm_id,
+            &policy.custom_profile_fields,
+            &ids,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        for (id, user) in &mut users {
+            user.custom_fields = fields.remove(id).unwrap_or_default();
+        }
     }
     Ok(Some(json(&ResourceList {
         schemas: [LIST_SCHEMA],
         total_results: total,
         items_per_page: users.len(),
         start_index: page.start,
-        resources: users,
+        resources: users.into_iter().map(|(_, user)| user).collect(),
     })))
 }
 
@@ -1789,6 +1827,7 @@ mod tests {
             client_name: "fixture".to_owned(),
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
+            custom_profile_fields: BTreeMap::new(),
             user_creation: false,
             restricted_user_profile: None,
             create_guests_without_streams: false,

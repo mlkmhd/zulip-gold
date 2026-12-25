@@ -9847,9 +9847,8 @@ lookup scope. With the same nginx includes, Rust returns Django's empty
 405 responses to authorized HEAD and OPTIONS requests for Users, Groups,
 their individual resources, and Users/.search. It returns the corresponding
 `Allow` header without looking up an individual resource. Django handles
-other filter expressions, custom profile field mappings, authorization
-failures, and database failures. The separate explicit 501 includes also
-cover group search.
+other filter expressions, authorization failures, and database failures.
+The separate explicit 501 includes also cover group search.
 Disable the nginx includes before changing Django's SCIM configuration,
 export the updated policy, and re-enable the includes. Rust reads atomic
 policy replacements without a restart. Remove both nginx includes to roll back.
@@ -9872,6 +9871,26 @@ ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
 The test compares response statuses, headers and JSON using committed fixtures.
 It also verifies that a nonmatching bearer token or organization host is handed
 off to Django.
+
+### Stage SCIM custom profile field reads
+
+For an organization with a `custom_profile_field_map`, add
+`--custom-profile-field-reads` when exporting its SCIM policy. The local
+PostgreSQL role also needs read access to `zerver_customprofilefield` and
+`zerver_customprofilefieldvalue`. Use the same SCIM read nginx includes.
+
+Individual users, lists, search results and supported profile updates
+include the configured top-level SCIM attributes. Rust looks up the
+current field names and stored values in the authorized organization,
+using one extra query for a page of users. It omits attributes with no
+stored value. The exporter requires distinct SCIM attribute names that
+do not overlap standard user attributes. If two stored fields for one
+user normalize to the same configured name, Django handles the response.
+Django handles filters and writes on the custom attributes.
+
+Re-export the policy after changing the configured mapping. To roll back
+these reads for an organization with custom attributes, remove the SCIM
+read nginx includes or restore its previous Django routing.
 
 ### Stage SCIM group creation
 
