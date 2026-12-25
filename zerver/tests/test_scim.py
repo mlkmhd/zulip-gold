@@ -1,4 +1,5 @@
 import copy
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from hashlib import sha256
@@ -6,7 +7,8 @@ from pathlib import Path
 from stat import S_IMODE
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, TypedDict
-from unittest import mock
+from unittest import mock, skipUnless
+from urllib.parse import urlencode
 
 import orjson
 from django.conf import settings
@@ -17,6 +19,7 @@ from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_
 from zerver.actions.users import do_deactivate_user
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.lib.user_groups import get_user_group_direct_member_ids
 from zerver.models import RealmAuditLog, UserProfile
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
@@ -121,6 +124,106 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
             with self.assertRaisesMessage(CommandError, "standard resource and host settings"):
                 call_command("export_rust_scim_reads", str(path), "zulip")
             self.assertFalse(path.exists())
+
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_scim_http_listener_matches_django(self) -> None:
+        # Use the committed test fixtures so both database connections see the same rows.
+        hamlet = self.example_user("hamlet")
+        foreign_user = self.lear_user("king")
+        group = NamedUserGroup.objects.get(name="hamletcharacters", realm_for_sharding=self.realm)
+        foreign_group = NamedUserGroup.objects.filter(
+            realm_for_sharding=foreign_user.realm
+        ).order_by("id")[0]
+        users, groups = "/scim/v2/Users", "/scim/v2/Groups"
+        user_path, group_path = f"{users}/{hamlet.id}", f"{groups}/{group.id}"
+        search_path = f"{users}/.search?startIndex=2&count=2"
+        search = orjson.dumps(
+            {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:SearchRequest"],
+                "filter": 'userName ew "@zulip.com"',
+            }
+        )
+        user_filter = urlencode({"filter": "active eq true", "startIndex": 2, "count": 3})
+        cases = [
+            ("GET", user_path, 200, None),
+            ("GET", group_path, 200, None),
+            ("GET", f"{users}/{foreign_user.id}", 404, None),
+            ("GET", f"{groups}/{foreign_group.id}", 404, None),
+            ("GET", f"{users}?{user_filter}", 200, None),
+            ("GET", f"{groups}?startIndex=2&count=3", 200, None),
+            ("POST", search_path, 200, search),
+            ("DELETE", user_path, 400, None),
+            ("DELETE", group_path, 501, None),
+            ("HEAD", user_path, 405, None),
+            ("OPTIONS", group_path, 405, None),
+            ("OPTIONS", search_path, 405, None),
+        ]
+        headers = {
+            "Authorization": self.scim_headers()["HTTP_AUTHORIZATION"],
+            "Accept-Language": "en",
+        }
+        with TemporaryDirectory() as directory, self.settings(EXTERNAL_URI_SCHEME="https://"):
+            policy_path = Path(directory) / "scim.json"
+            call_command("export_rust_scim_reads", str(policy_path), self.realm.subdomain)
+            host = self.realm.host
+            with rust_http_service({"ZULIP_RUST_SCIM_READS_POLICY": str(policy_path)}) as port:
+                for method, path, status, body in cases:
+                    with self.subTest(method=method, path=path):
+                        django = self.client.generic(
+                            method,
+                            path,
+                            data=body or b"",
+                            content_type="application/scim+json",
+                            secure=True,
+                            headers={**headers, "Host": host},
+                        )
+                        rust_status, rust_body, rust_headers, _ = request_test_http(
+                            port,
+                            method,
+                            host,
+                            {
+                                **headers,
+                                **({"Content-Type": "application/scim+json"} if body else {}),
+                            },
+                            path,
+                            body=body,
+                            extra_response_headers=("Allow", "X-Accel-Redirect"),
+                        )
+                        self.assertEqual(django.status_code, status)
+                        self.assertIsNone(rust_headers["X-Accel-Redirect"])
+                        self.assertEqual(rust_status, status)
+                        for header in (
+                            "Content-Type",
+                            "Content-Language",
+                            "Vary",
+                            "Location",
+                            "Allow",
+                        ):
+                            self.assertEqual(
+                                rust_headers[header], django.headers.get(header), header
+                            )
+                        if django.content:
+                            self.assertEqual(orjson.loads(rust_body), orjson.loads(django.content))
+                        else:
+                            self.assertEqual(rust_body, b"")
+
+                for request_host, authorization in (
+                    (host, "Bearer other-fixture-token"),
+                    (foreign_user.realm.host, headers["Authorization"]),
+                ):
+                    with self.subTest(host=request_host, fallback=True):
+                        status, _, rust_headers, _ = request_test_http(
+                            port,
+                            "GET",
+                            request_host,
+                            {"Authorization": authorization},
+                            user_path,
+                            extra_response_headers=("X-Accel-Redirect",),
+                        )
+                        self.assertEqual(status, 501)
+                        self.assertEqual(
+                            rust_headers["X-Accel-Redirect"], "@zulip_django_scim_reads"
+                        )
 
 
 class TestNonSCIMAPIAccess(SCIMTestCase):

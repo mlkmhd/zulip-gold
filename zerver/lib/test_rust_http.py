@@ -189,6 +189,7 @@ def request_test_http(
     timeout: float = 5,
     include_date: bool = False,
     tls_context: SSLContext | None = None,
+    extra_response_headers: tuple[str, ...] = (),
 ) -> tuple[int, bytes, dict[str, str | None], str | None]:
     client = (
         HTTPConnection("127.0.0.1", port, timeout=timeout)
@@ -224,6 +225,7 @@ def request_test_http(
         )
         if include_date:
             compared_headers += ("Date",)
+        compared_headers += extra_response_headers
         return (
             response.status,
             response.read(),

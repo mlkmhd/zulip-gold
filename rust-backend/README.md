@@ -9849,6 +9849,18 @@ database to run the tenant-isolation fixture.
 cargo test --locked --features http scim_reads_scope_users_groups_and_members_to_the_authorized_realm -- --ignored
 ```
 
+From a provisioned Zulip development checkout, compare the Rust HTTP listener
+with Django on the same PostgreSQL test database:
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+    ./tools/test-backend zerver.tests.test_scim.TestRustSCIMReadPolicy.test_scim_http_listener_matches_django
+```
+
+The test compares response statuses, headers and JSON using committed fixtures.
+It also verifies that a nonmatching bearer token or organization host is handed
+off to Django.
+
 ### Stage SCIM group creation
 
 With the staged SCIM reads enabled, set `ZULIP_RUST_SCIM_GROUP_CREATE=1`
