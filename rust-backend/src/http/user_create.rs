@@ -418,13 +418,41 @@ pub(super) struct CreatedAccount {
     pub profile: Row,
 }
 
-impl Prepared<'_> {
+pub(super) struct PreparedCreation<'a> {
+    account: CreatedAccount,
+    input: message_send::Input,
+    direct: message_send::PreparedDirect<'a>,
+    client: i32,
+}
+
+impl<'a> Prepared<'a> {
     pub(super) async fn create(
-        mut self,
+        self,
         policy: &Policy,
         config: &ScheduledWriteConfig,
         activity: &ActivityPublisher,
     ) -> Result<CreatedAccount, Box<dyn std::error::Error + Send + Sync>> {
+        let prepared = self.prepare_creation(policy, config).await?;
+        prepared
+            .direct
+            .send(
+                &prepared.input,
+                (prepared.client, "Internal"),
+                config
+                    .send_cache
+                    .as_ref()
+                    .expect("account creation requires message cache"),
+                activity,
+            )
+            .await?;
+        Ok(prepared.account)
+    }
+
+    pub(super) async fn prepare_creation(
+        mut self,
+        policy: &Policy,
+        config: &ScheduledWriteConfig,
+    ) -> Result<PreparedCreation<'a>, Box<dyn std::error::Error + Send + Sync>> {
         let password_hash = if let Some((password, slot)) = self.password.take() {
             tokio::task::spawn_blocking(move || {
                 let _slot = slot;
@@ -635,20 +663,14 @@ impl Prepared<'_> {
             )
             .await?
             .ok_or("could not prepare welcome direct message")?;
-        direct
-            .send(
-                &input,
-                (self.internal_client, "Internal"),
-                config
-                    .send_cache
-                    .as_ref()
-                    .expect("account creation requires message cache"),
-                activity,
-            )
-            .await?;
-        Ok(CreatedAccount {
-            id: target,
-            profile,
+        Ok(PreparedCreation {
+            account: CreatedAccount {
+                id: target,
+                profile,
+            },
+            input,
+            direct,
+            client: self.internal_client,
         })
     }
 }
