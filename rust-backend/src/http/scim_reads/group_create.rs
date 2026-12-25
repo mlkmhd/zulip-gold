@@ -6,7 +6,8 @@ use super::super::group_metadata_write::supported_name;
 use super::{
     GROUP_SCHEMA, Policy,
     group_write::{
-        Notification, Prepared, active_recipients, lock_realm, member_ids, members_in_realm,
+        Notification, Preparation, Prepared, active_recipients, lock_realm, member_ids,
+        members_in_realm,
     },
     read_group,
 };
@@ -49,32 +50,34 @@ pub(super) async fn prepare(
     tx: &Transaction<'_>,
     policy: &Policy,
     group: &NewGroup,
-) -> Result<Option<Prepared>, tokio_postgres::Error> {
+) -> Result<Preparation, tokio_postgres::Error> {
     let realm = policy.realm_id;
     if !lock_realm(tx, policy).await? {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     }
     let Some(settings) = tx.query_opt(
-        "SELECT n.usergroup_ptr_id, e.usergroup_ptr_id
+        "SELECT n.usergroup_ptr_id, e.usergroup_ptr_id, EXISTS (
+             SELECT 1 FROM zulip.zerver_namedusergroup g WHERE g.realm_id = $1 AND g.name = $2
+         ) AS name_taken
          FROM zulip.zerver_namedusergroup n JOIN zulip.zerver_namedusergroup e ON e.realm_id = n.realm_id
          WHERE n.realm_id = $1 AND n.name = 'role:nobody' AND e.name = 'role:everyone'
-           AND n.is_system_group AND e.is_system_group AND NOT n.deactivated AND NOT e.deactivated
-           AND NOT EXISTS (
-               SELECT 1 FROM zulip.zerver_namedusergroup g WHERE g.realm_id = $1 AND g.name = $2
-           )",
+           AND n.is_system_group AND e.is_system_group AND NOT n.deactivated AND NOT e.deactivated",
         &[&realm, &group.display_name],
     ).await? else {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     };
+    if settings.try_get("name_taken")? {
+        return Ok(Preparation::NameConflict(group.display_name.clone()));
+    }
     let nobody: i64 = settings.try_get(0)?;
     let everyone: i64 = settings.try_get(1)?;
     let recipients = active_recipients(tx, realm).await?;
     if recipients.is_empty() {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     }
     let members = members_in_realm(tx, realm, &group.members).await?;
     if members.len() != group.members.len() {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     }
     let id: i64 = tx
         .query_one(
@@ -93,7 +96,7 @@ pub(super) async fn prepare(
          RETURNING trunc(extract(epoch FROM date_created))::bigint",
         &[&id, &group.display_name, &DESCRIPTION, &realm, &nobody, &everyone],
     ).await? else {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     };
     let date_created: i64 = added.try_get(0)?;
     if !members.is_empty() {
@@ -116,7 +119,7 @@ pub(super) async fn prepare(
     )
     .await?;
     let Some(response) = read_group(tx, policy, id).await? else {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     };
     let event = json!({
         "type": "user_group", "op": "add", "for_reactivation": false,
@@ -129,7 +132,7 @@ pub(super) async fn prepare(
             "can_mention_group": everyone, "can_remove_members_group": nobody,
         },
     });
-    Ok(Some(Prepared {
+    Ok(Preparation::Ready(Prepared {
         id,
         response,
         notification: Some(Notification {

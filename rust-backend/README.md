@@ -9887,7 +9887,9 @@ For `POST /scim/v2/Groups`, Rust accepts ordinary group names and up to
 the members belong to the configured realm and writes the group,
 memberships and audit records in one transaction. It checks notification
 routing before commit and confirms the event to RabbitMQ afterward.
-Django handles unsupported create documents, conflicts and other SCIM writes.
+A name already used by an active or deactivated group in the same
+organization returns 409 with SCIM type `uniqueness`. Django handles
+unsupported create documents and other SCIM writes.
 Remove the two group creation includes and unset the switch to roll back
 group creation.
 

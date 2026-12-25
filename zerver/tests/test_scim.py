@@ -2047,14 +2047,16 @@ class TestSCIMGroup(SCIMTestCase):
         self.assertEqual(expected_response_schema, output_data)
 
         # Can't create a group with a name that already matches another group.
+        last_audit_id = RealmAuditLog.objects.latest("id").id
         payload = {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
             "displayName": new_group.name,
-            "members": [{"value": str(hamlet.id)}],
+            "members": [{"value": str(self.lear_user("king").id)}],
         }
         result = self.client_post(
             "/scim/v2/Groups", payload, content_type="application/json", **self.scim_headers()
         )
+        self.assertEqual(result.status_code, 409)
         self.assertEqual(
             orjson.loads(result.content),
             {
@@ -2064,6 +2066,8 @@ class TestSCIMGroup(SCIMTestCase):
                 "scimType": "uniqueness",
             },
         )
+        self.assertEqual(NamedUserGroup.objects.count(), original_group_count + 2)
+        self.assertFalse(RealmAuditLog.objects.filter(id__gt=last_audit_id).exists())
 
     def test_patch_group_name_conflict_rolls_back_earlier_steps(self) -> None:
         user = self.example_user("hamlet")

@@ -195,9 +195,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     };
     let prepared = match change {
         Change::Update(id, updates) => prepare_updates(&tx, &policy, id, updates).await,
-        Change::Create(group) => group_create::prepare(&tx, &policy, &group)
-            .await
-            .map(Preparation::from),
+        Change::Create(group) => group_create::prepare(&tx, &policy, &group).await,
     };
     let prepared = match prepared {
         Ok(Preparation::Ready(prepared)) => prepared,
