@@ -389,6 +389,67 @@ class ErrorPageTest(ZulipTestCase):
 
 class RedirectURLTest(ZulipTestCase):
     @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_rust_localized_root_password_reset(self) -> None:
+        root_hosts = ("testserver", "www.testserver")
+        destination = "/accounts/go/?next=%2Faccounts%2Fpassword%2Freset%2F"
+        headers = {"Accept-Language": "de"}
+        with (
+            self.settings(ROOT_DOMAIN_LANDING_PAGE=True, EXTERNAL_URI_SCHEME="https://"),
+            rust_http_service(
+                {
+                    "ZULIP_RUST_ROOT_PASSWORD_RESET_ORIGINS": ",".join(
+                        f"https://{host}" for host in root_hosts
+                    ),
+                    "ZULIP_RUST_ROOT_PASSWORD_RESET_LANGUAGES": "fr,pt-br",
+                }
+            ) as port,
+        ):
+            for host in root_hosts:
+                for language in ("fr", "pt-br"):
+                    path = f"/{language}/accounts/password/reset/?next=%2Fignored&next=%2Fagain"
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(host=host, language=language, method=method):
+                            django = Client().generic(
+                                method, path, secure=True, headers={**headers, "Host": host}
+                            )
+                            self.assertEqual(django.status_code, 302)
+                            self.assertEqual(django.headers["Location"], destination)
+                            self.assertEqual(django.headers["Content-Language"], language)
+                            self.assertEqual(django.headers["Vary"], "Cookie")
+                            status, body, rust_headers, _ = request_test_http(
+                                port,
+                                method,
+                                host,
+                                headers,
+                                f"/_zulip_rust/root-password-reset{path}",
+                            )
+                            self.assertEqual(status, 302)
+                            self.assertEqual(body, django.content)
+                            for name in (
+                                "Location",
+                                "Content-Type",
+                                "Content-Length",
+                                "Content-Language",
+                                "Vary",
+                            ):
+                                self.assertEqual(rust_headers[name], django.headers.get(name), name)
+
+            tenant_host = self.example_user("hamlet").realm.host
+            path = "/fr/accounts/password/reset/"
+            django = Client().get(path, secure=True, headers={**headers, "Host": tenant_host})
+            self.assertEqual(django.status_code, 200)
+            status, _, rust_headers, _ = request_test_http(
+                port,
+                "GET",
+                tenant_host,
+                headers,
+                f"/_zulip_rust/root-password-reset{path}",
+                extra_response_headers=("X-Accel-Redirect",),
+            )
+            self.assertEqual(status, 501)
+            self.assertEqual(rust_headers["X-Accel-Redirect"], "@zulip_django_root_password_reset")
+
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
     def test_rust_localized_integration_redirects(self) -> None:
         host = self.example_user("hamlet").realm.host
         internal = "/_zulip_rust/documentation-redirect"

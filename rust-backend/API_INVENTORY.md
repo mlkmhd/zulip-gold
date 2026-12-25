@@ -90,6 +90,7 @@
 [فرم‌ها و صفحه‌های وضعیت بازیابی حساب](README.md#stage-anonymous-account-recovery-pages)،
 [صفحه‌های بازیابی حساب با پیشوند زبان](README.md#stage-localized-anonymous-account-recovery-pages)،
 [تغییرمسیر بازیابی گذرواژه روی دامنهٔ اصلی](README.md#stage-root-domain-password-reset-redirects)،
+[تغییرمسیر بازیابی گذرواژه با پیشوند زبان روی دامنهٔ اصلی](README.md#stage-localized-root-domain-password-reset-redirects)،
 [تولید توکن لینک بازیابی رمز](README.md#stage-password-reset-token-issuance)،
 [تغییرمسیر دسکتاپ برای بازدید ناشناس](README.md#stage-anonymous-desktop-sign-in)،
 [تغییرمسیر آغاز ورود از طریق SSO](README.md#stage-the-remote_user-sign-in-redirect)،

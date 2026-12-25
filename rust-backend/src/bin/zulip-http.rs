@@ -611,6 +611,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )?);
     let app = app.merge(_zulip_backend::http::root_password_reset::router(
         optional_env("ZULIP_RUST_ROOT_PASSWORD_RESET_ORIGINS")?.as_deref(),
+        optional_env("ZULIP_RUST_ROOT_PASSWORD_RESET_LANGUAGES")?.as_deref(),
     )?);
     let listener = TcpListener::bind(address).await?;
     eprintln!("Zulip HTTP listening on {}", listener.local_addr()?);

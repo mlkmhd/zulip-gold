@@ -94,7 +94,7 @@ async fn localized_redirect(
         return fallback();
     };
     // The unprefixed Django URL pattern wins when reversing the SSO endpoint.
-    response(&location, language, "Cookie")
+    localized_redirect_response(&location, language)
 }
 
 pub(super) async fn redirect(uri: Uri, headers: HeaderMap) -> Response {
@@ -139,6 +139,10 @@ pub(super) fn redirect_response(headers: &HeaderMap, location: &str) -> Response
         Locales::for_request(headers),
         "Accept-Language, Cookie",
     )
+}
+
+pub(super) fn localized_redirect_response(location: &str, language: &str) -> Response {
+    response(location, language, "Cookie")
 }
 
 fn response(location: &str, language: &str, vary: &str) -> Response {

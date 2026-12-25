@@ -10944,8 +10944,22 @@ those staging vhosts and match the hostnames in the map.
 Rust redirects anonymous `GET` and `HEAD` on the unprefixed
 `/accounts/password/reset/` path to the organization selector, discarding
 the incoming query string. Django handles form submissions, confirmation
-links, language-prefixed URLs and requests outside the configured origins.
+links and requests outside the configured origins.
 Remove the two nginx includes to roll back.
+
+### Stage localized root-domain password reset redirects
+
+With the root-domain redirect configured, set
+`ZULIP_RUST_ROOT_PASSWORD_RESET_LANGUAGES` to a comma-separated list of exact
+Django language codes such as `fr,pt-br`. Enable
+`localized-root-password-reset-map.conf` and
+`localized-root-password-reset-routes.conf` in the same root vhosts. Match
+the configured hosts and language codes in the includes.
+
+The prefixed URL determines the response language. Rust uses the same fixed
+organization selector destination as the unprefixed Django redirect and
+discards the incoming query. Remove the two localized includes to roll
+back the prefixed paths independently.
 
 ### Stage password reset token issuance
 

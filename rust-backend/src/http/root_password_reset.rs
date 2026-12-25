@@ -9,14 +9,24 @@ use axum::{
 };
 
 use super::{
-    remote_sso_start::{ordinary_browser, redirect_response},
+    locale::Locales,
+    remote_sso_start::{localized_redirect_response, ordinary_browser, redirect_response},
     video_call_create::origin,
 };
 
-const PATH: &str = "/_zulip_rust/root-password-reset/accounts/password/reset/";
+const PREFIX: &str = "/_zulip_rust/root-password-reset";
+const PATH: &str = "/accounts/password/reset/";
 const DESTINATION: &str = "/accounts/go/?next=%2Faccounts%2Fpassword%2Freset%2F";
 
-pub fn router(origins: Option<&str>) -> Result<Router, Box<dyn Error>> {
+struct Policy {
+    hosts: HashSet<HeaderValue>,
+    languages: HashSet<&'static str>,
+}
+
+pub fn router(origins: Option<&str>, languages: Option<&str>) -> Result<Router, Box<dyn Error>> {
+    if origins.is_none() && languages.is_some() {
+        return Err("Root password reset languages require HTTPS origins".into());
+    }
     let hosts = origins
         .into_iter()
         .flat_map(|origins| origins.split(','))
@@ -28,26 +38,47 @@ pub fn router(origins: Option<&str>) -> Result<Router, Box<dyn Error>> {
             Ok(HeaderValue::from_str(host)?)
         })
         .collect::<Result<HashSet<_>, _>>()?;
+    let languages = languages
+        .into_iter()
+        .flat_map(|languages| languages.split(','))
+        .map(|code| {
+            Locales::supported_language(code)
+                .filter(|&language| language == code)
+                .ok_or("Root password reset redirects require exact Django language codes")
+        })
+        .collect::<Result<_, _>>()?;
     Ok(Router::new()
-        .route(PATH, get(redirect).fallback(fallback))
-        .with_state(Arc::new(hosts)))
+        .route(&format!("{PREFIX}{PATH}"), get(redirect).fallback(fallback))
+        .route(
+            &format!("{PREFIX}/{{language}}{PATH}"),
+            get(redirect).fallback(fallback),
+        )
+        .with_state(Arc::new(Policy { hosts, languages })))
 }
 
-async fn redirect(
-    State(hosts): State<Arc<HashSet<HeaderValue>>>,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
-    if uri.path() != PATH
-        || !headers
-            .get(header::HOST)
-            .is_some_and(|host| hosts.contains(host))
+async fn redirect(State(policy): State<Arc<Policy>>, uri: Uri, headers: HeaderMap) -> Response {
+    if !headers
+        .get(header::HOST)
+        .is_some_and(|host| policy.hosts.contains(host))
         || headers.get_all(header::HOST).iter().nth(1).is_some()
         || !ordinary_browser(&headers)
     {
         return fallback().await;
     }
-    redirect_response(&headers, DESTINATION)
+    let Some(path) = uri.path().strip_prefix(PREFIX) else {
+        return fallback().await;
+    };
+    if path == PATH {
+        return redirect_response(&headers, DESTINATION);
+    }
+    if let Some(language) = path
+        .strip_prefix('/')
+        .and_then(|path| path.strip_suffix(PATH))
+        && policy.languages.contains(language)
+    {
+        return localized_redirect_response(DESTINATION, language);
+    }
+    fallback().await
 }
 
 async fn fallback() -> Response {
