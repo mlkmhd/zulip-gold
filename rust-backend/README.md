@@ -9960,6 +9960,12 @@ change first and uses the existing reactivation writer. Django handles the
 reverse order and other operation sequences. Remove the includes and unset
 the write switches to roll back.
 
+The same switches accept a `replace` operation without a `path`. Its
+`value` object can contain one supported attribute, or `name.formatted`
+followed by `active: true`. Rust preserves the JSON key order because
+Django applies each attribute as an individual operation. The reverse order,
+duplicate keys, and objects with unsupported attributes use Django.
+
 ### Stage SCIM user creation
 
 Export the organization policy with `export_rust_scim_reads --user-creation`.

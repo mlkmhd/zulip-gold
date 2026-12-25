@@ -6,7 +6,10 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize, Deserializer,
+    de::{self, MapAccess, Visitor},
+};
 use serde_json::Value;
 use tokio_postgres::{Error, Row, Transaction};
 
@@ -97,8 +100,54 @@ struct Change {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum UserPatchOperations {
-    Single([PatchOperation; 1]),
-    Pair([PatchOperation; 2]),
+    Single([UserPatchOperation; 1]),
+    Pair([UserPatchOperation; 2]),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum UserPatchOperation {
+    WithPath(PatchOperation),
+    WithoutPath(PathlessPatch),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PathlessPatch {
+    op: String,
+    value: OrderedAttributes,
+}
+
+struct OrderedAttributes(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for OrderedAttributes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct AttributesVisitor;
+
+        impl<'de> Visitor<'de> for AttributesVisitor {
+            type Value = OrderedAttributes;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("one or two ordered SCIM user attributes")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                // django-scim2 expands a pathless object into operations in JSON key order.
+                let mut attributes = Vec::new();
+                while let Some(key) = map.next_key()? {
+                    if attributes.len() == 2 || attributes.iter().any(|(name, _)| *name == key) {
+                        return Err(de::Error::custom(
+                            "Too many or duplicate SCIM user attributes",
+                        ));
+                    }
+                    attributes.push((key, map.next_value()?));
+                }
+                Ok(OrderedAttributes(attributes))
+            }
+        }
+
+        deserializer.deserialize_map(AttributesVisitor)
+    }
 }
 
 impl Change {
@@ -107,12 +156,8 @@ impl Change {
         (raw.is_empty() || !name.is_empty()).then(|| name.to_owned())
     }
 
-    fn parse(operation: &PatchOperation) -> Option<Self> {
-        if !operation.op.eq_ignore_ascii_case("replace") {
-            return None;
-        }
-        let value = operation.value.as_ref()?;
-        match operation.path.as_str() {
+    fn replace(path: &str, value: &Value) -> Option<Self> {
+        match path {
             "name.formatted" => Some(Self {
                 name: Some(Self::name(value.as_str()?)?),
                 active: None,
@@ -125,18 +170,55 @@ impl Change {
         }
     }
 
+    fn parse(operation: &UserPatchOperation) -> Option<Self> {
+        match operation {
+            UserPatchOperation::WithPath(operation)
+                if operation.op.eq_ignore_ascii_case("replace") =>
+            {
+                Self::replace(&operation.path, operation.value.as_ref()?)
+            }
+            UserPatchOperation::WithoutPath(operation)
+                if operation.op.eq_ignore_ascii_case("replace") =>
+            {
+                match operation.value.0.as_slice() {
+                    [(path, value)] => Self::replace(path, value),
+                    [(first_path, first), (second_path, second)] => Self::rename_then_reactivate(
+                        Self::replace(first_path, first)?,
+                        Self::replace(second_path, second)?,
+                    ),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn rename_then_reactivate(first: Self, second: Self) -> Option<Self> {
+        // Django saves each operation in order. A rename after activation
+        // needs the active-account notification path.
+        match (first, second) {
+            (
+                Self {
+                    name: Some(name),
+                    active: None,
+                },
+                Self {
+                    name: None,
+                    active: Some(true),
+                },
+            ) => Some(Self {
+                name: Some(name),
+                active: Some(true),
+            }),
+            _ => None,
+        }
+    }
+
     fn parse_patch(body: &[u8]) -> Option<Self> {
         match parse_patch_operations(body)? {
             UserPatchOperations::Single([operation]) => Self::parse(&operation),
             UserPatchOperations::Pair([first, second]) => {
-                // Django saves each operation in order. A rename after activation
-                // needs the active-account notification path.
-                let name = Self::parse(&first)?.name?;
-                let active = Self::parse(&second)?.active;
-                (active == Some(true)).then_some(Self {
-                    name: Some(name),
-                    active,
-                })
+                Self::rename_then_reactivate(Self::parse(&first)?, Self::parse(&second)?)
             }
         }
     }
@@ -419,6 +501,41 @@ mod tests {
             vec![rename.clone(), reactivate, rename],
         ] {
             assert!(Change::parse_patch(&encode(&operations)).is_none());
+        }
+    }
+
+    #[test]
+    fn pathless_patch_preserves_json_attribute_order() {
+        let parse = |value| {
+            Change::parse_patch(
+                format!(r#"{{"Operations":[{{"op":"replace","value":{value}}}]}}"#).as_bytes(),
+            )
+        };
+        assert!(matches!(
+            parse(r#"{"name.formatted":"New Name","active":true}"#),
+            Some(Change { name: Some(name), active: Some(true) }) if name == "New Name"
+        ));
+        assert!(matches!(
+            parse(r#"{"active":false}"#),
+            Some(Change {
+                name: None,
+                active: Some(false)
+            })
+        ));
+        assert!(matches!(
+            parse(r#"{"name.formatted":"New Name"}"#),
+            Some(Change { name: Some(name), active: None }) if name == "New Name"
+        ));
+        for value in [
+            r#"{"active":true,"name.formatted":"New Name"}"#,
+            r#"{"name.formatted":"New Name","active":false}"#,
+            r#"{"name.formatted":null,"active":true}"#,
+            r#"{"active":true,"active":false}"#,
+            r#"{"name.formatted":"New Name","active":true,"role":"member"}"#,
+            r#"{"unknown":true}"#,
+            r#"{}"#,
+        ] {
+            assert!(parse(value).is_none(), "{value}");
         }
     }
 

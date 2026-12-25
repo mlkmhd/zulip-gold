@@ -2190,6 +2190,14 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   Rust محلی ۱٫۷۸۹ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-individual-scim-reads)
 
+## به‌روزرسانی کاربران SCIM بدون مسیر فیلد
+
+- در `PATCH /scim/v2/Users/{id}`، Rust عملیات `replace` بدون
+  `path` را برای فیلدهای پشتیبانی‌شده می‌پذیرد. تغییر نام و سپس
+  فعال‌سازی ترتیب کلیدهای JSON را حفظ می‌کند. ترتیب معکوس به Django
+  واگذار می‌شود.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-profile-names-through-put)
+
 ## تغییرمسیر ورود و دسکتاپ با نشست فعال
 
 - Rust درخواست‌های `GET` و `HEAD` روی `/accounts/login/` و `/desktop_home/`

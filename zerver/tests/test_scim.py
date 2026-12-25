@@ -1020,6 +1020,39 @@ class TestSCIMUser(SCIMTestCase):
             ],
         )
 
+    def test_pathless_patch_applies_attributes_in_request_order(self) -> None:
+        rename = AuditLogEventType.USER_FULL_NAME_CHANGED
+        reactivate = AuditLogEventType.USER_REACTIVATED
+        for username, attributes, expected in (
+            ("hamlet", {"name.formatted": "New Name", "active": True}, [rename, reactivate]),
+            ("cordelia", {"active": True, "name.formatted": "New Name"}, [reactivate, rename]),
+        ):
+            with self.subTest(username=username):
+                user = self.example_user(username)
+                do_deactivate_user(user, acting_user=None)
+                last_audit_id = RealmAuditLog.objects.latest("id").id
+                result = self.json_patch(
+                    f"/scim/v2/Users/{user.id}",
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                        "Operations": [{"op": "replace", "value": attributes}],
+                    },
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 200)
+                user.refresh_from_db()
+                self.assertEqual(user.full_name, "New Name")
+                self.assertTrue(user.is_active)
+                self.assertEqual(orjson.loads(result.content), self.generate_user_schema(user))
+                self.assertEqual(
+                    list(
+                        RealmAuditLog.objects.filter(modified_user=user, id__gt=last_audit_id)
+                        .order_by("id")
+                        .values_list("event_type", flat=True)
+                    ),
+                    expected,
+                )
+
     def test_patch_change_user_role(self) -> None:
         hamlet = self.example_user("hamlet")
         # Payload for a PATCH request to change hamlet's role to administrator.
