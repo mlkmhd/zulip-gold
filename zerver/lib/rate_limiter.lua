@@ -3,7 +3,7 @@
 --
 -- KEYS[1] = block_key, KEYS[2] = gcra_key
 -- ARGV[1] = num_rules, ARGV[2..2*num_rules+1] = w1, l1, w2, l2, ...
--- ARGV[2*num_rules+2] (optional) = override timestamp for tests only
+-- ARGV[2*num_rules+2] (optional) = "peek" for a read-only check, or a test timestamp
 --
 -- Returns a 4-element list of strings:
 --   [ratelimited, secs_to_freedom, calls_remaining, secs_to_reset]
@@ -18,7 +18,8 @@ local num_rules = tonumber(ARGV[1])
 -- deterministic behavior without wall-clock sleeps.
 local now
 local test_time_arg = ARGV[2 * num_rules + 2]
-if test_time_arg then
+local peek = test_time_arg == 'peek'
+if test_time_arg and not peek then
     now = tonumber(test_time_arg)
 else
     local time_result = redis.call('TIME')
@@ -78,13 +79,15 @@ if limited then
     return {'1', string.format('%.17g', secs_to_freedom), '0', '0'}
 end
 
--- Request allowed — persist all new TATs atomically.
-for i = 1, num_rules do
-    redis.call('HSET', gcra_key, fields[i], string.format('%.17g', new_tats[i]))
-end
-local ttl_seconds = math.ceil(max_ttl)
-if ttl_seconds > 0 then
-    redis.call('EXPIRE', gcra_key, ttl_seconds)
+-- An ordinary allowed request persists all new TATs atomically.
+if not peek then
+    for i = 1, num_rules do
+        redis.call('HSET', gcra_key, fields[i], string.format('%.17g', new_tats[i]))
+    end
+    local ttl_seconds = math.ceil(max_ttl)
+    if ttl_seconds > 0 then
+        redis.call('EXPIRE', gcra_key, ttl_seconds)
+    end
 end
 
 -- Compute remaining quota for the max (outermost) rule, used for

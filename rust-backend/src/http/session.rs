@@ -29,7 +29,7 @@ fn session_user_id(session: &Value) -> Option<i32> {
 const BIGBLUEBUTTON_SALT: &[u8] = b"django.core.signing.Signersigner";
 const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
-const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
+pub(super) const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
 const CSRF_COOKIE_AGE: u64 = 31_449_600;
 
 pub(super) struct Sessions {
@@ -262,7 +262,7 @@ impl Sessions {
         self.backends.contains(backend)
     }
 
-    pub(super) async fn new_development_session(
+    pub(super) async fn new_authenticated_session(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
         user_id: i32,
@@ -316,6 +316,20 @@ impl Sessions {
             }
         }
         Ok(None)
+    }
+
+    pub(super) fn has_only_csrf_cookie(&self, headers: &HeaderMap) -> bool {
+        let mut cookies = headers.get_all(header::COOKIE).iter();
+        cookies
+            .next()
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                !value.contains(';')
+                    && value
+                        .split_once('=')
+                        .is_some_and(|(name, _)| name.trim() == self.csrf_cookie_name)
+            })
+            && cookies.next().is_none()
     }
 
     pub(super) fn delete_cookie_header(&self) -> HeaderValue {

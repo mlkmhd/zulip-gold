@@ -3242,7 +3242,7 @@ pub(super) async fn fetch_dev_key(State(state): State<UserReads>, request: Reque
         return unavailable();
     }
     let Ok(Some(cookies)) = sessions
-        .new_development_session(
+        .new_authenticated_session(
             &tx,
             account.id,
             &account.password,

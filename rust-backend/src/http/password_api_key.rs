@@ -21,7 +21,7 @@ pub(super) const SESSION_FIELDS: &[&str] = &["password", "client"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
+pub(super) struct Config {
     email_authentication: bool,
     custom_authentication_wrapper: bool,
     ldap_authentication: bool,
@@ -46,7 +46,10 @@ pub(super) struct Account {
 
 impl Policy {
     pub fn from_file(path: &Path) -> io::Result<Self> {
-        let config: Config = serde_json::from_slice(&std::fs::read(path)?)?;
+        Self::from_config(serde_json::from_slice(&std::fs::read(path)?)?)
+    }
+
+    pub(super) fn from_config(config: Config) -> io::Result<Self> {
         if config
             .rules
             .iter()
@@ -141,6 +144,10 @@ impl Policy {
 
     pub(super) fn verification_slot(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
         self.hash_slots.clone().try_acquire_owned().ok()
+    }
+
+    pub(super) fn sends_login_emails(&self) -> bool {
+        self.config.send_login_emails
     }
 }
 

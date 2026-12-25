@@ -107,6 +107,7 @@
 [ثبت شناسهٔ هویت نزد ارائه‌دهندهٔ ورود و همگام‌سازی LDAP](README.md#stage-external-authentication-identity-writes)،
 [بررسی ادعای ایمیل در JWT](README.md#stage-hs256-email-claim-verification)،
 [بررسی گذرواژهٔ ورود ایمیلی](README.md#stage-argon2-verification-for-email-sign-in)،
+[ورود مرورگر با ایمیل و صدور نشست پایگاه داده](README.md#stage-browser-email-sign-in)،
 [ساخت هش Argon2 هنگام تغییر گذرواژه](README.md#stage-argon2-hashing-for-password-changes)،
 [کدگذاری نشست در موتور کش‌شدهٔ Django](README.md#stage-cached-session-encoding)،
 [خواندن نشست امضاشده در موتور کش‌شدهٔ Django](README.md#stage-cached-session-decoding)،

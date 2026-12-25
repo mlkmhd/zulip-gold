@@ -160,6 +160,23 @@ class RateLimiterBackendBase(ZulipTestCase, ABC):
 class RedisRateLimiterBackendTest(RateLimiterBackendBase):
     backend = RedisRateLimiterBackend
 
+    def test_read_only_rate_limit_check(self) -> None:
+        obj = self.create_object("peek", [(60, 1)])
+        self.addCleanup(obj.clear_history)
+        gcra_key, block_key = RedisRateLimiterBackend.get_keys(obj.key())
+        script = RedisRateLimiterBackend._get_script()
+        keys = [block_key, gcra_key]
+        args = [1, 60, 1, "peek"]
+
+        self.assertEqual(script(keys=keys, args=args)[0], b"0")
+        self.assertEqual(obj.api_calls_left(), (1, 0))
+        self.make_request(obj, verify_api_calls_left=False)
+        self.assertEqual(script(keys=keys, args=args)[0], b"1")
+        obj.clear_history()
+        obj.block_access(60)
+        self.assertEqual(script(keys=keys, args=args)[0], b"1")
+        self.assertEqual(obj.api_calls_left(), (1, 0))
+
     @override
     def api_calls_left_from_history(
         self, history: list[float], max_window: int, max_calls: int, now: float

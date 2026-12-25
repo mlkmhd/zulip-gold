@@ -10838,6 +10838,30 @@ encoding. Visits with cookies or credentials, spectator access, and
 alternate host or path configurations use Django. Remove both nginx
 includes to roll back routing.
 
+### Stage browser email sign-in
+
+Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST` for
+an English-language HTTPS staging organization using the standard email
+authentication backend and `django.contrib.sessions.backends.db`. Set
+`ZULIP_RUST_BROWSER_LOGIN_POLICY=PATH`, the Django signing key, backend
+list and cookie names used by browser logout. Configure the Redis URL,
+key prefix and rate-limit settings used for staged password authentication.
+
+Include `browser-login-map.conf` and `browser-login-routes.conf` with the
+exported organization host. If the vhost already uses the browser redirect
+locations, add the POST condition and its own error-page code to those
+locations and add the two browser sign-in upstream locations at server
+scope. Keep the existing GET and HEAD conditions.
+
+The listener accepts ordinary anonymous email and password forms on
+`/accounts/login/` and `/login/`. It checks CSRF and the shared
+authentication quota, verifies the current password format, rechecks
+the account, updates its last sign-in time and creates a Django-readable
+session and fresh CSRF cookie. It invalidates the profile cache and
+redirects to a supported local destination. Django handles unsuccessful
+or unsupported forms, existing sessions and accounts that require a
+sign-in email. Unset the policy and remove the nginx routing to roll back.
+
 ### Stage signup confirmation writes
 
 Build the Python extension with the `python` feature, and set

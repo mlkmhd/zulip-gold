@@ -117,6 +117,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let public_pages = env::var_os("ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT");
     let realm_selector = env::var_os("ZULIP_RUST_REALM_SELECTOR_CONFIG");
+    let browser_login_policy = env::var_os("ZULIP_RUST_BROWSER_LOGIN_POLICY");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -172,6 +173,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 (None, Some(browser)) => app.merge(browser),
                 (None, None) => app,
+            };
+            let app = if let Some(path) = browser_login_policy {
+                app.merge(browser_login_router(&database, Path::new(&path)).await?)
+            } else {
+                app
             };
             let app = if let Some(path) = scim_reads_policy {
                 #[cfg(unix)]
@@ -329,6 +335,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Err(env::VarError::NotPresent) => {
+            if browser_login_policy.is_some() {
+                return Err("Browser sign-in requires ZULIP_RUST_DATABASE_URL".into());
+            }
             if public_pages.is_some() {
                 return Err("Public page snapshots require ZULIP_RUST_DATABASE_URL".into());
             }
@@ -747,6 +756,35 @@ async fn browser_redirect_router(
         desktop_login_path,
         languages,
         deactivation_login_path,
+    )
+    .await
+}
+
+async fn browser_login_router(database: &str, policy: &Path) -> Result<Router, Box<dyn Error>> {
+    let secret = PathBuf::from(
+        env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
+            .ok_or("Browser sign-in requires a Django signing key")?,
+    );
+    let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
+    let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+    let redis = env::var("ZULIP_RUST_REDIS_URL")?;
+    let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
+    _zulip_backend::http::browser_login::router(
+        database,
+        SessionConfig {
+            secret_file: &secret,
+            backends: r#"["zproject.backends.EmailAuthBackend"]"#,
+            cookie_name: &cookie_name,
+            csrf_cookie_name: &csrf_cookie_name,
+        },
+        RateLimitConfig {
+            url: &redis,
+            rules: "[]",
+            key_prefix: &prefix,
+            client_ip_source: ClientIpSource::Unspecified,
+            debug_rate_limiting: false,
+        },
+        policy,
     )
     .await
 }

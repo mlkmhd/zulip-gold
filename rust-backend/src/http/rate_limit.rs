@@ -153,7 +153,7 @@ impl RateLimiter {
             "{}ratelimit:RateLimitedUser:{user_id}:api_by_user",
             self.prefix
         );
-        self.check_bucket(&prefix, rules).await
+        self.check_bucket(&prefix, rules, false).await
     }
 
     pub(super) async fn check_remote_server(
@@ -164,7 +164,7 @@ impl RateLimiter {
             "{}ratelimit:RateLimitedRemoteZulipServer:<{uuid}>:api_by_remote_server",
             self.prefix
         );
-        self.check_bucket(&prefix, &self.rules).await
+        self.check_bucket(&prefix, &self.rules, false).await
     }
 
     fn password_authentication_prefix(&self, username: &str) -> String {
@@ -180,7 +180,17 @@ impl RateLimiter {
         rules: &[(u64, u64)],
     ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
         let rules = if rules.is_empty() { &NO_RULES } else { rules };
-        self.check_bucket(&self.password_authentication_prefix(username), rules)
+        self.check_bucket(&self.password_authentication_prefix(username), rules, false)
+            .await
+    }
+
+    pub(super) async fn peek_password_authentication(
+        &self,
+        username: &str,
+        rules: &[(u64, u64)],
+    ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
+        let rules = if rules.is_empty() { &NO_RULES } else { rules };
+        self.check_bucket(&self.password_authentication_prefix(username), rules, true)
             .await
     }
 
@@ -200,6 +210,7 @@ impl RateLimiter {
         &self,
         prefix: &str,
         rules: &[(u64, u64)],
+        peek: bool,
     ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
         let mut invocation = self.script.prepare_invoke();
         invocation
@@ -208,6 +219,9 @@ impl RateLimiter {
             .arg(rules.len());
         for (window, limit) in rules {
             invocation.arg(window).arg(limit);
+        }
+        if peek {
+            invocation.arg("peek");
         }
         // The script reads Redis time so both backends maintain the same bucket.
         let (blocked, retry_after, remaining, reset): (u8, f64, u64, f64) = invocation
