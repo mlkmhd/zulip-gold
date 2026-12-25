@@ -96,7 +96,7 @@ struct Change {
     name: Option<String>,
     active: Option<bool>,
     email: Option<String>,
-    deactivate_before_name: bool,
+    active_first: bool,
     email_before_name: bool,
 }
 
@@ -234,7 +234,44 @@ impl Change {
             ) => Some(Self {
                 name: Some(name),
                 active: Some(false),
-                deactivate_before_name: true,
+                active_first: true,
+                ..Self::default()
+            }),
+            (
+                Self {
+                    email: Some(email),
+                    name: None,
+                    active: None,
+                    ..
+                },
+                Self {
+                    active: Some(active),
+                    name: None,
+                    email: None,
+                    ..
+                },
+            ) => Some(Self {
+                email: Some(email),
+                active: Some(active),
+                ..Self::default()
+            }),
+            (
+                Self {
+                    active: Some(active),
+                    name: None,
+                    email: None,
+                    ..
+                },
+                Self {
+                    email: Some(email),
+                    name: None,
+                    active: None,
+                    ..
+                },
+            ) => Some(Self {
+                email: Some(email),
+                active: Some(active),
+                active_first: true,
                 ..Self::default()
             }),
             _ => None,
@@ -251,7 +288,7 @@ impl Change {
     }
 
     fn steps(&self) -> [Step; 3] {
-        if self.deactivate_before_name {
+        if self.active_first {
             [Step::SetActive, Step::Name, Step::Email]
         } else if self.email_before_name {
             [Step::Email, Step::Name, Step::SetActive]
@@ -368,9 +405,7 @@ pub(super) async fn update(
                     if unique_names {
                         return rollback(tx).await;
                     }
-                    if change.email_before_name
-                        || change.deactivate_before_name && next_active.is_some()
-                    {
+                    if change.email_before_name || change.active_first && next_active.is_some() {
                         profile = match lock_profile(&tx, &policy, id).await {
                             Ok(Some(profile)) => profile,
                             Ok(None) => return rollback(tx).await,
@@ -571,11 +606,11 @@ mod tests {
         let body = encode(&[rename.clone(), reactivate.clone()]);
         assert!(matches!(
             Change::parse_patch(&body),
-            Some(Change { name: Some(name), active: Some(true), deactivate_before_name: false, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(true), active_first: false, .. }) if name == "New Name"
         ));
         assert!(matches!(
             Change::parse_patch(&encode(&[deactivate, rename.clone()])),
-            Some(Change { name: Some(name), active: Some(false), deactivate_before_name: true, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(false), active_first: true, .. }) if name == "New Name"
         ));
         assert!(matches!(
             Change::parse_patch(&encode(std::slice::from_ref(&reactivate))),
@@ -610,11 +645,11 @@ mod tests {
         };
         assert!(matches!(
             parse(r#"{"name.formatted":"New Name","active":true}"#),
-            Some(Change { name: Some(name), active: Some(true), deactivate_before_name: false, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(true), active_first: false, .. }) if name == "New Name"
         ));
         assert!(matches!(
             parse(r#"{"active":false,"name.formatted":"New Name"}"#),
-            Some(Change { name: Some(name), active: Some(false), deactivate_before_name: true, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(false), active_first: true, .. }) if name == "New Name"
         ));
         assert!(matches!(
             parse(r#"{"active":false}"#),
@@ -678,19 +713,25 @@ mod tests {
             json!({"op":"replace","path":"active","value":true}),
         ])
         .is_none());
-        assert!(
-            parse(&[
-                direct,
-                json!({"op":"replace","path":"active","value":false})
-            ])
-            .is_none()
-        );
-        assert!(
-            parse(&[
-                json!({"op":"replace","value":{"userName":"valid@example.test","active":false}})
-            ])
-            .is_none()
-        );
+        for active in [false, true] {
+            let activity = json!({"op":"replace","path":"active","value":active});
+            for (operations, active_first) in [
+                (vec![direct.clone(), activity.clone()], false),
+                (vec![activity, direct.clone()], true),
+            ] {
+                let change = parse(&operations).unwrap();
+                assert_eq!(change.active, Some(active));
+                assert!(change.email.is_some());
+                assert_eq!(matches!(change.steps()[0], Step::SetActive), active_first);
+            }
+        }
+        let pathless = Change::parse_patch(
+            br#"{"Operations":[{"op":"replace","value":{"active":true,"userName":"new@example.test"}}]}"#,
+        ).unwrap();
+        assert!(matches!(
+            pathless.steps(),
+            [Step::SetActive, Step::Name, Step::Email]
+        ));
         for email in [
             "non ascii@éxample.test",
             "a..b@example.test",

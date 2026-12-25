@@ -10050,6 +10050,11 @@ An inactive account can change both its email and name in one PATCH when
 both write switches are enabled. Rust keeps the order of the two
 operations or the two keys in a pathless replacement.
 
+PATCH also accepts an email replacement paired with `active` when the
+corresponding account lifecycle switch is enabled. It preserves either
+order and selects notification recipients using the account state at
+each step.
+
 Django handles duplicate addresses, unsupported profile-access settings,
 cross-realm bots, empty notification audiences, other address
 formats, and other mixed PATCH updates. To roll back, unset both of the email

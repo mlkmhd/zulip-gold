@@ -1373,6 +1373,29 @@ class TestSCIMUser(SCIMTestCase):
             [AuditLogEventType.USER_EMAIL_CHANGED, AuditLogEventType.USER_FULL_NAME_CHANGED],
         )
 
+    def test_patch_reactivates_before_changing_delivery_email(self) -> None:
+        user = self.example_user("hamlet")
+        do_deactivate_user(user, acting_user=None)
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        new_email = "hamlet_reactivated@zulip.com"
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "value": {"active": True, "userName": new_email}}],
+        }
+        response = self.json_patch(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+        self.assertEqual(user.delivery_email, new_email)
+        self.assertEqual(
+            list(
+                RealmAuditLog.objects.filter(modified_user=user, id__gt=last_audit_id)
+                .order_by("id")
+                .values_list("event_type", flat=True)
+            ),
+            [AuditLogEventType.USER_REACTIVATED, AuditLogEventType.USER_EMAIL_CHANGED],
+        )
+
     def test_pathless_patch_applies_attributes_in_request_order(self) -> None:
         rename = AuditLogEventType.USER_FULL_NAME_CHANGED
         reactivate = AuditLogEventType.USER_REACTIVATED
