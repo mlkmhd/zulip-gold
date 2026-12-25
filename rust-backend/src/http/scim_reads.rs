@@ -89,6 +89,8 @@ struct Policy {
     user_reactivation: bool,
     #[serde(default)]
     user_deactivation: Option<UserDeactivationPolicy>,
+    #[serde(default)]
+    user_email_avatar: Option<user_email::AvatarPolicy>,
 }
 
 #[derive(Deserialize)]
@@ -1674,6 +1676,7 @@ mod tests {
             user_creation: false,
             user_reactivation: false,
             user_deactivation: None,
+            user_email_avatar: None,
         }
     }
 

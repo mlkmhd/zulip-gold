@@ -6,8 +6,11 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::group_write::active_recipients;
 use crate::http::{
-    api_key_write::CacheManifest, password_api_key::standard_email,
-    user_name_write::display_recipient_keys, user_settings_write::UserCache,
+    api_key_write::CacheManifest,
+    own_profile_presentation::{gravatar_url, version_default_url},
+    password_api_key::standard_email,
+    user_name_write::display_recipient_keys,
+    user_settings_write::UserCache,
     visible_target::event_viewers,
 };
 
@@ -83,16 +86,83 @@ pub(super) enum EmailUpdate {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum AvatarPolicy {
+    Gravatar { medium_size: u32 },
+    Default { url: String },
+}
+
+impl AvatarPolicy {
+    fn event(&self, user: i32, version: i16, email: &str) -> Option<Value> {
+        let (small, medium) = match self {
+            Self::Gravatar { medium_size } => {
+                let email = email.to_ascii_lowercase();
+                (
+                    gravatar_url(&email, version, None),
+                    gravatar_url(&email, version, Some(*medium_size)),
+                )
+            }
+            Self::Default { url } => {
+                let url = version_default_url(url, version)?;
+                (url.clone(), url)
+            }
+        };
+        Some(json!({
+            "type": "realm_user", "op": "update", "person": {
+                "user_id": user, "avatar_source": "G", "avatar_version": version,
+                "avatar_url": small, "avatar_url_medium": medium,
+            }
+        }))
+    }
+}
+
+async fn profile_audiences(
+    tx: &Transaction<'_>,
+    realm: i32,
+    user: i32,
+    public_profiles: bool,
+) -> Result<Option<(Vec<i32>, Vec<i32>)>, Error> {
+    if public_profiles {
+        let active = active_recipients(tx, realm).await?;
+        return Ok(Some((active.clone(), active)));
+    }
+    let mut viewers = event_viewers(tx, realm, user, false).await?;
+    // Django includes the target in profile updates even when inactive.
+    if let Err(position) = viewers.binary_search(&user) {
+        viewers.insert(position, user);
+    }
+    let profiles = tx
+        .query(
+            "SELECT id, realm_id, is_active FROM zulip.zerver_userprofile
+             WHERE id = ANY($1) ORDER BY id",
+            &[&viewers],
+        )
+        .await?;
+    let mut active = Vec::new();
+    for profile in profiles {
+        if profile.try_get::<_, i32>("realm_id")? != realm {
+            return Ok(None);
+        }
+        if profile.try_get("is_active")? {
+            active.push(profile.try_get("id")?);
+        }
+    }
+    Ok(Some((active, viewers)))
+}
+
 pub(super) async fn prepare(
     tx: &Transaction<'_>,
     realm: i32,
     user: i32,
     address: &str,
     writes: &EmailWrites,
+    avatar_policy: Option<&AvatarPolicy>,
 ) -> Result<Option<EmailUpdate>, Error> {
     let Some(profile) = tx
         .query_opt(
             "SELECT u.email, u.delivery_email, u.api_key, u.email_address_visibility,
+                    u.avatar_source, u.avatar_version,
                     r.emails_restricted_to_domains, r.disallow_disposable_email_addresses,
                     p.name = 'role:everyone' AS public_profiles
              FROM zulip.zerver_userprofile u
@@ -102,7 +172,7 @@ pub(super) async fn prepare(
               AND p.realm_id = r.id AND p.is_system_group
               AND p.name IN ('role:everyone', 'role:members')
              WHERE u.id = $1 AND r.id = $2 AND NOT u.is_bot AND NOT u.is_deleted
-               AND NOT u.is_mirror_dummy AND u.avatar_source IN ('J', 'U')",
+               AND NOT u.is_mirror_dummy AND u.avatar_source IN ('J', 'U', 'G')",
             &[&user, &realm],
         )
         .await?
@@ -120,6 +190,10 @@ pub(super) async fn prepare(
         _ => return Ok(None),
     };
     let public = visibility == 1;
+    let gravatar = profile.try_get::<_, &str>("avatar_source")? == "G";
+    if gravatar && avatar_policy.is_none() {
+        return Ok(None);
+    }
     let profile_email: &str = profile.try_get("email")?;
     let old_email: &str = profile.try_get("delivery_email")?;
     if public != (profile_email == old_email)
@@ -159,47 +233,39 @@ pub(super) async fn prepare(
     {
         return Ok(None);
     }
-    let public_profiles: bool = profile.try_get("public_profiles")?;
-    let (recipients, public_email_recipients) = if public && public_profiles {
-        let recipients = active_recipients(tx, realm).await?;
-        (recipients.clone(), Some(recipients))
-    } else if public {
-        let mut viewers = event_viewers(tx, realm, user, false).await?;
-        // Django includes the target in the public update even when inactive.
-        if let Err(position) = viewers.binary_search(&user) {
-            viewers.insert(position, user);
-        }
-        let profiles = tx
-            .query(
-                "SELECT id, realm_id, is_active
-                 FROM zulip.zerver_userprofile WHERE id = ANY($1) ORDER BY id",
-                &[&viewers],
-            )
-            .await?;
-        let mut recipients = Vec::new();
-        for profile in profiles {
-            if profile.try_get::<_, i32>("realm_id")? != realm {
-                return Ok(None);
-            }
-            if profile.try_get("is_active")? {
-                recipients.push(profile.try_get("id")?);
-            }
-        }
-        (recipients, Some(viewers))
+    let avatar_event = if let Some(avatar_policy) = avatar_policy.filter(|_| gravatar) {
+        let Some(event) = avatar_policy.event(user, profile.try_get("avatar_version")?, address)
+        else {
+            return Ok(None);
+        };
+        Some(event)
+    } else {
+        None
+    };
+    let (active_viewers, profile_viewers) = if public || avatar_event.is_some() {
+        let Some(audiences) =
+            profile_audiences(tx, realm, user, profile.try_get("public_profiles")?).await?
+        else {
+            return Ok(None);
+        };
+        audiences
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let recipients = if public {
+        active_viewers
     } else {
         // For private email, only non-guests and the account holder can qualify.
-        let recipients = tx
-            .query(
-                "SELECT id FROM zulip.zerver_userprofile
+        tx.query(
+            "SELECT id FROM zulip.zerver_userprofile
              WHERE realm_id = $1 AND is_active AND (id = $2 OR role = ANY($3))
              ORDER BY id",
-                &[&realm, &user, &eligible_roles],
-            )
-            .await?
-            .iter()
-            .map(|row| row.try_get(0))
-            .collect::<Result<Vec<i32>, _>>()?;
-        (recipients, None)
+            &[&realm, &user, &eligible_roles],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<Vec<i32>, _>>()?
     };
     // Django can publish even when there are no eligible users on a single shard.
     if recipients.is_empty() {
@@ -252,14 +318,54 @@ pub(super) async fn prepare(
         "type": "realm_user", "op": "update", "person": {"user_id": user, "delivery_email": address}
     });
     let mut events = vec![(recipients, delivery_email_event)];
-    if let Some(viewers) = public_email_recipients {
+    if let Some(event) = avatar_event {
+        events.push((profile_viewers.clone(), event));
+    }
+    if public {
         let public_email_event = json!({
             "type": "realm_user", "op": "update", "person": {"user_id": user, "new_email": address}
         });
-        events.push((viewers, public_email_event));
+        events.push((profile_viewers, public_email_event));
     }
     Ok(Some(EmailUpdate::Changed {
         keys: UserCache::from_keys(keys),
         events,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_avatar_event_preserves_versions_and_formats_both_sizes() {
+        let event = AvatarPolicy::Gravatar { medium_size: 500 }
+            .event(12, 7, "User@Example.com")
+            .unwrap();
+        let url = "https://secure.gravatar.com/avatar/b58996c504c5638798eb6b511e6f49af";
+        assert_eq!(
+            event["person"],
+            json!({
+                "user_id": 12,
+                "avatar_source": "G",
+                "avatar_version": 7,
+                "avatar_url": format!("{url}?d=identicon&version=7"),
+                "avatar_url_medium": format!("{url}?d=identicon&s=500&version=7"),
+            })
+        );
+
+        let event = AvatarPolicy::Default {
+            url: "/static/avatar.png?theme=default#preview".to_owned(),
+        }
+        .event(12, 7, "User@Example.com")
+        .unwrap();
+        assert_eq!(
+            event["person"]["avatar_url"],
+            "/static/avatar.png?theme=default&version=7#preview"
+        );
+        assert_eq!(
+            event["person"]["avatar_url"],
+            event["person"]["avatar_url_medium"]
+        );
+    }
 }

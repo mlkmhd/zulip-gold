@@ -10000,13 +10000,21 @@ The writer needs permission to update both email columns on
 
 Rust accepts one `replace userName` operation on
 `PATCH /scim/v2/Users/<id>`, including the equivalent pathless form.
-It handles standard ASCII addresses for accounts with a generated or uploaded
-avatar. The email change and its audit record share one transaction.
+It handles standard ASCII addresses. The email change and its audit record
+share one transaction.
 For public email, Rust updates both email columns and publishes the
 delivery-email update before the public-email update. For private email,
-Rust preserves the profile alias and sends only the delivery-email update
-to active users whose role allows access, including the account holder
+Rust preserves the profile alias and sends the delivery-email update to
+active users whose role allows access, including the account holder
 when active. Both cases evict profile and recipient caches.
+
+Export the SCIM policy with `export_rust_scim_reads --user-email-avatar-updates`
+to stage changes for accounts with a Gravatar avatar source. The policy
+includes the effective Gravatar setting for the organization or the
+configured default image URL. Rust preserves the avatar version and
+publishes the avatar URLs after the delivery-email update and before any
+public-email update. Re-export the policy when the Gravatar or default
+image settings change. Without this option, those accounts use Django.
 
 When profile access is limited to members, a guest can receive the public
 email update only through a shared active channel subscription or group
@@ -10039,7 +10047,7 @@ transaction. Rust applies the name, then the email, then the active
 state. Unsupported attributes use Django.
 
 Django handles duplicate addresses, unsupported profile-access settings,
-Gravatars, cross-realm bots, empty notification audiences, other address
+cross-realm bots, empty notification audiences, other address
 formats, and mixed PATCH updates. To roll back, unset both of the email
 environment variables. Remove the nginx includes when no other staged
 user PUT or PATCH uses them.

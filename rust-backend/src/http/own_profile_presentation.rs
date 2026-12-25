@@ -82,12 +82,11 @@ impl DefaultAvatarPolicy<'_> {
             .copied()
             .unwrap_or(self.gravatar_enabled);
         if gravatar {
-            // MD5 is the existing Gravatar wire format, not used as a security primitive.
-            let digest = Md5::digest(lower_email(delivery_email).as_bytes());
-            let mut url = String::from("https://secure.gravatar.com/avatar/");
-            append_hex(&mut url, &digest);
-            url.push_str(&format!("?d=identicon&version={avatar_version}"));
-            return Some(url);
+            return Some(gravatar_url(
+                &lower_email(delivery_email),
+                avatar_version,
+                None,
+            ));
         }
         let url = match self.default_avatar_uri {
             Some(url) => Cow::Borrowed(url),
@@ -97,9 +96,22 @@ impl DefaultAvatarPolicy<'_> {
     }
 }
 
+pub(super) fn gravatar_url(lower_email: &str, version: i16, size: Option<u32>) -> String {
+    // MD5 is the existing Gravatar wire format, not used as a security primitive.
+    let digest = Md5::digest(lower_email.as_bytes());
+    let mut url = String::from("https://secure.gravatar.com/avatar/");
+    append_hex(&mut url, &digest);
+    url.push_str("?d=identicon");
+    if let Some(size) = size {
+        url.push_str(&format!("&s={size}"));
+    }
+    url.push_str(&format!("&version={version}"));
+    url
+}
+
 /// Preserve query and fragment bytes for the supported absolute web and
 /// root-relative asset URLs, without normalizing their paths or query values.
-fn version_default_url(url: &str, version: i16) -> Option<String> {
+pub(super) fn version_default_url(url: &str, version: i16) -> Option<String> {
     if url.chars().any(|ch| ch.is_ascii_control() || ch == ' ') {
         return None;
     }

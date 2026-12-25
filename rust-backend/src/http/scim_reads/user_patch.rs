@@ -354,7 +354,16 @@ pub(super) async fn update(
             }
             Step::Email => {
                 if let Some((email, writes)) = change.email.as_deref().zip(email_writes) {
-                    match user_email::prepare(&tx, policy.realm_id, id, email, writes).await {
+                    match user_email::prepare(
+                        &tx,
+                        policy.realm_id,
+                        id,
+                        email,
+                        writes,
+                        policy.user_email_avatar.as_ref(),
+                    )
+                    .await
+                    {
                         Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
                         Ok(Some(user_email::EmailUpdate::Changed {
                             keys,

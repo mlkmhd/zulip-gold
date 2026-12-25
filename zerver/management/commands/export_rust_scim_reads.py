@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import orjson
 from django.conf import settings
 from django.contrib.sessions.backends.cached_db import KEY_PREFIX
+from django.contrib.staticfiles.storage import staticfiles_storage
 from django.core.management.base import CommandError, CommandParser
 from django.http.request import validate_host
 from typing_extensions import override
@@ -13,6 +14,7 @@ from typing_extensions import override
 from zerver.lib.management import ZulipBaseCommand
 from zerver.lib.push_notifications import uses_notification_bouncer
 from zerver.lib.subdomains import get_subdomain_from_hostname
+from zerver.lib.thumbnail import MEDIUM_AVATAR_SIZE
 from zerver.models import Realm
 
 
@@ -37,6 +39,11 @@ class Command(ZulipBaseCommand):
             "--user-deactivation",
             action="store_true",
             help="Include the policy for staged account deactivation.",
+        )
+        parser.add_argument(
+            "--user-email-avatar-updates",
+            action="store_true",
+            help="Include the avatar presentation policy for staged email changes.",
         )
 
     @override
@@ -109,6 +116,17 @@ class Command(ZulipBaseCommand):
             "authorization_digest": list(sha256(f"Bearer {token}".encode("ascii")).digest()),
             "name_formatted": formatted,
         }
+        if options["user_email_avatar_updates"]:
+            if settings.GRAVATAR_REALM_OVERRIDE.get(realm.id, settings.ENABLE_GRAVATAR):
+                policy["user_email_avatar"] = {
+                    "kind": "gravatar",
+                    "medium_size": MEDIUM_AVATAR_SIZE,
+                }
+            else:
+                default_url = settings.DEFAULT_AVATAR_URI
+                if default_url is None:
+                    default_url = staticfiles_storage.url("images/default-avatar.png")
+                policy["user_email_avatar"] = {"kind": "default", "url": default_url}
         if options["user_creation"]:
             if (
                 settings.BILLING_ENABLED

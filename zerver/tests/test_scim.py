@@ -19,10 +19,12 @@ from zerver.actions.realm_settings import do_change_realm_permission_group_setti
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
+from zerver.lib.avatar import avatar_url
 from zerver.lib.name_restrictions import is_disposable_domain
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
+from zerver.lib.thumbnail import MEDIUM_AVATAR_SIZE
 from zerver.lib.user_groups import get_user_group_direct_member_ids
 from zerver.models import RealmAuditLog, RealmDomain, Subscription, UserMessage, UserProfile
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
@@ -99,6 +101,36 @@ class SCIMTestCase(ZulipTestCase):
 
 
 class TestRustSCIMReadPolicy(SCIMTestCase):
+    def test_exports_the_effective_email_avatar_policy(self) -> None:
+        default_url = "https://assets.example.com/avatar.png?default=1#preview"
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(
+                EXTERNAL_URI_SCHEME="https://",
+                ENABLE_GRAVATAR=True,
+                GRAVATAR_REALM_OVERRIDE={self.realm.id: False},
+                DEFAULT_AVATAR_URI=default_url,
+            ),
+        ):
+            path = Path(directory) / "policy.json"
+            call_command(
+                "export_rust_scim_reads", str(path), "zulip", user_email_avatar_updates=True
+            )
+            self.assertEqual(
+                orjson.loads(path.read_bytes())["user_email_avatar"],
+                {"kind": "default", "url": default_url},
+            )
+            with self.settings(
+                ENABLE_GRAVATAR=False, GRAVATAR_REALM_OVERRIDE={self.realm.id: True}
+            ):
+                call_command(
+                    "export_rust_scim_reads", str(path), "zulip", user_email_avatar_updates=True
+                )
+            self.assertEqual(
+                orjson.loads(path.read_bytes())["user_email_avatar"],
+                {"kind": "gravatar", "medium_size": MEDIUM_AVATAR_SIZE},
+            )
+
     def test_exports_the_effective_disposable_email_domains(self) -> None:
         with (
             TemporaryDirectory() as directory,
@@ -1098,6 +1130,51 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(
             audit.extra_data,
             {RealmAuditLog.OLD_VALUE: original_email, RealmAuditLog.NEW_VALUE: new_email},
+        )
+
+    def test_patch_delivery_email_updates_gravatar_before_public_email(self) -> None:
+        user = self.example_user("hamlet")
+        do_change_user_setting(
+            user,
+            "email_address_visibility",
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE,
+            acting_user=user,
+        )
+        user.avatar_source = UserProfile.AVATAR_FROM_GRAVATAR
+        user.save(update_fields=["avatar_source"])
+        original_version = user.avatar_version
+        new_email = "Hamlet_Avatar@zulip.com"
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "userName", "value": new_email}],
+        }
+
+        with (
+            self.settings(ENABLE_GRAVATAR=True, GRAVATAR_REALM_OVERRIDE={}),
+            self.capture_send_event_calls(expected_num_events=3) as events,
+        ):
+            response = self.json_patch(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
+            user.refresh_from_db()
+            small_avatar = avatar_url(user)
+            medium_avatar = avatar_url(user, medium=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(user.delivery_email, new_email)
+        self.assertEqual(user.email, new_email)
+        self.assertEqual(user.avatar_version, original_version)
+        self.assertEqual(
+            [notice["event"]["person"] for notice in events],
+            [
+                {"user_id": user.id, "delivery_email": new_email},
+                {
+                    "user_id": user.id,
+                    "avatar_source": UserProfile.AVATAR_FROM_GRAVATAR,
+                    "avatar_version": original_version,
+                    "avatar_url": small_avatar,
+                    "avatar_url_medium": medium_avatar,
+                },
+                {"user_id": user.id, "new_email": new_email},
+            ],
         )
 
     def test_patch_delivery_email_with_restricted_profile_access(self) -> None:
