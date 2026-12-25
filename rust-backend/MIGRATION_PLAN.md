@@ -4,14 +4,14 @@ Baseline: `503bc9cda4`. Keep the existing `zulip-backend` library and
 `zulip-http` binary. Preserve Django as the default and reference until
 the corresponding behavior and side effects have been verified.
 
-| Order | Work                                                                                                   | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ----- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                                                                                                                                                                                                                                                                                                                                                                                                |
-| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases                                                                                                                                                                                                                                                                                                                                                                             |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff                                                                                                                                                                                                                                                                                                                                                                  |
-| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff                                                                                                                                                                                                                                                                                                                                                                        |
-| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | In progress. See [registration and billing](README.md#stage-registration-and-self-hosted-billing), [browser logout](README.md#stage-browser-logout), [signed-in browser redirects](README.md#stage-redirects-for-signed-in-browsers), [REMOTE_USER sign-in redirect](README.md#stage-the-remote_user-sign-in-redirect), [SCIM reads and search](README.md#stage-individual-scim-reads), and [documentation permalinks](README.md#stage-public-documentation-permalinks) |
-| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Order | Work                                                                                                   | Status                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                               |
+| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases            |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
+| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff       |
+| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Verified for staged behavior. See [phase 5 coverage](#phase-5-coverage-and-verification).              |
+| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                                                |
 
 For each supported unit, record the Python reference with error messages,
 run diff, benchmark both sides, and run gate. Keep generated scaffolding
@@ -169,3 +169,33 @@ for the locked reschedule and scheduled attachment claim.
 Before removing Python, reconcile the tool's obligations with these records
 and verify fresh installs, upgrades and all operational entry points
 without a Python interpreter, Python libraries or fallbacks.
+
+## Phase 5 coverage and verification
+
+- Browser authentication stages [email login](README.md#stage-browser-email-sign-in),
+  [localized login](README.md#stage-localized-browser-email-sign-in),
+  [logout](README.md#stage-browser-logout), database and cached sessions,
+  [JWT login](README.md#stage-browser-jwt-sign-in), and
+  [one-time external sign-in handoffs](README.md#stage-one-time-browser-sign-in-handoff).
+  Provider handshakes and specialized authentication use the documented
+  Django and extension paths.
+- Signup stages [confirmation forms](README.md#stage-anonymous-signup-confirmation-forms),
+  [confirmation and invitation writes](README.md#stage-signup-confirmation-writes),
+  and the [subdomain and anti-spam checks](README.md#stage-registration-and-self-hosted-billing).
+  The anti-spam endpoint uses the Rust generator within Django.
+- [SCIM routing](README.md#stage-individual-scim-reads) covers the supported
+  user and group reads, search, lifecycle changes, member and profile changes,
+  and account creation. The handoff records the supported filters, field
+  types and configuration limits.
+- [Anonymous public pages](README.md#stage-anonymous-documentation-pages),
+  [deployment redirects](README.md#stage-deployment-specific-landing-redirects),
+  [self-hosted billing](README.md#stage-registration-and-self-hosted-billing),
+  and [readiness checks](README.md#stage-the-deployment-readiness-route) have
+  verified staging profiles. Deployment settings determine which profiles
+  apply.
+
+The [migration handoff](MIGRATION_HANDOFF.md) records the response and side
+effect comparisons, local benchmarks, activation conditions and rollback
+checks. Enable the applicable listener routes or extension flags for each
+staging profile. The [API inventory](API_INVENTORY.md) records the phase 5
+route families.
