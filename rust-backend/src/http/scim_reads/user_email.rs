@@ -1,10 +1,14 @@
 use std::{collections::HashSet, fs::File, io, io::Read, path::Path};
 
+use axum::{
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
-use super::group_write::active_recipients;
+use super::{Resource, group_write::active_recipients, scim_error_response};
 use crate::http::{
     api_key_write::CacheManifest,
     own_profile_presentation::{gravatar_url, version_default_url},
@@ -80,10 +84,28 @@ pub(super) fn supported_address(address: &str) -> bool {
 
 pub(super) enum EmailUpdate {
     Unchanged,
+    Conflict {
+        active: bool,
+    },
     Changed {
         keys: UserCache,
         events: Vec<(Vec<i32>, Value)>,
     },
+}
+
+pub(super) fn conflict_response(email: &str, active: bool, headers: &HeaderMap) -> Response {
+    let message = if active {
+        format!("{email} already has an account")
+    } else {
+        "Account has been deactivated.".to_owned()
+    };
+    scim_error_response(
+        StatusCode::CONFLICT,
+        format!("Email address already in use: ['{message}']"),
+        Some("uniqueness"),
+        headers,
+        Resource::User.vary(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -164,16 +186,19 @@ pub(super) async fn prepare(
             "SELECT u.email, u.delivery_email, u.api_key, u.email_address_visibility,
                     u.avatar_source, u.avatar_version,
                     r.emails_restricted_to_domains, r.disallow_disposable_email_addresses,
-                    p.name = 'role:everyone' AS public_profiles
+                    p.name = 'role:everyone' AS public_profiles,
+                    existing.delivery_email AS existing_email, existing.is_active AS existing_active
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
              JOIN zulip.zerver_namedusergroup p
                ON p.usergroup_ptr_id = r.can_access_all_users_group_id
               AND p.realm_id = r.id AND p.is_system_group
               AND p.name IN ('role:everyone', 'role:members')
+             LEFT JOIN zulip.zerver_userprofile existing ON existing.realm_id = r.id
+               AND upper(existing.delivery_email::text) = upper($3::text)
              WHERE u.id = $1 AND r.id = $2 AND NOT u.is_bot AND NOT u.is_deleted
                AND NOT u.is_mirror_dummy AND u.avatar_source IN ('J', 'U', 'G')",
-            &[&user, &realm],
+            &[&user, &realm, &address],
         )
         .await?
     else {
@@ -231,6 +256,14 @@ pub(super) async fn prepare(
             .as_ref()
             .is_none_or(|blocklist| blocklist.domains.contains(&domain))
     {
+        return Ok(None);
+    }
+    if let Some(existing) = profile.try_get::<_, Option<&str>>("existing_email")? {
+        if existing.eq_ignore_ascii_case(address) {
+            return Ok(Some(EmailUpdate::Conflict {
+                active: profile.try_get("existing_active")?,
+            }));
+        }
         return Ok(None);
     }
     let avatar_event = if let Some(avatar_policy) = avatar_policy.filter(|_| gravatar) {

@@ -10007,6 +10007,8 @@ Rust accepts one `replace userName` operation on
 `PATCH /scim/v2/Users/<id>`, including the equivalent pathless form.
 It handles standard ASCII addresses. The email change and its audit record
 share one transaction.
+In staged PATCH and PUT requests in English, a duplicate delivery email
+returns 409 with SCIM type `uniqueness` and rolls back the whole request.
 For public email, Rust updates both email columns and publishes the
 delivery-email update before the public-email update. For private email,
 Rust preserves the profile alias and sends the delivery-email update to

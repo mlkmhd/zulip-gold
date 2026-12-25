@@ -968,6 +968,35 @@ class TestSCIMUser(SCIMTestCase):
             result, f"['{cordelia.delivery_email} already has an account']"
         )
 
+    def test_patch_email_conflict_rolls_back_earlier_name(self) -> None:
+        user = self.example_user("hamlet")
+        existing = self.example_user("cordelia")
+        do_deactivate_user(user, acting_user=None)
+        audit_id = RealmAuditLog.objects.latest("id").id
+        path = f"/scim/v2/Users/{user.id}"
+        cases = [
+            (
+                existing.delivery_email.upper(),
+                f"['{existing.delivery_email.upper()} already has an account']",
+            ),
+            (user.delivery_email.upper(), "['Account has been deactivated.']"),
+        ]
+        for email, message in cases:
+            with self.subTest(email=email):
+                payload = {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [
+                        {"op": "replace", "path": "name.formatted", "value": "Transient name"},
+                        {"op": "replace", "path": "userName", "value": email},
+                    ],
+                }
+                result = self.json_patch(path, payload, **self.scim_headers())
+                self.assert_uniqueness_error(result, message)
+                saved = UserProfile.objects.get(id=user.id)
+                self.assertEqual(saved.full_name, user.full_name)
+                self.assertEqual(saved.delivery_email, user.delivery_email)
+                self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
+
     def test_put_round_trips_user_document_with_current_role(self) -> None:
         user = self.example_user("hamlet")
         path = f"/scim/v2/Users/{user.id}"

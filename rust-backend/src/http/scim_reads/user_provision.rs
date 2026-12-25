@@ -11,7 +11,7 @@ use tokio_postgres::{Error, Transaction};
 
 use super::{
     Locales, Reads, Resource, USER_SCHEMA, USERS, fallback, group_write::lock_realm, json, respond,
-    scim_error_response, user_from_row, user_patch::PutName,
+    user_email, user_from_row, user_patch::PutName,
 };
 use crate::{
     draft_recipients::is_cross_realm_bot,
@@ -136,18 +136,7 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
                 if tx.rollback().await.is_err() {
                     return unavailable();
                 }
-                let message = if active {
-                    format!("{email} already has an account")
-                } else {
-                    "Account has been deactivated.".to_owned()
-                };
-                return scim_error_response(
-                    StatusCode::CONFLICT,
-                    format!("Email address already in use: ['{message}']"),
-                    Some("uniqueness"),
-                    &parts.headers,
-                    Resource::User.vary(),
-                );
+                return user_email::conflict_response(&email, active, &parts.headers);
             }
             Ok(None) => (),
             Err(_) => return unavailable(),

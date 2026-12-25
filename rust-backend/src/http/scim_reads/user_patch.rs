@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
-    Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
+    Locales, Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
     group_write::lock_realm,
     missing_update_response,
     patch::{Operation, parse_patch_operations},
@@ -369,6 +369,19 @@ pub(super) async fn update(
                     .await
                     {
                         Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
+                        Ok(Some(user_email::EmailUpdate::Conflict { active })) => {
+                            if tx.rollback().await.is_err() {
+                                return unavailable();
+                            }
+                            if Locales::for_request(&parts.headers) == "en" {
+                                return user_email::conflict_response(
+                                    email,
+                                    active,
+                                    &parts.headers,
+                                );
+                            }
+                            return fallback();
+                        }
                         Ok(Some(user_email::EmailUpdate::Changed {
                             keys,
                             events: email_events,
