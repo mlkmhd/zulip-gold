@@ -2571,6 +2571,27 @@ class TestSCIMGroup(SCIMTestCase):
         system_group.refresh_from_db()
         self.assertEqual(system_group.name, "role:owners")
 
+        result = self.json_put(
+            f"/scim/v2/Groups/{system_group.id}",
+            {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                "displayName": "New test group name",
+                "members": [{"value": str(self.example_user("hamlet").id)}],
+            },
+            **self.scim_headers(),
+        )
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(
+            orjson.loads(result.content),
+            {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                "detail": "Group role:owners can't be managed by SCIM.",
+                "status": 400,
+            },
+        )
+        system_group.refresh_from_db()
+        self.assertEqual(system_group.name, "role:owners")
+
         result = self.client_delete(f"/scim/v2/Groups/{system_group.id}", **self.scim_headers())
         self.assertEqual(
             orjson.loads(result.content),

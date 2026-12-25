@@ -9902,9 +9902,10 @@ create audit rows.
 Rust accepts `PATCH /scim/v2/Groups/<id>` with one `replace` operation for
 `displayName` on an active named group in the configured realm. Sending the
 current name returns the existing group. A changed name, its audit record
-and the event use the staged group write path. Django handles other patch
-operations, conflicting names and system groups. Remove the two rename
-includes and unset the switch to roll back.
+and the event use the staged group write path. Staged PATCH and PUT
+requests for system groups return the Django SCIM 400 response. Django
+handles unsupported operations and conflicting names. Remove the two
+rename includes and unset the switch to roll back.
 
 ### Stage SCIM group membership changes
 

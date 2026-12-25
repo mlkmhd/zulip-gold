@@ -1053,7 +1053,7 @@ async fn read(
         return fallback();
     };
     if matches!(resource, Resource::Group) && method == Method::DELETE {
-        return reject_group_delete(&database, &policy, id, &path, &headers).await;
+        return reject_group_write(&*database, &policy, id, &method, &path, &headers).await;
     }
     let location = format!("{}{path}", policy.origin);
     let body = match resource {
@@ -1173,10 +1173,11 @@ async fn resource_is_missing(
     row.map_or(Ok(false), |row| row.try_get(0))
 }
 
-async fn reject_group_delete(
-    database: &Client,
+async fn reject_group_write(
+    database: &impl GenericClient,
     policy: &Policy,
     id: i64,
+    method: &Method,
     path: &str,
     headers: &HeaderMap,
 ) -> Response {
@@ -1211,7 +1212,7 @@ async fn reject_group_delete(
             format!("Group {name} can't be managed by SCIM."),
             Resource::Group.vary(),
         ),
-        (Ok(Some(_)), Ok(Some(false))) => (
+        (Ok(Some(_)), Ok(Some(false))) if method == Method::DELETE => (
             StatusCode::NOT_IMPLEMENTED,
             String::new(),
             Resource::Group.vary(),
@@ -1224,7 +1225,7 @@ async fn reject_group_delete(
         _ => return fallback(),
     };
     eprintln!(
-        "SCIM rejected DELETE {path} scim-client:{:?}:realm:{}",
+        "SCIM rejected {method} {path} scim-client:{:?}:realm:{}",
         policy.client_name, policy.realm_id
     );
     scim_error(status, detail, headers, vary)

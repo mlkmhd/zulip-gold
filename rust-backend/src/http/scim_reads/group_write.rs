@@ -17,9 +17,8 @@ use super::{
     group_membership::MembershipChange,
     group_rename,
     group_rename::RenameGroup,
-    missing_update_response,
     patch::{Operation, parse_patch_operations},
-    respond,
+    reject_group_write, respond,
 };
 
 const MAX_BODY_BYTES: usize = 4096;
@@ -193,11 +192,12 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
             if let Some(id) = id {
-                return missing_update_response(
+                return reject_group_write(
                     &*writer,
                     &policy,
-                    Resource::Group,
                     id,
+                    &parts.method,
+                    &path,
                     &parts.headers,
                 )
                 .await;
