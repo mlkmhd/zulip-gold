@@ -63,6 +63,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let dev_user_list = env::var_os("ZULIP_RUST_DEV_USER_LIST_CONFIG");
     let remote_push_registration = env::var_os("ZULIP_RUST_REMOTE_PUSH_REGISTRATION_CONFIG");
     let logout_host = optional_env("ZULIP_RUST_LOGOUT_HOST")?;
+    let logout_languages = optional_env("ZULIP_RUST_LOGOUT_LANGUAGES")?;
+    if logout_languages.is_some() && logout_host.is_none() {
+        return Err("Logout languages require a canonical logout host".into());
+    }
     let browser_redirect_origin = optional_env("ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA")?;
     let desktop_login_path = optional_env("ZULIP_RUST_ANONYMOUS_DESKTOP_LOGIN_PATH")?;
     let browser_redirect_languages = optional_env("ZULIP_RUST_BROWSER_REDIRECT_LANGUAGES")?;
@@ -110,7 +114,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             )
             .await?;
             let app = if let Some(host) = logout_host {
-                app.merge(logout_router(&database, &host).await?)
+                app.merge(logout_router(&database, &host, logout_languages.as_deref()).await?)
             } else {
                 app
             };
@@ -629,7 +633,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn logout_router(database: &str, host: &str) -> Result<Router, Box<dyn Error>> {
+async fn logout_router(
+    database: &str,
+    host: &str,
+    languages: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
     use _zulip_backend::http::logout;
 
     let secret = PathBuf::from(
@@ -659,6 +667,7 @@ async fn logout_router(database: &str, host: &str) -> Result<Router, Box<dyn Err
             login_path: &login_path,
             cache_manifest: &cache_manifest,
             scheme: WebPostScheme::Https,
+            languages,
         },
     )
     .await

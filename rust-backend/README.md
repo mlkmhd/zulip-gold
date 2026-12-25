@@ -10247,6 +10247,28 @@ cache operations return 503. Requests with social login state or saved
 Google Meet, Webex or Zoom credentials go to Django, as do unsupported
 requests and sessions. Remove both nginx includes to roll back.
 
+### Stage localized browser logout
+
+With browser logout configured, set `ZULIP_RUST_LOGOUT_LANGUAGES` to a
+comma-separated list of exact Django language codes such as `fr,pt-br`.
+Enable `localized-logout-map.conf` and `localized-logout-routes.conf`
+alongside the original logout includes and match the configured host and
+language codes.
+
+For supported POST requests, Rust uses the URL prefix for the response
+language, invalidates the session in PostgreSQL and Memcached, and sends
+the same login destination and expired cookie as Django. Remove both
+localized includes to roll back the prefixed route independently.
+
+On a provisioned Zulip development checkout, compare the response and
+session eviction using a test Memcached instance.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+ZULIP_RUST_TEST_MEMCACHED_ADDRESS=127.0.0.1:11211 \
+    ./tools/test-backend --include-transaction-tests zerver.tests.test_rust_logout
+```
+
 ### Stage the REMOTE_USER sign-in redirect
 
 Include `remote-sso-start-map.conf` and `remote-sso-start-routes.conf` in

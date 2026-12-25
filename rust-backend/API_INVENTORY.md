@@ -83,6 +83,7 @@
 [تأیید انتقال ثبت سرور](README.md#stage-registration-transfer-verification)،
 [تغییرمسیر صفحهٔ اصلی برای بازدید ناشناس](README.md#stage-the-anonymous-home-login-redirect)،
 [خروج از نشست مرورگر](README.md#stage-browser-logout)،
+[خروج از نشست مرورگر با پیشوند زبان](README.md#stage-localized-browser-logout)،
 [تغییرمسیر مرورگر با نشست فعال](README.md#stage-redirects-for-signed-in-browsers)،
 [تغییرمسیر مرورگر با پیشوند زبان](README.md#stage-localized-browser-redirects)،
 [انتخاب پیوند دانلود برنامهٔ دسکتاپ](README.md#stage-desktop-app-download-links)،

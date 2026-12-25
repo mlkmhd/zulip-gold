@@ -1,4 +1,4 @@
-use std::{error::Error, path::Path, sync::Arc};
+use std::{collections::HashSet, error::Error, path::Path, sync::Arc};
 
 use axum::{
     Router,
@@ -23,6 +23,7 @@ pub struct Config<'a> {
     pub login_path: &'a str,
     pub cache_manifest: &'a Path,
     pub scheme: WebPostScheme,
+    pub languages: Option<&'a str>,
 }
 
 struct Logout {
@@ -33,6 +34,7 @@ struct Logout {
     realm: String,
     login_path: HeaderValue,
     scheme: WebPostScheme,
+    languages: HashSet<&'static str>,
 }
 
 pub async fn router(
@@ -56,6 +58,16 @@ pub async fn router(
         return Err("Logout requires a canonical host and a local login path".into());
     }
 
+    let languages = config
+        .languages
+        .into_iter()
+        .flat_map(|list| list.split(','))
+        .map(|code| {
+            Locales::supported_language(code)
+                .filter(|&language| language == code)
+                .ok_or("Logout requires exact Django language codes")
+        })
+        .collect::<Result<_, _>>()?;
     let state = Logout {
         database: Database::connect(database, false).await?,
         sessions: Sessions::new(session)?,
@@ -64,9 +76,11 @@ pub async fn router(
         realm: config.realm.to_owned(),
         login_path: HeaderValue::from_str(config.login_path)?,
         scheme: config.scheme,
+        languages,
     };
     Ok(Router::new()
         .route(PATH, post(logout))
+        .route(&format!("/{{language}}{PATH}"), post(logout))
         .with_state(Arc::new(state)))
 }
 
@@ -78,11 +92,15 @@ fn fallback() -> Response {
         .into_response()
 }
 
-fn is_candidate(request: &Request, host: &HeaderValue) -> bool {
+fn candidate_language(
+    request: &Request,
+    host: &HeaderValue,
+    languages: &HashSet<&'static str>,
+) -> Option<(&'static str, &'static str)> {
     let headers = request.headers();
-    request.uri().path_and_query().map(|value| value.as_str()) == Some(PATH)
-        && headers.get(header::HOST) == Some(host)
-        && ![
+    if request.uri().query().is_some()
+        || headers.get(header::HOST) != Some(host)
+        || [
             "host",
             "origin",
             "referer",
@@ -92,20 +110,28 @@ fn is_candidate(request: &Request, host: &HeaderValue) -> bool {
         ]
         .iter()
         .any(|name| headers.get_all(*name).iter().nth(1).is_some())
-        && !headers.contains_key(header::AUTHORIZATION)
-        && !headers.contains_key(header::CONTENT_ENCODING)
-        && headers
+        || headers.contains_key(header::AUTHORIZATION)
+        || headers.contains_key(header::CONTENT_ENCODING)
+        || headers
             .get(header::CONTENT_TYPE)
-            .is_none_or(|value| value == "application/x-www-form-urlencoded")
+            .is_some_and(|value| value != "application/x-www-form-urlencoded")
+    {
+        return None;
+    }
+    let path = request.uri().path();
+    if path == PATH {
+        return Some((Locales::for_request(headers), "Accept-Language, Cookie"));
+    }
+    let prefix = path.strip_prefix('/')?.strip_suffix(PATH)?;
+    languages.get(prefix).map(|&language| (language, "Cookie"))
 }
 
 async fn logout(State(state): State<Arc<Logout>>, request: Request) -> Response {
-    if !is_candidate(&request, &state.host) {
+    let Some((language, vary)) = candidate_language(&request, &state.host, &state.languages) else {
         return fallback();
-    }
+    };
 
     let headers = request.headers();
-    let language = Locales::for_request(headers);
     let headers = headers.clone();
     let Ok(form) = Form::parse_without_uploads(request).await else {
         return fallback();
@@ -160,10 +186,7 @@ async fn logout(State(state): State<Arc<Logout>>, request: Request) -> Response 
                 HeaderValue::from_static("text/html; charset=utf-8"),
             ),
             (header::CONTENT_LANGUAGE, HeaderValue::from_static(language)),
-            (
-                header::VARY,
-                HeaderValue::from_static("Accept-Language, Cookie"),
-            ),
+            (header::VARY, HeaderValue::from_static(vary)),
         ],
     )
         .into_response()
@@ -184,20 +207,38 @@ mod tests {
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::empty())
             .unwrap();
-        assert!(is_candidate(&request, &host));
+        let languages = HashSet::from(["fr", "pt-br"]);
+        assert_eq!(
+            candidate_language(&request, &host, &languages),
+            Some(("en", "Accept-Language, Cookie"))
+        );
+
+        *request.uri_mut() = "/fr/accounts/logout/".parse().unwrap();
+        assert_eq!(
+            candidate_language(&request, &host, &languages),
+            Some(("fr", "Cookie"))
+        );
+        assert!(candidate_language(&request, &host, &HashSet::new()).is_none());
+
+        *request.uri_mut() = "/%66r/accounts/logout/".parse().unwrap();
+        assert!(candidate_language(&request, &host, &languages).is_none());
 
         *request.uri_mut() = "/accounts/logout/?next=/".parse().unwrap();
-        assert!(!is_candidate(&request, &host));
+        assert!(candidate_language(&request, &host, &languages).is_none());
         *request.uri_mut() = PATH.parse().unwrap();
-        assert!(!is_candidate(
-            &request,
-            &HeaderValue::from_static("other.testserver")
-        ));
+        assert!(
+            candidate_language(
+                &request,
+                &HeaderValue::from_static("other.testserver"),
+                &languages,
+            )
+            .is_none()
+        );
 
         request.headers_mut().append(
             header::ORIGIN,
             HeaderValue::from_static("https://other.testserver"),
         );
-        assert!(!is_candidate(&request, &host));
+        assert!(candidate_language(&request, &host, &languages).is_none());
     }
 }
