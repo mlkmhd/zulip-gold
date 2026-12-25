@@ -606,15 +606,16 @@ impl PreparedDirect<'_> {
         let scheduled_removal =
             super::scheduled_delivery::Removal::prepare(self.scheduled_job, activity, realm)
                 .await?;
-        let account_queues = match self.effects.as_deref() {
-            Some(effects) => Some(
-                activity
-                    .notification_queues(realm, &effects.recipients)
+        let mut account_queues = Vec::new();
+        if let Some(effects) = self.effects.as_deref() {
+            for (recipients, _) in &effects.notifications {
+                let queues = activity
+                    .notification_queues(realm, recipients)
                     .await
-                    .ok_or("no account creation queues")?,
-            ),
-            None => None,
-        };
+                    .ok_or("no account creation queues")?;
+                account_queues.push(queues);
+            }
+        }
         let recipient = group_recipient(&self.transaction, &self.members)
             .await?
             .ok_or("missing DM recipient")?;
@@ -703,10 +704,12 @@ impl PreparedDirect<'_> {
         if let Some(event) = attachment_event {
             activity.notify_event(realm, &[user], event).await?;
         }
-        if let (Some(effects), Some(queues)) = (self.effects, account_queues) {
+        if let Some(effects) = self.effects {
             effects.cache.invalidate(&effects.cache_manifest).await?;
-            for event in effects.events {
-                activity.notify_queues(queues.clone(), event).await?;
+            for ((_, events), queues) in effects.notifications.into_iter().zip(account_queues) {
+                for event in events {
+                    activity.notify_queues(queues.clone(), event).await?;
+                }
             }
             activity
                 .publish(super::user_create::QUEUE, effects.email)

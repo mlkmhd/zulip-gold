@@ -86,6 +86,8 @@ struct Policy {
     #[serde(default)]
     user_creation: bool,
     #[serde(default)]
+    restricted_user_profile: Option<super::user_create::RestrictedProfile>,
+    #[serde(default)]
     create_guests_without_streams: bool,
     #[serde(default)]
     user_reactivation: bool,
@@ -1723,6 +1725,7 @@ mod tests {
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
             user_creation: false,
+            restricted_user_profile: None,
             create_guests_without_streams: false,
             user_reactivation: false,
             user_deactivation: None,

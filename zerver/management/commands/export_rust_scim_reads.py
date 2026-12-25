@@ -11,11 +11,13 @@ from django.core.management.base import CommandError, CommandParser
 from django.http.request import validate_host
 from typing_extensions import override
 
+from zerver.lib.avatar import get_avatar_for_inaccessible_user
 from zerver.lib.management import ZulipBaseCommand
 from zerver.lib.push_notifications import uses_notification_bouncer
 from zerver.lib.subdomains import get_subdomain_from_hostname
 from zerver.lib.thumbnail import MEDIUM_AVATAR_SIZE
 from zerver.models import Realm
+from zerver.models.realms import InvalidFakeEmailDomainError, get_fake_email_domain
 
 
 class Command(ZulipBaseCommand):
@@ -137,6 +139,15 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM user creation requires standard application, billing, and notification settings"
                 )
             policy["user_creation"] = True
+            try:
+                fake_email_domain = get_fake_email_domain(realm.host)
+            except InvalidFakeEmailDomainError:
+                pass
+            else:
+                policy["restricted_user_profile"] = {
+                    "email_domain": fake_email_domain,
+                    "avatar_url": get_avatar_for_inaccessible_user(),
+                }
             if config.get("create_guests_without_streams") is True:
                 policy["create_guests_without_streams"] = True
         if options["user_reactivation"]:

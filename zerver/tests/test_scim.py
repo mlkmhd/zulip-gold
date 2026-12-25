@@ -19,7 +19,7 @@ from zerver.actions.realm_settings import do_change_realm_permission_group_setti
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
-from zerver.lib.avatar import avatar_url
+from zerver.lib.avatar import avatar_url, get_avatar_for_inaccessible_user
 from zerver.lib.name_restrictions import is_disposable_domain
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
@@ -30,6 +30,7 @@ from zerver.models import (
     DefaultStream,
     RealmAuditLog,
     RealmDomain,
+    RealmUserDefault,
     Subscription,
     UserMessage,
     UserProfile,
@@ -37,7 +38,7 @@ from zerver.models import (
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
 from zerver.models.groups import NamedUserGroup, SystemGroups, UserGroupMembership
 from zerver.models.realm_audit_logs import AuditLogEventType
-from zerver.models.realms import get_realm
+from zerver.models.realms import get_fake_email_domain, get_realm
 from zerver.models.streams import get_stream
 
 if TYPE_CHECKING:
@@ -121,7 +122,15 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
         ):
             path = Path(directory) / "policy.json"
             call_command("export_rust_scim_reads", str(path), "zulip", user_creation=True)
-            self.assertNotIn("create_guests_without_streams", orjson.loads(path.read_bytes()))
+            policy = orjson.loads(path.read_bytes())
+            self.assertNotIn("create_guests_without_streams", policy)
+            self.assertEqual(
+                policy["restricted_user_profile"],
+                {
+                    "email_domain": get_fake_email_domain(self.realm.host),
+                    "avatar_url": get_avatar_for_inaccessible_user(),
+                },
+            )
 
             config = copy.deepcopy(settings.SCIM_CONFIG)
             config["zulip"]["create_guests_without_streams"] = True
@@ -769,6 +778,44 @@ class TestSCIMUser(SCIMTestCase):
                 self.assertEqual(
                     "/help/moving-to-zulip" in welcome.message.content, user.is_realm_admin
                 )
+
+    def test_post_hides_created_profile_from_guests_with_restricted_access(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        RealmUserDefault.objects.filter(realm=self.realm).update(
+            email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE
+        )
+        self.realm.can_access_all_users_group = NamedUserGroup.objects.get(
+            realm_for_sharding=self.realm, name=SystemGroups.MEMBERS, is_system_group=True
+        )
+        self.realm.save(update_fields=["can_access_all_users_group"])
+        guest = self.example_user("polonius")
+        member = self.example_user("hamlet")
+        email = "new-member@example.org"
+        with mock.patch("zerver.actions.create_user.send_event_on_commit") as send_event:
+            result = self.client_post(
+                "/scim/v2/Users",
+                {
+                    "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                    "userName": email,
+                    "name": {"formatted": "New Member"},
+                    "active": True,
+                },
+                content_type="application/json",
+                **self.scim_headers(),
+            )
+        self.assertEqual(result.status_code, 201)
+        full, hidden = send_event.call_args_list
+        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+        self.assertIn(member.id, full.args[2])
+        self.assertNotIn(guest.id, full.args[2])
+        self.assertEqual(full.args[1].person.delivery_email, email)
+        self.assertIn(guest.id, hidden.args[2])
+        self.assertNotIn(member.id, hidden.args[2])
+        self.assertTrue(hidden.args[1].inaccessible_user)
+        self.assertIsNone(hidden.args[1].person.delivery_email)
+        self.assertEqual(
+            hidden.args[1].person.email, f"user{user.id}@{get_fake_email_domain(self.realm.host)}"
+        )
 
     def test_post_with_no_name_formatted_included_config(self) -> None:
         # A payload for creating a new user with the specified account details.

@@ -223,3 +223,16 @@ pub(super) fn person_add_event(
     }
     json!({"person":person,"inaccessible_user":false,"type":"realm_user","op":"add"})
 }
+
+pub(super) fn inaccessible_person_event(target: i32, email: &str, avatar: &str) -> Value {
+    json!({
+        "type":"realm_user", "op":"add", "inaccessible_user":true,
+        "person":{
+            "user_id":target, "email":email, "delivery_email":null, "avatar_url":avatar,
+            "avatar_version":1, "full_name":"Unknown user", "is_admin":false, "is_owner":false,
+            "is_guest":false, "role":AccountRole::Member.id(), "is_bot":false, "is_active":true,
+            "timezone":"", "date_joined":"1970-01-01T00:00:00+00:00", "profile_data":{},
+            "is_imported_stub":false,
+        },
+    })
+}

@@ -244,12 +244,16 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     };
     let (local, domain) = email.split_once('@').expect("validated SCIM email address");
     let normalized_email = format!("{local}@{}", domain.to_ascii_lowercase());
+    let restricted_profile = policy
+        .restricted_user_profile
+        .as_ref()
+        .filter(|_| Locales::for_request(&parts.headers) == "en");
     let prepared = match user_create::prepare_scim(
         tx,
         policy.realm_id,
         (&normalized_email, &name),
         restrictions,
-        role,
+        (role, restricted_profile),
         &config.messages,
         &config.policy,
     )

@@ -61,6 +61,13 @@ pub struct Policy {
     slots: Arc<Semaphore>,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RestrictedProfile {
+    email_domain: String,
+    avatar_url: String,
+}
+
 impl Policy {
     pub fn from_file(path: &Path) -> io::Result<Self> {
         let settings: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
@@ -113,6 +120,7 @@ pub(super) struct Prepared<'a> {
     origin: String,
     group_ids: Vec<i64>,
     role: AccountRole,
+    restricted_profile: Option<RestrictedProfile>,
     workplace_is_members: bool,
     welcome_bot: i32,
     internal_client: i32,
@@ -134,7 +142,7 @@ pub(super) async fn prepare<'a>(
         (Some(actor), realm),
         (&identity.email, &identity.full_name),
         (false, false),
-        AccountRole::Member,
+        (AccountRole::Member, None),
         config,
         policy,
     )
@@ -162,7 +170,7 @@ pub(super) async fn prepare_scim<'a>(
     realm: i32,
     identity: (&str, &str),
     checked_email_restrictions: (bool, bool),
-    role: AccountRole,
+    account: (AccountRole, Option<&RestrictedProfile>),
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
@@ -171,7 +179,7 @@ pub(super) async fn prepare_scim<'a>(
         (None, realm),
         identity,
         checked_email_restrictions,
-        role,
+        account,
         config,
         policy,
     )
@@ -183,7 +191,7 @@ async fn prepare_locked<'a>(
     (actor, realm): (Option<i32>, i32),
     (email, full_name): (&str, &str),
     (checked_domain_restriction, checked_disposable_restriction): (bool, bool),
-    role: AccountRole,
+    (role, restricted_profile): (AccountRole, Option<&RestrictedProfile>),
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
@@ -198,7 +206,7 @@ async fn prepare_locked<'a>(
     }
     let Some(row) = transaction.query_opt(
         "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
-             workplace.name, bot.id, internal.id
+             workplace.name, bot.id, internal.id, user_access.name
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
@@ -209,7 +217,8 @@ async fn prepare_locked<'a>(
             AND workplace.realm_id=r.id AND workplace.is_system_group
             AND workplace.name IN ('role:members','role:everyone')
          JOIN zulip.zerver_namedusergroup user_access ON user_access.usergroup_ptr_id=r.can_access_all_users_group_id
-            AND user_access.is_system_group AND user_access.name='role:everyone'
+            AND user_access.realm_id=r.id AND user_access.is_system_group
+            AND (user_access.name='role:everyone' OR ($9 AND user_access.name='role:members'))
          JOIN zulip.zerver_userprofile bot ON upper(bot.email::text)=upper($4::text)
             AND bot.is_bot AND bot.is_active
          JOIN zulip.zerver_client internal ON internal.name='Internal'
@@ -230,7 +239,8 @@ async fn prepare_locked<'a>(
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
-          &checked_domain_restriction, &checked_disposable_restriction, &role.id(), &role.primary_group()],
+          &checked_domain_restriction, &checked_disposable_restriction, &role.id(), &role.primary_group(),
+          &restricted_profile.is_some()],
     ).await? else {
         return Ok(None);
     };
@@ -238,6 +248,7 @@ async fn prepare_locked<'a>(
     if role == AccountRole::Member {
         group_ids.push(row.try_get(2)?);
     }
+    let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
     Ok(Some(Prepared {
         transaction,
         realm,
@@ -249,6 +260,7 @@ async fn prepare_locked<'a>(
         origin: origin.clone(),
         group_ids,
         role,
+        restricted_profile: restricted_profile.filter(|_| restrict_guests).cloned(),
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
@@ -316,8 +328,7 @@ impl Prepared<'_> {
 
 pub(super) struct CreatedEffects {
     pub target: i32,
-    pub recipients: Vec<i32>,
-    pub events: Vec<Value>,
+    pub notifications: Vec<(Vec<i32>, Vec<Value>)>,
     pub email: Value,
     pub cache: UserCache,
     pub cache_manifest: PathBuf,
@@ -398,13 +409,50 @@ impl Prepared<'_> {
             self.role,
             None,
         );
-        let mut events = vec![data];
-        events.extend(self.group_ids.iter().map(|group_id| {
+        let group_events = self.group_ids.iter().map(|group_id| {
             json!({
                 "group_id":group_id, "user_ids":[target], "type":"user_group", "op":"add_members",
             })
-        }));
-        let recipients = active_recipients(tx, realm).await?;
+        });
+        let notifications = if let Some(restricted) = &self.restricted_profile {
+            let mut visible = Vec::new();
+            let mut hidden = Vec::new();
+            let mut all = Vec::new();
+            for row in tx
+                .query(
+                    "SELECT id, role = $2 FROM zulip.zerver_userprofile
+                 WHERE realm_id=$1 AND is_active ORDER BY id",
+                    &[&realm, &AccountRole::Guest.id()],
+                )
+                .await?
+            {
+                let id = row.try_get(0)?;
+                if row.try_get(1)? {
+                    hidden.push(id);
+                } else {
+                    visible.push(id);
+                }
+                all.push(id);
+            }
+            let mut notifications = Vec::new();
+            if !visible.is_empty() {
+                notifications.push((visible, vec![data]));
+            }
+            if !hidden.is_empty() {
+                let email = format!("user{target}@{}", restricted.email_domain);
+                let event = user_create_profile::inaccessible_person_event(
+                    target,
+                    &email,
+                    &restricted.avatar_url,
+                );
+                notifications.push((hidden, vec![event]));
+            }
+            notifications.push((all, group_events.collect()));
+            notifications
+        } else {
+            let events = std::iter::once(data).chain(group_events).collect();
+            vec![(active_recipients(tx, realm).await?, events)]
+        };
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,
@@ -415,8 +463,7 @@ impl Prepared<'_> {
         cache.invalidate(&settings.profile_cache_manifest).await?;
         let effects = CreatedEffects {
             target,
-            recipients,
-            events,
+            notifications,
             email: self.email(policy, target),
             cache,
             cache_manifest: settings.profile_cache_manifest.clone(),

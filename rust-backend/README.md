@@ -10106,6 +10106,13 @@ With `create_guests_without_streams` enabled in the realm's SCIM settings,
 re-export the policy to stage guest creation. In the same supported realm
 configuration, a guest joins `role:everyone` and receives the welcome
 message and account email. Existing default channels are skipped.
+For organizations that limit user directory access to members, deploy the
+updated listener before re-exporting the user creation policy. The export
+includes the placeholder avatar and fake email domain. For English requests,
+the listener then sends guests the placeholder profile, sends the full
+profile to the other active accounts, and publishes the group events to all
+active accounts. A previous export or a request in another language uses Django
+for creation in those organizations.
 For supported documents, the listener returns SCIM 400 when the
 configured name is missing or empty, or when `active` is absent or
 `false`. A missing name takes precedence over the `active` error.
