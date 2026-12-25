@@ -10102,6 +10102,10 @@ configured name is missing or empty, or when `active` is absent or
 `false`. A missing name takes precedence over the `active` error.
 For eligible English requests, an email used by an active or deactivated
 account in the same organization returns 409 with SCIM type `uniqueness`.
+Grant the listener read access to `zerver_realmdomain` to check a realm's
+allowed domains and subdomains. In such realms, a plus sign in the local
+part or a disallowed domain returns SCIM 400 before the duplicate check.
+New accounts in domain-restricted realms use Django.
 Other roles, profile values, invitation state, onboarding configurations
 and translated conflicts use Django. Remove both nginx includes and unset
 the switch to roll back.

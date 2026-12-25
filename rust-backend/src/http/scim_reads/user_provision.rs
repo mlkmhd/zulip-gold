@@ -15,9 +15,7 @@ use super::{
 };
 use crate::{
     draft_recipients::is_cross_realm_bot,
-    http::{
-        password_api_key::standard_email, user_create, user_create_profile::standard_full_name,
-    },
+    http::{user_create, user_create_profile::standard_full_name},
 };
 
 #[derive(Deserialize)]
@@ -41,20 +39,10 @@ enum Creation {
 impl NewUser {
     fn parse(payload: &[u8], name_formatted: bool) -> Option<Creation> {
         let body: Self = serde_json::from_slice(payload).ok()?;
+        let (local, _) = body.user_name.split_once('@')?;
         if body.schemas[0] != USER_SCHEMA
-            || body.user_name.len() > 254
-            || !standard_email(&body.user_name)
-        {
-            return None;
-        }
-        let (local, domain) = body.user_name.split_once('@')?;
-        let (_, suffix) = domain.rsplit_once('.')?;
-        if local.len() > 64
-            || !local
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-            || suffix.len() < 2
-            || !suffix.bytes().all(|byte| byte.is_ascii_alphabetic())
+            || local.len() > 64
+            || !user_email::supported_address(&body.user_name)
         {
             return None;
         }
@@ -80,28 +68,60 @@ impl NewUser {
     }
 }
 
-async fn existing_account_active(
+enum AddressCheck {
+    Allowed,
+    Declined,
+    Rejected(&'static str),
+    Conflict { active: bool },
+}
+
+async fn check_address(
     tx: &Transaction<'_>,
     realm: i32,
     email: &str,
-) -> Result<Option<bool>, Error> {
+) -> Result<AddressCheck, Error> {
+    let (local, domain) = email.split_once('@').expect("validated SCIM email address");
     let Some(row) = tx
         .query_opt(
-            "SELECT u.delivery_email, u.is_active
-             FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
-             WHERE r.id = $1 AND upper(u.delivery_email::text) = upper($2::text)
-               AND NOT r.emails_restricted_to_domains AND NOT r.disallow_disposable_email_addresses",
+            "SELECT r.emails_restricted_to_domains, r.disallow_disposable_email_addresses,
+                    u.delivery_email, u.is_active
+             FROM zulip.zerver_realm r LEFT JOIN zulip.zerver_userprofile u
+               ON u.realm_id = r.id AND upper(u.delivery_email::text) = upper($2::text)
+             WHERE r.id = $1",
             &[&realm, &email],
         )
         .await?
     else {
-        return Ok(None);
+        return Ok(AddressCheck::Declined);
     };
-    let stored: &str = row.try_get(0)?;
-    if stored.eq_ignore_ascii_case(email) {
-        return Ok(Some(row.try_get(1)?));
+    let restricted = row.try_get("emails_restricted_to_domains")?;
+    if restricted {
+        if local.contains('+') {
+            return Ok(AddressCheck::Rejected(
+                "Email address can't contain + characters.",
+            ));
+        }
+        if !user_email::domain_allowed(tx, realm, &domain.to_ascii_lowercase()).await? {
+            return Ok(AddressCheck::Rejected(
+                "This email domain isn't allowed in this organization.",
+            ));
+        }
+    } else if local.contains('+') || row.try_get("disallow_disposable_email_addresses")? {
+        return Ok(AddressCheck::Declined);
     }
-    Ok(None)
+    if let Some(existing) = row.try_get::<_, Option<&str>>("delivery_email")? {
+        if existing.eq_ignore_ascii_case(email) {
+            return Ok(AddressCheck::Conflict {
+                active: row.try_get("is_active")?,
+            });
+        }
+        return Ok(AddressCheck::Declined);
+    }
+    Ok(if restricted {
+        AddressCheck::Declined
+    } else {
+        AddressCheck::Allowed
+    })
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
@@ -166,17 +186,28 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     if is_cross_realm_bot(&email, bot_emails) {
         return fallback();
     }
-    if Locales::for_request(&parts.headers) == "en" {
-        match existing_account_active(&tx, policy.realm_id, &email).await {
-            Ok(Some(active)) => {
-                if tx.rollback().await.is_err() {
-                    return unavailable();
-                }
-                return user_email::conflict_response(&email, active, &parts.headers);
+    match check_address(&tx, policy.realm_id, &email).await {
+        Ok(AddressCheck::Allowed) => (),
+        Ok(AddressCheck::Declined) => return fallback(),
+        Ok(AddressCheck::Conflict { active }) if Locales::for_request(&parts.headers) == "en" => {
+            if tx.rollback().await.is_err() {
+                return unavailable();
             }
-            Ok(None) => (),
-            Err(_) => return unavailable(),
+            return user_email::conflict_response(&email, active, &parts.headers);
         }
+        Ok(AddressCheck::Conflict { .. }) => return fallback(),
+        Ok(AddressCheck::Rejected(detail)) => {
+            if tx.rollback().await.is_err() {
+                return unavailable();
+            }
+            return scim_error(
+                StatusCode::BAD_REQUEST,
+                detail.to_owned(),
+                &parts.headers,
+                Resource::User.vary(),
+            );
+        }
+        Err(_) => return unavailable(),
     }
     let (local, domain) = email.split_once('@').expect("validated SCIM email address");
     let normalized_email = format!("{local}@{}", domain.to_ascii_lowercase());

@@ -815,26 +815,51 @@ class TestSCIMUser(SCIMTestCase):
         realm = get_realm("zulip")
         realm.emails_restricted_to_domains = True
         realm.save(update_fields=["emails_restricted_to_domains"])
+        RealmDomain.objects.filter(realm=realm).delete()
+        RealmDomain.objects.create(realm=realm, domain="approved.example")
 
-        # A payload for creating a new user with the specified details.
+        existing = self.example_user("hamlet").delivery_email
         payload = {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
-            "userName": "newuser@acme.com",
             "name": {"formatted": "New User", "givenName": "New", "familyName": "User"},
             "active": True,
         }
+        original_count = UserProfile.objects.count()
+        audit_id = RealmAuditLog.objects.latest("id").id
 
+        for address, detail in [
+            ("newuser@acme.com", "This email domain isn't allowed in this organization."),
+            (existing, "This email domain isn't allowed in this organization."),
+            ("newuser+tag@approved.example", "Email address can't contain + characters."),
+            ("newuser+tag@acme.com", "Email address can't contain + characters."),
+        ]:
+            with self.subTest(address=address):
+                result = self.client_post(
+                    "/scim/v2/Users",
+                    {**payload, "userName": address},
+                    content_type="application/json",
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(
+                    orjson.loads(result.content),
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                        "detail": detail,
+                        "status": 400,
+                    },
+                )
+
+        RealmDomain.objects.create(realm=realm, domain=existing.split("@")[1])
         result = self.client_post(
-            "/scim/v2/Users", payload, content_type="application/json", **self.scim_headers()
+            "/scim/v2/Users",
+            {**payload, "userName": existing.upper()},
+            content_type="application/json",
+            **self.scim_headers(),
         )
-        self.assertEqual(
-            orjson.loads(result.content),
-            {
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
-                "detail": "This email domain isn't allowed in this organization.",
-                "status": 400,
-            },
-        )
+        self.assert_uniqueness_error(result, f"['{existing.upper()} already has an account']")
+        self.assertEqual(UserProfile.objects.count(), original_count)
+        self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
 
     def test_post_to_try_creating_new_user_on_different_subdomain(self) -> None:
         # A payload for creating a new user with the specified details.

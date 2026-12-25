@@ -82,6 +82,23 @@ pub(super) fn supported_address(address: &str) -> bool {
         })
 }
 
+pub(super) async fn domain_allowed(
+    tx: &Transaction<'_>,
+    realm: i32,
+    domain: &str,
+) -> Result<bool, Error> {
+    Ok(tx
+        .query_opt(
+            "SELECT 1 FROM zulip.zerver_realmdomain d
+             WHERE d.realm_id = $1 AND (d.domain = $2 OR
+                 (d.allow_subdomains AND right($2, length(d.domain) + 1) = '.' || d.domain))
+             LIMIT 1",
+            &[&realm, &domain],
+        )
+        .await?
+        .is_some())
+}
+
 pub(super) enum EmailUpdate {
     Unchanged,
     Conflict {
@@ -236,18 +253,7 @@ pub(super) async fn prepare(
         .expect("validated SCIM email address");
     let domain = domain.to_ascii_lowercase();
     if profile.try_get("emails_restricted_to_domains")? {
-        if local.contains('+')
-            || tx
-                .query_opt(
-                    "SELECT 1 FROM zulip.zerver_realmdomain d
-                 WHERE d.realm_id = $1 AND (d.domain = $2 OR
-                     (d.allow_subdomains AND right($2, length(d.domain) + 1) = '.' || d.domain))
-                 LIMIT 1",
-                    &[&realm, &domain],
-                )
-                .await?
-                .is_none()
-        {
+        if local.contains('+') || !domain_allowed(tx, realm, &domain).await? {
             return Ok(None);
         }
     } else if profile.try_get("disallow_disposable_email_addresses")?
