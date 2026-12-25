@@ -751,45 +751,65 @@ class TestSCIMUser(SCIMTestCase):
         self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
 
     def test_post_name_attribute_missing(self) -> None:
-        # A payload for creating a new user without a name, which should make this request fail.
-        payload = {
+        base_payload = {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
             "userName": "newuser@zulip.com",
-            "active": True,
         }
 
-        result = self.client_post(
-            "/scim/v2/Users", payload, content_type="application/json", **self.scim_headers()
-        )
-        self.assertEqual(
-            orjson.loads(result.content),
-            {
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
-                "detail": "Must specify name.formatted, name.givenName or name.familyName when creating a new user",
-                "status": 400,
-            },
-        )
+        cases: list[tuple[dict[str, object], bool]] = [
+            ({"active": True}, True),
+            ({"name": {}, "active": False}, True),
+            ({"name": {"formatted": "Ignored", "givenName": " "}, "active": True}, False),
+        ]
+        for fields, formatted in cases:
+            with self.subTest(fields=fields, formatted=formatted):
+                with self.mock_name_formatted_included(formatted):
+                    result = self.client_post(
+                        "/scim/v2/Users",
+                        {**base_payload, **fields},
+                        content_type="application/json",
+                        **self.scim_headers(),
+                    )
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(
+                    orjson.loads(result.content),
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                        "detail": "Must specify name.formatted, name.givenName or name.familyName when creating a new user",
+                        "status": 400,
+                    },
+                )
 
-    def test_post_active_set_to_false(self) -> None:
-        # A payload for creating a new user with is_active=False, which is an invalid operation.
-        payload = {
+    def test_post_requires_active_true(self) -> None:
+        base_payload = {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
-            "userName": "newuser@zulip.com",
+            "userName": self.example_user("hamlet").delivery_email,
             "name": {"formatted": "New User", "givenName": "New", "familyName": "User"},
-            "active": False,
         }
 
-        result = self.client_post(
-            "/scim/v2/Users", payload, content_type="application/json", **self.scim_headers()
-        )
-        self.assertEqual(
-            orjson.loads(result.content),
-            {
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
-                "detail": "New user must have active=True",
-                "status": 400,
-            },
-        )
+        cases: list[tuple[dict[str, object], str]] = [
+            ({}, "New user must have active=True"),
+            ({"active": False}, "New user must have active=True"),
+            ({"active": False, "role": "unknown-role"}, "New user must have active=True"),
+            ({"active": None}, '"active" should be of type "bool". Got type "NoneType"'),
+        ]
+        for fields, detail in cases:
+            with self.subTest(fields=fields):
+                result = self.client_post(
+                    "/scim/v2/Users",
+                    {**base_payload, **fields},
+                    content_type="application/json",
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(
+                    orjson.loads(result.content),
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                        "detail": detail,
+                        "status": 400,
+                    },
+                )
 
     def test_post_email_domain_not_allow(self) -> None:
         realm = get_realm("zulip")

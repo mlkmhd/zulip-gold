@@ -11,7 +11,7 @@ use tokio_postgres::{Error, Transaction};
 
 use super::{
     Locales, Reads, Resource, USER_SCHEMA, USERS, fallback, group_write::lock_realm, json, respond,
-    user_email, user_from_row, user_patch::PutName,
+    scim_error, user_email, user_from_row, user_patch::PutName,
 };
 use crate::{
     draft_recipients::is_cross_realm_bot,
@@ -25,17 +25,23 @@ use crate::{
 struct NewUser {
     schemas: [String; 1],
     user_name: String,
+    #[serde(default)]
     name: PutName,
+    #[serde(default)]
     active: bool,
-    role: Option<String>,
+    #[serde(default)]
+    role: String,
+}
+
+enum Creation {
+    Valid { email: String, name: String },
+    Invalid(&'static str),
 }
 
 impl NewUser {
-    fn parse(payload: &[u8], name_formatted: bool) -> Option<(String, String)> {
+    fn parse(payload: &[u8], name_formatted: bool) -> Option<Creation> {
         let body: Self = serde_json::from_slice(payload).ok()?;
         if body.schemas[0] != USER_SCHEMA
-            || !body.active
-            || body.role.as_deref().is_some_and(|role| role != "member")
             || body.user_name.len() > 254
             || !standard_email(&body.user_name)
         {
@@ -43,18 +49,34 @@ impl NewUser {
         }
         let (local, domain) = body.user_name.split_once('@')?;
         let (_, suffix) = domain.rsplit_once('.')?;
-        let name = body.name.format(name_formatted);
         if local.len() > 64
             || !local
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
             || suffix.len() < 2
             || !suffix.bytes().all(|byte| byte.is_ascii_alphabetic())
-            || !standard_full_name(&name)
         {
             return None;
         }
-        Some((body.user_name, name.into_owned()))
+        let name = body.name.format(name_formatted);
+        if name.is_empty() {
+            return Some(Creation::Invalid(
+                "Must specify name.formatted, name.givenName or name.familyName when creating a new user",
+            ));
+        }
+        if !standard_full_name(&name) {
+            return None;
+        }
+        if !body.active {
+            return Some(Creation::Invalid("New user must have active=True"));
+        }
+        if !body.role.is_empty() && body.role != "member" {
+            return None;
+        }
+        Some(Creation::Valid {
+            email: body.user_name,
+            name: name.into_owned(),
+        })
     }
 }
 
@@ -109,15 +131,12 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     let Ok(body) = to_bytes(body, 4096).await else {
         return fallback();
     };
-    let Some((email, name)) = NewUser::parse(&body, policy.name_formatted) else {
+    let Some(creation) = NewUser::parse(&body, policy.name_formatted) else {
         return fallback();
     };
     let Some(bot_emails) = config.messages.cross_realm_bot_emails.as_deref() else {
         return fallback();
     };
-    if is_cross_realm_bot(&email, bot_emails) {
-        return fallback();
-    }
     let unavailable = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let Ok(mut writer) = state.database.writer().await else {
         return unavailable();
@@ -129,6 +148,23 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         Ok(true) => (),
         Ok(false) => return fallback(),
         Err(_) => return unavailable(),
+    }
+    let (email, name) = match creation {
+        Creation::Valid { email, name } => (email, name),
+        Creation::Invalid(detail) => {
+            if tx.rollback().await.is_err() {
+                return unavailable();
+            }
+            return scim_error(
+                StatusCode::BAD_REQUEST,
+                detail.to_owned(),
+                &parts.headers,
+                Resource::User.vary(),
+            );
+        }
+    };
+    if is_cross_realm_bot(&email, bot_emails) {
+        return fallback();
     }
     if Locales::for_request(&parts.headers) == "en" {
         match existing_account_active(&tx, policy.realm_id, &email).await {
@@ -187,4 +223,50 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     );
     *response.status_mut() = StatusCode::CREATED;
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_required_creation_fields_in_django_order() {
+        let payload = |fields: &str| {
+            format!(r#"{{"schemas":["{USER_SCHEMA}"],"userName":"existing@example.com"{fields}}}"#)
+        };
+        for (fields, formatted, expected_start) in [
+            ("", true, "Must specify name.formatted"),
+            (
+                r#","name":{},"active":false"#,
+                false,
+                "Must specify name.formatted",
+            ),
+            (
+                r#","name":{"formatted":"Ignored","givenName":" "},"active":true"#,
+                false,
+                "Must specify name.formatted",
+            ),
+            (r#","name":{"formatted":"Existing"}"#, true, "New user must"),
+            (
+                r#","name":{"formatted":"Existing"},"active":false"#,
+                true,
+                "New user must",
+            ),
+        ] {
+            let result = NewUser::parse(payload(fields).as_bytes(), formatted);
+            assert!(
+                matches!(result, Some(Creation::Invalid(detail)) if detail.starts_with(expected_start))
+            );
+        }
+        assert!(
+            NewUser::parse(payload(r#","name":null,"active":true"#).as_bytes(), true).is_none()
+        );
+        assert!(
+            NewUser::parse(
+                payload(r#","name":{"formatted":"Existing"},"active":null"#).as_bytes(),
+                true,
+            )
+            .is_none()
+        );
+    }
 }
