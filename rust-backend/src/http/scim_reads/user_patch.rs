@@ -97,6 +97,7 @@ struct Change {
     active: Option<bool>,
     email: Option<String>,
     deactivate_before_name: bool,
+    email_before_name: bool,
 }
 
 enum Step {
@@ -166,11 +167,50 @@ impl Change {
                 Self {
                     name: Some(name),
                     active: None,
+                    email: None,
+                    ..
+                },
+                Self {
+                    name: None,
+                    active: None,
+                    email: Some(email),
+                    ..
+                },
+            ) => Some(Self {
+                name: Some(name),
+                email: Some(email),
+                ..Self::default()
+            }),
+            (
+                Self {
+                    name: None,
+                    active: None,
+                    email: Some(email),
+                    ..
+                },
+                Self {
+                    name: Some(name),
+                    active: None,
+                    email: None,
+                    ..
+                },
+            ) => Some(Self {
+                name: Some(name),
+                email: Some(email),
+                email_before_name: true,
+                ..Self::default()
+            }),
+            (
+                Self {
+                    name: Some(name),
+                    active: None,
+                    email: None,
                     ..
                 },
                 Self {
                     name: None,
                     active: Some(true),
+                    email: None,
                     ..
                 },
             ) => Some(Self {
@@ -182,11 +222,13 @@ impl Change {
                 Self {
                     name: None,
                     active: Some(false),
+                    email: None,
                     ..
                 },
                 Self {
                     name: Some(name),
                     active: None,
+                    email: None,
                     ..
                 },
             ) => Some(Self {
@@ -211,6 +253,8 @@ impl Change {
     fn steps(&self) -> [Step; 3] {
         if self.deactivate_before_name {
             [Step::SetActive, Step::Name, Step::Email]
+        } else if self.email_before_name {
+            [Step::Email, Step::Name, Step::SetActive]
         } else {
             [Step::Name, Step::Email, Step::SetActive]
         }
@@ -324,7 +368,9 @@ pub(super) async fn update(
                     if unique_names {
                         return rollback(tx).await;
                     }
-                    if change.deactivate_before_name && next_active.is_some() {
+                    if change.email_before_name
+                        || change.deactivate_before_name && next_active.is_some()
+                    {
                         profile = match lock_profile(&tx, &policy, id).await {
                             Ok(Some(profile)) => profile,
                             Ok(None) => return rollback(tx).await,
@@ -596,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn patch_stages_only_standalone_standard_email_replacement() {
+    fn patch_stages_standard_email_replacement_with_optional_rename() {
         let parse = |operations: &[Value]| {
             Change::parse_patch(&serde_json::to_vec(&json!({"Operations": operations})).unwrap())
         };
@@ -609,6 +655,29 @@ mod tests {
                     if email == "New.User+sync@example.test"
             ));
         }
+        let rename = json!({"op":"replace","path":"name.formatted","value":"New Name"});
+        for (operations, email_first) in [
+            (vec![direct.clone(), rename.clone()], true),
+            (vec![rename, direct.clone()], false),
+        ] {
+            let change = parse(&operations).unwrap();
+            assert_eq!(change.name.as_deref(), Some("New Name"));
+            assert!(change.email.is_some());
+            assert_eq!(matches!(change.steps()[0], Step::Email), email_first);
+        }
+        let pathless = Change::parse_patch(
+            br#"{"Operations":[{"op":"replace","value":{"userName":"new@example.test","name.formatted":"New Name"}}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            pathless.steps(),
+            [Step::Email, Step::Name, Step::SetActive]
+        ));
+        assert!(parse(&[
+            json!({"op":"replace","value":{"userName":"new@example.test","name.formatted":"New Name"}}),
+            json!({"op":"replace","path":"active","value":true}),
+        ])
+        .is_none());
         assert!(
             parse(&[
                 direct,

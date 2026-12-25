@@ -10046,9 +10046,13 @@ can apply the supported name and active-state changes in the same
 transaction. Rust applies the name, then the email, then the active
 state. Unsupported attributes use Django.
 
+An inactive account can change both its email and name in one PATCH when
+both write switches are enabled. Rust keeps the order of the two
+operations or the two keys in a pathless replacement.
+
 Django handles duplicate addresses, unsupported profile-access settings,
 cross-realm bots, empty notification audiences, other address
-formats, and mixed PATCH updates. To roll back, unset both of the email
+formats, and other mixed PATCH updates. To roll back, unset both of the email
 environment variables. Remove the nginx includes when no other staged
 user PUT or PATCH uses them.
 
