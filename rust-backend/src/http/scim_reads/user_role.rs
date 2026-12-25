@@ -23,8 +23,10 @@ pub(super) async fn change_inactive_role(
     let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
         return Ok(None);
     };
-    let elevated = |role: AccountRole| role.is_admin() || role == AccountRole::Moderator;
-    if !elevated(current) || !elevated(next) || profile.try_get::<_, bool>("is_active")? {
+    if current == AccountRole::Guest
+        || next == AccountRole::Guest
+        || profile.try_get::<_, bool>("is_active")?
+    {
         return Ok(None);
     }
     let Some(groups) = tx.query_opt(
@@ -52,7 +54,7 @@ pub(super) async fn change_inactive_role(
                  AND s.invite_only AND NOT s.is_web_public AND NOT s.deactivated
                  AND NOT EXISTS (SELECT 1 FROM zulip.zerver_subscription sub
                      WHERE sub.user_profile_id=$2 AND sub.recipient_id=s.recipient_id AND sub.active)))",
-        &[&realm, &user, &current.primary_group(), &next.primary_group(), &(current.is_admin() == next.is_admin())],
+        &[&realm, &user, &current.primary_group(), &next.primary_group(), &(current.is_admin() && next.is_admin())],
     ).await? else {
         return Ok(None);
     };
@@ -70,6 +72,23 @@ pub(super) async fn change_inactive_role(
     };
     let old_group: i64 = groups.try_get("old_group")?;
     let new_group: i64 = groups.try_get("new_group")?;
+    let full_members = if current == AccountRole::Member || next == AccountRole::Member {
+        let Some(row) = full_membership(tx, realm, user, next == AccountRole::Member).await? else {
+            return Ok(None);
+        };
+        if row.try_get::<_, bool>("affects_streams")? {
+            return Ok(None);
+        }
+        let was_member: bool = row.try_get("was_member")?;
+        let will_be_member: bool = row.try_get("will_be_member")?;
+        if was_member == will_be_member {
+            None
+        } else {
+            Some((row.try_get::<_, i64>("id")?, will_be_member))
+        }
+    } else {
+        None
+    };
     tx.execute(
         "UPDATE zulip.zerver_userprofile SET role=$3 WHERE id=$1 AND realm_id=$2",
         &[&user, &realm, &next.id()],
@@ -83,6 +102,14 @@ pub(super) async fn change_inactive_role(
         "INSERT INTO zulip.zerver_usergroupmembership (user_profile_id, user_group_id) VALUES ($1, $2)",
         &[&user, &new_group],
     ).await?;
+    if let Some((group, add)) = full_members {
+        let sql = if add {
+            "INSERT INTO zulip.zerver_usergroupmembership (user_profile_id, user_group_id) VALUES ($1, $2)"
+        } else {
+            "DELETE FROM zulip.zerver_usergroupmembership WHERE user_profile_id=$1 AND user_group_id=$2"
+        };
+        tx.execute(sql, &[&user, &group]).await?;
+    }
     let counts = role_count_for_realm(tx, realm, &groups).await?;
     let audit = json!({"1":current.id(),"2":next.id(),"10":counts}).to_string();
     tx.execute(
@@ -114,7 +141,7 @@ pub(super) async fn change_inactive_role(
         format!("active_guest_user_ids:{realm}"),
     ]);
     let cache = UserCache::from_keys(keys);
-    let events = vec![
+    let mut events = vec![
         (
             role_recipients,
             json!({"type":"realm_user","op":"update","person":{"user_id":user,"role":next.id()}}),
@@ -124,9 +151,64 @@ pub(super) async fn change_inactive_role(
             json!({"type":"user_group","op":"remove_members","group_id":old_group,"user_ids":[user]}),
         ),
         (
-            recipients,
+            recipients.clone(),
             json!({"type":"user_group","op":"add_members","group_id":new_group,"user_ids":[user]}),
         ),
     ];
+    if let Some((group, add)) = full_members {
+        let (event_type, op): (i16, &str) = if add {
+            (703, "add_members")
+        } else {
+            (704, "remove_members")
+        };
+        tx.execute(
+            "INSERT INTO zulip.zerver_realmauditlog
+                (realm_id, modified_user_id, modified_user_group_id, event_type, event_time, extra_data, backfilled)
+             VALUES ($1, $2, $3, $4, clock_timestamp(), '{}'::jsonb, false)",
+            &[&realm, &user, &group, &event_type],
+        ).await?;
+        events.push((
+            recipients,
+            json!({"type":"user_group","op":op,"group_id":group,"user_ids":[user]}),
+        ));
+    }
     Ok(Some(Update { cache, events }))
+}
+
+async fn full_membership(
+    tx: &Transaction<'_>,
+    realm: i32,
+    user: i32,
+    becomes_member: bool,
+) -> Result<Option<Row>, Error> {
+    tx.query_opt(
+        "WITH RECURSIVE full_members AS (
+             SELECT usergroup_ptr_id AS id
+             FROM zulip.zerver_namedusergroup
+             WHERE realm_id=$1 AND is_system_group AND name='role:fullmembers'
+         ), ancestors(id) AS (
+             SELECT id FROM full_members
+             UNION
+             SELECT m.supergroup_id FROM zulip.zerver_groupgroupmembership m
+             JOIN ancestors ON ancestors.id=m.subgroup_id
+         ), membership AS (
+             SELECT f.id,
+                    EXISTS (SELECT 1 FROM zulip.zerver_usergroupmembership
+                            WHERE user_profile_id=$2 AND user_group_id=f.id) AS was_member,
+                    ($3 AND statement_timestamp() - u.date_joined >=
+                        make_interval(days => r.waiting_period_threshold)) AS will_be_member
+             FROM full_members f
+             JOIN zulip.zerver_userprofile u ON u.id=$2 AND u.realm_id=$1
+             JOIN zulip.zerver_realm r ON r.id=u.realm_id
+         )
+         SELECT *, was_member <> will_be_member AND EXISTS (
+             SELECT 1 FROM zulip.zerver_stream s
+             JOIN ancestors a ON a.id IN (
+                 s.can_add_subscribers_group_id, s.can_administer_channel_group_id, s.can_subscribe_group_id
+             )
+             WHERE s.realm_id=$1
+         ) AS affects_streams
+         FROM membership",
+        &[&realm, &user, &becomes_member],
+    ).await
 }

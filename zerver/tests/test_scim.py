@@ -2,6 +2,7 @@ import copy
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from stat import S_IMODE
@@ -2314,6 +2315,77 @@ class TestSCIMUser(SCIMTestCase):
         )
         for event in events[1:]:
             self.assertCountEqual(event["users"], active_users)
+
+    def test_patch_inactive_member_role_updates_full_membership(self) -> None:
+        user = do_create_user(
+            "scim-member-role@example.org",
+            None,
+            self.realm,
+            "SCIM Member Role",
+            role=UserProfile.ROLE_MODERATOR,
+            acting_user=None,
+        )
+        do_deactivate_user(user, acting_user=None)
+        self.realm.waiting_period_threshold = 7
+        self.realm.save(update_fields=["waiting_period_threshold"])
+        full_members = NamedUserGroup.objects.get(realm=self.realm, name=SystemGroups.FULL_MEMBERS)
+        nobody = NamedUserGroup.objects.get(realm=self.realm, name=SystemGroups.NOBODY)
+        Stream.objects.filter(realm=self.realm).update(
+            can_add_subscribers_group=nobody,
+            can_administer_channel_group=nobody,
+            can_subscribe_group=nobody,
+        )
+        original_join_date = user.date_joined
+        for full in (True, False):
+            user.date_joined = original_join_date - timedelta(days=14 if full else 0)
+            user.save(update_fields=["date_joined"])
+            for role in ("member", "moderator"):
+                with self.subTest(full=full, role=role):
+                    last_audit = RealmAuditLog.objects.latest("id").id
+                    with self.capture_send_event_calls(
+                        expected_num_events=4 if full else 3
+                    ) as events:
+                        response = self.json_patch(
+                            f"/scim/v2/Users/{user.id}",
+                            {
+                                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                                "Operations": [{"op": "replace", "path": "role", "value": role}],
+                            },
+                            **self.scim_headers(),
+                        )
+                    self.assertEqual(response.status_code, 200)
+                    becoming_member = role == "member"
+                    self.assertEqual(
+                        full_members.direct_members.filter(id=user.id).exists(),
+                        full and becoming_member,
+                    )
+                    self.assertEqual(
+                        [notice["event"]["op"] for notice in events[:3]],
+                        ["update", "remove_members", "add_members"],
+                    )
+                    auditable_changes = RealmAuditLog.objects.filter(
+                        id__gt=last_audit, modified_user=user
+                    ).order_by("id")
+                    expected_types = [
+                        AuditLogEventType.USER_ROLE_CHANGED,
+                        AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED,
+                        AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+                    ]
+                    if full:
+                        self.assertEqual(events[3]["event"]["group_id"], full_members.id)
+                        self.assertEqual(
+                            events[3]["event"]["op"],
+                            "add_members" if becoming_member else "remove_members",
+                        )
+                        expected_types.append(
+                            AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED
+                            if becoming_member
+                            else AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED
+                        )
+                    self.assertEqual(
+                        list(auditable_changes.values_list("event_type", flat=True)),
+                        expected_types,
+                    )
 
     def test_patch_deactivate_reactivate_user(self) -> None:
         hamlet = self.example_user("hamlet")
