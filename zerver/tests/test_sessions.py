@@ -594,6 +594,39 @@ class TestSessions(ZulipTestCase):
             False,
         )
 
+    def test_native_realm_session_revocation_includes_inactive_accounts(self) -> None:
+        read_members = session_actions._read_revocation_realm_members
+        if read_members is None:
+            self.skipTest("Rust organization membership lookup is disabled")
+
+        realm = get_realm("zulip")
+        inactive = self.example_user("othello")
+        change_user_is_active(inactive, False)
+        outside = self.lear_user("cordelia")
+        removed = [DjangoSessionStore(), DjangoSessionStore()]
+        preserved = DjangoSessionStore()
+        for user, store in ((inactive, removed[0]), (inactive, removed[1]), (outside, preserved)):
+            store[SESSION_KEY] = str(user.id)
+            store.save()
+            self.addCleanup(store.delete)
+
+        with (
+            mock.patch.object(session_actions, "session_engine", safe_session_cached_db),
+            mock.patch.object(
+                session_actions, "_read_revocation_realm_members", wraps=read_members
+            ) as read,
+        ):
+            delete_realm_user_sessions(realm)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1], realm.id)
+
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        for store in removed:
+            self.assertFalse(Session.objects.filter(session_key=store.session_key).exists())
+            self.assertIsNone(cache.get(store.cache_key))
+        self.assertTrue(Session.objects.filter(session_key=preserved.session_key).exists())
+        self.assertIsNotNone(cache.get(preserved.cache_key))
+
     def test_delete_all_user_sessions(self) -> None:
         self.do_test_session(
             self.example_user("hamlet"),

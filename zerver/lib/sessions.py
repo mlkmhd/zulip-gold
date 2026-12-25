@@ -50,6 +50,11 @@ _read_revocation_status: Callable[[CursorWrapper, list[int]], dict[int, bool]] |
     if getattr(_revocation_scan_backend, "SESSION_REVOCATION_ACCOUNT_STATUS_API", None) == 1
     else None
 )
+_read_revocation_realm_members: Callable[[CursorWrapper, int], set[int]] | None = (
+    getattr(_revocation_scan_backend, "read_session_revocation_realm_members", None)
+    if getattr(_revocation_scan_backend, "SESSION_REVOCATION_REALM_MEMBERS_API", None) == 1
+    else None
+)
 _revocation_batch_size = 2000
 
 
@@ -118,8 +123,25 @@ def delete_user_sessions(user_profile: UserProfile) -> None:
             _delete_session_key(key)
 
 
+def _realm_user_ids_for_revocation(realm: Realm) -> set[int]:
+    read_members = _read_revocation_realm_members
+    connection = connections[DEFAULT_DB_ALIAS]
+    if (
+        read_members is not None
+        and session_engine.SessionStore is SafeCachedSessionStore
+        and not router.routers
+        and connection.vendor == "postgresql"
+        and type(realm) is Realm
+        and type(realm.id) is int
+        and -(2**31) <= realm.id < 2**31
+    ):
+        with connection.cursor() as cursor:
+            return read_members(cursor, realm.id)
+    return set(UserProfile.objects.filter(realm=realm).values_list("id", flat=True))
+
+
 def delete_realm_user_sessions(realm: Realm) -> None:
-    realm_user_ids = set(UserProfile.objects.filter(realm=realm).values_list("id", flat=True))
+    realm_user_ids = _realm_user_ids_for_revocation(realm)
     for key, user_id in _iter_revocation_candidates(include_user=True):
         if user_id in realm_user_ids:
             _delete_session_key(key)

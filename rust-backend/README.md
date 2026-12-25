@@ -10734,6 +10734,12 @@ account and organization deactivation status for cache misses. Missing
 profiles use Django's lookup and retain its error behavior. User or
 organization model initialization hooks use Django's account lookup.
 
+With `SESSION_REVOCATION_REALM_MEMBERS_API`, Rust can also read the
+organization's membership before revoking its sessions. It collects
+all account IDs, including inactive accounts, in one PostgreSQL query
+before Django scans and deletes the matching session keys. Older
+extensions and custom database routers use the ORM membership lookup.
+
 Custom session stores, routers, session initialization hooks and other
 databases use the Django iterator. Unset the switch and restart Django
 to roll back. The single-session delete switch remains independent.
