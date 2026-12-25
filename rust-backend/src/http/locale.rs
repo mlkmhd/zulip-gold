@@ -26,7 +26,7 @@ static LANGUAGE_RANGE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Locales(Arc<HashMap<String, Catalog>>);
 
 impl Locales {
@@ -120,11 +120,25 @@ impl Locales {
     }
 
     pub(super) fn gettext<'a>(&'a self, language: &str, message: &'a str) -> &'a str {
-        let catalog = self.0.get(language).or_else(|| {
+        self.catalog(language)
+            .map_or(message, |catalog| catalog.gettext(message))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn translated<'a>(&'a self, language: &str, message: &'a str) -> Option<&'a str> {
+        if language == "en" {
+            return Some(message);
+        }
+        let translated = self.catalog(language)?.gettext(message);
+        // A missing entry returns the original reference, even when a catalog exists.
+        (!std::ptr::eq(translated, message)).then_some(translated)
+    }
+
+    fn catalog(&self, language: &str) -> Option<&Catalog> {
+        self.0.get(language).or_else(|| {
             let (base, _) = language.rsplit_once('-')?;
             self.0.get(base)
-        });
-        catalog.map_or(message, |catalog| catalog.gettext(message))
+        })
     }
 }
 

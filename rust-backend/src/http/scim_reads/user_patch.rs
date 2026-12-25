@@ -346,14 +346,14 @@ pub(super) async fn update(
             return rollback(tx).await;
         }
         let active_notice = if active {
-            if Locales::for_request(&parts.headers) != "en" {
-                return rollback(tx).await;
-            }
             let Some(messages) = &state.users.role_messages else {
                 return rollback(tx).await;
             };
-            match user_role::RoleNotice::prepare(&tx, &policy, messages, &profile, next).await {
-                Ok(Some(notice)) => Some((notice, messages)),
+            let language = Locales::for_request(&parts.headers);
+            match user_role::RoleNotice::prepare(&tx, &policy, messages, &profile, next, language)
+                .await
+            {
+                Ok(Some(notice)) => Some((notice, &messages.settings)),
                 Ok(None) => return rollback(tx).await,
                 Err(_) => return unavailable(),
             }

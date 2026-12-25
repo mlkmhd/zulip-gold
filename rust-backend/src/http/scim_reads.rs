@@ -169,7 +169,7 @@ struct UserWriteState {
     creation: Option<UserCreation>,
     name_cache: Option<CacheManifest>,
     role_cache: Option<CacheManifest>,
-    role_messages: Option<ScheduledWriteConfig>,
+    role_messages: Option<RoleMessages>,
     email: Option<user_email::EmailWrites>,
     reactivation_cache: Option<CacheManifest>,
     deactivation: Option<UserDeactivation>,
@@ -222,10 +222,26 @@ pub struct UserWrites<'a> {
     pub creation: Option<UserCreation>,
     pub name_cache: Option<&'a Path>,
     pub role_cache: Option<&'a Path>,
-    pub role_messages: Option<ScheduledWriteConfig>,
+    pub role_messages: Option<RoleMessages>,
     pub email: Option<UserEmailFiles<'a>>,
     pub reactivation_cache: Option<&'a Path>,
     pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
+}
+
+pub struct RoleMessages {
+    settings: ScheduledWriteConfig,
+    locales: Locales,
+}
+
+impl RoleMessages {
+    pub fn load(settings: ScheduledWriteConfig, locale_dir: &Path) -> Result<Self, Box<dyn Error>> {
+        let locales = if locale_dir.try_exists()? {
+            Locales::load(locale_dir)?
+        } else {
+            Locales::default()
+        };
+        Ok(Self { settings, locales })
+    }
 }
 
 pub struct UserEmailFiles<'a> {
@@ -391,6 +407,7 @@ async fn router_with_activity(
         return Err("Export the SCIM role change policy before enabling role writes".into());
     }
     if let Some(messages) = &users.role_messages {
+        let messages = &messages.settings;
         messages.validate()?;
         if users.role_cache.is_none()
             || policy.role_notification_bot.is_none()

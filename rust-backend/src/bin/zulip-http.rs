@@ -187,7 +187,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             _zulip_backend::http::scim_reads::UserWrites {
                                 name_cache: scim_user_name_cache.as_deref().map(Path::new),
                                 role_cache: scim_user_role_cache.as_deref().map(Path::new),
-                                role_messages: None,
+                                role_messages: scim_role_messages(&locale_dir)?,
                                 email: scim_user_email_cache.as_deref().map(|cache| {
                                     _zulip_backend::http::scim_reads::UserEmailFiles {
                                         cache: Path::new(cache),
@@ -763,13 +763,6 @@ async fn scim_write_router(
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
     let mut users = scim_reads::UserWrites { ..user_writes };
-    if enabled("ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS")? {
-        let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
-        users.role_messages = Some(
-            scheduled_write_config(emoji_url_base.as_deref())?
-                .ok_or("SCIM role notifications require the message-send settings")?,
-        );
-    }
     if let Some(path) = user_creation_config {
         let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
         let messages = scheduled_write_config(emoji_url_base.as_deref())?
@@ -810,6 +803,19 @@ async fn scim_write_router(
         users,
     )
     .await
+}
+
+#[cfg(unix)]
+fn scim_role_messages(
+    locale_dir: &Path,
+) -> Result<Option<_zulip_backend::http::scim_reads::RoleMessages>, Box<dyn Error>> {
+    if !enabled("ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS")? {
+        return Ok(None);
+    }
+    let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
+    let settings = scheduled_write_config(emoji_url_base.as_deref())?
+        .ok_or("SCIM role notifications require the message-send settings")?;
+    _zulip_backend::http::scim_reads::RoleMessages::load(settings, locale_dir).map(Some)
 }
 
 fn scheduled_write_config(

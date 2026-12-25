@@ -14,6 +14,8 @@ from urllib.parse import urlencode
 import orjson
 from django.conf import settings
 from django.core.management import CommandError, call_command
+from django.utils.translation import gettext
+from django.utils.translation import override as override_language
 from typing_extensions import override
 
 from zerver.actions.create_user import do_create_user
@@ -2251,6 +2253,40 @@ class TestSCIMUser(SCIMTestCase):
         user.refresh_from_db()
         self.assertEqual(user.role, UserProfile.ROLE_REALM_OWNER)
         self.assertTrue(user.is_active)
+
+    def test_patch_active_role_notice_uses_request_and_profile_languages(self) -> None:
+        user = do_create_user(
+            "localized-scim-administrator@example.org",
+            None,
+            self.realm,
+            "Localized SCIM Administrator",
+            role=UserProfile.ROLE_REALM_ADMINISTRATOR,
+            default_language="es",
+            acting_user=None,
+        )
+        with self.capture_send_event_calls(expected_num_events=4) as events:
+            response = self.json_patch(
+                f"/scim/v2/Users/{user.id}",
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "role", "value": "owner"}],
+                },
+                HTTP_ACCEPT_LANGUAGE="fr",
+                **self.scim_headers(),
+            )
+        self.assertEqual(response.status_code, 200)
+        notice = UserMessage.objects.select_related("message").get(
+            user_profile=user, message_id=events[1]["event"]["message"]
+        )
+        with override_language("fr"):
+            old_role = gettext("Organization administrator")
+            new_role = gettext("Organization owner")
+        with override_language("es"):
+            introduction = gettext("The following changes have been made to your account.")
+            changes = gettext(
+                "\n- **Old {field_name}:** {old_value}\n- **New {field_name}:** {new_value}\n"
+            ).format(field_name="role", old_value=old_role, new_value=new_role)
+        self.assertEqual(notice.message.content, (introduction + changes).strip())
 
     def test_patch_changes_inactive_moderator_role_and_audits_group_swap(self) -> None:
         user = do_create_user(

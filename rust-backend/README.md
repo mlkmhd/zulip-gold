@@ -10269,8 +10269,12 @@ Use `ZULIP_RUST_SCHEDULED_REALM_URLS` to match the SCIM HTTPS origin and
 include the exported notification bot in `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`.
 
 This handles standalone changes among member, moderator, administrator
-and owner for active human accounts when the request and profile use
-English (`en`), subject to the channel and organization checks above.
+and owner for active human accounts, subject to the channel and
+organization checks above. For localized notices, keep the compiled
+Django catalogs in `ZULIP_LOCALE_DIR`, which defaults to `locale`.
+Rust uses the request language for the role names and the account's
+profile language for the message template. Django handles changes when
+the required translations are missing.
 Rust stores the private notification from the notification bot in the
 transaction that changes the role and group memberships. After commit,
 it sends the role update, the message and the group updates in that

@@ -1,11 +1,13 @@
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
+use crate::draft_text::is_python_whitespace;
 use crate::http::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     api_key_write::CacheManifest,
     channel_details::load_channel_access_event,
+    locale::Locales,
     message_send::{self, DirectMode, Input},
     scheduled_body::Body,
     user_create_profile::AccountRole,
@@ -13,7 +15,9 @@ use crate::http::{
     user_settings_write::UserCache,
 };
 
-use super::{Policy, group_write::active_recipients, user_audiences::profile_audiences};
+use super::{
+    Policy, RoleMessages, group_write::active_recipients, user_audiences::profile_audiences,
+};
 
 pub(super) struct Update {
     pub cache: UserCache,
@@ -308,9 +312,10 @@ impl RoleNotice {
     pub(super) async fn prepare(
         tx: &Transaction<'_>,
         policy: &Policy,
-        messages: &ScheduledWriteConfig,
+        messages: &RoleMessages,
         profile: &Row,
         next: AccountRole,
+        language: &str,
     ) -> Result<Option<Self>, Error> {
         let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
             return Ok(None);
@@ -318,8 +323,19 @@ impl RoleNotice {
         let (Some(old_role), Some(new_role)) = (notice_role(current), notice_role(next)) else {
             return Ok(None);
         };
-        if profile.try_get::<_, &str>("default_language")? != "en"
-            || messages.realm_urls.get(&policy.realm_id) != Some(&policy.origin)
+        let profile_language = profile.try_get("default_language")?;
+        let Some(content) = localized_notice(
+            &messages.locales,
+            language,
+            profile_language,
+            old_role,
+            new_role,
+        ) else {
+            return Ok(None);
+        };
+        let messages = &messages.settings;
+        if messages.realm_urls.get(&policy.realm_id) != Some(&policy.origin)
+            || content.chars().count() > messages.max_message_length
         {
             return Ok(None);
         }
@@ -346,12 +362,6 @@ impl RoleNotice {
         };
         let sender = bot.try_get(0)?;
         let target = profile.try_get("id")?;
-        let content = format!(
-            "The following changes have been made to your account.\n- **Old role:** {old_role}\n- **New role:** {new_role}"
-        );
-        if content.len() > messages.max_message_length {
-            return Ok(None);
-        }
         let Some((body, None)) = message_send::prepare_send_body(
             tx,
             messages,
@@ -437,4 +447,29 @@ fn notice_role(role: AccountRole) -> Option<&'static str> {
         AccountRole::Member => "Member",
         AccountRole::Guest => return None,
     })
+}
+
+fn localized_notice(
+    locales: &Locales,
+    request_language: &str,
+    profile_language: &str,
+    old_role: &str,
+    new_role: &str,
+) -> Option<String> {
+    const INTRO: &str = "The following changes have been made to your account.";
+    const CHANGES: &str =
+        "\n- **Old {field_name}:** {old_value}\n- **New {field_name}:** {new_value}\n";
+    let old_role = locales.translated(request_language, old_role)?;
+    let new_role = locales.translated(request_language, new_role)?;
+    let intro = locales.translated(profile_language, INTRO)?;
+    let changes = locales
+        .translated(profile_language, CHANGES)?
+        .replace("{field_name}", "role")
+        .replace("{old_value}", old_role)
+        .replace("{new_value}", new_role);
+    if changes.contains(['{', '}']) {
+        return None;
+    }
+    let content = format!("{intro}{changes}");
+    Some(content.trim_matches(is_python_whitespace).to_owned())
 }
