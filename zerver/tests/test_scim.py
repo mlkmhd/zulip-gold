@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.management import CommandError, call_command
 from typing_extensions import override
 
+from zerver.actions.realm_settings import do_change_realm_permission_group_setting
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
 from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
@@ -23,9 +24,9 @@ from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.lib.user_groups import get_user_group_direct_member_ids
-from zerver.models import RealmAuditLog, RealmDomain, UserMessage, UserProfile
+from zerver.models import RealmAuditLog, RealmDomain, Subscription, UserMessage, UserProfile
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
-from zerver.models.groups import NamedUserGroup
+from zerver.models.groups import NamedUserGroup, SystemGroups
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_realm
 
@@ -1097,6 +1098,57 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(
             audit.extra_data,
             {RealmAuditLog.OLD_VALUE: original_email, RealmAuditLog.NEW_VALUE: new_email},
+        )
+
+    def test_patch_delivery_email_with_restricted_profile_access(self) -> None:
+        user = self.example_user("hamlet")
+        sharing_guest = self.example_user("cordelia")
+        other_guest = self.example_user("othello")
+        guests = [sharing_guest, other_guest]
+        UserProfile.objects.filter(id__in=[guest.id for guest in guests]).update(
+            role=UserProfile.ROLE_GUEST
+        )
+        Subscription.objects.filter(user_profile__in=[user, *guests]).update(active=False)
+        channel = self.make_stream("scim-profile-viewers")
+        self.subscribe(user, channel.name)
+        self.subscribe(sharing_guest, channel.name)
+        members = NamedUserGroup.objects.get(name=SystemGroups.MEMBERS, realm=self.realm)
+        do_change_realm_permission_group_setting(
+            self.realm, "can_access_all_users_group", members, acting_user=None
+        )
+        do_change_user_setting(
+            user,
+            "email_address_visibility",
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE,
+            acting_user=user,
+        )
+        user.avatar_source = UserProfile.AVATAR_FROM_JDENTICON
+        user.save(update_fields=["avatar_source"])
+        do_deactivate_user(user, acting_user=None)
+        new_email = "hamlet_restricted@zulip.com"
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "userName", "value": new_email}],
+        }
+
+        with self.capture_send_event_calls(expected_num_events=2) as events:
+            response = self.json_patch(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
+
+        self.assertEqual(response.status_code, 200)
+        non_guests = (
+            self.realm.get_active_users()
+            .exclude(role=UserProfile.ROLE_GUEST)
+            .values_list("id", flat=True)
+        )
+        active_viewers = [*non_guests, sharing_guest.id]
+        self.assertCountEqual(events[0]["users"], active_viewers)
+        self.assertCountEqual(events[1]["users"], [*active_viewers, user.id])
+        self.assertEqual(
+            [notice["event"]["person"] for notice in events],
+            [
+                {"user_id": user.id, "delivery_email": new_email},
+                {"user_id": user.id, "new_email": new_email},
+            ],
         )
 
     def test_patch_private_delivery_email(self) -> None:

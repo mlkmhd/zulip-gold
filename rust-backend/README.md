@@ -10008,6 +10008,12 @@ Rust preserves the profile alias and sends only the delivery-email update
 to active users whose role allows access, including the account holder
 when active. Both cases evict profile and recipient caches.
 
+When profile access is limited to members, a guest can receive the public
+email update only through a shared active channel subscription or group
+direct message, or as the account holder. The delivery-email update goes
+only to active viewers. Django's public-email update also includes the
+account holder when inactive.
+
 For organizations that restrict allowed email domains, Rust reads the
 current domain and subdomain rules from `zerver_realmdomain`. Grant the
 writer read access to that table. Django returns validation errors for
@@ -10032,11 +10038,11 @@ can apply the supported name and active-state changes in the same
 transaction. Rust applies the name, then the email, then the active
 state. Unsupported attributes use Django.
 
-Django handles duplicate addresses, restricted profile access, Gravatars,
-cross-realm bots, empty notification audiences, other address formats,
-and mixed PATCH updates. To roll back, unset both of the email environment
-variables. Remove the nginx includes when no other staged user PUT or
-PATCH uses them.
+Django handles duplicate addresses, unsupported profile-access settings,
+Gravatars, cross-realm bots, empty notification audiences, other address
+formats, and mixed PATCH updates. To roll back, unset both of the email
+environment variables. Remove the nginx includes when no other staged
+user PUT or PATCH uses them.
 
 ### Stage SCIM user creation
 

@@ -8,6 +8,7 @@ use super::group_write::active_recipients;
 use crate::http::{
     api_key_write::CacheManifest, password_api_key::standard_email,
     user_name_write::display_recipient_keys, user_settings_write::UserCache,
+    visible_target::event_viewers,
 };
 
 const MAX_DISPOSABLE_DOMAINS_BYTES: u64 = 2 * 1024 * 1024;
@@ -92,12 +93,14 @@ pub(super) async fn prepare(
     let Some(profile) = tx
         .query_opt(
             "SELECT u.email, u.delivery_email, u.api_key, u.email_address_visibility,
-                    r.emails_restricted_to_domains, r.disallow_disposable_email_addresses
+                    r.emails_restricted_to_domains, r.disallow_disposable_email_addresses,
+                    p.name = 'role:everyone' AS public_profiles
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
              JOIN zulip.zerver_namedusergroup p
                ON p.usergroup_ptr_id = r.can_access_all_users_group_id
-              AND p.realm_id = r.id AND p.is_system_group AND p.name = 'role:everyone'
+              AND p.realm_id = r.id AND p.is_system_group
+              AND p.name IN ('role:everyone', 'role:members')
              WHERE u.id = $1 AND r.id = $2 AND NOT u.is_bot AND NOT u.is_deleted
                AND NOT u.is_mirror_dummy AND u.avatar_source IN ('J', 'U')",
             &[&user, &realm],
@@ -156,19 +159,47 @@ pub(super) async fn prepare(
     {
         return Ok(None);
     }
-    let recipients = if public {
-        active_recipients(tx, realm).await?
+    let public_profiles: bool = profile.try_get("public_profiles")?;
+    let (recipients, public_email_recipients) = if public && public_profiles {
+        let recipients = active_recipients(tx, realm).await?;
+        (recipients.clone(), Some(recipients))
+    } else if public {
+        let mut viewers = event_viewers(tx, realm, user, false).await?;
+        // Django includes the target in the public update even when inactive.
+        if let Err(position) = viewers.binary_search(&user) {
+            viewers.insert(position, user);
+        }
+        let profiles = tx
+            .query(
+                "SELECT id, realm_id, is_active
+                 FROM zulip.zerver_userprofile WHERE id = ANY($1) ORDER BY id",
+                &[&viewers],
+            )
+            .await?;
+        let mut recipients = Vec::new();
+        for profile in profiles {
+            if profile.try_get::<_, i32>("realm_id")? != realm {
+                return Ok(None);
+            }
+            if profile.try_get("is_active")? {
+                recipients.push(profile.try_get("id")?);
+            }
+        }
+        (recipients, Some(viewers))
     } else {
-        tx.query(
-            "SELECT id FROM zulip.zerver_userprofile
+        // For private email, only non-guests and the account holder can qualify.
+        let recipients = tx
+            .query(
+                "SELECT id FROM zulip.zerver_userprofile
              WHERE realm_id = $1 AND is_active AND (id = $2 OR role = ANY($3))
              ORDER BY id",
-            &[&realm, &user, &eligible_roles],
-        )
-        .await?
-        .iter()
-        .map(|row| row.try_get(0))
-        .collect::<Result<Vec<i32>, _>>()?
+                &[&realm, &user, &eligible_roles],
+            )
+            .await?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<Vec<i32>, _>>()?;
+        (recipients, None)
     };
     // Django can publish even when there are no eligible users on a single shard.
     if recipients.is_empty() {
@@ -220,17 +251,13 @@ pub(super) async fn prepare(
     let delivery_email_event = json!({
         "type": "realm_user", "op": "update", "person": {"user_id": user, "delivery_email": address}
     });
-    let events = if public {
+    let mut events = vec![(recipients, delivery_email_event)];
+    if let Some(viewers) = public_email_recipients {
         let public_email_event = json!({
             "type": "realm_user", "op": "update", "person": {"user_id": user, "new_email": address}
         });
-        vec![
-            (recipients.clone(), delivery_email_event),
-            (recipients, public_email_event),
-        ]
-    } else {
-        vec![(recipients, delivery_email_event)]
-    };
+        events.push((viewers, public_email_event));
+    }
     Ok(Some(EmailUpdate::Changed {
         keys: UserCache::from_keys(keys),
         events,
