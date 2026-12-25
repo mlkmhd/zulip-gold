@@ -70,7 +70,9 @@ pub(super) fn plain(html: &mut String, mut input: &str) -> Option<()> {
             '-' | '#' | '%' | '+' | '=' | '/' | '^' | '_' | '@' | '{' | '}' | '|' => html.push(ch),
             '<' if tail.starts_with(' ') => html.push_str("&lt;"),
             '.' | ':' if tail.is_empty() || tail.starts_with(' ') => html.push(ch),
-            ' ' | ',' | '!' | '?' | '\'' | '"' | '(' | ')' | '،' | '؟' => html.push(ch),
+            ' ' | '\u{a0}' | ',' | '!' | '?' | '\'' | '"' | '(' | ')' | '،' | '؟' => {
+                html.push(ch)
+            }
             _ if text_char(ch) => html.push(ch),
             _ => return None,
         }
@@ -1334,6 +1336,15 @@ mod tests {
                 "<div class=\"codehilite\"><pre><span></span><code>",
                 "a\n\n* b\nc\n* d\n</code></pre></div>\n\n<p>Next</p>"
             )
+        );
+    }
+
+    #[test]
+    fn preserves_nonbreaking_space_inside_bold_list_text() {
+        let body = Body::parse("Compte.\n- **Ancien role\u{a0}:** Member", 1000).unwrap();
+        assert_eq!(
+            body.html,
+            "<p>Compte.</p>\n<ul>\n<li><strong>Ancien role\u{a0}:</strong> Member</li>\n</ul>"
         );
     }
 
