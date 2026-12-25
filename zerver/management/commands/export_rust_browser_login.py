@@ -11,6 +11,8 @@ from django.core.cache import caches
 from django.core.cache.backends.base import default_key_func
 from django.core.management.base import CommandError, CommandParser
 from django.http.request import validate_host
+from django.urls import Resolver404, resolve
+from django.utils import translation
 from typing_extensions import override
 
 from zerver.lib.management import ZulipBaseCommand
@@ -71,6 +73,9 @@ class Command(ZulipBaseCommand):
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument("cache_manifest", type=Path, help="Rust profile cache configuration")
+        parser.add_argument(
+            "--language", action="append", default=[], help="Exact staged language code"
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
@@ -78,6 +83,19 @@ class Command(ZulipBaseCommand):
         assert isinstance(output, Path)
         assert isinstance(subdomain, str)
         assert isinstance(cache, Path)
+        languages = options["language"]
+        assert isinstance(languages, list)
+        for code in languages:
+            assert isinstance(code, str)
+            try:
+                if translation.get_supported_language_variant(code) != code:
+                    raise LookupError(code)
+                with translation.override(code):
+                    for path in ("accounts/login/", "login/"):
+                        if resolve(f"/{code}/{path}").url_name != "login_page":
+                            raise LookupError(code)
+            except (LookupError, Resolver404) as exc:
+                raise CommandError(f"Unsupported browser sign-in language: {code}") from exc
         realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
         if realm is None or not subdomain or realm.default_language != "en":
             raise CommandError("An active organization subdomain is required")
@@ -157,6 +175,7 @@ class Command(ZulipBaseCommand):
             "csrf_cookie_name": settings.CSRF_COOKIE_NAME,
             "cache_manifest": str(cache.absolute()),
             "session_cache": session_cache_config(),
+            "languages": sorted(set(languages)),
             "password": {
                 "email_authentication": True,
                 "custom_authentication_wrapper": False,

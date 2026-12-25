@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     error::Error,
     fs,
     path::{Path, PathBuf},
@@ -46,6 +47,8 @@ struct Policy {
     csrf_cookie_name: String,
     cache_manifest: PathBuf,
     session_cache: Option<SessionCache>,
+    #[serde(default)]
+    languages: HashSet<String>,
     password: password_api_key::Config,
 }
 
@@ -60,6 +63,7 @@ struct Login {
     realm_id: i32,
     realm_subdomain: String,
     session_age: u32,
+    languages: HashSet<String>,
 }
 
 pub async fn router(
@@ -78,6 +82,10 @@ pub async fn router(
         || policy.session_age == 0
         || policy.session_cookie_name != session.cookie_name
         || policy.csrf_cookie_name != session.csrf_cookie_name
+        || policy
+            .languages
+            .iter()
+            .any(|code| Locales::supported_language(code) != Some(code.as_str()))
     {
         return Err("Invalid browser login policy".into());
     }
@@ -100,15 +108,42 @@ pub async fn router(
         realm_id: policy.realm_id,
         realm_subdomain: policy.realm_subdomain,
         session_age: policy.session_age,
+        languages: policy.languages,
     });
-    Ok(Router::new()
+    let router = Router::new()
         .route(LOGIN, post(login))
-        .route(SHORT_LOGIN, post(login))
-        .with_state(state))
+        .route(SHORT_LOGIN, post(login));
+    let router = if state.languages.is_empty() {
+        router
+    } else {
+        router
+            .route("/{language}/accounts/login/", post(login))
+            .route("/{language}/login/", post(login))
+    };
+    Ok(router.with_state(state))
 }
 
 async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
+    let (language, vary) = if matches!(parts.uri.path(), LOGIN | SHORT_LOGIN) {
+        (
+            Locales::for_request(&parts.headers),
+            "Cookie, Accept-Language",
+        )
+    } else {
+        let Some((code, _)) = parts
+            .uri
+            .path()
+            .strip_prefix('/')
+            .and_then(|path| path.split_once('/'))
+        else {
+            return fallback();
+        };
+        if !state.languages.contains(code) {
+            return fallback();
+        }
+        (code, "Cookie")
+    };
     let mut hosts = parts.headers.get_all(header::HOST).iter();
     if hosts.next() != Some(&state.host)
         || hosts.next().is_some()
@@ -290,13 +325,10 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         [
             (header::LOCATION, location),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (
-                header::CONTENT_LANGUAGE,
-                Locales::for_request(&parts.headers),
-            ),
+            (header::CONTENT_LANGUAGE, language),
             (header::CACHE_CONTROL, NEVER_CACHE),
             (header::EXPIRES, &expires),
-            (header::VARY, "Cookie, Accept-Language"),
+            (header::VARY, vary),
         ],
     )
         .into_response();

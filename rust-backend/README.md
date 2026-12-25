@@ -10870,6 +10870,21 @@ Django handles unsuccessful
 or unsupported forms, existing sessions and accounts that require a
 sign-in email. Unset the policy and remove the nginx routing to roll back.
 
+### Stage localized browser email sign-in
+
+Add `--language fr --language pt-br` to `export_rust_browser_login` for
+the exact enabled URL languages. Load `localized-browser-login-map.conf`
+and `localized-browser-login-routes.conf` alongside the unprefixed sign-in
+includes. Match the canonical organization host and exported language codes
+in the nginx includes. The prefix selects the response language for POST
+requests to either login alias.
+
+On a vhost using localized GET and HEAD redirects, add the localized POST
+condition to the existing location with its own error-page code, for example
+`error_page 419 = @zulip_rust_browser_login;`. Keep the GET and HEAD condition
+and load the sign-in upstream locations once. Remove the localized POST
+condition and map to roll back the prefixed routes independently.
+
 ### Stage signup confirmation writes
 
 Build the Python extension with the `python` feature, and set
