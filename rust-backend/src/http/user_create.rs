@@ -413,6 +413,35 @@ pub(super) struct CreatedEffects {
     pub cache_manifest: PathBuf,
 }
 
+impl CreatedEffects {
+    pub(super) async fn queues<'a>(
+        &self,
+        activity: &'a ActivityPublisher,
+        realm: i32,
+    ) -> Option<Vec<BTreeMap<&'a str, Vec<i32>>>> {
+        let mut queues = Vec::with_capacity(self.notifications.len());
+        for (recipients, _) in &self.notifications {
+            queues.push(activity.notification_queues(realm, recipients).await?);
+        }
+        Some(queues)
+    }
+
+    pub(super) async fn publish(
+        self,
+        activity: &ActivityPublisher,
+        queues: Vec<BTreeMap<&str, Vec<i32>>>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.cache.invalidate(&self.cache_manifest).await?;
+        for ((_, events), queues) in self.notifications.into_iter().zip(queues) {
+            for event in events {
+                activity.notify_queues(queues.clone(), event).await?;
+            }
+        }
+        activity.publish(QUEUE, self.email).await?;
+        Ok(())
+    }
+}
+
 pub(super) struct CreatedAccount {
     pub id: i32,
     pub profile: Row,
@@ -423,6 +452,36 @@ pub(super) struct PreparedCreation<'a> {
     input: message_send::Input,
     direct: message_send::PreparedDirect<'a>,
     client: i32,
+    public_profiles: bool,
+}
+
+pub(super) struct StagedCreation<'a> {
+    pub account: CreatedAccount,
+    pub transaction: Transaction<'a>,
+    pub notices: message_send::AccountNotices,
+    pub public_profiles: bool,
+}
+
+impl<'a> PreparedCreation<'a> {
+    pub(super) async fn stage(
+        self,
+        config: &ScheduledWriteConfig,
+    ) -> Result<StagedCreation<'a>, Box<dyn std::error::Error + Send + Sync>> {
+        let cache = config
+            .send_cache
+            .as_ref()
+            .expect("account creation requires message cache");
+        let (transaction, notices) = self
+            .direct
+            .stage_account(&self.input, self.client, cache)
+            .await?;
+        Ok(StagedCreation {
+            account: self.account,
+            transaction,
+            notices,
+            public_profiles: self.public_profiles,
+        })
+    }
 }
 
 impl<'a> Prepared<'a> {
@@ -671,6 +730,7 @@ impl<'a> Prepared<'a> {
             input,
             direct,
             client: self.internal_client,
+            public_profiles: !self.restrict_guests,
         })
     }
 }

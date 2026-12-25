@@ -95,21 +95,7 @@ impl Put {
         {
             return None;
         }
-        if !document.extra.0.is_empty() {
-            let fields = custom_fields?;
-            if !document.extra.0.iter().all(|(attribute, value)| {
-                value.is_string() && fields.values().any(|attr| attr == attribute)
-            }) {
-                return None;
-            }
-            if document.extra.0.len() > 1 {
-                let order = custom_order?;
-                document
-                    .extra
-                    .0
-                    .sort_by_key(|(attribute, _)| order.iter().position(|attr| attr == attribute));
-            }
-        }
+        document.extra.order_custom(custom_fields, custom_order)?;
         Some(document)
     }
 
@@ -118,12 +104,7 @@ impl Put {
             None => None,
             Some(name) => Some(Change::name(&name.format(name_formatted))?),
         };
-        let custom = self
-            .extra
-            .0
-            .iter()
-            .map(|(attribute, value)| Some((attribute.clone(), value.as_str()?.to_owned())))
-            .collect::<Option<Vec<_>>>()?;
+        let custom = self.extra.custom_strings()?;
         Some(Change {
             name,
             active: self.active,
@@ -286,9 +267,7 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let custom_messages = state.users.profile_messages.as_ref().filter(|messages| {
-        messages.custom_fields && policy.custom_profile_notification_bot.is_some()
-    });
+    let custom_messages = state.custom_profile_messages(&policy);
     let custom_fields = custom_messages.map(|_| &policy.custom_profile_fields);
     let (mut change, put_email) = if parts.method == Method::PUT {
         let Some(document) = Put::parse(
@@ -649,7 +628,11 @@ pub(super) async fn update(
                 let mut updates = Vec::with_capacity(fields.len());
                 for (attribute, value) in fields {
                     match user_custom_write::Replacement::prepare(
-                        &tx, &policy, id, attribute, value,
+                        &tx,
+                        &policy,
+                        Some(id),
+                        attribute,
+                        value,
                     )
                     .await
                     {
@@ -676,8 +659,18 @@ pub(super) async fn update(
                     return unavailable();
                 };
                 let notice = if active {
-                    match user_custom_write::notice(&tx, &policy, messages, &profile, id, &updates)
-                        .await
+                    let Ok(profile_language) = profile.try_get("default_language") else {
+                        return unavailable();
+                    };
+                    match user_custom_write::notice(
+                        &tx,
+                        &policy,
+                        messages,
+                        profile_language,
+                        id,
+                        &updates,
+                    )
+                    .await
                     {
                         Ok(Some(notice)) => Some(notice),
                         Ok(None) => return rollback(tx).await,

@@ -9912,9 +9912,9 @@ event and its notice in request order after commit. Repeating a request
 with the stored values leaves the account and its events unchanged.
 Supported display-name and account updates retain their request order.
 
-Django handles custom field POST, repeated custom attributes,
-unsupported values, and ambiguous field mappings. Unset the writer switch
-and restart the listener to roll back custom profile writes.
+Django handles repeated custom attributes, unsupported values, and
+ambiguous field mappings. Unset the writer switch and restart the
+listener to roll back custom profile writes.
 
 #### Stage SCIM custom profile PUT
 
@@ -10253,6 +10253,23 @@ to lowercase.
 Unknown roles, other profile values, invitation state, onboarding configurations
 and translated conflicts use Django. Remove both nginx includes and unset
 the switch to roll back.
+
+#### Add custom fields at account creation
+
+When both SCIM account creation and
+[custom profile writes](#stage-scim-custom-profile-patch) are enabled,
+user POST accepts up to three mapped short text, paragraph, or date
+attributes. Export the policy with `--user-creation`,
+`--custom-profile-field-reads` and `--custom-profile-field-writes`.
+The same SCIM creation nginx includes apply.
+
+Rust validates the fields before preparing the account. It stores supported
+fields and the welcome and custom profile messages in the account
+transaction. After commit, it publishes the account and group events,
+queues the account email, and publishes the welcome message before the
+custom field events and their single private notice. The creation response
+includes the stored custom fields. Django handles requests that reference
+a missing field or use an unsupported value before Rust creates an account.
 
 ### Stage SCIM user reactivation
 

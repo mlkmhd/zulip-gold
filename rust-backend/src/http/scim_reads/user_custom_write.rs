@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Row, Transaction};
+use tokio_postgres::{Error, Transaction};
 
 use super::{
     Policy, ProfileMessages,
@@ -19,7 +19,7 @@ impl Replacement {
     pub(super) async fn prepare(
         tx: &Transaction<'_>,
         policy: &Policy,
-        user: i32,
+        user: Option<i32>,
         attribute: &str,
         value: &str,
     ) -> Result<Option<Self>, Error> {
@@ -51,13 +51,16 @@ impl Replacement {
             return Ok(None);
         };
         let field_id: i64 = field.try_get("id")?;
-        let previous = tx
-            .query_opt(
+        let previous = if let Some(user) = user {
+            tx.query_opt(
                 "SELECT value, rendered_value FROM zulip.zerver_customprofilefieldvalue
                  WHERE user_profile_id = $1 AND field_id = $2 FOR UPDATE",
                 &[&user, &field_id],
             )
-            .await?;
+            .await?
+        } else {
+            None
+        };
         let old_value = previous
             .as_ref()
             .map(|row| row.try_get::<_, String>("value"))
@@ -123,7 +126,7 @@ pub(super) async fn notice(
     tx: &Transaction<'_>,
     policy: &Policy,
     messages: &ProfileMessages,
-    profile: &Row,
+    profile_language: &str,
     user: i32,
     updates: &[Replacement],
 ) -> Result<Option<ProfileNotice>, Error> {
@@ -134,11 +137,7 @@ pub(super) async fn notice(
             update.value.as_str(),
         )
     });
-    let Some(content) = localized_changes(
-        &messages.locales,
-        profile.try_get("default_language")?,
-        changes,
-    ) else {
+    let Some(content) = localized_changes(&messages.locales, profile_language, changes) else {
         return Ok(None);
     };
     ProfileNotice::prepare(

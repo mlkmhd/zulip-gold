@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{
     Deserialize, Deserializer,
     de::{self, DeserializeOwned, MapAccess, Visitor},
@@ -58,6 +60,37 @@ pub(super) struct PathlessPatch {
 }
 
 pub(super) struct OrderedAttributes(pub(super) Vec<(String, Value)>);
+
+impl OrderedAttributes {
+    pub(super) fn order_custom(
+        &mut self,
+        fields: Option<&BTreeMap<String, String>>,
+        order: Option<&[String]>,
+    ) -> Option<()> {
+        if self.0.is_empty() {
+            return Some(());
+        }
+        let fields = fields?;
+        if !self.0.iter().all(|(attribute, value)| {
+            value.is_string() && fields.values().any(|name| name == attribute)
+        }) {
+            return None;
+        }
+        if self.0.len() > 1 {
+            let order = order?;
+            self.0
+                .sort_by_key(|(attribute, _)| order.iter().position(|name| name == attribute));
+        }
+        Some(())
+    }
+
+    pub(super) fn custom_strings(&self) -> Option<Vec<(String, String)>> {
+        self.0
+            .iter()
+            .map(|(attribute, value)| Some((attribute.clone(), value.as_str()?.to_owned())))
+            .collect()
+    }
+}
 
 impl<'de> Deserialize<'de> for OrderedAttributes {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

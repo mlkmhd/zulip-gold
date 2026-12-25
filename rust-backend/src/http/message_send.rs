@@ -619,6 +619,46 @@ impl DirectNotice {
     }
 }
 
+pub(super) struct AccountNotices {
+    welcome: DirectNotice,
+    effects: Box<super::user_create::CreatedEffects>,
+}
+
+pub(super) struct AccountQueues<'a> {
+    welcome: BTreeMap<&'a str, Vec<i32>>,
+    notifications: Vec<BTreeMap<&'a str, Vec<i32>>>,
+}
+
+impl AccountNotices {
+    pub(super) async fn queues<'a>(
+        &self,
+        activity: &'a ActivityPublisher,
+        realm: i32,
+    ) -> Option<AccountQueues<'a>> {
+        let welcome = activity
+            .notification_queues(realm, &self.welcome.recipients)
+            .await?;
+        let notifications = self.effects.queues(activity, realm).await?;
+        Some(AccountQueues {
+            welcome,
+            notifications,
+        })
+    }
+
+    pub(super) async fn warm(&mut self, cache: &MessageSendCache) {
+        self.welcome.warm(cache).await;
+    }
+
+    pub(super) async fn publish(
+        self,
+        activity: &ActivityPublisher,
+        queues: AccountQueues<'_>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.effects.publish(activity, queues.notifications).await?;
+        self.welcome.publish(activity, queues.welcome).await
+    }
+}
+
 impl<'a> PreparedDirect<'a> {
     pub(super) fn for_scheduled_job(mut self, job: super::scheduled_delivery::Completion) -> Self {
         self.scheduled_job = Some(job);
@@ -641,16 +681,14 @@ impl<'a> PreparedDirect<'a> {
         let scheduled_removal =
             super::scheduled_delivery::Removal::prepare(self.scheduled_job, activity, realm)
                 .await?;
-        let mut account_queues = Vec::new();
-        if let Some(effects) = self.effects.as_deref() {
-            for (recipients, _) in &effects.notifications {
-                let queues = activity
-                    .notification_queues(realm, recipients)
-                    .await
-                    .ok_or("no account creation queues")?;
-                account_queues.push(queues);
-            }
-        }
+        let account_queues = if let Some(effects) = self.effects.as_deref() {
+            effects
+                .queues(activity, realm)
+                .await
+                .ok_or("no account creation queues")?
+        } else {
+            Vec::new()
+        };
         let stored = self.write_message(input, client, cache).await?;
         let id = stored.id;
 
@@ -665,15 +703,7 @@ impl<'a> PreparedDirect<'a> {
                 .await?;
         }
         if let Some(effects) = self.effects {
-            effects.cache.invalidate(&effects.cache_manifest).await?;
-            for ((_, events), queues) in effects.notifications.into_iter().zip(account_queues) {
-                for event in events {
-                    activity.notify_queues(queues.clone(), event).await?;
-                }
-            }
-            activity
-                .publish(super::user_create::QUEUE, effects.email)
-                .await?;
+            effects.publish(activity, account_queues).await?;
         }
         publish(activity, queues, stored.event, &stored.muted, &self.alerts).await?;
         if let Some(removal) = scheduled_removal {
@@ -681,6 +711,35 @@ impl<'a> PreparedDirect<'a> {
         }
         let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
         Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
+    }
+
+    pub(super) async fn stage_account(
+        self,
+        input: &Input,
+        client: i32,
+        cache: &MessageSendCache,
+    ) -> Result<(Transaction<'a>, AccountNotices), Box<dyn std::error::Error + Send + Sync>> {
+        if !self.internal || self.scheduled_job.is_some() || self.attachment.is_some() {
+            return Err("expected an internal welcome message".into());
+        }
+        if self.effects.is_none() {
+            return Err("expected account creation effects".into());
+        }
+        let message = self
+            .write_message(input, (client, "Internal"), cache)
+            .await?;
+        let welcome = DirectNotice {
+            message,
+            recipients: self.ordered_recipients(),
+            alerts: self.alerts,
+        };
+        Ok((
+            self.transaction,
+            AccountNotices {
+                welcome,
+                effects: self.effects.expect("checked account creation effects"),
+            },
+        ))
     }
 
     pub(super) async fn stage_notice(

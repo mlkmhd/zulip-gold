@@ -201,6 +201,12 @@ struct UserDeactivation {
 }
 
 impl Reads {
+    fn custom_profile_messages(&self, policy: &Policy) -> Option<&ProfileMessages> {
+        self.users.profile_messages.as_ref().filter(|messages| {
+            messages.custom_fields && policy.custom_profile_notification_bot.is_some()
+        })
+    }
+
     async fn authorized_policy(&self, headers: &HeaderMap) -> Option<Policy> {
         if headers.contains_key(header::COOKIE) || headers.contains_key(header::TRANSFER_ENCODING) {
             return None;
