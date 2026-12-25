@@ -10035,6 +10035,13 @@ Owners, users with active owned bots, accounts with private subscriptions,
 and organizations with restricted profile visibility use Django. Remove
 the switch to roll back deactivation.
 
+With the profile-name and deactivation switches enabled, PATCH can also
+deactivate an account and then change its name. Send `active: false`
+before `name.formatted` in ordered `replace` operations or in a pathless
+`value` object. Rust uses the updated inactive profile for the rename and
+preserves the order of the audit records and events. A rename of an
+active account before deactivation uses Django's private notification path.
+
 ### Stage SCIM active updates with PUT
 
 The account reactivation and deactivation switches also support a SCIM

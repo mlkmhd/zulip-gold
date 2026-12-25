@@ -21,7 +21,7 @@ from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.lib.user_groups import get_user_group_direct_member_ids
-from zerver.models import RealmAuditLog, UserProfile
+from zerver.models import RealmAuditLog, UserMessage, UserProfile
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
 from zerver.models.groups import NamedUserGroup
 from zerver.models.realm_audit_logs import AuditLogEventType
@@ -1051,6 +1051,50 @@ class TestSCIMUser(SCIMTestCase):
                         .values_list("event_type", flat=True)
                     ),
                     expected,
+                )
+
+    def test_patch_deactivate_before_renaming_user(self) -> None:
+        for username, operations in (
+            (
+                "hamlet",
+                [
+                    {"op": "replace", "path": "active", "value": False},
+                    {"op": "replace", "path": "name.formatted", "value": "New Name"},
+                ],
+            ),
+            (
+                "cordelia",
+                [{"op": "replace", "value": {"active": False, "name.formatted": "New Name"}}],
+            ),
+        ):
+            with self.subTest(username=username):
+                user = self.example_user(username)
+                messages = UserMessage.objects.filter(user_profile=user)
+                initial_messages = messages.count()
+                last_audit_id = RealmAuditLog.objects.latest("id").id
+                result = self.json_patch(
+                    f"/scim/v2/Users/{user.id}",
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                        "Operations": operations,
+                    },
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 200)
+                user.refresh_from_db()
+                self.assertFalse(user.is_active)
+                self.assertEqual(user.full_name, "New Name")
+                self.assertEqual(messages.count(), initial_messages)
+                self.assertEqual(
+                    list(
+                        RealmAuditLog.objects.filter(modified_user=user, id__gt=last_audit_id)
+                        .order_by("id")
+                        .values_list("event_type", flat=True)
+                    ),
+                    [
+                        AuditLogEventType.USER_DEACTIVATED,
+                        AuditLogEventType.USER_FULL_NAME_CHANGED,
+                    ],
                 )
 
     def test_patch_change_user_role(self) -> None:
