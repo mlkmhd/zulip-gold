@@ -2288,6 +2288,43 @@ class TestSCIMUser(SCIMTestCase):
             ).format(field_name="role", old_value=old_role, new_value=new_role)
         self.assertEqual(notice.message.content, (introduction + changes).strip())
 
+    def test_patch_active_guest_role_change_sends_notice_before_channel_loss(self) -> None:
+        user = do_create_user(
+            "active-scim-moderator@example.org",
+            None,
+            self.realm,
+            "Active SCIM Moderator",
+            role=UserProfile.ROLE_MODERATOR,
+            acting_user=None,
+        )
+        Stream.objects.filter(realm=self.realm).update(deactivated=True)
+        channel = self.make_stream("public-scim-channel")
+
+        with self.capture_send_event_calls(expected_num_events=5) as events:
+            response = self.json_patch(
+                f"/scim/v2/Users/{user.id}",
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "role", "value": "guest"}],
+                },
+                **self.scim_headers(),
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [notice["event"]["type"] for notice in events],
+            ["realm_user", "message", "user_group", "user_group", "stream"],
+        )
+        notice = UserMessage.objects.select_related("message").get(
+            user_profile=user, message_id=events[1]["event"]["message"]
+        )
+        self.assertIn("**New role:** Guest", notice.message.content)
+        self.assertEqual(events[4]["users"], [user.id])
+        self.assertEqual(events[4]["event"]["op"], "delete")
+        self.assertEqual(events[4]["event"]["stream_ids"], [channel.id])
+        user.refresh_from_db()
+        self.assertEqual(user.role, UserProfile.ROLE_GUEST)
+        self.assertTrue(user.is_active)
+
     def test_patch_changes_inactive_moderator_role_and_audits_group_swap(self) -> None:
         user = do_create_user(
             "inactive-scim-moderator@example.org",

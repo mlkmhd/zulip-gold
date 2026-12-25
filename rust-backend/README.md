@@ -10268,19 +10268,22 @@ prefix and offline threshold, and configure `ZULIP_RUST_MAX_MESSAGE_LENGTH`.
 Use `ZULIP_RUST_SCHEDULED_REALM_URLS` to match the SCIM HTTPS origin and
 include the exported notification bot in `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`.
 
-This handles standalone changes among member, moderator, administrator
-and owner for active human accounts, subject to the channel and
-organization checks above. For localized notices, keep the compiled
+This handles standalone changes among guest, member, moderator,
+administrator and owner for active human accounts, subject to the
+channel and organization checks above. For localized notices, keep the compiled
 Django catalogs in `ZULIP_LOCALE_DIR`, which defaults to `locale`.
 Rust uses the request language for the role names and the account's
 profile language for the message template. Django handles changes when
 the required translations are missing.
+
 Rust stores the private notification from the notification bot in the
 transaction that changes the role and group memberships. After commit,
 it sends the role update, the message and the group updates in that
-order. Django handles other active account cases, including changes in
-restricted directories when the profile event has a cross-realm
-recipient such as the notification bot from an existing conversation.
+order. For supported guest promotions and demotions, it sends the public
+channel access updates after the group updates. Django handles other
+active account cases, including changes in restricted directories when
+the profile event has a cross-realm recipient such as the notification
+bot from an existing conversation.
 
 Re-export with `--user-role-changes` alone to return active account
 role changes to Django on a running listener. Remove

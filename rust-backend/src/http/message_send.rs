@@ -82,6 +82,7 @@ pub(super) enum DirectMode {
     User,
     Welcome,
     BotMessage(Body),
+    ProfileNotice(Body),
     Onboarding(Body, Box<super::user_create::CreatedEffects>),
 }
 
@@ -238,8 +239,14 @@ impl Input {
         let internal = !matches!(mode, DirectMode::User);
         let disable_external_notifications =
             matches!(mode, DirectMode::Welcome | DirectMode::Onboarding(..));
-        let onboarding_user = match &mode {
+        let guest_recipient = match &mode {
             DirectMode::Onboarding(_, effects) => Some(effects.target),
+            DirectMode::ProfileNotice(_) => {
+                let [target] = recipients else {
+                    return Ok(None);
+                };
+                Some(*target)
+            }
             _ => None,
         };
         if recipients.is_empty() {
@@ -280,7 +287,7 @@ impl Input {
                    AND NOT u.is_mirror_dummy AND (u.role <> 600 OR u.id = $5)
                    AND ((r.id = $2 AND NOT u.is_bot) OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
-                &[&members, &realm, &sender, &internal, &onboarding_user],
+                &[&members, &realm, &sender, &internal, &guest_recipient],
             )
             .await?;
         if profiles.len() != members.len() {
@@ -316,7 +323,7 @@ impl Input {
             }
         }
         let (body, attachment, effects) = match mode {
-            DirectMode::BotMessage(body) => (body, None, None),
+            DirectMode::BotMessage(body) | DirectMode::ProfileNotice(body) => (body, None, None),
             DirectMode::Onboarding(body, effects) => (body, None, Some(effects)),
             _ => {
                 let Some((body, attachment)) = prepare_send_body(

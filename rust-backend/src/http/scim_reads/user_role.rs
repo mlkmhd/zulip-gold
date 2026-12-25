@@ -320,16 +320,13 @@ impl RoleNotice {
         let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
             return Ok(None);
         };
-        let (Some(old_role), Some(new_role)) = (notice_role(current), notice_role(next)) else {
-            return Ok(None);
-        };
         let profile_language = profile.try_get("default_language")?;
         let Some(content) = localized_notice(
             &messages.locales,
             language,
             profile_language,
-            old_role,
-            new_role,
+            notice_role(current),
+            notice_role(next),
         ) else {
             return Ok(None);
         };
@@ -405,7 +402,7 @@ impl RoleNotice {
                 self.sender,
                 realm,
                 &[self.target],
-                DirectMode::BotMessage(self.body),
+                DirectMode::ProfileNotice(self.body),
             )
             .await?
         else {
@@ -439,14 +436,14 @@ impl RoleNotice {
     }
 }
 
-fn notice_role(role: AccountRole) -> Option<&'static str> {
-    Some(match role {
+fn notice_role(role: AccountRole) -> &'static str {
+    match role {
         AccountRole::Owner => "Organization owner",
         AccountRole::Administrator => "Organization administrator",
         AccountRole::Moderator => "Moderator",
         AccountRole::Member => "Member",
-        AccountRole::Guest => return None,
-    })
+        AccountRole::Guest => "Guest",
+    }
 }
 
 fn localized_notice(
