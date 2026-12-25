@@ -10885,6 +10885,23 @@ condition to the existing location with its own error-page code, for example
 and load the sign-in upstream locations once. Remove the localized POST
 condition and map to roll back the prefixed routes independently.
 
+### Stage browser JWT sign-in
+
+Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST --jwt`
+for a canonical HTTPS realm configured with HS256, the Zulip dummy backend,
+RabbitMQ and either supported database-backed session engine. Set
+`ZULIP_RUST_BROWSER_JWT_POLICY=PATH`, `ZULIP_RUST_AMQP_URL`, and the same
+Django signing key and cookie names used for browser email sign-in. Set
+`ZULIP_RUST_USER_ACTIVITY_SHARDS` to Django's activity shard count. Use
+`browser-jwt-map.conf` and `browser-jwt-routes.conf` for the exported host.
+
+Rust accepts ordinary `POST /accounts/login/jwt/` requests without cookies
+for eligible existing users. It verifies the signed email claim, records
+the login and activity, creates a Django-readable session and redirects
+the browser to the realm. Django handles unsupported claims, account
+registration, existing sessions and requests that require sign-in email.
+Remove the JWT routing and unset the policy to roll back.
+
 ### Stage signup confirmation writes
 
 Build the Python extension with the `python` feature, and set

@@ -73,6 +73,7 @@ class Command(ZulipBaseCommand):
         parser.add_argument("output", type=Path, help="Private destination JSON file")
         parser.add_argument("realm", help="Organization subdomain")
         parser.add_argument("cache_manifest", type=Path, help="Rust profile cache configuration")
+        parser.add_argument("--jwt", action="store_true", help="Export the browser JWT policy")
         parser.add_argument(
             "--language", action="append", default=[], help="Exact staged language code"
         )
@@ -85,6 +86,8 @@ class Command(ZulipBaseCommand):
         assert isinstance(cache, Path)
         languages = options["language"]
         assert isinstance(languages, list)
+        if options["jwt"] and languages:
+            raise CommandError("The staged browser JWT route uses the unprefixed path")
         for code in languages:
             assert isinstance(code, str)
             try:
@@ -111,9 +114,10 @@ class Command(ZulipBaseCommand):
             raise CommandError("Browser sign-in requires a canonical HTTPS organization host")
 
         email_auth = "zproject.backends.EmailAuthBackend"
+        dummy_auth = "zproject.backends.ZulipDummyBackend"
         supported = {
             email_auth,
-            "zproject.backends.ZulipDummyBackend",
+            dummy_auth,
             "zproject.backends.DevAuthBackend",
             "zproject.backends.GitHubAuthBackend",
             "zproject.backends.GoogleAuthBackend",
@@ -124,21 +128,54 @@ class Command(ZulipBaseCommand):
             "zproject.backends.GenericOpenIdConnectBackend",
             "zproject.backends.DiscordAuthBackend",
         }
-        hasher = get_hasher()
         if (
-            email_auth not in settings.AUTHENTICATION_BACKENDS
-            or set(settings.AUTHENTICATION_BACKENDS) - supported
+            set(settings.AUTHENTICATION_BACKENDS) - supported
             or set(settings.EXTRA_INSTALLED_APPS) - {"analytics", "corporate", "zilencer"}
             or settings.CUSTOM_AUTHENTICATION_WRAPPER_FUNCTION is not None
             or settings.TWO_FACTOR_AUTHENTICATION_ENABLED
-            or not settings.RATE_LIMITING
-            or not settings.RATE_LIMITING_AUTHENTICATE
-            or type(hasher) is not Argon2PasswordHasher
-            or (hasher.memory_cost, hasher.time_cost, hasher.parallelism) != (102400, 2, 8)
         ):
-            raise CommandError(
-                "Browser sign-in requires standard email authentication and rate limits"
-            )
+            raise CommandError("Browser sign-in requires standard authentication")
+        authentication: dict[str, object]
+        if options["jwt"]:
+            jwt_key_settings = settings.JWT_AUTH_KEYS.get(subdomain)
+            key = jwt_key_settings.get("key") if jwt_key_settings is not None else None
+            if (
+                dummy_auth not in settings.AUTHENTICATION_BACKENDS
+                or not settings.USING_RABBITMQ
+                or jwt_key_settings is None
+                or jwt_key_settings.get("algorithms") != ["HS256"]
+                or not isinstance(key, str)
+                or not key
+            ):
+                raise CommandError(
+                    "Browser JWT sign-in requires HS256, the dummy backend and RabbitMQ"
+                )
+            authentication = {"jwt_key": key, "send_login_emails": settings.SEND_LOGIN_EMAILS}
+        else:
+            hasher = get_hasher()
+            if (
+                email_auth not in settings.AUTHENTICATION_BACKENDS
+                or not settings.RATE_LIMITING
+                or not settings.RATE_LIMITING_AUTHENTICATE
+                or type(hasher) is not Argon2PasswordHasher
+                or (hasher.memory_cost, hasher.time_cost, hasher.parallelism) != (102400, 2, 8)
+            ):
+                raise CommandError(
+                    "Browser sign-in requires standard email authentication and rate limits"
+                )
+            authentication = {
+                "languages": sorted(set(languages)),
+                "password": {
+                    "email_authentication": True,
+                    "custom_authentication_wrapper": False,
+                    "ldap_authentication": False,
+                    "default_argon2_hasher": True,
+                    "rate_limit_authenticate": True,
+                    "rate_limiting": True,
+                    "send_login_emails": settings.SEND_LOGIN_EMAILS,
+                    "rules": settings.RATE_LIMITING_RULES["authenticate_by_username"],
+                },
+            }
         if (
             settings.AUTH_USER_MODEL != "zerver.UserProfile"
             or settings.DATABASE_ROUTERS
@@ -175,17 +212,7 @@ class Command(ZulipBaseCommand):
             "csrf_cookie_name": settings.CSRF_COOKIE_NAME,
             "cache_manifest": str(cache.absolute()),
             "session_cache": session_cache_config(),
-            "languages": sorted(set(languages)),
-            "password": {
-                "email_authentication": True,
-                "custom_authentication_wrapper": False,
-                "ldap_authentication": False,
-                "default_argon2_hasher": True,
-                "rate_limit_authenticate": True,
-                "rate_limiting": True,
-                "send_login_emails": settings.SEND_LOGIN_EMAILS,
-                "rules": settings.RATE_LIMITING_RULES["authenticate_by_username"],
-            },
+            **authentication,
         }
         staged: Path | None = None
         try:

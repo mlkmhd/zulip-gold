@@ -106,6 +106,7 @@
 [خواندن پیوند هویت خارجی هنگام ورود و همگام‌سازی LDAP](README.md#stage-external-authentication-identity-lookups)،
 [ثبت شناسهٔ هویت نزد ارائه‌دهندهٔ ورود و همگام‌سازی LDAP](README.md#stage-external-authentication-identity-writes)،
 [بررسی ادعای ایمیل در JWT](README.md#stage-hs256-email-claim-verification)،
+[ورود مرورگر با JWT و ثبت فعالیت](README.md#stage-browser-jwt-sign-in)،
 [بررسی گذرواژهٔ ورود ایمیلی](README.md#stage-argon2-verification-for-email-sign-in)،
 [ورود مرورگر با ایمیل و صدور نشست پایگاه داده و کش](README.md#stage-browser-email-sign-in)،
 [ورود مرورگر با ایمیل و پیشوند زبان](README.md#stage-localized-browser-email-sign-in)،
