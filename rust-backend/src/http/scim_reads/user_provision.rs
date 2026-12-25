@@ -114,10 +114,6 @@ async fn check_address(
         user_email::DomainCheck::Declined => return Ok(AddressCheck::Declined),
         user_email::DomainCheck::Rejected(detail) => return Ok(AddressCheck::Rejected(detail)),
     }
-    let (local, _) = email.split_once('@').expect("validated SCIM email address");
-    if local.contains('+') {
-        return Ok(AddressCheck::Declined);
-    }
     if let Some(existing) = row.try_get::<_, Option<&str>>("delivery_email")? {
         if existing.eq_ignore_ascii_case(email) {
             return Ok(AddressCheck::Conflict {

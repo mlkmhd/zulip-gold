@@ -933,6 +933,52 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(result.status_code, 201)
         self.assertEqual(orjson.loads(result.content)["userName"], "scim-domain-override@airsi.de")
 
+    def test_post_preserves_plus_address_tags(self) -> None:
+        self.realm.emails_restricted_to_domains = False
+        payload = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "name": {"formatted": "New User"},
+            "active": True,
+        }
+        original_count = UserProfile.objects.count()
+
+        for disposable_policy, tag in [(False, "news"), (True, "alerts")]:
+            with self.subTest(disposable_policy=disposable_policy):
+                self.realm.disallow_disposable_email_addresses = disposable_policy
+                self.realm.save(
+                    update_fields=[
+                        "emails_restricted_to_domains",
+                        "disallow_disposable_email_addresses",
+                    ]
+                )
+                address = f"SCIM.User+{tag}@EXAMPLE.ORG"
+                expected_address = f"SCIM.User+{tag}@example.org"
+                result = self.client_post(
+                    "/scim/v2/Users",
+                    {**payload, "userName": address},
+                    content_type="application/json",
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 201)
+                self.assertEqual(orjson.loads(result.content)["userName"], expected_address)
+                self.assertTrue(
+                    UserProfile.objects.filter(
+                        realm=self.realm, delivery_email=expected_address
+                    ).exists()
+                )
+
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        duplicate = "scim.user+NEWS@EXAMPLE.ORG"
+        result = self.client_post(
+            "/scim/v2/Users",
+            {**payload, "userName": duplicate},
+            content_type="application/json",
+            **self.scim_headers(),
+        )
+        self.assert_uniqueness_error(result, f"['{duplicate} already has an account']")
+        self.assertEqual(UserProfile.objects.count(), original_count + 2)
+        self.assertFalse(RealmAuditLog.objects.filter(id__gt=last_audit_id).exists())
+
     def test_post_to_try_creating_new_user_on_different_subdomain(self) -> None:
         # A payload for creating a new user with the specified details.
         payload = {

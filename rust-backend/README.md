@@ -10113,6 +10113,9 @@ list, set `ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS` to the exported
 Django list. The listener returns SCIM 400 for a blocked domain and
 can create eligible accounts with addresses that pass the check.
 Those realms use Django when the file is absent.
+In realms without an allowed-domain list, eligible addresses may include
+`+` in the local part. Rust preserves the tag and normalizes the domain
+to lowercase.
 Other roles, profile values, invitation state, onboarding configurations
 and translated conflicts use Django. Remove both nginx includes and unset
 the switch to roll back.
