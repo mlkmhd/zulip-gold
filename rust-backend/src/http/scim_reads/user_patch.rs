@@ -350,8 +350,7 @@ pub(super) async fn update(
                 return rollback(tx).await;
             };
             let language = Locales::for_request(&parts.headers);
-            match user_role::RoleNotice::prepare(&tx, &policy, messages, &profile, next, language)
-                .await
+            match user_role::prepare_notice(&tx, &policy, messages, &profile, next, language).await
             {
                 Ok(Some(notice)) => Some((notice, &messages.settings)),
                 Ok(None) => return rollback(tx).await,

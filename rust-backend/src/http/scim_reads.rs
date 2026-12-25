@@ -34,6 +34,7 @@ mod group_write;
 mod patch;
 mod user_audiences;
 mod user_email;
+mod user_notice;
 mod user_patch;
 mod user_provision;
 mod user_role;
