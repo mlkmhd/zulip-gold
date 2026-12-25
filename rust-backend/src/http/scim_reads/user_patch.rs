@@ -14,7 +14,7 @@ use super::{
     Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
     group_write::lock_realm,
     patch::{Operation, parse_patch_operations},
-    read_user, respond,
+    read_user, respond, user_email,
 };
 use crate::draft_text::is_python_whitespace;
 use crate::http::{
@@ -95,6 +95,7 @@ impl Put {
 struct Change {
     name: Option<String>,
     active: Option<bool>,
+    email: Option<String>,
     deactivate_before_name: bool,
 }
 
@@ -126,6 +127,13 @@ impl Change {
                 active: Some(value.as_bool()?),
                 ..Self::default()
             }),
+            "userName" => {
+                let email = value.as_str()?;
+                user_email::supported_address(email).then(|| Self {
+                    email: Some(email.to_owned()),
+                    ..Self::default()
+                })
+            }
             _ => None,
         }
     }
@@ -184,6 +192,7 @@ impl Change {
                 name: Some(name),
                 active: Some(false),
                 deactivate_before_name: true,
+                ..Self::default()
             }),
             _ => None,
         }
@@ -255,13 +264,15 @@ pub(super) async fn update(
         .as_ref()
         .zip(policy.user_deactivation.as_ref());
     let name_cache = state.users.name_cache.as_ref();
+    let email_cache = state.users.email_cache.as_ref();
     let lifecycle_cache = match change.active {
         Some(true) if policy.user_reactivation => state.users.reactivation_cache.as_ref(),
         Some(false) => deactivation.map(|(config, _)| &config.cache),
         _ => None,
     };
     if (change.name.is_some() && name_cache.is_none())
-        || (change.name.is_none() && lifecycle_cache.is_none())
+        || (change.email.is_some() && email_cache.is_none())
+        || (change.name.is_none() && change.email.is_none() && lifecycle_cache.is_none())
     {
         return fallback();
     }
@@ -294,6 +305,25 @@ pub(super) async fn update(
     }
     let mut invalidations = Vec::new();
     let mut events = Vec::new();
+    if let Some((email, cache)) = change.email.as_deref().zip(email_cache) {
+        match user_email::prepare(&tx, policy.realm_id, id, email, cache).await {
+            Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
+            Ok(Some(user_email::EmailUpdate::Changed {
+                keys,
+                recipients,
+                events: email_events,
+            })) => {
+                invalidations.push((cache, keys));
+                events.extend(
+                    email_events
+                        .into_iter()
+                        .map(|event| (recipients.clone(), event)),
+                );
+            }
+            Ok(None) => return rollback(tx).await,
+            Err(_) => return unavailable(),
+        }
+    }
     let mut session_cleanup = None;
     for step in change.steps() {
         match step {
@@ -482,11 +512,11 @@ mod tests {
         let body = encode(&[rename.clone(), reactivate.clone()]);
         assert!(matches!(
             Change::parse_patch(&body),
-            Some(Change { name: Some(name), active: Some(true), deactivate_before_name: false }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(true), deactivate_before_name: false, .. }) if name == "New Name"
         ));
         assert!(matches!(
             Change::parse_patch(&encode(&[deactivate, rename.clone()])),
-            Some(Change { name: Some(name), active: Some(false), deactivate_before_name: true }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(false), deactivate_before_name: true, .. }) if name == "New Name"
         ));
         assert!(matches!(
             Change::parse_patch(&encode(std::slice::from_ref(&reactivate))),
@@ -521,11 +551,11 @@ mod tests {
         };
         assert!(matches!(
             parse(r#"{"name.formatted":"New Name","active":true}"#),
-            Some(Change { name: Some(name), active: Some(true), deactivate_before_name: false }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(true), deactivate_before_name: false, .. }) if name == "New Name"
         ));
         assert!(matches!(
             parse(r#"{"active":false,"name.formatted":"New Name"}"#),
-            Some(Change { name: Some(name), active: Some(false), deactivate_before_name: true }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(false), deactivate_before_name: true, .. }) if name == "New Name"
         ));
         assert!(matches!(
             parse(r#"{"active":false}"#),
@@ -549,6 +579,43 @@ mod tests {
             r#"{}"#,
         ] {
             assert!(parse(value).is_none(), "{value}");
+        }
+    }
+
+    #[test]
+    fn patch_stages_only_standalone_standard_email_replacement() {
+        let parse = |operations: &[Value]| {
+            Change::parse_patch(&serde_json::to_vec(&json!({"Operations": operations})).unwrap())
+        };
+        let direct = json!({"op":"replace","path":"userName","value":"New.User+sync@example.test"});
+        let pathless = json!({"op":"replace","value":{"userName":"New.User+sync@example.test"}});
+        for operation in [&direct, &pathless] {
+            assert!(matches!(
+                parse(std::slice::from_ref(operation)),
+                Some(Change { email: Some(email), name: None, active: None, .. })
+                    if email == "New.User+sync@example.test"
+            ));
+        }
+        assert!(
+            parse(&[
+                direct,
+                json!({"op":"replace","path":"active","value":false})
+            ])
+            .is_none()
+        );
+        assert!(
+            parse(&[
+                json!({"op":"replace","value":{"userName":"valid@example.test","active":false}})
+            ])
+            .is_none()
+        );
+        for email in [
+            "non ascii@éxample.test",
+            "a..b@example.test",
+            "a@localhost",
+            "a@example.1",
+        ] {
+            assert!(parse(&[json!({"op":"replace","path":"userName","value":email})]).is_none());
         }
     }
 

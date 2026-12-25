@@ -1000,6 +1000,46 @@ class TestSCIMUser(SCIMTestCase):
         expected_response_schema = self.generate_user_schema(hamlet)
         self.assertEqual(output_data, expected_response_schema)
 
+    def test_patch_public_delivery_email(self) -> None:
+        user = self.example_user("hamlet")
+        user.email_address_visibility = UserProfile.EMAIL_ADDRESS_VISIBILITY_EVERYONE
+        user.avatar_source = UserProfile.AVATAR_FROM_JDENTICON
+        user.save(update_fields=["email_address_visibility", "avatar_source"])
+        original_email = user.delivery_email
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        new_email = "hamlet_changed@zulip.com"
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "value": {"userName": new_email}}],
+        }
+
+        with self.capture_send_event_calls(expected_num_events=2) as events:
+            response = self.json_patch(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.delivery_email, new_email)
+        self.assertEqual(user.email, new_email)
+        self.assertEqual(orjson.loads(response.content), self.generate_user_schema(user))
+        self.assertEqual(
+            [notice["event"] for notice in events],
+            [
+                {
+                    "type": "realm_user",
+                    "op": "update",
+                    "person": {"user_id": user.id, field: new_email},
+                }
+                for field in ("delivery_email", "new_email")
+            ],
+        )
+        audit = RealmAuditLog.objects.get(modified_user=user, id__gt=last_audit_id)
+        self.assertEqual(audit.event_type, AuditLogEventType.USER_EMAIL_CHANGED)
+        self.assertIsNone(audit.acting_user_id)
+        self.assertEqual(
+            audit.extra_data,
+            {RealmAuditLog.OLD_VALUE: original_email, RealmAuditLog.NEW_VALUE: new_email},
+        )
+
     def test_patch_rename_before_reactivating_user(self) -> None:
         hamlet = self.example_user("hamlet")
         do_deactivate_user(hamlet, acting_user=None)

@@ -167,18 +167,7 @@ pub(super) async fn write_name(
     if bot {
         keys.push(format!("bot_dicts_in_realm:{realm}"));
     }
-    for sub in tx
-        .query(
-            "SELECT recipient_id FROM zulip.zerver_subscription WHERE user_profile_id=$1",
-            &[&id],
-        )
-        .await?
-    {
-        keys.push(format!(
-            "display_recipient_dict:{}",
-            sub.try_get::<_, i32>(0)?
-        ));
-    }
+    keys.extend(display_recipient_keys(tx, id).await?);
     let public = bot || profile.try_get("public_profiles")?;
     let mut recipients = visible_target::event_viewers(tx, realm, id, public).await?;
     if !public && !active && !recipients.contains(&id) {
@@ -201,6 +190,25 @@ pub(super) async fn write_name(
     let event =
         json!({"type":"realm_user", "op":"update", "person":{"user_id":id,"full_name":name}});
     Ok((UserCache::from_keys(keys), recipients, event))
+}
+
+pub(super) async fn display_recipient_keys(
+    tx: &Transaction<'_>,
+    user: i32,
+) -> Result<Vec<String>, Error> {
+    tx.query(
+        "SELECT recipient_id FROM zulip.zerver_subscription WHERE user_profile_id=$1",
+        &[&user],
+    )
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(format!(
+            "display_recipient_dict:{}",
+            row.try_get::<_, i32>(0)?
+        ))
+    })
+    .collect()
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

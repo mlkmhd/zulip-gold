@@ -9988,6 +9988,30 @@ followed by `active: true`. Rust preserves the JSON key order because
 Django applies each attribute as an individual operation. The reverse order,
 duplicate keys, and objects with unsupported attributes use Django.
 
+### Stage SCIM delivery email changes
+
+With staged reads and RabbitMQ configured, set
+`ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST` to the exported
+[user-profile cache manifest](#rotate-api-keys-through-rust).
+Include `scim-user-patch-map.conf` and
+`scim-user-patch-routes.conf` before the general SCIM read locations.
+The writer needs permission to update both email columns on
+`zerver_userprofile` and insert into `zerver_realmauditlog`.
+
+Rust accepts one `replace userName` operation on
+`PATCH /scim/v2/Users/<id>`, including the equivalent pathless form.
+It handles standard ASCII addresses for accounts with publicly visible
+email and a generated or uploaded avatar. The organization's allowed-domain
+and disposable-address restrictions must both be disabled. Both email
+columns and the audit record change in one
+transaction. Rust evicts profile and recipient caches and publishes
+the delivery-email update before the public-email update.
+
+Django handles duplicate addresses, restricted email or profile access
+policies, Gravatars, cross-realm bots, other address formats, and mixed
+updates. To roll back, unset the switch. Remove the nginx includes when
+no other staged user PATCH uses them.
+
 ### Stage SCIM user creation
 
 Export the organization policy with `export_rust_scim_reads --user-creation`.

@@ -127,6 +127,7 @@
 [فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
 [غیرفعال‌سازی حساب SCIM](README.md#stage-scim-user-deactivation)،
 [تغییر وضعیت حساب SCIM با PUT](README.md#stage-scim-active-updates-with-put)،
+[تغییر مستقیم ایمیل کاربر در SCIM](README.md#stage-scim-delivery-email-changes)،
 [ثبت ایمیل و ممیزی تغییر آن در SCIM و تأیید ایمیل](README.md#stage-delivery-email-writes)،
 [ثبت عضویت و ممیزی هنگام تغییر نقش کاربر](README.md#stage-role-membership-and-audit-writes)،
 [پاسخ رد DELETE کاربر SCIM](README.md#stage-the-scim-user-delete-response)،
@@ -2339,6 +2340,16 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   آزمون Django برابر ۲۰٫۳۲۰، با Rust و اتصال HTTP محلی ۱۱٫۹۱۵ و از
   طریق nginx روی TLS محلی ۱۴٫۰۸۱ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-profile-name-changes)
+
+## تغییر ایمیل کاربر در SCIM
+
+- `PATCH /scim/v2/Users/{id}` با یک عملیات `replace userName`، با مسیر
+  یا بدون مسیر، برای ایمیل‌های ASCII پشتیبانی‌شده در Rust اجرا می‌شود.
+  حساب باید ایمیل عمومی و تصویر تولیدشده یا بارگذاری‌شده داشته باشد.
+  Rust هر دو فیلد ایمیل و ممیزی را ثبت می‌کند، کش‌ها را پاک می‌کند و دو
+  رویداد به‌روزرسانی را به ترتیب Django منتشر می‌کند. سیاست‌های محدود،
+  ایمیل تکراری، Gravatar و درخواست‌های ترکیبی به Django واگذار می‌شوند.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-delivery-email-changes)
 
 ## فعال‌سازی دوبارهٔ حساب SCIM
 

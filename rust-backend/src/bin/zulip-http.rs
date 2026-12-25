@@ -86,6 +86,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
     let scim_user_create_config = env::var_os("ZULIP_RUST_SCIM_USER_CREATE_CONFIG");
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
+    let scim_user_email_cache = env::var_os("ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST");
     let scim_user_reactivation_cache =
         env::var_os("ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST");
     let scim_user_deactivation_cache =
@@ -95,6 +96,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || scim_group_membership
         || scim_user_create_config.is_some()
         || scim_user_name_cache.is_some()
+        || scim_user_email_cache.is_some()
         || scim_user_reactivation_cache.is_some()
         || scim_user_deactivation_cache.is_some();
     if scim_writes && scim_reads_policy.is_none() {
@@ -171,8 +173,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                 rename: scim_group_rename,
                                 membership: scim_group_membership,
                             },
-                            scim_user_name_cache.as_deref().map(Path::new),
-                            scim_user_reactivation_cache.as_deref().map(Path::new),
+                            _zulip_backend::http::scim_reads::UserWrites {
+                                name_cache: scim_user_name_cache.as_deref().map(Path::new),
+                                email_cache: scim_user_email_cache.as_deref().map(Path::new),
+                                reactivation_cache: scim_user_reactivation_cache
+                                    .as_deref()
+                                    .map(Path::new),
+                                creation: None,
+                                deactivation: None,
+                            },
                             scim_user_deactivation_cache.as_deref().map(Path::new),
                             scim_user_create_config.as_deref().map(Path::new),
                         )
@@ -721,8 +730,7 @@ async fn scim_write_router(
     database: &str,
     policy: &Path,
     writes: _zulip_backend::http::scim_reads::GroupWrites,
-    user_name_cache: Option<&Path>,
-    user_reactivation_cache: Option<&Path>,
+    user_writes: _zulip_backend::http::scim_reads::UserWrites<'_>,
     user_deactivation_cache: Option<&Path>,
     user_creation_config: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
@@ -732,12 +740,7 @@ async fn scim_write_router(
     let shards =
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
-    let mut users = scim_reads::UserWrites {
-        creation: None,
-        name_cache: user_name_cache,
-        reactivation_cache: user_reactivation_cache,
-        deactivation: None,
-    };
+    let mut users = scim_reads::UserWrites { ..user_writes };
     if let Some(path) = user_creation_config {
         let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
         let messages = scheduled_write_config(emoji_url_base.as_deref())?
