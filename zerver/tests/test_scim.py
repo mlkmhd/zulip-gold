@@ -1926,6 +1926,54 @@ class TestSCIMGroup(SCIMTestCase):
             set(get_user_group_direct_member_ids(test_group)), {hamlet.id, othello.id, desdemona.id}
         )
 
+    def test_pathless_patch_applies_group_attributes_in_request_order(self) -> None:
+        rename = AuditLogEventType.USER_GROUP_NAME_CHANGED
+        remove = AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED
+        add = AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED
+        initial = self.example_user("hamlet")
+        replacement = self.example_user("othello")
+        for index, name_first, expected in (
+            (1, True, [rename, remove, add]),
+            (2, False, [remove, add, rename]),
+        ):
+            with self.subTest(name_first=name_first):
+                group = check_add_user_group(
+                    self.realm, f"Original group {index}", [initial], acting_user=initial
+                )
+                last_audit_id = RealmAuditLog.objects.latest("id").id
+                name = f"Updated group {index}"
+                members = [{"value": str(replacement.id)}]
+                attributes: dict[str, object] = (
+                    {"displayName": name, "members": members}
+                    if name_first
+                    else {"members": members, "displayName": name}
+                )
+                result = self.json_patch(
+                    f"/scim/v2/Groups/{group.id}",
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                        "Operations": [
+                            {"op": "replace", "value": {"id": str(group.id), **attributes}}
+                        ],
+                    },
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 200)
+                group.refresh_from_db()
+                self.assertEqual(group.name, name)
+                self.assertEqual(set(get_user_group_direct_member_ids(group)), {replacement.id})
+                self.assertEqual(orjson.loads(result.content), self.generate_group_schema(group))
+                self.assertEqual(
+                    list(
+                        RealmAuditLog.objects.filter(
+                            modified_user_group=group, id__gt=last_audit_id
+                        )
+                        .order_by("id")
+                        .values_list("event_type", flat=True)
+                    ),
+                    expected,
+                )
+
     def test_patch_add_user_wrong_realm(self) -> None:
         realm = get_realm("zulip")
         hamlet = self.example_user("hamlet")

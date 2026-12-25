@@ -4,7 +4,8 @@ use tokio_postgres::{Transaction, error::SqlState};
 use super::super::group_metadata_write::supported_name;
 use super::{
     Policy,
-    group_write::{Notification, PatchOperation, Prepared, active_recipients, lock_realm},
+    group_write::{Notification, Prepared, active_recipients, lock_realm},
+    patch::PatchOperation,
     read_group,
 };
 

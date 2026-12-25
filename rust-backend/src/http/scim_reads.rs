@@ -31,6 +31,7 @@ mod group_create;
 mod group_membership;
 mod group_rename;
 mod group_write;
+mod patch;
 mod user_patch;
 mod user_provision;
 
@@ -1976,7 +1977,7 @@ mod tests {
                  extra_data jsonb, backfilled bool, modified_user_group_id bigint, modified_user_id integer);
              INSERT INTO zulip.zerver_usergroupmembership VALUES (4,1),(4,2),(4,5);",
         ).await.unwrap();
-        let replacement = group_write::PatchOperation::parse(
+        let replacement = patch::PatchOperation::parse(
             br#"{"Operations":[{"op":"replace","path":"members","value":[{"value":"1"}]}]}"#,
         )
         .and_then(group_membership::MembershipChange::parse)

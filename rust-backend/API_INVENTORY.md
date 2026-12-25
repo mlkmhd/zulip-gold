@@ -2198,6 +2198,13 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   واگذار می‌شود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-profile-names-through-put)
 
+## به‌روزرسانی گروه‌های SCIM بدون مسیر فیلد
+
+- در `PATCH /scim/v2/Groups/{id}`، Rust عملیات `replace` بدون
+  `path` را برای نام و اعضای مستقیم گروه می‌پذیرد. تغییرات و
+  اعلان‌ها به ترتیب کلیدهای JSON انجام می‌شوند.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-scim-group-replacement)
+
 ## تغییرمسیر ورود و دسکتاپ با نشست فعال
 
 - Rust درخواست‌های `GET` و `HEAD` روی `/accounts/login/` و `/desktop_home/`

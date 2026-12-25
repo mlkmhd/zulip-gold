@@ -9927,6 +9927,14 @@ before member removal and addition. Omitted or empty member lists preserve
 membership as in Django. Requests that affect billing or channel metadata
 access use Django. Unset either switch to roll back replacement.
 
+The group patch includes also accept a single `replace` without `path`.
+Its `value` can contain `displayName`, `members`, or both, and can
+include a matching canonical group `id`. Enable the write switch for each changed
+attribute. Rust applies the changes and publishes events in JSON key
+order. A PATCH with `members: []` removes the active direct members,
+matching Django. Unsupported operations and groups use the same
+fallback as path-based PATCH requests.
+
 ### Stage SCIM profile name changes
 
 With staged reads and RabbitMQ configured, set

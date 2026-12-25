@@ -6,19 +6,23 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio_postgres::Transaction;
 
 use super::{
-    GROUP_SCHEMA, GROUPS, Policy, Reads, Resource, fallback, group_create, group_create::NewGroup,
-    group_membership, group_membership::MembershipChange, group_rename, group_rename::RenameGroup,
+    GROUP_SCHEMA, GROUPS, GroupWrites, Policy, Reads, Resource, fallback, group_create,
+    group_create::NewGroup,
+    group_membership,
+    group_membership::MembershipChange,
+    group_rename,
+    group_rename::RenameGroup,
+    patch::{Operation, parse_patch_operations},
     respond,
 };
 
 const MAX_BODY_BYTES: usize = 4096;
 const MAX_MEMBER_IDS: usize = 100;
-const PATCH_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
 
 pub(super) struct Prepared {
     pub(super) id: i64,
@@ -35,7 +39,61 @@ enum Change {
     Create(NewGroup),
     Rename(i64, RenameGroup),
     Members(i64, MembershipChange),
-    Replace(i64, RenameGroup, MembershipChange),
+    Replace(i64, RenameGroup, MembershipChange, Order),
+}
+
+enum Order {
+    NameFirst,
+    MembersFirst,
+}
+
+impl Change {
+    fn parse_patch(body: &[u8], id: i64, writes: &GroupWrites) -> Option<Self> {
+        let [operation] = parse_patch_operations(body)?;
+        match operation {
+            Operation::WithPath(operation) if operation.path == "displayName" && writes.rename => {
+                RenameGroup::parse(operation).map(|rename| Self::Rename(id, rename))
+            }
+            Operation::WithPath(operation) if writes.membership => {
+                MembershipChange::parse(operation).map(|change| Self::Members(id, change))
+            }
+            Operation::WithoutPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
+                let mut attributes = operation.value.0;
+                if let Some(position) = attributes.iter().position(|(name, _)| name == "id") {
+                    let (_, value) = attributes.remove(position);
+                    if !matches_id(&value, id) {
+                        return None;
+                    }
+                }
+                match attributes.as_slice() {
+                    [(path, value)] if path == "displayName" && writes.rename => {
+                        Some(Self::Rename(id, RenameGroup::from_name(value.as_str()?)?))
+                    }
+                    [(path, value)] if path == "members" && writes.membership => Some(
+                        Self::Members(id, MembershipChange::replacement(value.as_array()?)?),
+                    ),
+                    [(first_path, first), (second_path, second)]
+                        if writes.rename && writes.membership =>
+                    {
+                        let (name, members, order) =
+                            match (first_path.as_str(), second_path.as_str()) {
+                                ("displayName", "members") => (first, second, Order::NameFirst),
+                                ("members", "displayName") => (second, first, Order::MembersFirst),
+                                _ => return None,
+                            };
+                        Some(Self::Replace(
+                            id,
+                            RenameGroup::from_name(name.as_str()?)?,
+                            MembershipChange::replacement(members.as_array()?)?,
+                            order,
+                        ))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -51,10 +109,10 @@ impl Put {
     fn parse(body: &[u8], id: i64) -> Option<Change> {
         let document: Self = serde_json::from_slice(body).ok()?;
         if document.schemas[0] != GROUP_SCHEMA
-            || document.id.as_ref().is_some_and(|value| {
-                value.as_i64() != Some(id)
-                    && value.as_str().is_none_or(|value| value != id.to_string())
-            })
+            || document
+                .id
+                .as_ref()
+                .is_some_and(|value| !matches_id(value, id))
         {
             return None;
         }
@@ -68,45 +126,14 @@ impl Put {
                 id,
                 rename,
                 MembershipChange::replacement(members)?,
+                Order::NameFirst,
             ))
         }
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Patch<Operations> {
-    schemas: Option<[String; 1]>,
-    #[serde(rename = "Operations")]
-    operations: Operations,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PatchOperation {
-    pub(super) op: String,
-    pub(super) path: String,
-    pub(super) value: Option<Value>,
-}
-
-impl PatchOperation {
-    pub(super) fn parse(body: &[u8]) -> Option<Self> {
-        let [operation] = parse_patch_operations(body)?;
-        Some(operation)
-    }
-}
-
-pub(super) fn parse_patch_operations<Operations: DeserializeOwned>(
-    body: &[u8],
-) -> Option<Operations> {
-    let patch: Patch<Operations> = serde_json::from_slice(body).ok()?;
-    if patch
-        .schemas
-        .is_some_and(|schemas| schemas[0] != PATCH_SCHEMA)
-    {
-        return None;
-    }
-    Some(patch.operations)
+fn matches_id(value: &Value, id: i64) -> bool {
+    value.as_i64() == Some(id) || value.as_str().is_some_and(|value| value == id.to_string())
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
@@ -149,15 +176,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     };
     let change = match id {
         Some(id) if parts.method == Method::PUT => Put::parse(&body, id),
-        Some(id) => match PatchOperation::parse(&body) {
-            Some(operation) if operation.path == "displayName" && state.group_writes.rename => {
-                RenameGroup::parse(operation).map(|rename| Change::Rename(id, rename))
-            }
-            Some(operation) if state.group_writes.membership => {
-                MembershipChange::parse(operation).map(|change| Change::Members(id, change))
-            }
-            _ => None,
-        },
+        Some(id) => Change::parse_patch(&body, id, &state.group_writes),
         None => NewGroup::parse(&body).map(Change::Create),
     };
     let Some(change) = change else {
@@ -172,8 +191,8 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     let prepared = match change {
         Change::Rename(id, rename) => group_rename::prepare(&tx, &policy, id, &rename).await,
         Change::Members(id, change) => group_membership::prepare(&tx, &policy, id, &change).await,
-        Change::Replace(id, rename, members) => {
-            prepare_replacement(&tx, &policy, id, &rename, &members).await
+        Change::Replace(id, rename, members, order) => {
+            prepare_replacement(&tx, &policy, id, &rename, &members, order).await
         }
         Change::Create(group) => group_create::prepare(&tx, &policy, &group).await,
     };
@@ -236,14 +255,29 @@ async fn prepare_replacement(
     id: i64,
     rename: &RenameGroup,
     members: &MembershipChange,
+    order: Order,
 ) -> Result<Option<Prepared>, tokio_postgres::Error> {
-    let Some(renamed) = group_rename::prepare(tx, policy, id, rename).await? else {
+    let (first, last) = match order {
+        Order::NameFirst => {
+            let Some(first) = group_rename::prepare(tx, policy, id, rename).await? else {
+                return Ok(None);
+            };
+            (
+                first,
+                group_membership::prepare(tx, policy, id, members).await?,
+            )
+        }
+        Order::MembersFirst => {
+            let Some(first) = group_membership::prepare(tx, policy, id, members).await? else {
+                return Ok(None);
+            };
+            (first, group_rename::prepare(tx, policy, id, rename).await?)
+        }
+    };
+    let Some(mut changed) = last else {
         return Ok(None);
     };
-    let Some(mut changed) = group_membership::prepare(tx, policy, id, members).await? else {
-        return Ok(None);
-    };
-    if let Some(mut first) = renamed.notification {
+    if let Some(mut first) = first.notification {
         if let Some(last) = changed.notification {
             if first.recipients != last.recipients {
                 return Ok(None);
@@ -321,4 +355,61 @@ pub(super) async fn members_in_realm(
     .iter()
     .map(|row| row.try_get(0))
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pathless_group_replacement_preserves_attribute_order_and_write_switches() {
+        let writes = GroupWrites {
+            rename: true,
+            membership: true,
+            ..GroupWrites::default()
+        };
+        let parse = |value, writes| {
+            Change::parse_patch(
+                format!(r#"{{"Operations":[{{"op":"replace","value":{value}}}]}}"#).as_bytes(),
+                17,
+                writes,
+            )
+        };
+        let name_first = r#"{"id":"17","displayName":"Team","members":[]}"#;
+        assert!(matches!(
+            parse(name_first, &writes),
+            Some(Change::Replace(17, _, _, Order::NameFirst))
+        ));
+        assert!(matches!(
+            parse(r#"{"members":[],"displayName":"Team","id":17}"#, &writes),
+            Some(Change::Replace(17, _, _, Order::MembersFirst))
+        ));
+        assert!(matches!(
+            parse(r#"{"id":17,"displayName":"Team"}"#, &writes),
+            Some(Change::Rename(17, _))
+        ));
+        assert!(matches!(
+            parse(r#"{"members":[]}"#, &writes),
+            Some(Change::Members(17, _))
+        ));
+        for value in [
+            r#"{"id":18,"displayName":"Team"}"#,
+            r#"{"members":null,"displayName":"Team"}"#,
+            r#"{"members":[],"members":[]}"#,
+            r#"{"displayName":"Team","members":[],"externalId":"42"}"#,
+            r#"{"id":17}"#,
+        ] {
+            assert!(parse(value, &writes).is_none(), "{value}");
+        }
+        assert!(
+            parse(
+                name_first,
+                &GroupWrites {
+                    membership: false,
+                    ..writes
+                }
+            )
+            .is_none()
+        );
+    }
 }

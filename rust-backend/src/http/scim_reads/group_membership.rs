@@ -8,9 +8,9 @@ use super::super::group_membership_write::{
 use super::{
     MAX_GROUP_ROWS, Policy,
     group_write::{
-        Notification, PatchOperation, Prepared, active_recipients, lock_realm, member_ids,
-        members_in_realm,
+        Notification, Prepared, active_recipients, lock_realm, member_ids, members_in_realm,
     },
+    patch::PatchOperation,
     read_group,
 };
 

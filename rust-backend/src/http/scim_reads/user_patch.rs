@@ -6,16 +6,14 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, MapAccess, Visitor},
-};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
     Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
-    group_write::{PatchOperation, lock_realm, parse_patch_operations},
+    group_write::lock_realm,
+    patch::{Operation, parse_patch_operations},
     read_user, respond,
 };
 use crate::draft_text::is_python_whitespace;
@@ -100,54 +98,8 @@ struct Change {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum UserPatchOperations {
-    Single([UserPatchOperation; 1]),
-    Pair([UserPatchOperation; 2]),
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum UserPatchOperation {
-    WithPath(PatchOperation),
-    WithoutPath(PathlessPatch),
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PathlessPatch {
-    op: String,
-    value: OrderedAttributes,
-}
-
-struct OrderedAttributes(Vec<(String, Value)>);
-
-impl<'de> Deserialize<'de> for OrderedAttributes {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct AttributesVisitor;
-
-        impl<'de> Visitor<'de> for AttributesVisitor {
-            type Value = OrderedAttributes;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("one or two ordered SCIM user attributes")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-                // django-scim2 expands a pathless object into operations in JSON key order.
-                let mut attributes = Vec::new();
-                while let Some(key) = map.next_key()? {
-                    if attributes.len() == 2 || attributes.iter().any(|(name, _)| *name == key) {
-                        return Err(de::Error::custom(
-                            "Too many or duplicate SCIM user attributes",
-                        ));
-                    }
-                    attributes.push((key, map.next_value()?));
-                }
-                Ok(OrderedAttributes(attributes))
-            }
-        }
-
-        deserializer.deserialize_map(AttributesVisitor)
-    }
+    Single([Operation; 1]),
+    Pair([Operation; 2]),
 }
 
 impl Change {
@@ -170,16 +122,12 @@ impl Change {
         }
     }
 
-    fn parse(operation: &UserPatchOperation) -> Option<Self> {
+    fn parse(operation: &Operation) -> Option<Self> {
         match operation {
-            UserPatchOperation::WithPath(operation)
-                if operation.op.eq_ignore_ascii_case("replace") =>
-            {
+            Operation::WithPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
                 Self::replace(&operation.path, operation.value.as_ref()?)
             }
-            UserPatchOperation::WithoutPath(operation)
-                if operation.op.eq_ignore_ascii_case("replace") =>
-            {
+            Operation::WithoutPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
                 match operation.value.0.as_slice() {
                     [(path, value)] => Self::replace(path, value),
                     [(first_path, first), (second_path, second)] => Self::rename_then_reactivate(
