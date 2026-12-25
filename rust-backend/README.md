@@ -10046,6 +10046,12 @@ can apply the supported name and active-state changes in the same
 transaction. Rust applies the name, then the email, then the active
 state. Unsupported attributes use Django.
 
+A client can PUT the user document returned by SCIM with its current
+`role`. Django and Rust ignore the read-only `displayName` and `meta`
+fields. In a PATCH, an explicit replacement with the current `role`
+can also accompany a supported change. Requests that change the role
+use Django's membership and notification workflow.
+
 An inactive account can change both its email and name in one PATCH when
 both write switches are enabled. Rust keeps the order of the two
 operations or the two keys in a pathless replacement.

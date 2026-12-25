@@ -1309,19 +1309,25 @@ async fn read_user(
     Ok(user_from_row(&row, policy, id, location.to_owned())?.map(|user| json(&user)))
 }
 
+fn user_role_name(role: i16) -> Option<&'static str> {
+    Some(match role {
+        100 => "owner",
+        200 => "administrator",
+        300 => "moderator",
+        400 => "member",
+        600 => "guest",
+        _ => return None,
+    })
+}
+
 fn user_from_row<'a>(
     row: &'a Row,
     policy: &Policy,
     id: i32,
     location: String,
 ) -> Result<Option<User<'a>>, tokio_postgres::Error> {
-    let role = match row.try_get::<_, i16>("role")? {
-        100 => "owner",
-        200 => "administrator",
-        300 => "moderator",
-        400 => "member",
-        600 => "guest",
-        _ => return Ok(None),
+    let Some(role) = user_role_name(row.try_get("role")?) else {
+        return Ok(None);
     };
     let display_name: &str = row.try_get("full_name")?;
     let name = if policy.name_formatted {

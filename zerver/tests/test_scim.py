@@ -951,6 +951,26 @@ class TestSCIMUser(SCIMTestCase):
             result, f"['{cordelia.delivery_email} already has an account']"
         )
 
+    def test_put_round_trips_user_document_with_current_role(self) -> None:
+        user = self.example_user("hamlet")
+        path = f"/scim/v2/Users/{user.id}"
+        response = self.client_get(path, **self.scim_headers())
+        self.assertEqual(response.status_code, 200)
+        payload = orjson.loads(response.content)
+        self.assertEqual(payload["role"], "member")
+        payload["userName"] = "hamlet_roundtrip@zulip.com"
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+
+        response = self.json_put(path, payload, **self.scim_headers())
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.role, UserProfile.ROLE_MEMBER)
+        self.assertEqual(user.delivery_email, payload["userName"])
+        self.assertEqual(orjson.loads(response.content), self.generate_user_schema(user))
+        audit = RealmAuditLog.objects.get(modified_user=user, id__gt=last_audit_id)
+        self.assertEqual(audit.event_type, AuditLogEventType.USER_EMAIL_CHANGED)
+
     def test_put_change_user_role(self) -> None:
         hamlet = self.example_user("hamlet")
         hamlet_email = hamlet.delivery_email

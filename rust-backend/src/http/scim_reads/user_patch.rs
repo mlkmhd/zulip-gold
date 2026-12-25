@@ -6,7 +6,7 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use serde_json::Value;
 use tokio_postgres::{Error, Row, Transaction};
 
@@ -14,7 +14,7 @@ use super::{
     Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
     group_write::lock_realm,
     patch::{Operation, parse_patch_operations},
-    read_user, respond, user_email,
+    read_user, respond, user_email, user_role_name,
 };
 use crate::draft_text::is_python_whitespace;
 use crate::http::{
@@ -33,6 +33,11 @@ struct Put {
     id: Option<Value>,
     user_name: String,
     active: Option<bool>,
+    role: Option<String>,
+    #[serde(rename = "displayName")]
+    _display_name: Option<IgnoredAny>,
+    #[serde(rename = "meta")]
+    _meta: Option<IgnoredAny>,
     #[serde(default, deserialize_with = "deserialize_name")]
     name: Option<PutName>,
 }
@@ -86,6 +91,7 @@ impl Put {
         Some(Change {
             name,
             active: self.active,
+            role: self.role.clone(),
             ..Change::default()
         })
     }
@@ -96,6 +102,7 @@ struct Change {
     name: Option<String>,
     active: Option<bool>,
     email: Option<String>,
+    role: Option<String>,
     patch_steps: Vec<Step>,
 }
 
@@ -129,6 +136,10 @@ impl Change {
                 }
                 self.email = Some(email.to_owned());
                 Step::Email
+            }
+            "role" if self.role.is_none() => {
+                self.role = Some(value.as_str()?.to_owned());
+                return Some(());
             }
             _ => return None,
         };
@@ -244,6 +255,7 @@ pub(super) async fn update(
         || (change.email.is_some() && email_writes.is_none())
         || (change.name.is_none()
             && change.email.is_none()
+            && change.role.is_none()
             && lifecycle_cache.is_none()
             && put_email.as_deref().zip(email_writes).is_none())
     {
@@ -261,11 +273,21 @@ pub(super) async fn update(
         Ok(None) => return rollback(tx).await,
         Err(_) => return unavailable(),
     };
+    if let Some(role) = change.role.as_deref() {
+        let Ok(current) = profile.try_get("role") else {
+            return unavailable();
+        };
+        if user_role_name(current) != Some(role) {
+            return rollback(tx).await;
+        }
+    }
     if let Some(email) = put_email {
         let Ok(current) = profile.try_get::<_, &str>("delivery_email") else {
             return unavailable();
         };
-        if email != current || (change.name.is_none() && lifecycle_cache.is_none()) {
+        if email != current
+            || (change.role.is_none() && change.name.is_none() && lifecycle_cache.is_none())
+        {
             if email_writes.is_none() || !user_email::supported_address(&email) {
                 return rollback(tx).await;
             }
@@ -459,7 +481,7 @@ async fn lock_profile(
         return Ok(None);
     }
     tx.query_opt(
-        "SELECT u.id, u.full_name, u.email, u.delivery_email, u.api_key, u.is_bot, u.is_active,
+        "SELECT u.id, u.full_name, u.email, u.delivery_email, u.api_key, u.is_bot, u.is_active, u.role,
                 r.require_unique_names,
                 EXISTS(SELECT 1 FROM zulip.zerver_namedusergroup permission
                        WHERE permission.usergroup_ptr_id = r.can_access_all_users_group_id
@@ -516,7 +538,7 @@ mod tests {
             ],
             vec![
                 rename.clone(),
-                json!({"op": "replace", "path": "role", "value": "member"}),
+                json!({"op": "replace", "path": "department", "value": "Sales"}),
             ],
             vec![rename.clone(), reactivate, rename],
         ] {
@@ -556,7 +578,7 @@ mod tests {
             r#"{"name.formatted":"New Name","active":false}"#,
             r#"{"name.formatted":null,"active":true}"#,
             r#"{"active":true,"active":false}"#,
-            r#"{"name.formatted":"New Name","active":true,"role":"member"}"#,
+            r#"{"name.formatted":"New Name","active":true,"department":"Sales"}"#,
             r#"{"unknown":true}"#,
             r#"{}"#,
         ] {
@@ -630,13 +652,28 @@ mod tests {
     }
 
     #[test]
+    fn role_can_accompany_other_attributes_once() {
+        let patch = br#"{"Operations":[{"op":"replace","value":{"role":"member","name.formatted":"Name"}}]}"#;
+        let change = Change::parse_patch(patch).unwrap();
+        assert_eq!(change.role.as_deref(), Some("member"));
+        assert!(matches!(change.steps(), [Step::Name]));
+        let repeated = br#"{"Operations":[{"op":"replace","path":"role","value":"member"},{"op":"replace","path":"role","value":"member"}]}"#;
+        assert!(Change::parse_patch(repeated).is_none());
+    }
+
+    #[test]
     fn put_name_uses_the_configured_scim_name_fields() {
         let body = br#"{
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
             "userName": "test@example.test", "active": false,
+            "role": "member", "displayName": "Display Name", "meta": {"resourceType": "User"},
             "name": {"formatted": "Display Name", "givenName": "First", "familyName": "Last"}
         }"#;
         let document = Put::parse(body, 19).unwrap();
+        assert_eq!(
+            document.change(true).unwrap().role.as_deref(),
+            Some("member")
+        );
         assert!(
             matches!(document.change(true), Some(Change { name: Some(name), active: Some(false), .. }) if name == "Display Name")
         );
