@@ -160,6 +160,7 @@ pub mod registration_transfer;
 mod reminder_write;
 pub mod remote_push_registration;
 mod remote_sso_start;
+pub mod root_password_reset;
 #[cfg(unix)]
 mod saml_metadata;
 mod saved_snippets;

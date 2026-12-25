@@ -692,7 +692,9 @@ class PasswordResetTest(ZulipTestCase):
     ) -> None:
         mock_get_host.return_value = "testserver"
         with self.settings(ROOT_DOMAIN_LANDING_PAGE=True):
-            result = self.client_get("/accounts/password/reset/")
+            result = self.client_get(
+                "/accounts/password/reset/?next=%2Fignored&next=%2Falso-ignored"
+            )
             self.assertEqual(result.status_code, 302)
             self.assertEqual(
                 result["Location"], "/accounts/go/?next=%2Faccounts%2Fpassword%2Freset%2F"

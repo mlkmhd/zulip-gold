@@ -10853,6 +10853,21 @@ the organization selector at `/accounts/go/`, and both password reset
 status pages. Rust issues CSRF cookies for the forms. Django processes
 submissions, sends recovery emails and validates password reset links.
 
+### Stage root-domain password reset redirects
+
+Set `ZULIP_RUST_ROOT_PASSWORD_RESET_ORIGINS` to the canonical HTTPS root
+origin or a comma-separated list including its aliases. Use hosts for
+which Django has `ROOT_DOMAIN_LANDING_PAGE=True` and resolves the password
+reset route to its organization-selector redirect. Load
+`root-password-reset-map.conf` and `root-password-reset-routes.conf` in
+those staging vhosts and match the hostnames in the map.
+
+Rust redirects anonymous `GET` and `HEAD` on the unprefixed
+`/accounts/password/reset/` path to the organization selector, discarding
+the incoming query string. Django handles form submissions, confirmation
+links, language-prefixed URLs and requests outside the configured origins.
+Remove the two nginx includes to roll back.
+
 ### Stage password reset token issuance
 
 Set `ZULIP_RUST_PASSWORD_RESET_TOKEN=1` on Django with the `python`

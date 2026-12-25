@@ -43,6 +43,9 @@ LOCALIZED_LANGUAGES = ("fr", "pt-br")
 SSO_START = "/accounts/login/start/sso/"
 SSO_CALLBACK = "/accounts/login/sso/"
 SSO_INTERNAL = "/_zulip_rust/localized-remote-sso-start"
+RESET = "/accounts/password/reset/"
+RESET_INTERNAL = "/_zulip_rust/root-password-reset"
+ROOT_HOSTS = ("testserver", "www.testserver")
 
 
 class QuietRequestHandler(WSGIRequestHandler):
@@ -73,6 +76,14 @@ def start_sso(request: HttpRequest) -> HttpResponse:
     return HttpResponseRedirect(reverse(finish_sso, query=request.GET))
 
 
+def reset_password(request: HttpRequest) -> HttpResponse:
+    if request.get_host() in ROOT_HOSTS:
+        return HttpResponseRedirect(
+            reverse("realm_redirect", query={"next": reverse("password_reset")})
+        )
+    return HttpResponse("Password reset form")
+
+
 def make_urlconf(mode: str, redirects: list[URLRedirect]) -> ModuleType:
     urlconf = ModuleType("deployment_redirect_reference")
     patterns: list[URLPattern | URLResolver] = [
@@ -85,6 +96,23 @@ def make_urlconf(mode: str, redirects: list[URLRedirect]) -> ModuleType:
     elif mode == "remote-user":
         sso = [path(SSO_START[1:], start_sso), path(SSO_CALLBACK[1:], finish_sso)]
         patterns = i18n_patterns(*sso) + sso
+    elif mode == "root-password-reset":
+        reset = [
+            path(RESET[1:], reset_password, name="password_reset"),
+            path(
+                "accounts/go/",
+                lambda request: HttpResponse("Choose an organization"),
+                name="realm_redirect",
+            ),
+            path(
+                "accounts/password/reset/<uid>/<token>/",
+                lambda request, uid, token: HttpResponse("Password reset confirmation"),
+            ),
+            path(
+                "accounts/password/reset/done/", lambda request: HttpResponse("Password reset sent")
+            ),
+        ]
+        patterns = i18n_patterns(*reset) + reset
     vars(urlconf)["urlpatterns"] = patterns
     return urlconf
 
@@ -182,13 +210,12 @@ def nginx_config(
     *,
     pilot: bool,
     localized: bool = False,
-    sso: bool = False,
+    base: str = "deployment-redirects",
 ) -> Path:
     source = ROOT / "rust-backend/staging/nginx"
     reference = f"proxy_set_header Host $http_host; proxy_pass http://127.0.0.1:{django_port};"
     maps, routes = "", ""
     if pilot:
-        base = "remote-sso-start" if sso else "deployment-redirects"
         configs = [base, f"localized-{base}"] if localized else [base]
         maps = "\n".join(
             (source / f"{name}-map.conf").read_text(encoding="utf-8") for name in configs
@@ -371,15 +398,28 @@ def compare_localized_sso(
     print(
         f"localized REMOTE_USER: {cases} HTTP/TLS comparisons and {len(fallbacks)} Django fallbacks"
     )
+    report_redirect_timings(django_port, rust_port, tls_port, tls, route, SSO_INTERNAL + route)
+
+
+def report_redirect_timings(
+    django_port: int,
+    rust_port: int,
+    tls_port: int,
+    tls: ssl.SSLContext,
+    route: str,
+    internal_route: str,
+    *,
+    headers: dict[str, str] | None = None,
+) -> None:
     timings: dict[str, list[float]] = {"Django": [], "Rust": [], "nginx TLS": []}
     for _ in range(20):
         for label, port, request_path, context in (
             ("Django", django_port, route, None),
-            ("Rust", rust_port, SSO_INTERNAL + route, None),
+            ("Rust", rust_port, internal_route, None),
             ("nginx TLS", tls_port, route, tls),
         ):
             start = time.perf_counter()
-            result = request(port, request_path, tls=context)
+            result = request(port, request_path, extra=headers, tls=context)
             timings[label].append((time.perf_counter() - start) * 1000)
             assert result.status == 302, result
     print(
@@ -395,7 +435,13 @@ def run_localized_sso(
         rust_port, tls_port = unused_port(), unused_port()
         rust_command = [str(binary), f"127.0.0.1:{rust_port}"]
         config = nginx_config(
-            root, tls_port, django_port, rust_port, pilot=True, localized=True, sso=True
+            root,
+            tls_port,
+            django_port,
+            rust_port,
+            pilot=True,
+            localized=True,
+            base="remote-sso-start",
         )
         proxy_command = [nginx, "-p", str(root), "-c", str(config)]
         subprocess.run([*proxy_command, "-t"], check=True, env=env, timeout=10)
@@ -409,13 +455,23 @@ def run_localized_sso(
             with service(proxy_command, tls_port, root / "nginx.log", env):
                 compare_localized_sso(django_port, rust_port, tls_port, tls)
 
-            nginx_config(root, tls_port, django_port, rust_port, pilot=True, sso=True)
+            nginx_config(
+                root, tls_port, django_port, rust_port, pilot=True, base="remote-sso-start"
+            )
             with service(proxy_command, tls_port, root / "nginx.log", env):
                 for route in routes:
                     assert request(tls_port, route, tls=tls) == request(django_port, route)
                 assert not request(tls_port, SSO_START, tls=tls).django
 
-        nginx_config(root, tls_port, django_port, rust_port, pilot=True, localized=True, sso=True)
+        nginx_config(
+            root,
+            tls_port,
+            django_port,
+            rust_port,
+            pilot=True,
+            localized=True,
+            base="remote-sso-start",
+        )
         with (
             service(rust_command, rust_port, root / "rust.log", env),
             service(proxy_command, tls_port, root / "nginx.log", env),
@@ -425,6 +481,109 @@ def run_localized_sso(
                 assert direct.status == 501 and direct.fallback == "@zulip_django_remote_sso_start"
                 assert request(tls_port, route, tls=tls) == request(django_port, route)
         print("Localized REMOTE_USER rollback preserves Django routing")
+
+
+def compare_root_password_reset(
+    django_port: int, rust_port: int, tls_port: int, tls: ssl.SSLContext
+) -> None:
+    count = 0
+    for host, method, language, query in product(
+        ROOT_HOSTS,
+        ("GET", "HEAD"),
+        ("", "en-US,en;q=0.9", "fr", "pt-br"),
+        ("", "?next=%2F&next=%2Fa&flag"),
+    ):
+        route = RESET + query
+        headers = {"Host": host}
+        expected = request(django_port, route, language=language, method=method, extra=headers)
+        assert (expected.status, expected.body, expected.headers[0]) == (
+            302,
+            b"",
+            "/accounts/go/?next=%2Faccounts%2Fpassword%2Freset%2F",
+        ), expected
+        expected = replace(expected, django=False)
+        direct = request(
+            rust_port, RESET_INTERNAL + route, language=language, method=method, extra=headers
+        )
+        proxied = request(tls_port, route, language=language, method=method, extra=headers, tls=tls)
+        assert direct == proxied == expected, (method, route, expected, direct, proxied)
+        count += 2
+    fallbacks = (
+        (RESET, "GET", {"Host": HOST}),
+        (RESET, "POST", {"Host": ROOT_HOSTS[0]}),
+        (RESET, "GET", {"Host": ROOT_HOSTS[0], "Cookie": "django_language=fr"}),
+        (RESET, "HEAD", {"Host": ROOT_HOSTS[1], "Authorization": "fixture"}),
+        (RESET, "GET", {"Host": ROOT_HOSTS[0], "User-Agent": "ZulipElectron/5.0.0"}),
+        ("/fr" + RESET, "GET", {"Host": ROOT_HOSTS[0]}),
+        (RESET + "done/", "GET", {"Host": ROOT_HOSTS[0]}),
+        (RESET + "fixture/opaque-token/", "GET", {"Host": ROOT_HOSTS[0]}),
+        ("/%61ccounts/password/reset/", "GET", {"Host": ROOT_HOSTS[0]}),
+    )
+    for route, method, headers in fallbacks:
+        expected = request(django_port, route, method=method, extra=headers)
+        proxied = request(tls_port, route, method=method, extra=headers, tls=tls)
+        assert expected == proxied and proxied.django, (method, route, expected, proxied)
+        if route == RESET:
+            direct = request(rust_port, RESET_INTERNAL + route, method=method, extra=headers)
+            assert direct.status == 501 and direct.fallback == "@zulip_django_root_password_reset"
+    print(
+        f"root password reset: {count} HTTP/TLS comparisons and {len(fallbacks)} Django fallbacks"
+    )
+    report_redirect_timings(
+        django_port,
+        rust_port,
+        tls_port,
+        tls,
+        RESET,
+        RESET_INTERNAL + RESET,
+        headers={"Host": ROOT_HOSTS[0]},
+    )
+
+
+def run_root_password_reset(
+    root: Path, binary: Path, nginx: str, tls: ssl.SSLContext, env: dict[str, str]
+) -> None:
+    with django_server("root-password-reset", []) as django_port:
+        rust_port, tls_port = unused_port(), unused_port()
+        rust_command = [str(binary), f"127.0.0.1:{rust_port}"]
+        config = nginx_config(
+            root, tls_port, django_port, rust_port, pilot=True, base="root-password-reset"
+        )
+        proxy_command = [nginx, "-p", str(root), "-c", str(config)]
+        subprocess.run([*proxy_command, "-t"], check=True, env=env, timeout=10)
+        reset_env = {
+            **env,
+            "ZULIP_RUST_ROOT_PASSWORD_RESET_ORIGINS": ",".join(
+                f"https://{host}" for host in ROOT_HOSTS
+            ),
+        }
+        with service(rust_command, rust_port, root / "rust.log", reset_env):
+            with service(proxy_command, tls_port, root / "nginx.log", env):
+                compare_root_password_reset(django_port, rust_port, tls_port, tls)
+
+            nginx_config(root, tls_port, django_port, rust_port, pilot=False)
+            with service(proxy_command, tls_port, root / "nginx.log", env):
+                for host in ROOT_HOSTS:
+                    headers = {"Host": host}
+                    assert request(tls_port, RESET, tls=tls, extra=headers) == request(
+                        django_port, RESET, extra=headers
+                    )
+
+        nginx_config(root, tls_port, django_port, rust_port, pilot=True, base="root-password-reset")
+        with (
+            service(rust_command, rust_port, root / "rust.log", env),
+            service(proxy_command, tls_port, root / "nginx.log", env),
+        ):
+            for host in ROOT_HOSTS:
+                headers = {"Host": host}
+                direct = request(rust_port, RESET_INTERNAL + RESET, extra=headers)
+                assert (
+                    direct.status == 501 and direct.fallback == "@zulip_django_root_password_reset"
+                )
+                assert request(tls_port, RESET, tls=tls, extra=headers) == request(
+                    django_port, RESET, extra=headers
+                )
+        print("Root password reset rollback preserves Django routing")
 
 
 def run(root: Path, binary: Path, nginx: str, openssl: str) -> None:
@@ -492,6 +651,7 @@ def run(root: Path, binary: Path, nginx: str, openssl: str) -> None:
         assert response.status == 501 and response.fallback == "@zulip_django_deployment_redirect"
     print("Nginx rollback and a disabled Rust policy preserve Django routing")
     run_localized_sso(root, binary, nginx, tls, rust_env)
+    run_root_password_reset(root, binary, nginx, tls, rust_env)
 
 
 def main() -> None:
