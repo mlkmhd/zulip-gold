@@ -861,6 +861,34 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(UserProfile.objects.count(), original_count)
         self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
 
+    def test_post_email_allowed_subdomain(self) -> None:
+        self.realm.emails_restricted_to_domains = True
+        self.realm.disallow_disposable_email_addresses = True
+        self.realm.save(
+            update_fields=["emails_restricted_to_domains", "disallow_disposable_email_addresses"]
+        )
+        RealmDomain.objects.create(
+            realm=self.realm, domain="approved.example", allow_subdomains=True
+        )
+        payload = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "NewUser@Nested.Approved.Example",
+            "name": {"formatted": "New User"},
+            "active": True,
+        }
+
+        result = self.client_post(
+            "/scim/v2/Users", payload, content_type="application/json", **self.scim_headers()
+        )
+
+        self.assertEqual(result.status_code, 201)
+        user = UserProfile.objects.get(
+            realm=self.realm, delivery_email="NewUser@nested.approved.example"
+        )
+        self.assertEqual(user.role, UserProfile.ROLE_MEMBER)
+        self.assertFalse(user.has_usable_password())
+        self.assertEqual(orjson.loads(result.content), self.generate_user_schema(user))
+
     def test_post_to_try_creating_new_user_on_different_subdomain(self) -> None:
         # A payload for creating a new user with the specified details.
         payload = {

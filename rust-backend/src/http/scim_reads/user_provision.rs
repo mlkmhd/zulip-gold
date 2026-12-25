@@ -69,7 +69,7 @@ impl NewUser {
 }
 
 enum AddressCheck {
-    Allowed,
+    Allowed { restricted: bool },
     Declined,
     Rejected(&'static str),
     Conflict { active: bool },
@@ -117,11 +117,7 @@ async fn check_address(
         }
         return Ok(AddressCheck::Declined);
     }
-    Ok(if restricted {
-        AddressCheck::Declined
-    } else {
-        AddressCheck::Allowed
-    })
+    Ok(AddressCheck::Allowed { restricted })
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
@@ -186,8 +182,8 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     if is_cross_realm_bot(&email, bot_emails) {
         return fallback();
     }
-    match check_address(&tx, policy.realm_id, &email).await {
-        Ok(AddressCheck::Allowed) => (),
+    let restricted = match check_address(&tx, policy.realm_id, &email).await {
+        Ok(AddressCheck::Allowed { restricted }) => restricted,
         Ok(AddressCheck::Declined) => return fallback(),
         Ok(AddressCheck::Conflict { active }) if Locales::for_request(&parts.headers) == "en" => {
             if tx.rollback().await.is_err() {
@@ -208,13 +204,14 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
             );
         }
         Err(_) => return unavailable(),
-    }
+    };
     let (local, domain) = email.split_once('@').expect("validated SCIM email address");
     let normalized_email = format!("{local}@{}", domain.to_ascii_lowercase());
     let prepared = match user_create::prepare_scim(
         tx,
         policy.realm_id,
         (&normalized_email, &name),
+        restricted,
         &config.messages,
         &config.policy,
     )
