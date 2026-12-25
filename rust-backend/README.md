@@ -10055,6 +10055,11 @@ corresponding account lifecycle switch is enabled. It preserves either
 order and selects notification recipients using the account state at
 each step.
 
+With all three write switches enabled, PATCH can also change name, email,
+and account state in one transaction. The name must precede activation
+or follow deactivation. Use separate operations or a pathless replacement
+with the attributes in the intended order.
+
 Django handles duplicate addresses, unsupported profile-access settings,
 cross-realm bots, empty notification audiences, other address
 formats, and other mixed PATCH updates. To roll back, unset both of the email

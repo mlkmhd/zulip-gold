@@ -96,21 +96,14 @@ struct Change {
     name: Option<String>,
     active: Option<bool>,
     email: Option<String>,
-    active_first: bool,
-    email_before_name: bool,
+    patch_steps: Vec<Step>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Name,
     Email,
     SetActive,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum UserPatchOperations {
-    Single([Operation; 1]),
-    Pair([Operation; 2]),
 }
 
 impl Change {
@@ -119,181 +112,76 @@ impl Change {
         (raw.is_empty() || !name.is_empty()).then(|| name.to_owned())
     }
 
-    fn replace(path: &str, value: &Value) -> Option<Self> {
-        match path {
-            "name.formatted" => Some(Self {
-                name: Some(Self::name(value.as_str()?)?),
-                ..Self::default()
-            }),
-            "active" => Some(Self {
-                active: Some(value.as_bool()?),
-                ..Self::default()
-            }),
-            "userName" => {
+    fn push_replace(&mut self, path: &str, value: &Value) -> Option<()> {
+        let step = match path {
+            "name.formatted" if self.name.is_none() => {
+                self.name = Some(Self::name(value.as_str()?)?);
+                Step::Name
+            }
+            "active" if self.active.is_none() => {
+                self.active = Some(value.as_bool()?);
+                Step::SetActive
+            }
+            "userName" if self.email.is_none() => {
                 let email = value.as_str()?;
-                user_email::supported_address(email).then(|| Self {
-                    email: Some(email.to_owned()),
-                    ..Self::default()
-                })
-            }
-            _ => None,
-        }
-    }
-
-    fn parse(operation: &Operation) -> Option<Self> {
-        match operation {
-            Operation::WithPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
-                Self::replace(&operation.path, operation.value.as_ref()?)
-            }
-            Operation::WithoutPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
-                match operation.value.0.as_slice() {
-                    [(path, value)] => Self::replace(path, value),
-                    [(first_path, first), (second_path, second)] => Self::ordered_update(
-                        Self::replace(first_path, first)?,
-                        Self::replace(second_path, second)?,
-                    ),
-                    _ => None,
+                if !user_email::supported_address(email) {
+                    return None;
                 }
+                self.email = Some(email.to_owned());
+                Step::Email
             }
-            _ => None,
-        }
-    }
-
-    fn ordered_update(first: Self, second: Self) -> Option<Self> {
-        // Django saves each operation in order. A rename after activation
-        // or before deactivation needs the active-account notification path.
-        match (first, second) {
-            (
-                Self {
-                    name: Some(name),
-                    active: None,
-                    email: None,
-                    ..
-                },
-                Self {
-                    name: None,
-                    active: None,
-                    email: Some(email),
-                    ..
-                },
-            ) => Some(Self {
-                name: Some(name),
-                email: Some(email),
-                ..Self::default()
-            }),
-            (
-                Self {
-                    name: None,
-                    active: None,
-                    email: Some(email),
-                    ..
-                },
-                Self {
-                    name: Some(name),
-                    active: None,
-                    email: None,
-                    ..
-                },
-            ) => Some(Self {
-                name: Some(name),
-                email: Some(email),
-                email_before_name: true,
-                ..Self::default()
-            }),
-            (
-                Self {
-                    name: Some(name),
-                    active: None,
-                    email: None,
-                    ..
-                },
-                Self {
-                    name: None,
-                    active: Some(true),
-                    email: None,
-                    ..
-                },
-            ) => Some(Self {
-                name: Some(name),
-                active: Some(true),
-                ..Self::default()
-            }),
-            (
-                Self {
-                    name: None,
-                    active: Some(false),
-                    email: None,
-                    ..
-                },
-                Self {
-                    name: Some(name),
-                    active: None,
-                    email: None,
-                    ..
-                },
-            ) => Some(Self {
-                name: Some(name),
-                active: Some(false),
-                active_first: true,
-                ..Self::default()
-            }),
-            (
-                Self {
-                    email: Some(email),
-                    name: None,
-                    active: None,
-                    ..
-                },
-                Self {
-                    active: Some(active),
-                    name: None,
-                    email: None,
-                    ..
-                },
-            ) => Some(Self {
-                email: Some(email),
-                active: Some(active),
-                ..Self::default()
-            }),
-            (
-                Self {
-                    active: Some(active),
-                    name: None,
-                    email: None,
-                    ..
-                },
-                Self {
-                    email: Some(email),
-                    name: None,
-                    active: None,
-                    ..
-                },
-            ) => Some(Self {
-                email: Some(email),
-                active: Some(active),
-                active_first: true,
-                ..Self::default()
-            }),
-            _ => None,
-        }
+            _ => return None,
+        };
+        self.patch_steps.push(step);
+        Some(())
     }
 
     fn parse_patch(body: &[u8]) -> Option<Self> {
-        match parse_patch_operations(body)? {
-            UserPatchOperations::Single([operation]) => Self::parse(&operation),
-            UserPatchOperations::Pair([first, second]) => {
-                Self::ordered_update(Self::parse(&first)?, Self::parse(&second)?)
+        let operations: Vec<Operation> = parse_patch_operations(body)?;
+        if !(1..=3).contains(&operations.len()) {
+            return None;
+        }
+        let mut change = Self::default();
+        for operation in operations {
+            match operation {
+                Operation::WithPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
+                    change.push_replace(&operation.path, operation.value.as_ref()?)?;
+                }
+                Operation::WithoutPath(operation)
+                    if operation.op.eq_ignore_ascii_case("replace")
+                        && !operation.value.0.is_empty() =>
+                {
+                    for (path, value) in operation.value.0 {
+                        change.push_replace(&path, &value)?;
+                    }
+                }
+                _ => return None,
             }
         }
+
+        // Only stage renames on the inactive side of lifecycle changes.
+        if let (Some(active), Some(name_position), Some(active_position)) = (
+            change.active,
+            change
+                .patch_steps
+                .iter()
+                .position(|step| *step == Step::Name),
+            change
+                .patch_steps
+                .iter()
+                .position(|step| *step == Step::SetActive),
+        ) && (name_position < active_position) != active
+        {
+            return None;
+        }
+        Some(change)
     }
 
-    fn steps(&self) -> [Step; 3] {
-        if self.active_first {
-            [Step::SetActive, Step::Name, Step::Email]
-        } else if self.email_before_name {
-            [Step::Email, Step::Name, Step::SetActive]
+    fn steps(&self) -> &[Step] {
+        if self.patch_steps.is_empty() {
+            &[Step::Name, Step::Email, Step::SetActive]
         } else {
-            [Step::Name, Step::Email, Step::SetActive]
+            &self.patch_steps
         }
     }
 }
@@ -394,7 +282,7 @@ pub(super) async fn update(
     let mut invalidations = Vec::new();
     let mut events = Vec::new();
     let mut session_cleanup = None;
-    for step in change.steps() {
+    for (position, step) in change.steps().iter().enumerate() {
         match step {
             Step::Name => {
                 if let Some((name, cache)) = change.name.as_deref().zip(name_cache) {
@@ -405,7 +293,7 @@ pub(super) async fn update(
                     if unique_names {
                         return rollback(tx).await;
                     }
-                    if change.email_before_name || change.active_first && next_active.is_some() {
+                    if position != 0 {
                         profile = match lock_profile(&tx, &policy, id).await {
                             Ok(Some(profile)) => profile,
                             Ok(None) => return rollback(tx).await,
@@ -606,11 +494,11 @@ mod tests {
         let body = encode(&[rename.clone(), reactivate.clone()]);
         assert!(matches!(
             Change::parse_patch(&body),
-            Some(Change { name: Some(name), active: Some(true), active_first: false, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(true), .. }) if name == "New Name"
         ));
         assert!(matches!(
             Change::parse_patch(&encode(&[deactivate, rename.clone()])),
-            Some(Change { name: Some(name), active: Some(false), active_first: true, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(false), .. }) if name == "New Name"
         ));
         assert!(matches!(
             Change::parse_patch(&encode(std::slice::from_ref(&reactivate))),
@@ -645,11 +533,11 @@ mod tests {
         };
         assert!(matches!(
             parse(r#"{"name.formatted":"New Name","active":true}"#),
-            Some(Change { name: Some(name), active: Some(true), active_first: false, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(true), .. }) if name == "New Name"
         ));
         assert!(matches!(
             parse(r#"{"active":false,"name.formatted":"New Name"}"#),
-            Some(Change { name: Some(name), active: Some(false), active_first: true, .. }) if name == "New Name"
+            Some(Change { name: Some(name), active: Some(false), .. }) if name == "New Name"
         ));
         assert!(matches!(
             parse(r#"{"active":false}"#),
@@ -704,15 +592,17 @@ mod tests {
             br#"{"Operations":[{"op":"replace","value":{"userName":"new@example.test","name.formatted":"New Name"}}]}"#,
         )
         .unwrap();
-        assert!(matches!(
-            pathless.steps(),
-            [Step::Email, Step::Name, Step::SetActive]
-        ));
-        assert!(parse(&[
-            json!({"op":"replace","value":{"userName":"new@example.test","name.formatted":"New Name"}}),
-            json!({"op":"replace","path":"active","value":true}),
+        assert!(matches!(pathless.steps(), [Step::Email, Step::Name]));
+        let triple = parse(&[
+            json!({"op":"replace","path":"active","value":false}),
+            json!({"op":"replace","path":"userName","value":"new@example.test"}),
+            json!({"op":"replace","path":"name.formatted","value":"New Name"}),
         ])
-        .is_none());
+        .unwrap();
+        assert!(matches!(
+            triple.steps(),
+            [Step::SetActive, Step::Email, Step::Name]
+        ));
         for active in [false, true] {
             let activity = json!({"op":"replace","path":"active","value":active});
             for (operations, active_first) in [
@@ -728,10 +618,7 @@ mod tests {
         let pathless = Change::parse_patch(
             br#"{"Operations":[{"op":"replace","value":{"active":true,"userName":"new@example.test"}}]}"#,
         ).unwrap();
-        assert!(matches!(
-            pathless.steps(),
-            [Step::SetActive, Step::Name, Step::Email]
-        ));
+        assert!(matches!(pathless.steps(), [Step::SetActive, Step::Email]));
         for email in [
             "non ascii@éxample.test",
             "a..b@example.test",

@@ -1343,7 +1343,7 @@ class TestSCIMUser(SCIMTestCase):
             ],
         )
 
-    def test_patch_renames_in_order_with_delivery_email(self) -> None:
+    def test_patch_applies_email_name_and_reactivation_in_order(self) -> None:
         user = self.example_user("hamlet")
         do_deactivate_user(user, acting_user=None)
         last_audit_id = RealmAuditLog.objects.latest("id").id
@@ -1355,6 +1355,7 @@ class TestSCIMUser(SCIMTestCase):
                     "value": {
                         "userName": "hamlet_renamed@zulip.com",
                         "name.formatted": "Renamed Hamlet",
+                        "active": True,
                     },
                 }
             ],
@@ -1362,6 +1363,7 @@ class TestSCIMUser(SCIMTestCase):
         response = self.json_patch(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
         self.assertEqual(response.status_code, 200)
         user.refresh_from_db()
+        self.assertTrue(user.is_active)
         self.assertEqual(user.full_name, "Renamed Hamlet")
         self.assertEqual(user.delivery_email, "hamlet_renamed@zulip.com")
         self.assertEqual(
@@ -1370,7 +1372,11 @@ class TestSCIMUser(SCIMTestCase):
                 .order_by("id")
                 .values_list("event_type", flat=True)
             ),
-            [AuditLogEventType.USER_EMAIL_CHANGED, AuditLogEventType.USER_FULL_NAME_CHANGED],
+            [
+                AuditLogEventType.USER_EMAIL_CHANGED,
+                AuditLogEventType.USER_FULL_NAME_CHANGED,
+                AuditLogEventType.USER_REACTIVATED,
+            ],
         )
 
     def test_patch_reactivates_before_changing_delivery_email(self) -> None:
