@@ -1,9 +1,13 @@
 import os
-from unittest import mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock, skipUnless
 
+from django.core.management import call_command
 from django.test import Client
 
 from zerver.lib.test_classes import ZulipTestCase
+from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.lib.url_redirects import (
     API_DOCUMENTATION_REDIRECTS,
     LANDING_PAGE_REDIRECTS,
@@ -51,6 +55,76 @@ class PublicURLTest(ZulipTestCase):
                 m.assert_called_once()
                 self.assertIn(expected_tag, response.content.decode())
                 self.assertEqual(response.status_code, 200)
+
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_rust_localized_integration_pages(self) -> None:
+        paths = (
+            "/fr/integrations/",
+            "/fr/integrations/category/communication",
+            "/fr/integrations/github",
+        )
+        host = self.example_user("hamlet").realm.host
+        headers = {"User-Agent": "Mozilla/5.0", "Accept-Language": "en, de;q=0.5"}
+        accept_languages = dict.fromkeys(paths, headers["Accept-Language"])
+        accept_languages["/integrations/"] = "fr"
+        with TemporaryDirectory() as directory, self.settings(EXTERNAL_URI_SCHEME="https://"):
+            snapshot = Path(directory) / "pages.json"
+            call_command(
+                "export_rust_public_pages",
+                str(snapshot),
+                "zulip",
+                language=["fr"],
+                article=["/integrations/github"],
+                localized_integrations=True,
+            )
+            with rust_http_service({"ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT": str(snapshot)}) as port:
+                for path, accept_language in accept_languages.items():
+                    request_headers = {**headers, "Accept-Language": accept_language}
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(path=path, method=method):
+                            django = Client().generic(
+                                method, path, secure=True, headers={**request_headers, "Host": host}
+                            )
+                            self.assertEqual(django.status_code, 200)
+                            self.assertEqual(django.headers["Content-Language"], "fr")
+                            status, body, rust_headers, _ = request_test_http(
+                                port,
+                                method,
+                                host,
+                                request_headers,
+                                path,
+                                extra_response_headers=(
+                                    "Content-Security-Policy",
+                                    "Referrer-Policy",
+                                    "X-Accel-Redirect",
+                                    "X-Content-Type-Options",
+                                    "X-Frame-Options",
+                                ),
+                            )
+                            self.assertEqual(status, 200)
+                            self.assertEqual(body, django.content)
+                            for name, value in rust_headers.items():
+                                self.assertEqual(value, django.headers.get(name), name)
+
+                for path, request_headers in (
+                    ("/de/integrations/", headers),
+                    ("/fr/integrations/?category=communication", headers),
+                    ("/fr/integrations/gitlab", headers),
+                    (paths[0], {**headers, "Cookie": "sessionid=fixture"}),
+                ):
+                    with self.subTest(path=path, fallback=True):
+                        status, _, rust_headers, _ = request_test_http(
+                            port,
+                            "GET",
+                            host,
+                            request_headers,
+                            path,
+                            extra_response_headers=("X-Accel-Redirect",),
+                        )
+                        self.assertEqual(status, 501)
+                        self.assertEqual(
+                            rust_headers["X-Accel-Redirect"], "@zulip_django_public_pages"
+                        )
 
     def test_design_testing_pages(self) -> None:
         urls = {

@@ -143,6 +143,15 @@ pub async fn router_with_browser_redirects(
     let routes = ROOTS.into_iter().fold(routes, |router, root| {
         router.route(&format!("{root}{{article}}"), get(serve).fallback(fallback))
     });
+    let routes = [
+        "/{language}/integrations/",
+        "/{language}/integrations/category/{slug}",
+        "/{language}/integrations/{article}",
+    ]
+    .into_iter()
+    .fold(routes, |router, path| {
+        router.route(path, get(serve).fallback(fallback))
+    });
     let routes = routes.with_state(Arc::clone(&state));
     Ok(match browser_redirects {
         Some(browser) if state.pages.auth.is_some() => routes.merge(browser.route_layer(
@@ -180,12 +189,18 @@ impl PublicPages {
             let login = LOGIN.contains(&page.path.as_str());
             let auth_form = login || ACCOUNT_FORMS.contains(&page.path.as_str());
             let recovery_status = RECOVERY_STATUS.contains(&page.path.as_str());
+            let localized = localized_integration_language(&page.path);
             let vary = page.headers.get("vary").map(String::as_str);
-            let valid_vary = vary == Some("Accept-Language, Cookie")
-                || (auth_form && vary == Some("Cookie, Accept-Language"));
+            let valid_vary = if localized.is_some() {
+                vary == Some("Cookie")
+            } else {
+                vary == Some("Accept-Language, Cookie")
+                    || (auth_form && vary == Some("Cookie, Accept-Language"))
+            };
             if !(ROOTS.contains(&page.path.as_str())
                 || page.path.strip_prefix(CATEGORIES).is_some_and(valid_slug)
                 || valid_article(&page.path)
+                || localized == Some(&page.language)
                 || ((auth_form || recovery_status) && pages.auth.is_some()))
                 || page.html.matches(CSRF_FIELD).count()
                     != if login { 2 } else { usize::from(auth_form) }
@@ -263,14 +278,20 @@ impl PublicPages {
         {
             return None;
         }
-        let mut languages = headers.get_all(header::ACCEPT_LANGUAGE).iter();
-        let language = match languages.next() {
-            Some(value) => value.to_str().ok()?,
-            None => &self.default_language,
+        let language = match localized_integration_language(uri.path()) {
+            Some(language) => language,
+            None => {
+                let mut languages = headers.get_all(header::ACCEPT_LANGUAGE).iter();
+                let first = languages.next();
+                if languages.next().is_some() {
+                    return None;
+                }
+                match first {
+                    Some(value) => value.to_str().ok()?,
+                    None => &self.default_language,
+                }
+            }
         };
-        if languages.next().is_some() {
-            return None;
-        }
         let variants = self
             .pages
             .get(uri.path_and_query()?.as_str())?
@@ -346,6 +367,19 @@ fn valid_article(path: &str) -> bool {
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         })
     })
+}
+
+fn localized_integration_language(path: &str) -> Option<&str> {
+    let (language, _) = path.strip_prefix('/')?.split_once('/')?;
+    let integration_path = path.get(language.len() + 1..)?;
+    (valid_slug(language)
+        && integration_path.starts_with("/integrations/")
+        && (integration_path == "/integrations/"
+            || integration_path
+                .strip_prefix(CATEGORIES)
+                .is_some_and(valid_slug)
+            || valid_article(integration_path)))
+    .then_some(language)
 }
 
 async fn serve(State(state): State<Arc<StateData>>, uri: Uri, headers: HeaderMap) -> Response {

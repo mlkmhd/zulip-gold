@@ -50,12 +50,14 @@ CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"
 
 
 def render_page(host: str, language: str, path: str, platform: str) -> dict[str, object]:
+    localized = path.startswith(f"/{language}/integrations/")
     headers = {"Host": host, "Accept-Language": language}
     user_agent = PLATFORMS[platform]
     if user_agent is not None:
         headers["User-Agent"] = user_agent
     response = Client().get(path, secure=True, headers=headers)
-    repeat = Client().get(path, secure=True, headers=headers)
+    repeat_headers = {**headers, "Accept-Language": "*"} if localized else headers
+    repeat = Client().get(path, secure=True, headers=repeat_headers)
     head = Client().head(path, secure=True, headers=headers)
     is_auth_page = path in AUTH_PATHS
     dynamic_headers = {"content-length"}
@@ -69,9 +71,12 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
         auth_page_content(head, path)
     stable_headers = response_headers(response)
     vary = response.headers.get("Vary")
-    valid_vary = vary == "Accept-Language, Cookie" or (
-        is_auth_page and vary == "Cookie, Accept-Language"
-    )
+    if localized:
+        valid_vary = vary == "Cookie"
+    else:
+        valid_vary = vary == "Accept-Language, Cookie" or (
+            is_auth_page and vary == "Cookie, Accept-Language"
+        )
     if (
         response.status_code != 200
         or repeat.status_code != 200
@@ -156,6 +161,11 @@ class Command(ZulipBaseCommand):
             "--article", action="append", help="Public article path to export (repeatable)"
         )
         parser.add_argument(
+            "--localized-integrations",
+            action="store_true",
+            help="Also export integration URLs with language prefixes",
+        )
+        parser.add_argument(
             "--auth-pages", action="store_true", help="Include anonymous login and signup forms"
         )
 
@@ -229,6 +239,9 @@ class Command(ZulipBaseCommand):
         default_language = default.headers.get("Content-Language")
         if default.status_code != 200 or default.cookies or default_language is None:
             raise CommandError("Unable to resolve the default anonymous language")
+        localized_paths = []
+        if options["localized_integrations"]:
+            localized_paths = [path for path in paths if path.startswith("/integrations/")]
         snapshot = orjson.dumps(
             {
                 "format": 1,
@@ -241,7 +254,7 @@ class Command(ZulipBaseCommand):
                 "pages": [
                     render_page(origin.netloc, language, path, platform)
                     for language in languages
-                    for path in paths
+                    for path in [*paths, *(f"/{language}{page}" for page in localized_paths)]
                     for platform in PLATFORMS
                 ],
             },

@@ -132,6 +132,7 @@
 [تغییر نام و عضویت در یک درخواست PUT گروه SCIM](README.md#stage-scim-group-replacement)،
 [صفحات عمومی مستندات](README.md#stage-anonymous-documentation-pages)،
 [صفحه‌های منفرد API، سیاست‌ها و ادغام](README.md#stage-individual-documentation-articles)،
+[صفحه‌های ادغام با پیشوند زبان](README.md#stage-localized-integration-pages)،
 [دریافت گزارش‌های سیاست امنیت محتوا از مرورگر](README.md#stage-browser-csp-reports)،
 [بررسی آمادگی سرویس در `/health`](README.md#stage-the-deployment-readiness-route)،
 [تغییرمسیر نشانی‌های قدیمی مستندات و ادغام‌ها](README.md#stage-legacy-documentation-redirects) و
@@ -2310,6 +2311,10 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   میانهٔ کاتالوگ در Django درون فرایند ۹٫۰۶۷، در Rust با HTTP محلی
   ۰٫۸۲۷ و از nginx روی TLS محلی ۶٫۵۹۴ میلی‌ثانیه بود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-anonymous-documentation-pages)
+- مسیرهای ادغام دارای پیشوند زبان از خروجی همان زبان برای کاتالوگ،
+  دسته‌ها و مقاله‌های منتخب استفاده می‌کنند. زبان نشانی بر هدر زبان
+  اولویت دارد. فعال‌سازی این مسیرها includeهای جداگانهٔ nginx دارد.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-localized-integration-pages)
 
 ## غیرفعال‌سازی حساب SCIM
 

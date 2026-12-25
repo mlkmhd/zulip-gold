@@ -10082,6 +10082,28 @@ Rust serves the exported anonymous variants. Unexported articles,
 customized requests and authenticated visits go to Django. Remove both
 `public-articles` includes to roll back.
 
+### Stage localized integration pages
+
+Pass `--localized-integrations` to `export_rust_public_pages` to include URLs
+such as `/fr/integrations/` and `/fr/integrations/category/communication` for
+each exported language. An integration article selected with `--article` is
+also exported with a prefix. The prefix selects the language for these pages.
+
+Enable `localized-integrations-map.conf` and
+`localized-integrations-routes.conf` alongside the public pages includes.
+Use the snapshot's organization host in the map. Rust serves anonymous GET
+and HEAD requests for exported pages. Unexported URLs, queries and requests
+with cookies or authorization go to Django. Remove both localized includes
+to roll back.
+
+On a provisioned Zulip development checkout, compare the listener responses
+with Django on the same PostgreSQL test database.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+    ./tools/test-backend zerver.tests.test_urls.PublicURLTest.test_rust_localized_integration_pages
+```
+
 ### Stage legacy documentation redirects
 
 Django and Rust share `zerver/lib/documentation_redirects.json` for the
