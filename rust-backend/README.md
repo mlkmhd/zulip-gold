@@ -10985,6 +10985,33 @@ ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
     ./tools/test-backend zerver.tests.test_urls.PublicURLTest.test_rust_localized_login_and_signup_pages
 ```
 
+### Stage anonymous organization creation forms
+
+On an HTTPS deployment with open organization creation and password login,
+add `--organization-creation` to `export_rust_public_pages` alongside
+`--auth-pages`. The snapshot includes `/new/` and, when the demo deadline
+is configured, `/new/demo/`. Both forms are exported with and without
+the prefixes for the selected languages.
+
+Load the snapshot with `ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT` and include
+`creation-pages-map.conf` and `creation-pages-routes.conf` alongside the
+public pages includes. Match the HTTPS organization host and language codes
+in nginx. The listener serves anonymous GET and HEAD requests with an
+exact `Accept-Language` for an exported variant. On a prefixed URL the
+header must match the prefix, because Django uses the header to set the
+new organization's initial language.
+
+Rust checks the organization's revision and the root organization's
+availability state, and issues a fresh CSRF cookie and matching form token.
+Django handles submissions, CAPTCHA validation, email confirmation, and
+other request variants. Re-export and restart the listener when the
+organization or deployment settings change. Remove both nginx includes
+to return these forms to Django.
+
+To compare the rendered forms and exercise Django's CSRF middleware, set
+`ZULIP_RUST_HTTP_BIN` to a local listener build and run
+`tools/test-backend --include-transaction-tests zerver.tests.test_rust_creation_pages`.
+
 ### Stage anonymous account recovery pages
 
 The same export and nginx includes cover the anonymous password reset

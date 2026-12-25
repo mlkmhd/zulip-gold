@@ -18,6 +18,7 @@ from zerver.lib.integrations import CATEGORIES
 from zerver.lib.management import ZulipBaseCommand
 from zerver.lib.subdomains import get_subdomain_from_hostname
 from zerver.models import Realm
+from zproject.backends import password_auth_enabled
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as TestHttpResponse
@@ -40,6 +41,7 @@ RECOVERY_FORM_PATHS = ("/accounts/password/reset/", "/accounts/find/", "/account
 AUTH_PATHS = (*ENTRY_PATHS, *RECOVERY_FORM_PATHS)
 RECOVERY_STATUS_PATHS = ("/accounts/password/reset/done/", "/accounts/password/done/")
 RECOVERY_PATHS = (*RECOVERY_FORM_PATHS, *RECOVERY_STATUS_PATHS)
+CREATION_PATHS = ("/new/", "/new/demo/")
 ARTICLE_PATH = re.compile(r"/(?:api|policies|integrations)/[A-Za-z0-9_-]{1,100}")
 CSRF_SLOT = b' name="csrfmiddlewaretoken" value="{{ZULIP_CSRF_TOKEN}}"'
 CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"')
@@ -51,17 +53,23 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
         unprefixed_path.startswith("/integrations/")
         or unprefixed_path in RECOVERY_PATHS
         or unprefixed_path in ENTRY_PATHS
+        or unprefixed_path in CREATION_PATHS
     )
     headers = {"Host": host, "Accept-Language": language}
     user_agent = PLATFORMS[platform]
     if user_agent is not None:
         headers["User-Agent"] = user_agent
     response = Client().get(path, secure=True, headers=headers)
-    repeat_headers = {**headers, "Accept-Language": "*"} if localized else headers
+    # Creation forms also use Accept-Language to initialize the organization's language.
+    repeat_headers = (
+        {**headers, "Accept-Language": "*"}
+        if localized and unprefixed_path not in CREATION_PATHS
+        else headers
+    )
     repeat = Client().get(path, secure=True, headers=repeat_headers)
     head = Client().head(path, secure=True, headers=headers)
     base_path = unprefixed_path if localized else path
-    is_auth_page = base_path in AUTH_PATHS
+    is_auth_page = base_path in (*AUTH_PATHS, *CREATION_PATHS)
     dynamic_headers = {"content-length"}
     if base_path in LOGIN_PATHS:
         dynamic_headers.add("expires")
@@ -180,6 +188,11 @@ class Command(ZulipBaseCommand):
             action="store_true",
             help="Also export anonymous login and signup forms with language prefixes",
         )
+        parser.add_argument(
+            "--organization-creation",
+            action="store_true",
+            help="Include open organization and demo creation forms with and without language prefixes",
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
@@ -195,6 +208,8 @@ class Command(ZulipBaseCommand):
             raise CommandError("Localized recovery pages require --auth-pages")
         if options["localized_login_and_signup"] and not options["auth_pages"]:
             raise CommandError("Localized login and signup pages require --auth-pages")
+        if options["organization_creation"] and not options["auth_pages"]:
+            raise CommandError("Organization creation forms require --auth-pages")
         languages = list(dict.fromkeys(requested_languages or [settings.LANGUAGE_CODE]))
         realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
         if realm is None:
@@ -221,6 +236,9 @@ class Command(ZulipBaseCommand):
             raise CommandError("Each article requires a public API, policy or integration path")
         paths.extend(articles)
         auth = {}
+        creation_paths: list[str] = []
+        root_realm = Realm.objects.filter(string_id=Realm.SUBDOMAIN_FOR_ROOT_DOMAIN)
+        creation_root_realm_exists = None
         if options["auth_pages"]:
             name = settings.CSRF_COOKIE_NAME
             if (
@@ -251,6 +269,16 @@ class Command(ZulipBaseCommand):
                 }
             }
             paths.extend((*AUTH_PATHS, *RECOVERY_STATUS_PATHS))
+        if options["organization_creation"]:
+            if not settings.OPEN_REALM_CREATION or not password_auth_enabled():
+                raise CommandError(
+                    "Organization creation forms require open password-based creation"
+                )
+            creation_paths.append("/new/")
+            if settings.DEMO_ORG_DEADLINE_DAYS is not None:
+                creation_paths.append("/new/demo/")
+            paths.extend(creation_paths)
+            creation_root_realm_exists = root_realm.exists()
         default = Client().get("/api/", secure=True, headers={"Host": origin.netloc})
         default_language = default.headers.get("Content-Language")
         if default.status_code != 200 or default.cookies or default_language is None:
@@ -262,6 +290,7 @@ class Command(ZulipBaseCommand):
             localized_paths.extend(RECOVERY_PATHS)
         if options["localized_login_and_signup"]:
             localized_paths.extend(ENTRY_PATHS)
+        localized_paths.extend(creation_paths)
         snapshot = orjson.dumps(
             {
                 "format": 1,
@@ -270,6 +299,11 @@ class Command(ZulipBaseCommand):
                 "realm_uuid": str(realm.uuid),
                 "subdomain": realm.string_id,
                 "default_language": default_language,
+                **(
+                    {"creation_root_realm_exists": creation_root_realm_exists}
+                    if creation_root_realm_exists is not None
+                    else {}
+                ),
                 **auth,
                 "pages": [
                     render_page(origin.netloc, language, path, platform)
@@ -280,6 +314,11 @@ class Command(ZulipBaseCommand):
             },
             option=orjson.OPT_APPEND_NEWLINE,
         )
+        if (
+            creation_root_realm_exists is not None
+            and root_realm.exists() != creation_root_realm_exists
+        ):
+            raise CommandError("The root organization changed while exporting creation forms")
         if len(snapshot) > MAX_SNAPSHOT_BYTES:
             raise CommandError("The page snapshot is too large; export fewer languages or articles")
 

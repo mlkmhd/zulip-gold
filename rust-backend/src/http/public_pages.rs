@@ -30,6 +30,7 @@ const ROOTS: [&str; 3] = ["/api/", "/policies/", "/integrations/"];
 const CATEGORIES: &str = "/integrations/category/";
 const LOGIN: [&str; 2] = ["/login/", "/accounts/login/"];
 const ACCOUNT_FORMS: [&str; 2] = ["/register/", "/accounts/home/"];
+const CREATION_FORMS: [&str; 2] = ["/new/", "/new/demo/"];
 const RECOVERY_FORMS: [&str; 3] = [
     "/accounts/password/reset/",
     "/accounts/find/",
@@ -49,6 +50,7 @@ struct Snapshot {
     default_language: String,
     pages: Vec<ExportedPage>,
     auth: Option<AuthSettings>,
+    creation_root_realm_exists: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +78,7 @@ struct Page {
     auth_form: bool,
     login: bool,
     requires_realm_revision: bool,
+    creation: bool,
 }
 
 struct PublicPages {
@@ -86,6 +89,7 @@ struct PublicPages {
     default_language: String,
     pages: HashMap<String, HashMap<String, Variants>>,
     auth: Option<AuthSettings>,
+    creation_root_realm_exists: Option<bool>,
 }
 
 #[derive(Default)]
@@ -130,6 +134,7 @@ pub async fn router_with_browser_redirects(
     });
     let mut paths = ROOTS.to_vec();
     paths.extend(ACCOUNT_FORMS);
+    paths.extend(CREATION_FORMS);
     paths.extend(RECOVERY_FORMS);
     paths.extend(RECOVERY_STATUS);
     if browser_redirects.is_none() {
@@ -155,6 +160,7 @@ pub async fn router_with_browser_redirects(
         router.route(path, get(serve).fallback(fallback))
     });
     let mut localized_forms = ACCOUNT_FORMS.to_vec();
+    localized_forms.extend(CREATION_FORMS);
     localized_forms.extend(RECOVERY_FORMS);
     localized_forms.extend(RECOVERY_STATUS);
     if browser_redirects.is_none() {
@@ -198,13 +204,17 @@ impl PublicPages {
             default_language: snapshot.default_language,
             pages: HashMap::new(),
             auth: snapshot.auth,
+            creation_root_realm_exists: snapshot.creation_root_realm_exists,
         };
         for page in snapshot.pages {
             let localized = localized_page_path(&page.path);
             let path = localized.map(|(_, path)| path).unwrap_or(&page.path);
             let login = LOGIN.contains(&path);
-            let auth_form =
-                login || ACCOUNT_FORMS.contains(&path) || RECOVERY_FORMS.contains(&path);
+            let creation = CREATION_FORMS.contains(&path);
+            let auth_form = login
+                || ACCOUNT_FORMS.contains(&path)
+                || RECOVERY_FORMS.contains(&path)
+                || creation;
             let requires_realm_revision = auth_form || RECOVERY_STATUS.contains(&path);
             let vary = page.headers.get("vary").map(String::as_str);
             let valid_vary = if localized.is_some() {
@@ -218,6 +228,7 @@ impl PublicPages {
                 || valid_article(path)
                 || (requires_realm_revision && pages.auth.is_some()))
                 || localized.is_some_and(|(language, _)| language != page.language)
+                || (creation && pages.creation_root_realm_exists.is_none())
                 || page.html.matches(CSRF_FIELD).count()
                     != if login { 2 } else { usize::from(auth_form) }
                 || !valid_slug(&page.language)
@@ -270,6 +281,7 @@ impl PublicPages {
                     auth_form,
                     login,
                     requires_realm_revision,
+                    creation,
                 })
                 .is_some()
             {
@@ -296,7 +308,9 @@ impl PublicPages {
         {
             return None;
         }
-        let language = match localized_page_path(uri.path()) {
+        let localized = localized_page_path(uri.path());
+        let path = localized.map_or(uri.path(), |(_, path)| path);
+        let language = match localized {
             Some((language, _)) => language,
             None => {
                 let mut languages = headers.get_all(header::ACCEPT_LANGUAGE).iter();
@@ -310,6 +324,14 @@ impl PublicPages {
                 }
             }
         };
+        if CREATION_FORMS.contains(&path) {
+            let mut accept = headers.get_all(header::ACCEPT_LANGUAGE).iter();
+            if accept.next().and_then(|value| value.to_str().ok()) != Some(language)
+                || accept.next().is_some()
+            {
+                return None;
+            }
+        }
         let variants = self
             .pages
             .get(uri.path_and_query()?.as_str())?
@@ -401,6 +423,7 @@ fn localized_page_path(path: &str) -> Option<(&str, &str)> {
         && (is_integration
             || LOGIN.contains(&unprefixed)
             || ACCOUNT_FORMS.contains(&unprefixed)
+            || CREATION_FORMS.contains(&unprefixed)
             || RECOVERY_FORMS.contains(&unprefixed)
             || RECOVERY_STATUS.contains(&unprefixed)))
     .then_some((language, unprefixed))
@@ -444,12 +467,16 @@ async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<
     db.query_opt(
         "SELECT 1 FROM zulip.zerver_realm
          WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated
-               AND ($4::text IS NULL OR xmin::text = $4)",
+               AND ($4::text IS NULL OR xmin::text = $4)
+               AND ($5::boolean IS NULL OR $5 = (
+                   SELECT EXISTS(SELECT 1 FROM zulip.zerver_realm WHERE string_id = '')
+               ))",
         &[
             &pages.realm_id,
             &pages.realm_uuid,
             &pages.subdomain,
             &revision,
+            &pages.creation_root_realm_exists.filter(|_| page.creation),
         ],
     )
     .await

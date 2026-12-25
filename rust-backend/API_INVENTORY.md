@@ -2217,6 +2217,13 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   Django پاسخ درخواست‌های خارج از این تنظیمات را می‌دهد.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-native-organization-selector-submissions)
 
+## فرم‌های ساخت سازمان عادی و آزمایشی
+
+- Rust نسخه‌های صادرشدهٔ `GET` و `HEAD` را روی `/new/` و
+  `/new/demo/`، با و بدون پیشوند زبان، همراه کوکی و توکن CSRF پاسخ
+  می‌دهد. Django ارسال فرم و ایجاد سازمان را انجام می‌دهد.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-anonymous-organization-creation-forms)
+
 ## آغاز ورود با REMOTE_USER در Rust
 
 - Rust درخواست ناشناس `GET` و `HEAD` روی `/accounts/login/start/sso/`
