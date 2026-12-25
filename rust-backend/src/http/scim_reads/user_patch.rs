@@ -15,11 +15,12 @@ use super::{
     group_write::lock_realm,
     missing_update_response,
     patch::{Operation, parse_patch_operations},
-    read_user, respond, scim_error, user_email, user_role_name,
+    read_user, respond, scim_error, user_email, user_role, user_role_name,
 };
 use crate::draft_text::is_python_whitespace;
 use crate::http::{
     password_api_key::standard_email,
+    user_create_profile::AccountRole,
     user_deactivate,
     user_name_write::{supported_name, write_name},
     user_reactivate,
@@ -226,19 +227,24 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let (mut change, put_email) = if parts.method == Method::PUT {
+    let (mut change, put_email, put_name) = if parts.method == Method::PUT {
         let Some(document) = Put::parse(&body, id) else {
             return fallback();
         };
         let Some(change) = document.change(policy.name_formatted) else {
             return fallback();
         };
-        (change, Some(document.user_name))
+        let put_name = document
+            .name
+            .as_ref()
+            .filter(|_| change.role.is_some())
+            .map(|name| name.format(policy.name_formatted).into_owned());
+        (change, Some(document.user_name), put_name)
     } else {
         let Some(change) = Change::parse_patch(&body) else {
             return fallback();
         };
-        (change, None)
+        (change, None, None)
     };
     let deactivation = state
         .users
@@ -252,7 +258,7 @@ pub(super) async fn update(
         Some(false) => deactivation.map(|(config, _)| &config.cache),
         _ => None,
     };
-    if (change.name.is_some() && name_cache.is_none())
+    if (change.role.is_none() && change.name.is_some() && name_cache.is_none())
         || (change.email.is_some() && email_writes.is_none())
         || (change.name.is_none()
             && change.email.is_none()
@@ -286,13 +292,67 @@ pub(super) async fn update(
         }
         Err(_) => return unavailable(),
     };
-    if let Some(role) = change.role.as_deref() {
-        let Ok(current) = profile.try_get("role") else {
+    let Ok(active) = profile.try_get::<_, bool>("is_active") else {
+        return unavailable();
+    };
+    let mut invalidations = Vec::new();
+    let mut events = Vec::new();
+    let Ok(current_role) = profile.try_get("role") else {
+        return unavailable();
+    };
+    if let Some(role) = change
+        .role
+        .as_deref()
+        .filter(|role| user_role_name(current_role) != Some(*role))
+    {
+        let next = match role {
+            "owner" => AccountRole::Owner,
+            "administrator" => AccountRole::Administrator,
+            "moderator" => AccountRole::Moderator,
+            _ => return rollback(tx).await,
+        };
+        let Some(cache) = state
+            .users
+            .role_cache
+            .as_ref()
+            .filter(|_| policy.user_role_changes)
+        else {
+            return rollback(tx).await;
+        };
+        let (Ok(current_email), Ok(current_name)) = (
+            profile.try_get::<_, &str>("delivery_email"),
+            profile.try_get::<_, &str>("full_name"),
+        ) else {
             return unavailable();
         };
-        if user_role_name(current) != Some(role) {
+        if active
+            || change.active == Some(true)
+            || !change.patch_steps.is_empty()
+            || change.email.is_some()
+            || put_email
+                .as_deref()
+                .is_some_and(|email| email != current_email)
+            || put_name
+                .as_deref()
+                .is_some_and(|name| !name.is_empty() && name != current_name)
+        {
             return rollback(tx).await;
         }
+        match user_role::change_inactive_role(&tx, policy.realm_id, &profile, next).await {
+            Ok(Some(update)) => {
+                invalidations.push((cache, update.cache));
+                events.extend(update.events);
+                change.name = None;
+            }
+            Ok(None) => return rollback(tx).await,
+            Err(error) => {
+                eprintln!("SCIM role change failed for user {id}: {error}");
+                return unavailable();
+            }
+        }
+    }
+    if change.name.is_some() && name_cache.is_none() {
+        return rollback(tx).await;
     }
     if let Some(email) = put_email {
         let Ok(current) = profile.try_get::<_, &str>("delivery_email") else {
@@ -307,15 +367,10 @@ pub(super) async fn update(
             change.email = Some(email);
         }
     }
-    let Ok(active) = profile.try_get::<_, bool>("is_active") else {
-        return unavailable();
-    };
     let next_active = change.active.filter(|next| *next != active);
     if next_active.is_some() && lifecycle_cache.is_none() {
         return rollback(tx).await;
     }
-    let mut invalidations = Vec::new();
-    let mut events = Vec::new();
     let mut session_cleanup = None;
     for (position, step) in change.steps().iter().enumerate() {
         match step {

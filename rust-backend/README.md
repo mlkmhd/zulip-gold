@@ -10220,6 +10220,30 @@ inside the transaction and uses the same writers, audit, cache cleanup
 and events as the corresponding PATCH. Django handles username changes,
 additional fields and unsupported accounts.
 
+### Stage SCIM role changes for inactive accounts
+
+Re-export the SCIM read policy with `--user-role-changes` and configure
+`ZULIP_RUST_SCIM_USER_ROLE_CACHE_MANIFEST` with the user profile cache
+manifest. Keep the SCIM PATCH map and routes and the shared SCIM reads
+includes. The export requires billing and the notification bouncer to be
+disabled. Configure the Tornado RabbitMQ routes as for the other SCIM
+writes.
+
+Rust handles standalone role changes among moderator, administrator and
+owner for inactive human accounts in organizations with a public user
+directory. It accepts a role replacement through PATCH or a PUT that
+keeps the account inactive and preserves its name and delivery email.
+Rust swaps the direct system role membership, records the role and
+membership audits, invalidates the profile and role caches, and
+publishes the events in Django's order. Changes that may affect private
+channel visibility and other role changes use Django.
+
+Re-export without `--user-role-changes` to route role changes to Django
+for a running listener. Remove the role cache setting before restarting
+with a policy that omits the flag.
+If no other SCIM user update uses Rust, remove the SCIM PATCH map and
+routes as well.
+
 ### Stage the SCIM user DELETE response
 
 With staged reads enabled, the SCIM read includes also route an empty

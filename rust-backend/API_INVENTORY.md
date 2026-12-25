@@ -127,6 +127,7 @@
 [فعال‌سازی دوبارهٔ حساب SCIM](README.md#stage-scim-user-reactivation)،
 [غیرفعال‌سازی حساب SCIM](README.md#stage-scim-user-deactivation)،
 [تغییر وضعیت حساب SCIM با PUT](README.md#stage-scim-active-updates-with-put)،
+[تغییر نقش حساب غیرفعال در SCIM](README.md#stage-scim-role-changes-for-inactive-accounts)،
 [تغییر مستقیم ایمیل کاربر در SCIM](README.md#stage-scim-delivery-email-changes)،
 [ثبت ایمیل و ممیزی تغییر آن در SCIM و تأیید ایمیل](README.md#stage-delivery-email-writes)،
 [ثبت عضویت و ممیزی هنگام تغییر نقش کاربر](README.md#stage-role-membership-and-audit-writes)،

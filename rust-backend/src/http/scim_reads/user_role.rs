@@ -1,0 +1,123 @@
+use serde_json::{Value, json};
+use tokio_postgres::{Error, Row, Transaction};
+
+use crate::http::{
+    user_create_profile::AccountRole, user_reactivate::role_count_for_realm,
+    user_settings_write::UserCache,
+};
+
+use super::group_write::active_recipients;
+
+pub(super) struct Update {
+    pub cache: UserCache,
+    pub events: Vec<(Vec<i32>, Value)>,
+}
+
+pub(super) async fn change_inactive_role(
+    tx: &Transaction<'_>,
+    realm: i32,
+    profile: &Row,
+    next: AccountRole,
+) -> Result<Option<Update>, Error> {
+    let user: i32 = profile.try_get("id")?;
+    let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
+        return Ok(None);
+    };
+    let elevated = |role: AccountRole| role.is_admin() || role == AccountRole::Moderator;
+    if !elevated(current)
+        || !elevated(next)
+        || profile.try_get::<_, bool>("is_active")?
+        || !profile.try_get::<_, bool>("public_profiles")?
+    {
+        return Ok(None);
+    }
+    let Some(groups) = tx.query_opt(
+        "SELECT old_group.usergroup_ptr_id AS old_group, new_group.usergroup_ptr_id AS new_group,
+                r.workplace_users_group_id, workplace.name AS workplace_role
+         FROM zulip.zerver_realm r
+         JOIN zulip.zerver_namedusergroup old_group ON old_group.realm_id=r.id
+             AND old_group.is_system_group AND old_group.name=$3
+         JOIN zulip.zerver_namedusergroup new_group ON new_group.realm_id=r.id
+             AND new_group.is_system_group AND new_group.name=$4
+         LEFT JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
+             AND workplace.realm_id=r.id AND workplace.is_system_group
+         WHERE r.id=$1
+           AND EXISTS (SELECT 1 FROM zulip.zerver_usergroupmembership
+               WHERE user_profile_id=$2 AND user_group_id=old_group.usergroup_ptr_id)
+           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_usergroupmembership
+               WHERE user_profile_id=$2 AND user_group_id=new_group.usergroup_ptr_id)
+           AND ($5 OR NOT EXISTS (
+               SELECT 1 FROM zulip.zerver_stream s WHERE s.realm_id=r.id
+                 AND s.invite_only AND NOT s.is_web_public AND NOT s.deactivated
+                 AND NOT EXISTS (SELECT 1 FROM zulip.zerver_subscription sub
+                     WHERE sub.user_profile_id=$2 AND sub.recipient_id=s.recipient_id AND sub.active)))",
+        &[&realm, &user, &current.primary_group(), &next.primary_group(), &(current.is_admin() == next.is_admin())],
+    ).await? else {
+        return Ok(None);
+    };
+    let recipients = active_recipients(tx, realm).await?;
+    if recipients.is_empty() {
+        return Ok(None);
+    }
+    let old_group: i64 = groups.try_get("old_group")?;
+    let new_group: i64 = groups.try_get("new_group")?;
+    tx.execute(
+        "UPDATE zulip.zerver_userprofile SET role=$3 WHERE id=$1 AND realm_id=$2",
+        &[&user, &realm, &next.id()],
+    )
+    .await?;
+    tx.execute(
+        "DELETE FROM zulip.zerver_usergroupmembership WHERE user_profile_id=$1 AND user_group_id=$2",
+        &[&user, &old_group],
+    ).await?;
+    tx.execute(
+        "INSERT INTO zulip.zerver_usergroupmembership (user_profile_id, user_group_id) VALUES ($1, $2)",
+        &[&user, &new_group],
+    ).await?;
+    let counts = role_count_for_realm(tx, realm, &groups).await?;
+    let audit = json!({"1":current.id(),"2":next.id(),"10":counts}).to_string();
+    tx.execute(
+        "INSERT INTO zulip.zerver_realmauditlog
+            (realm_id, modified_user_id, event_type, event_time, extra_data, backfilled)
+         VALUES ($1, $2, 105, clock_timestamp(), $3::text::jsonb, false)",
+        &[&realm, &user, &audit],
+    )
+    .await?;
+    tx.execute(
+        "WITH event AS MATERIALIZED (SELECT clock_timestamp() AS timestamp)
+         INSERT INTO zulip.zerver_realmauditlog
+             (realm_id, modified_user_id, modified_user_group_id, event_type, event_time, extra_data, backfilled)
+         SELECT $1, $2, membership.group_id, membership.event_type, event.timestamp, '{}'::jsonb, false
+         FROM (VALUES ($3::bigint, 704, 1), ($4::bigint, 703, 2)) membership(group_id, event_type, position)
+         CROSS JOIN event ORDER BY position",
+        &[&realm, &user, &old_group, &new_group],
+    ).await?;
+    let mut keys = UserCache::profile_keys(
+        user,
+        realm,
+        profile.try_get("email")?,
+        profile.try_get("delivery_email")?,
+        profile.try_get("api_key")?,
+    );
+    keys.extend([
+        format!("realm_user_dicts:{realm}"),
+        format!("active_non_guest_user_ids:{realm}"),
+        format!("active_guest_user_ids:{realm}"),
+    ]);
+    let cache = UserCache::from_keys(keys);
+    let events = vec![
+        (
+            recipients.clone(),
+            json!({"type":"realm_user","op":"update","person":{"user_id":user,"role":next.id()}}),
+        ),
+        (
+            recipients.clone(),
+            json!({"type":"user_group","op":"remove_members","group_id":old_group,"user_ids":[user]}),
+        ),
+        (
+            recipients,
+            json!({"type":"user_group","op":"add_members","group_id":new_group,"user_ids":[user]}),
+        ),
+    ];
+    Ok(Some(Update { cache, events }))
+}

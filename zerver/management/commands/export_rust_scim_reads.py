@@ -38,6 +38,11 @@ class Command(ZulipBaseCommand):
             help="Include the policy for staged account reactivation.",
         )
         parser.add_argument(
+            "--user-role-changes",
+            action="store_true",
+            help="Include the policy for staged user role changes.",
+        )
+        parser.add_argument(
             "--user-deactivation",
             action="store_true",
             help="Include the policy for staged account deactivation.",
@@ -156,6 +161,12 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM user reactivation requires billing and the notification bouncer to be disabled"
                 )
             policy["user_reactivation"] = True
+        if options["user_role_changes"]:
+            if settings.BILLING_ENABLED or uses_notification_bouncer():
+                raise CommandError(
+                    "Rust SCIM role changes require billing and the notification bouncer to be disabled"
+                )
+            policy["user_role_changes"] = True
         if options["user_deactivation"]:
             cached_sessions = settings.SESSION_ENGINE == "zerver.lib.safe_session_cached_db"
             if (

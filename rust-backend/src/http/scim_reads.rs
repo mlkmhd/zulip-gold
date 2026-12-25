@@ -35,6 +35,7 @@ mod patch;
 mod user_email;
 mod user_patch;
 mod user_provision;
+mod user_role;
 
 const USERS: &str = "/scim/v2/Users";
 const USER_SEARCH: &str = "/scim/v2/Users/.search";
@@ -91,6 +92,8 @@ struct Policy {
     create_guests_without_streams: bool,
     #[serde(default)]
     user_reactivation: bool,
+    #[serde(default)]
+    user_role_changes: bool,
     #[serde(default)]
     user_deactivation: Option<UserDeactivationPolicy>,
     #[serde(default)]
@@ -163,6 +166,7 @@ struct Reads {
 struct UserWriteState {
     creation: Option<UserCreation>,
     name_cache: Option<CacheManifest>,
+    role_cache: Option<CacheManifest>,
     email: Option<user_email::EmailWrites>,
     reactivation_cache: Option<CacheManifest>,
     deactivation: Option<UserDeactivation>,
@@ -214,6 +218,7 @@ pub struct GroupWrites {
 pub struct UserWrites<'a> {
     pub creation: Option<UserCreation>,
     pub name_cache: Option<&'a Path>,
+    pub role_cache: Option<&'a Path>,
     pub email: Option<UserEmailFiles<'a>>,
     pub reactivation_cache: Option<&'a Path>,
     pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
@@ -309,6 +314,7 @@ pub async fn router_with_user_writes(
         UserWrites {
             creation: None,
             name_cache: user_name_cache_path,
+            role_cache: None,
             email: None,
             reactivation_cache: user_reactivation_cache_path,
             deactivation: None,
@@ -327,6 +333,7 @@ pub async fn router_with_account_writes(
     let users = UserWriteState {
         creation: users.creation,
         name_cache: users.name_cache.map(CacheManifest::load).transpose()?,
+        role_cache: users.role_cache.map(CacheManifest::load).transpose()?,
         email: users
             .email
             .map(|config| user_email::EmailWrites::load(config.cache, config.disposable_domains))
@@ -374,6 +381,9 @@ async fn router_with_activity(
             "Export the SCIM user reactivation policy before enabling account writes".into(),
         );
     }
+    if users.role_cache.is_some() && !policy.user_role_changes {
+        return Err("Export the SCIM role change policy before enabling role writes".into());
+    }
     if users.deactivation.is_some() && policy.user_deactivation.is_none() {
         return Err(
             "Export the SCIM user deactivation policy before enabling account writes".into(),
@@ -402,6 +412,7 @@ async fn router_with_activity(
         .options(unsupported_method)
         .delete(user);
     if users.name_cache.is_some()
+        || users.role_cache.is_some()
         || users.email.is_some()
         || users.reactivation_cache.is_some()
         || users.deactivation.is_some()
@@ -1728,6 +1739,7 @@ mod tests {
             restricted_user_profile: None,
             create_guests_without_streams: false,
             user_reactivation: false,
+            user_role_changes: false,
             user_deactivation: None,
             user_email_avatar: None,
         }

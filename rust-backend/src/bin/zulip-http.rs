@@ -86,6 +86,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
     let scim_user_create_config = env::var_os("ZULIP_RUST_SCIM_USER_CREATE_CONFIG");
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
+    let scim_user_role_cache = env::var_os("ZULIP_RUST_SCIM_USER_ROLE_CACHE_MANIFEST");
     let scim_user_email_cache = env::var_os("ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST");
     let scim_disposable_domains = env::var_os("ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS");
     let scim_user_reactivation_cache =
@@ -97,6 +98,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || scim_group_membership
         || scim_user_create_config.is_some()
         || scim_user_name_cache.is_some()
+        || scim_user_role_cache.is_some()
         || scim_user_email_cache.is_some()
         || scim_user_reactivation_cache.is_some()
         || scim_user_deactivation_cache.is_some();
@@ -184,6 +186,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             },
                             _zulip_backend::http::scim_reads::UserWrites {
                                 name_cache: scim_user_name_cache.as_deref().map(Path::new),
+                                role_cache: scim_user_role_cache.as_deref().map(Path::new),
                                 email: scim_user_email_cache.as_deref().map(|cache| {
                                     _zulip_backend::http::scim_reads::UserEmailFiles {
                                         cache: Path::new(cache),

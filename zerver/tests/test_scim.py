@@ -35,6 +35,7 @@ from zerver.models import (
     RealmDomain,
     RealmUserDefault,
     Recipient,
+    Stream,
     Subscription,
     UserMessage,
     UserProfile,
@@ -2205,6 +2206,55 @@ class TestSCIMUser(SCIMTestCase):
 
         hamlet.refresh_from_db()
         self.assertEqual(hamlet.role, UserProfile.ROLE_REALM_ADMINISTRATOR)
+
+    def test_patch_changes_inactive_moderator_role_and_audits_group_swap(self) -> None:
+        user = do_create_user(
+            "inactive-scim-moderator@example.org",
+            None,
+            self.realm,
+            "Inactive SCIM Moderator",
+            role=UserProfile.ROLE_MODERATOR,
+            acting_user=None,
+        )
+        do_deactivate_user(user, acting_user=None)
+        Stream.objects.filter(realm=self.realm, invite_only=True).update(deactivated=True)
+        last_audit = RealmAuditLog.objects.latest("id").id
+        messages_before = UserMessage.objects.filter(user_profile=user).count()
+        with self.capture_send_event_calls(expected_num_events=3) as events:
+            result = self.json_patch(
+                f"/scim/v2/Users/{user.id}",
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "role", "value": "administrator"}],
+                },
+                **self.scim_headers(),
+            )
+        self.assertEqual(result.status_code, 200)
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+        self.assertEqual(user.role, UserProfile.ROLE_REALM_ADMINISTRATOR)
+        self.assertEqual(UserMessage.objects.filter(user_profile=user).count(), messages_before)
+        self.assertEqual(
+            [notice["event"]["op"] for notice in events],
+            ["update", "remove_members", "add_members"],
+        )
+        audits = list(
+            RealmAuditLog.objects.filter(id__gt=last_audit, modified_user=user).order_by("id")
+        )
+        self.assertEqual(
+            [audit.event_type for audit in audits],
+            [
+                AuditLogEventType.USER_ROLE_CHANGED,
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED,
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+            ],
+        )
+        self.assertIn(RealmAuditLog.ROLE_COUNT, audits[0].extra_data)
+        role_groups = UserGroupMembership.objects.filter(user_profile=user).values_list(
+            "user_group__named_user_group__name", flat=True
+        )
+        self.assertIn(SystemGroups.ADMINISTRATORS, role_groups)
+        self.assertNotIn(SystemGroups.MODERATORS, role_groups)
 
     def test_patch_deactivate_reactivate_user(self) -> None:
         hamlet = self.example_user("hamlet")

@@ -236,7 +236,11 @@ pub(super) async fn role_count(write: &RealmWrite<'_>, row: &Row) -> Result<Valu
     role_count_for_realm(&write.transaction, write.realm, row).await
 }
 
-async fn role_count_for_realm(tx: &Transaction<'_>, realm: i32, row: &Row) -> Result<Value, Error> {
+pub(super) async fn role_count_for_realm(
+    tx: &Transaction<'_>,
+    realm: i32,
+    row: &Row,
+) -> Result<Value, Error> {
     let roles = tx
         .query_one(
             "SELECT count(*) FILTER (WHERE NOT is_bot AND role=100),
