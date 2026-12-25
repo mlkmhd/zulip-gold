@@ -10123,9 +10123,13 @@ SCIM settings, Rust skips initial subscriptions. With the setting disabled,
 Rust can enroll guests in supported default channels when the user directory
 is open to guests. It backfills ordinary history only in web-public channels
 and channels that expose history to subscribers. Tracked onboarding still
-follows the realm's onboarding policy. Organizations with restricted user
-directories use Django for guest creations that require channel enrollment.
-Re-export the policy when changing `create_guests_without_streams`.
+follows the realm's onboarding policy. With a restricted directory, Rust
+also enrolls guests when the channels have up to six eligible existing
+subscribers and the profile event order can be determined. The staged
+profiles are active people with the default avatar source, an empty time
+zone, and an ASCII delivery address. They receive and share profile events
+according to directory and email permissions. Other configurations use
+Django. Re-export the policy when changing `create_guests_without_streams`.
 For organizations that limit user directory access to members, deploy the
 updated listener before re-exporting the user creation policy. The export
 includes the placeholder avatar and fake email domain. For English requests,

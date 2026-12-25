@@ -25,6 +25,7 @@ use super::{
     scheduled_body::{self, Body},
     scheduled_previews,
     user_create_channel::DefaultChannels,
+    user_create_guest_peers::prepare_guest_peers,
     user_create_history::OnboardingHistory,
     user_create_profile::{self, AccountRole, Identity, NewProfile},
     user_reactivate,
@@ -100,6 +101,14 @@ impl Policy {
             && self.settings.standard_password_hasher
     }
 
+    fn avatars(&self) -> DefaultAvatarPolicy<'_> {
+        DefaultAvatarPolicy {
+            gravatar_enabled: self.settings.gravatar_enabled,
+            gravatar_realm_overrides: &self.settings.gravatar_realm_overrides,
+            default_avatar_uri: Some(&self.settings.default_avatar_uri),
+        }
+    }
+
     pub(super) fn input(&self, form: &super::form::Form) -> Option<Identity> {
         if !self.enabled() {
             return None;
@@ -127,6 +136,7 @@ pub(super) struct Prepared<'a> {
     restrict_guests: bool,
     email_visibility: i16,
     default_channels: Option<DefaultChannels>,
+    guest_peer_profiles: Vec<Value>,
     history: OnboardingHistory,
     workplace_is_members: bool,
     welcome_bot: i32,
@@ -284,7 +294,7 @@ async fn prepare_locked<'a>(
         OnboardingHistory::default()
     };
     let default_channels = if !skip_default_channels && row.try_get(8)? {
-        if actor.is_some() || (restrict_guests && role == AccountRole::Guest) {
+        if actor.is_some() {
             return Ok(None);
         }
         let Some(channels) = DefaultChannels::load(&transaction, realm, role).await? else {
@@ -293,6 +303,23 @@ async fn prepare_locked<'a>(
         Some(channels)
     } else {
         None
+    };
+    let guest_peer_profiles = match &default_channels {
+        Some(channels) if restrict_guests && role == AccountRole::Guest => {
+            let Some(profiles) = prepare_guest_peers(
+                &transaction,
+                realm,
+                &channels.recipient_ids(),
+                &policy.avatars(),
+                bot_emails,
+            )
+            .await?
+            else {
+                return Ok(None);
+            };
+            profiles
+        }
+        _ => Vec::new(),
     };
     Ok(Some(Prepared {
         transaction,
@@ -311,6 +338,7 @@ async fn prepare_locked<'a>(
         restrict_guests,
         email_visibility,
         default_channels,
+        guest_peer_profiles,
         history,
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
@@ -452,13 +480,10 @@ impl Prepared<'_> {
         )
         .await?;
         let settings = &policy.settings;
-        let avatar = DefaultAvatarPolicy {
-            gravatar_enabled: settings.gravatar_enabled,
-            gravatar_realm_overrides: &settings.gravatar_realm_overrides,
-            default_avatar_uri: Some(&settings.default_avatar_uri),
-        }
-        .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
-        .ok_or("invalid default avatar URL")?;
+        let avatar = policy
+            .avatars()
+            .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
+            .ok_or("invalid default avatar URL")?;
         let data = user_create_profile::person_add_event(
             target,
             (display_email, &self.email),
@@ -535,7 +560,13 @@ impl Prepared<'_> {
         if let Some(channels) = &self.default_channels {
             notifications.extend(
                 channels
-                    .subscribe(tx, realm, target, subscribed_guest_profile)
+                    .subscribe(
+                        tx,
+                        realm,
+                        target,
+                        subscribed_guest_profile,
+                        std::mem::take(&mut self.guest_peer_profiles),
+                    )
                     .await?,
             );
         }

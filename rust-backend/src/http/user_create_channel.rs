@@ -24,6 +24,13 @@ pub(super) struct DefaultChannels {
 type ChannelNotifications = Vec<(Vec<i32>, Vec<Value>)>;
 
 impl DefaultChannels {
+    pub(super) fn recipient_ids(&self) -> Vec<i32> {
+        self.channels
+            .iter()
+            .map(|channel| channel.recipient)
+            .collect()
+    }
+
     pub(super) fn history_recipient_ids(&self) -> Vec<i32> {
         self.channels
             .iter()
@@ -110,12 +117,9 @@ impl DefaultChannels {
         realm: i32,
         user: i32,
         subscribed_guest_profile: Option<Value>,
+        guest_peer_profiles: Vec<Value>,
     ) -> Result<ChannelNotifications, Error> {
-        let recipients: Vec<_> = self
-            .channels
-            .iter()
-            .map(|channel| channel.recipient)
-            .collect();
+        let recipients = self.recipient_ids();
         let streams: Vec<_> = self.channels.iter().map(|channel| channel.id).collect();
         let pushes: Vec<_> = self
             .channels
@@ -173,9 +177,9 @@ impl DefaultChannels {
                     "SELECT DISTINCT u.id FROM zulip.zerver_subscription s
                      JOIN zulip.zerver_userprofile u ON u.id=s.user_profile_id
                      WHERE s.recipient_id=ANY($1::integer[]) AND s.active AND s.is_user_active
-                       AND u.realm_id=$2 AND u.is_active AND u.role=$3
+                       AND u.realm_id=$2 AND u.is_active AND u.role=$3 AND u.id<>$4
                      ORDER BY u.id",
-                    &[&recipients, &realm, &AccountRole::Guest.id()],
+                    &[&recipients, &realm, &AccountRole::Guest.id(), &user],
                 )
                 .await?
                 .iter()
@@ -184,6 +188,9 @@ impl DefaultChannels {
             if !guests.is_empty() {
                 events.push((guests, vec![profile]));
             }
+        }
+        if !guest_peer_profiles.is_empty() {
+            events.push((vec![user], guest_peer_profiles));
         }
         events.extend(self.peer_events(tx, realm, user, &streams).await?);
         Ok(events)

@@ -72,6 +72,17 @@ pub(super) enum AccountRole {
 }
 
 impl AccountRole {
+    pub(super) fn from_id(id: i16) -> Option<Self> {
+        match id {
+            100 => Some(Self::Owner),
+            200 => Some(Self::Administrator),
+            300 => Some(Self::Moderator),
+            400 => Some(Self::Member),
+            600 => Some(Self::Guest),
+            _ => None,
+        }
+    }
+
     pub(super) fn id(self) -> i16 {
         match self {
             Self::Owner => 100,

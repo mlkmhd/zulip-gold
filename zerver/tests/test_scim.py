@@ -779,6 +779,66 @@ class TestSCIMUser(SCIMTestCase):
         )
         self.assertTrue(all(receipt.flags.historical for receipt in receipts))
 
+    def test_post_introduces_a_new_guest_to_subscribers_of_their_default_channel(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        self.realm.can_access_all_users_group = NamedUserGroup.objects.get(
+            realm_for_sharding=self.realm, name=SystemGroups.MEMBERS, is_system_group=True
+        )
+        self.realm.save(update_fields=["can_access_all_users_group"])
+        channel = get_stream("Denmark", self.realm)
+        subscriber = do_create_user(
+            "shared-scim-member@example.org",
+            None,
+            self.realm,
+            "Shared Member",
+            acting_user=None,
+            email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_ADMINS,
+        )
+        guest = self.example_user("polonius")
+        self.subscribe(guest, channel.name)
+        self.subscribe(subscriber, channel.name)
+        DefaultStream.objects.create(realm=self.realm, stream=channel)
+        config = copy.deepcopy(settings.SCIM_CONFIG)
+        config["zulip"]["create_guests_without_streams"] = False
+        email = "guest-with-shared-channel@example.org"
+        with (
+            self.settings(SCIM_CONFIG=config),
+            mock.patch("zerver.actions.create_user.send_event_on_commit") as send_event,
+        ):
+            result = self.client_post(
+                "/scim/v2/Users",
+                {
+                    "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                    "userName": email,
+                    "name": {"formatted": "New Shared Guest"},
+                    "active": True,
+                    "role": "guest",
+                },
+                content_type="application/json",
+                **self.scim_headers(),
+            )
+
+        self.assertEqual(result.status_code, 201)
+        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+        self.assertEqual(list(get_subscribed_stream_ids_for_user(user)), [channel.id])
+        guest_events = [
+            call.args[1]
+            for call in send_event.call_args_list
+            if user.id in call.args[2] and not call.args[1].inaccessible_user
+        ]
+        revealed_member = next(
+            event.person for event in guest_events if event.person.user_id == subscriber.id
+        )
+        self.assertEqual(revealed_member.email, subscriber.email)
+        self.assertIsNone(revealed_member.delivery_email)
+        self.assertIn(guest.id, [event.person.user_id for event in guest_events])
+        subscriber_events = [
+            call.args[1]
+            for call in send_event.call_args_list
+            if guest.id in call.args[2] and call.args[1].person.user_id == user.id
+        ]
+        self.assertEqual([event.inaccessible_user for event in subscriber_events], [True, False])
+
     def test_post_creates_accounts_with_system_roles(self) -> None:
         for role, system_group in (
             ("moderator", SystemGroups.MODERATORS),
