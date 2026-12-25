@@ -6,8 +6,16 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from django.db import models
+from django.utils.functional import SimpleLazyObject
 
 T = TypeVar("T")
+
+
+def unwrap_django_lazy_object(value: object) -> object:
+    # Inspect resolved wrappers without triggering an unevaluated lookup.
+    while type(value) is SimpleLazyObject:
+        value = value._wrapped
+    return value
 
 
 def generate_api_key() -> str:

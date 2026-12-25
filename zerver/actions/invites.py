@@ -39,7 +39,7 @@ from zerver.lib.queue import queue_event_on_commit
 from zerver.lib.send_email import FromAddress, clear_scheduled_invitation_emails, send_future_email
 from zerver.lib.timestamp import ceiling_to_day, datetime_to_timestamp
 from zerver.lib.types import Invitee
-from zerver.lib.utils import assert_is_not_none
+from zerver.lib.utils import assert_is_not_none, unwrap_django_lazy_object
 from zerver.models import (
     Message,
     MultiuseInvite,
@@ -851,14 +851,13 @@ def _record_invitation_revocation(
         "invitation_type": invitation_type,
         "invitation_object_id": invitation_id,
     }
+    resolved_actor = unwrap_django_lazy_object(acting_user)
+    actor = resolved_actor if type(resolved_actor) is UserProfile else None
     if (
         _write_invitation_revocation_audit is not None
         and is_exact_runtime_type(realm, Realm)
         and realm.id is not None
-        and (
-            acting_user is None
-            or (is_exact_runtime_type(acting_user, UserProfile) and acting_user.id is not None)
-        )
+        and (acting_user is None or (actor is not None and actor.id is not None))
         and not router.routers
         and not any(
             signal.has_listeners(RealmAuditLog)
@@ -871,7 +870,7 @@ def _record_invitation_revocation(
             connection.vendor == "postgresql"
             and connection.in_atomic_block
             and realm._state.db == database
-            and (acting_user is None or acting_user._state.db == database)
+            and (actor is None or actor._state.db == database)
         ):
             with (
                 transaction.mark_for_rollback_on_error(using=database),
@@ -882,7 +881,7 @@ def _record_invitation_revocation(
                     {
                         **extra_data,
                         "realm": realm.id,
-                        "actor": acting_user.id if acting_user is not None else None,
+                        "actor": actor.id if actor is not None else None,
                         "event_type": AuditLogEventType.INVITATION_REVOKED,
                         "event_time": event_time,
                     },

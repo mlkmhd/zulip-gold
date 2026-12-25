@@ -8,10 +8,10 @@ from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections, router
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.utils import CursorWrapper
 from django.db.models.signals import post_init, post_save, pre_init, pre_save
-from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import now as timezone_now
 
 from zerver.lib.native_backend import load_native_contract
+from zerver.lib.utils import unwrap_django_lazy_object
 from zerver.models import RealmAuditLog, UserProfile
 from zerver.models.realm_audit_logs import AuditLogEventType
 
@@ -52,9 +52,7 @@ _write_first_login_audit: Callable[[CursorWrapper, dict[str, object]], None] | N
 
 def _profile_write_context(user: UserProfile) -> tuple[UserProfile, BaseDatabaseWrapper] | None:
     # Authentication and the field assignment have resolved Django's lazy wrappers.
-    resolved: object = user
-    while type(resolved) is SimpleLazyObject:
-        resolved = resolved._wrapped
+    resolved = unwrap_django_lazy_object(user)
     if type(resolved) is not UserProfile:
         return None
     user = resolved
