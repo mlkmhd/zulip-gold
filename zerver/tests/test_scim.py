@@ -16,6 +16,7 @@ from django.core.management import CommandError, call_command
 from typing_extensions import override
 
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
+from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
 from zerver.lib.name_restrictions import is_disposable_domain
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
@@ -1089,6 +1090,56 @@ class TestSCIMUser(SCIMTestCase):
                 }
                 for field in ("delivery_email", "new_email")
             ],
+        )
+        audit = RealmAuditLog.objects.get(modified_user=user, id__gt=last_audit_id)
+        self.assertEqual(audit.event_type, AuditLogEventType.USER_EMAIL_CHANGED)
+        self.assertIsNone(audit.acting_user_id)
+        self.assertEqual(
+            audit.extra_data,
+            {RealmAuditLog.OLD_VALUE: original_email, RealmAuditLog.NEW_VALUE: new_email},
+        )
+
+    def test_patch_private_delivery_email(self) -> None:
+        user = self.example_user("hamlet")
+        user.avatar_source = UserProfile.AVATAR_FROM_JDENTICON
+        user.save(update_fields=["avatar_source"])
+        do_change_user_setting(
+            user,
+            "email_address_visibility",
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_ADMINS,
+            acting_user=user,
+        )
+        private_profile_email = user.email
+        original_email = user.delivery_email
+        self.assertNotEqual(private_profile_email, original_email)
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        new_email = "hamlet_private@zulip.com"
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "userName", "value": new_email}],
+        }
+
+        with self.capture_send_event_calls(expected_num_events=1) as events:
+            response = self.json_patch(f"/scim/v2/Users/{user.id}", payload, **self.scim_headers())
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.delivery_email, new_email)
+        self.assertEqual(user.email, private_profile_email)
+        self.assertEqual(orjson.loads(response.content), self.generate_user_schema(user))
+        admin_ids = (
+            self.realm.get_active_users()
+            .filter(role__in=[UserProfile.ROLE_REALM_OWNER, UserProfile.ROLE_REALM_ADMINISTRATOR])
+            .values_list("id", flat=True)
+        )
+        self.assertCountEqual(events[0]["users"], [user.id, *admin_ids])
+        self.assertEqual(
+            events[0]["event"],
+            {
+                "type": "realm_user",
+                "op": "update",
+                "person": {"user_id": user.id, "delivery_email": new_email},
+            },
         )
         audit = RealmAuditLog.objects.get(modified_user=user, id__gt=last_audit_id)
         self.assertEqual(audit.event_type, AuditLogEventType.USER_EMAIL_CHANGED)

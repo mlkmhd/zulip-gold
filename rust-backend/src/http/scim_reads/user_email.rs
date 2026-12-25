@@ -78,8 +78,7 @@ pub(super) enum EmailUpdate {
     Unchanged,
     Changed {
         keys: UserCache,
-        recipients: Vec<i32>,
-        events: [Value; 2],
+        events: Vec<(Vec<i32>, Value)>,
     },
 }
 
@@ -92,24 +91,39 @@ pub(super) async fn prepare(
 ) -> Result<Option<EmailUpdate>, Error> {
     let Some(profile) = tx
         .query_opt(
-            "SELECT u.delivery_email, u.api_key, r.emails_restricted_to_domains,
-                    r.disallow_disposable_email_addresses
+            "SELECT u.email, u.delivery_email, u.api_key, u.email_address_visibility,
+                    r.emails_restricted_to_domains, r.disallow_disposable_email_addresses
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
              JOIN zulip.zerver_namedusergroup p
                ON p.usergroup_ptr_id = r.can_access_all_users_group_id
               AND p.realm_id = r.id AND p.is_system_group AND p.name = 'role:everyone'
              WHERE u.id = $1 AND r.id = $2 AND NOT u.is_bot AND NOT u.is_deleted
-               AND NOT u.is_mirror_dummy AND u.email_address_visibility = 1
-               AND u.email = u.delivery_email AND u.avatar_source IN ('J', 'U')",
+               AND NOT u.is_mirror_dummy AND u.avatar_source IN ('J', 'U')",
             &[&user, &realm],
         )
         .await?
     else {
         return Ok(None);
     };
+    let visibility: i16 = profile.try_get("email_address_visibility")?;
+    // Keep in sync with UserProfile.ROLE_TO_ACCESSIBLE_EMAIL_ADDRESS_VISIBILITY_IDS.
+    let eligible_roles: &[i16] = match visibility {
+        1 => &[],
+        2 => &[100, 200, 300, 400],
+        3 => &[100, 200],
+        4 => &[],
+        5 => &[100, 200, 300],
+        _ => return Ok(None),
+    };
+    let public = visibility == 1;
+    let profile_email: &str = profile.try_get("email")?;
     let old_email: &str = profile.try_get("delivery_email")?;
-    if writes.cache.is_cross_realm_bot(address) || writes.cache.is_cross_realm_bot(old_email) {
+    if public != (profile_email == old_email)
+        || writes.cache.is_cross_realm_bot(address)
+        || writes.cache.is_cross_realm_bot(old_email)
+        || writes.cache.is_cross_realm_bot(profile_email)
+    {
         return Ok(None);
     }
     if old_email == address {
@@ -142,16 +156,35 @@ pub(super) async fn prepare(
     {
         return Ok(None);
     }
+    let recipients = if public {
+        active_recipients(tx, realm).await?
+    } else {
+        tx.query(
+            "SELECT id FROM zulip.zerver_userprofile
+             WHERE realm_id = $1 AND is_active AND (id = $2 OR role = ANY($3))
+             ORDER BY id",
+            &[&realm, &user, &eligible_roles],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<Vec<i32>, _>>()?
+    };
+    // Django can publish even when there are no eligible users on a single shard.
+    if recipients.is_empty() {
+        return Ok(None);
+    }
     match tx
         .execute(
-            "UPDATE zulip.zerver_userprofile SET email = $3, delivery_email = $3
+            "UPDATE zulip.zerver_userprofile
+             SET email = CASE WHEN $4 THEN $3 ELSE email END, delivery_email = $3
              WHERE id = $1 AND realm_id = $2
                AND NOT EXISTS (
                    SELECT 1 FROM zulip.zerver_userprofile other
                    WHERE other.realm_id = $2 AND
                          (upper(other.email) = upper($3) OR upper(other.delivery_email) = upper($3))
                )",
-            &[&user, &realm, &address],
+            &[&user, &realm, &address, &public],
         )
         .await
     {
@@ -172,20 +205,34 @@ pub(super) async fn prepare(
     )
     .await?;
     let api_key: &str = profile.try_get("api_key")?;
-    let mut keys = UserCache::profile_keys(user, realm, old_email, old_email, api_key);
+    let mut keys = UserCache::profile_keys(user, realm, profile_email, old_email, api_key);
+    let new_profile_email = if public { address } else { profile_email };
     keys.extend(UserCache::profile_keys(
-        user, realm, address, address, api_key,
+        user,
+        realm,
+        new_profile_email,
+        address,
+        api_key,
     ));
     keys.push(format!("realm_user_dicts:{realm}"));
     keys.push(format!("single_user_display_recipient:{user}"));
     keys.extend(display_recipient_keys(tx, user).await?);
-    let recipients = active_recipients(tx, realm).await?;
+    let delivery_email_event = json!({
+        "type": "realm_user", "op": "update", "person": {"user_id": user, "delivery_email": address}
+    });
+    let events = if public {
+        let public_email_event = json!({
+            "type": "realm_user", "op": "update", "person": {"user_id": user, "new_email": address}
+        });
+        vec![
+            (recipients.clone(), delivery_email_event),
+            (recipients, public_email_event),
+        ]
+    } else {
+        vec![(recipients, delivery_email_event)]
+    };
     Ok(Some(EmailUpdate::Changed {
         keys: UserCache::from_keys(keys),
-        recipients,
-        events: [
-            json!({"type": "realm_user", "op": "update", "person": {"user_id": user, "delivery_email": address}}),
-            json!({"type": "realm_user", "op": "update", "person": {"user_id": user, "new_email": address}}),
-        ],
+        events,
     }))
 }

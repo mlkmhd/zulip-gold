@@ -358,15 +358,10 @@ pub(super) async fn update(
                         Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
                         Ok(Some(user_email::EmailUpdate::Changed {
                             keys,
-                            recipients,
                             events: email_events,
                         })) => {
                             invalidations.push((&writes.cache, keys));
-                            events.extend(
-                                email_events
-                                    .into_iter()
-                                    .map(|event| (recipients.clone(), event)),
-                            );
+                            events.extend(email_events);
                         }
                         Ok(None) => return rollback(tx).await,
                         Err(_) => return unavailable(),
