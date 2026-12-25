@@ -10192,9 +10192,18 @@ map. Rust handles anonymous GET and HEAD on `/accounts/login/start/sso/`
 and redirects to `/accounts/login/sso/` with the same query encoding and
 repeated-parameter order as Django.
 
-Django handles the desktop sign-in page, language-prefixed routes and the
-`REMOTE_USER` authentication endpoint. Remove both nginx includes to roll
-back the initial redirect.
+For language-prefixed start URLs, set
+`ZULIP_RUST_LOCALIZED_REMOTE_SSO_START_ORIGIN` to the canonical organization
+HTTPS origin and `ZULIP_RUST_LOCALIZED_REMOTE_SSO_START_LANGUAGES` to exact
+Django language codes such as `fr,pt-br`. Load the
+`localized-remote-sso-start-map.conf` and `localized-remote-sso-start-routes.conf`
+includes alongside the original pair and match the configured host and
+language codes. The prefix selects the response language. The location
+still uses Django's unprefixed SSO destination.
+
+Django handles the desktop sign-in page and the `REMOTE_USER` authentication
+endpoint. Remove the localized includes to roll back the prefixed routes,
+then remove the original pair to roll back the unprefixed route.
 
 ### Stage OAuth sign-in and signup redirects
 

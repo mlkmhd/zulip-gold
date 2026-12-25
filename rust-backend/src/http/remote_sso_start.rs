@@ -1,16 +1,101 @@
-use std::{borrow::Cow, collections::HashMap};
-
-use axum::{
-    http::{HeaderMap, StatusCode, Uri, header},
-    response::{IntoResponse, Response},
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    error::Error,
+    sync::Arc,
 };
 
-use super::{locale::Locales, user_agent};
+use axum::{
+    Router,
+    extract::State,
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::any,
+};
+
+use super::{locale::Locales, user_agent, video_call_create::origin};
 
 pub(super) const PATH: &str = "/accounts/login/start/sso/";
 const DESTINATION: &str = "/accounts/login/sso/";
 const MAX_QUERY_BYTES: usize = 8192;
 const MAX_QUERY_FIELDS: usize = 1000;
+const LOCALIZED_PREFIX: &str = "/_zulip_rust/localized-remote-sso-start";
+
+struct LocalizedPolicy {
+    host: HeaderValue,
+    languages: HashSet<&'static str>,
+}
+
+pub fn localized_router(
+    canonical_origin: Option<&str>,
+    languages: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
+    let policy = match (canonical_origin, languages) {
+        (None, None) => None,
+        (Some(canonical), Some(languages)) => {
+            let host = canonical
+                .strip_prefix("https://")
+                .filter(|_| origin(canonical).as_deref() == Some(canonical))
+                .ok_or("Localized REMOTE_USER redirects require a canonical HTTPS origin")?;
+            let languages = languages
+                .split(',')
+                .map(|code| {
+                    Locales::supported_language(code)
+                        .filter(|&language| language == code)
+                        .ok_or(
+                            "Localized REMOTE_USER redirects require exact Django language codes",
+                        )
+                })
+                .collect::<Result<_, _>>()?;
+            Some(Arc::new(LocalizedPolicy {
+                host: HeaderValue::from_str(host)?,
+                languages,
+            }))
+        }
+        _ => return Err("Localized REMOTE_USER redirects require an origin and languages".into()),
+    };
+    Ok(Router::new()
+        .route(
+            &format!("{LOCALIZED_PREFIX}/{{*path}}"),
+            any(localized_redirect),
+        )
+        .with_state(policy))
+}
+
+async fn localized_redirect(
+    State(policy): State<Option<Arc<LocalizedPolicy>>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let Some(policy) = policy else {
+        return fallback();
+    };
+    let Some(relative) = uri
+        .path()
+        .strip_prefix(LOCALIZED_PREFIX)
+        .and_then(|path| path.strip_prefix('/'))
+    else {
+        return fallback();
+    };
+    let Some((language, _)) = relative.split_once('/') else {
+        return fallback();
+    };
+    if relative.strip_prefix(language) != Some(PATH)
+        || !policy.languages.contains(language)
+        || !matches!(method, Method::GET | Method::HEAD)
+        || headers.get(header::HOST) != Some(&policy.host)
+        || headers.get_all(header::HOST).iter().nth(1).is_some()
+        || !ordinary_browser(&headers)
+    {
+        return fallback();
+    }
+    let Some(location) = destination(uri.query().unwrap_or("")) else {
+        return fallback();
+    };
+    // The unprefixed Django URL pattern wins when reversing the SSO endpoint.
+    response(&location, language, "Cookie")
+}
 
 pub(super) async fn redirect(uri: Uri, headers: HeaderMap) -> Response {
     if uri.path() != PATH || !ordinary_browser(&headers) {
@@ -49,13 +134,21 @@ pub(super) fn ordinary_browser(headers: &HeaderMap) -> bool {
 }
 
 pub(super) fn redirect_response(headers: &HeaderMap, location: &str) -> Response {
+    response(
+        location,
+        Locales::for_request(headers),
+        "Accept-Language, Cookie",
+    )
+}
+
+fn response(location: &str, language: &str, vary: &str) -> Response {
     (
         StatusCode::FOUND,
         [
             (header::LOCATION, location),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_LANGUAGE, Locales::for_request(headers)),
-            (header::VARY, "Accept-Language, Cookie"),
+            (header::CONTENT_LANGUAGE, language),
+            (header::VARY, vary),
         ],
     )
         .into_response()

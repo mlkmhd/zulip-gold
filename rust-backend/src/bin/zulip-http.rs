@@ -605,6 +605,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         optional_env("ZULIP_RUST_DEPLOYMENT_REDIRECT_MODE")?.as_deref(),
         optional_env("ZULIP_RUST_DEPLOYMENT_REDIRECT_LANGUAGES")?.as_deref(),
     )?);
+    let app = app.merge(_zulip_backend::http::localized_remote_sso_start_router(
+        optional_env("ZULIP_RUST_LOCALIZED_REMOTE_SSO_START_ORIGIN")?.as_deref(),
+        optional_env("ZULIP_RUST_LOCALIZED_REMOTE_SSO_START_LANGUAGES")?.as_deref(),
+    )?);
     let listener = TcpListener::bind(address).await?;
     eprintln!("Zulip HTTP listening on {}", listener.local_addr()?);
     axum::serve(

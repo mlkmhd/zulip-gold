@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from http.client import HTTPConnection, HTTPSConnection
 from itertools import product
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from types import ModuleType
 from wsgiref.simple_server import WSGIRequestHandler, make_server
@@ -23,8 +24,8 @@ import django
 from django.conf import settings
 from django.conf.urls.i18n import i18n_patterns
 from django.core.wsgi import get_wsgi_application
-from django.http import HttpRequest, HttpResponse
-from django.urls import URLPattern, URLResolver, path
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.urls import URLPattern, URLResolver, path, reverse
 from django.views.generic import RedirectView
 from typing_extensions import override
 
@@ -39,6 +40,9 @@ HOST = "zulip.testserver"
 INTERNAL = "/_zulip_rust/deployment-redirect"
 RESPONSE_HEADERS = ("Location", "Content-Type", "Content-Language", "Vary")
 LOCALIZED_LANGUAGES = ("fr", "pt-br")
+SSO_START = "/accounts/login/start/sso/"
+SSO_CALLBACK = "/accounts/login/sso/"
+SSO_INTERNAL = "/_zulip_rust/localized-remote-sso-start"
 
 
 class QuietRequestHandler(WSGIRequestHandler):
@@ -59,6 +63,16 @@ def mark_django(
     return respond
 
 
+def finish_sso(request: HttpRequest) -> HttpResponse:
+    return HttpResponse("REMOTE_USER authentication")
+
+
+def start_sso(request: HttpRequest) -> HttpResponse:
+    if request.headers.get("User-Agent") == "ZulipElectron/5.0.0":
+        return HttpResponse("Desktop sign-in")
+    return HttpResponseRedirect(reverse(finish_sso, query=request.GET))
+
+
 def make_urlconf(mode: str, redirects: list[URLRedirect]) -> ModuleType:
     urlconf = ModuleType("deployment_redirect_reference")
     patterns: list[URLPattern | URLResolver] = [
@@ -68,6 +82,9 @@ def make_urlconf(mode: str, redirects: list[URLRedirect]) -> ModuleType:
     if mode == "corporate":
         patterns.append(path("apps/", lambda request: HttpResponse("Corporate apps")))
         patterns = i18n_patterns(*patterns) + patterns
+    elif mode == "remote-user":
+        sso = [path(SSO_START[1:], start_sso), path(SSO_CALLBACK[1:], finish_sso)]
+        patterns = i18n_patterns(*sso) + sso
     vars(urlconf)["urlpatterns"] = patterns
     return urlconf
 
@@ -165,14 +182,14 @@ def nginx_config(
     *,
     pilot: bool,
     localized: bool = False,
+    sso: bool = False,
 ) -> Path:
     source = ROOT / "rust-backend/staging/nginx"
     reference = f"proxy_set_header Host $http_host; proxy_pass http://127.0.0.1:{django_port};"
     maps, routes = "", ""
     if pilot:
-        configs = ["deployment-redirects"]
-        if localized:
-            configs.append("localized-deployment-redirects")
+        base = "remote-sso-start" if sso else "deployment-redirects"
+        configs = [base, f"localized-{base}"] if localized else [base]
         maps = "\n".join(
             (source / f"{name}-map.conf").read_text(encoding="utf-8") for name in configs
         )
@@ -312,6 +329,104 @@ def compare_fallbacks(
     return len(cases)
 
 
+def compare_localized_sso(
+    django_port: int, rust_port: int, tls_port: int, tls: ssl.SSLContext
+) -> None:
+    queries = (
+        "",
+        "?next=%2F&flag&next=%23narrow%2F5&value=~%2A%2B+%2F",
+        "?text=%E2%9C%93&invalid=%FF&emoji=%F0%9F%91%8B",
+    )
+    cases = 0
+    for code, method, query in product(LOCALIZED_LANGUAGES, ("GET", "HEAD"), queries):
+        route = f"/{code}{SSO_START}{query}"
+        expected = request(django_port, route, language="fa", method=method)
+        assert expected.status == 302 and expected.body == b""
+        assert expected.headers[0] is not None and expected.headers[0].startswith(SSO_CALLBACK)
+        assert expected.headers[2:] == (code, "Cookie"), expected
+        expected = replace(expected, django=False)
+        direct = request(rust_port, SSO_INTERNAL + route, language="fa", method=method)
+        proxy = request(tls_port, route, language="fa", method=method, tls=tls)
+        assert direct == proxy == expected, (method, route, expected, direct, proxy)
+        cases += 2
+
+    route = f"/fr{SSO_START}"
+    fallbacks = (
+        (route, "GET", {"User-Agent": "ZulipElectron/5.0.0"}),
+        (route, "HEAD", {"Cookie": "django_language=fa"}),
+        (route, "GET", {"Authorization": "fixture"}),
+        (route, "GET", {"Host": "other.testserver"}),
+        (route, "POST", {}),
+        (f"/fa{SSO_START}", "GET", {}),
+        (f"/fr{SSO_CALLBACK}", "GET", {}),
+        (f"/%66r{SSO_START}", "GET", {}),
+    )
+    for fallback_path, method, headers in fallbacks:
+        expected = request(django_port, fallback_path, method=method, extra=headers)
+        actual = request(tls_port, fallback_path, method=method, extra=headers, tls=tls)
+        assert expected == actual and actual.django, (method, fallback_path, expected, actual)
+    for fallback_path, method, headers in fallbacks:
+        direct = request(rust_port, SSO_INTERNAL + fallback_path, method=method, extra=headers)
+        assert direct.status == 501 and direct.fallback == "@zulip_django_remote_sso_start", direct
+    print(
+        f"localized REMOTE_USER: {cases} HTTP/TLS comparisons and {len(fallbacks)} Django fallbacks"
+    )
+    timings: dict[str, list[float]] = {"Django": [], "Rust": [], "nginx TLS": []}
+    for _ in range(20):
+        for label, port, request_path, context in (
+            ("Django", django_port, route, None),
+            ("Rust", rust_port, SSO_INTERNAL + route, None),
+            ("nginx TLS", tls_port, route, tls),
+        ):
+            start = time.perf_counter()
+            result = request(port, request_path, tls=context)
+            timings[label].append((time.perf_counter() - start) * 1000)
+            assert result.status == 302, result
+    print(
+        "Median of 20 HTTP redirects: "
+        + ", ".join(f"{label} {median(samples):.3f} ms" for label, samples in timings.items())
+    )
+
+
+def run_localized_sso(
+    root: Path, binary: Path, nginx: str, tls: ssl.SSLContext, env: dict[str, str]
+) -> None:
+    with django_server("remote-user", []) as django_port:
+        rust_port, tls_port = unused_port(), unused_port()
+        rust_command = [str(binary), f"127.0.0.1:{rust_port}"]
+        config = nginx_config(
+            root, tls_port, django_port, rust_port, pilot=True, localized=True, sso=True
+        )
+        proxy_command = [nginx, "-p", str(root), "-c", str(config)]
+        subprocess.run([*proxy_command, "-t"], check=True, env=env, timeout=10)
+        sso_env = {
+            **env,
+            "ZULIP_RUST_LOCALIZED_REMOTE_SSO_START_ORIGIN": f"https://{HOST}",
+            "ZULIP_RUST_LOCALIZED_REMOTE_SSO_START_LANGUAGES": ",".join(LOCALIZED_LANGUAGES),
+        }
+        routes = [f"/{language}{SSO_START}" for language in LOCALIZED_LANGUAGES]
+        with service(rust_command, rust_port, root / "rust.log", sso_env):
+            with service(proxy_command, tls_port, root / "nginx.log", env):
+                compare_localized_sso(django_port, rust_port, tls_port, tls)
+
+            nginx_config(root, tls_port, django_port, rust_port, pilot=True, sso=True)
+            with service(proxy_command, tls_port, root / "nginx.log", env):
+                for route in routes:
+                    assert request(tls_port, route, tls=tls) == request(django_port, route)
+                assert not request(tls_port, SSO_START, tls=tls).django
+
+        nginx_config(root, tls_port, django_port, rust_port, pilot=True, localized=True, sso=True)
+        with (
+            service(rust_command, rust_port, root / "rust.log", env),
+            service(proxy_command, tls_port, root / "nginx.log", env),
+        ):
+            for route in routes:
+                direct = request(rust_port, SSO_INTERNAL + route)
+                assert direct.status == 501 and direct.fallback == "@zulip_django_remote_sso_start"
+                assert request(tls_port, route, tls=tls) == request(django_port, route)
+        print("Localized REMOTE_USER rollback preserves Django routing")
+
+
 def run(root: Path, binary: Path, nginx: str, openssl: str) -> None:
     env = {name: value for name, value in os.environ.items() if not name.startswith("ZULIP_RUST_")}
     rust_env = {**env, "ZULIP_LOCALE_DIR": str(ROOT / "locale")}
@@ -376,6 +491,7 @@ def run(root: Path, binary: Path, nginx: str, openssl: str) -> None:
         response = request(rust_port, INTERNAL + "/apps/")
         assert response.status == 501 and response.fallback == "@zulip_django_deployment_redirect"
     print("Nginx rollback and a disabled Rust policy preserve Django routing")
+    run_localized_sso(root, binary, nginx, tls, rust_env)
 
 
 def main() -> None:

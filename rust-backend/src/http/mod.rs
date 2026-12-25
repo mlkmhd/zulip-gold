@@ -14,6 +14,7 @@ use axum::{
 pub use csrf::WebPostScheme;
 pub use doc_permalinks::deployment_redirect_router;
 pub use rate_limit::ClientIpSource;
+pub use remote_sso_start::localized_router as localized_remote_sso_start_router;
 
 mod activity;
 pub mod alert_words;

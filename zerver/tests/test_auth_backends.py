@@ -7724,6 +7724,17 @@ class TestZulipRemoteUserBackend(DesktopFlowTestingLib, ZulipTestCase):
         self.assertEqual(parsed_url.path, "/accounts/login/sso/")
         self.assertEqual(parsed_url.query, "param1=value1&params=value2")
 
+    def test_start_remote_user_sso_with_language_prefix(self) -> None:
+        result = self.client_get(
+            "/fr/accounts/login/start/sso/?next=%2F&flag&next=%23narrow%2F5",
+            HTTP_ACCEPT_LANGUAGE="pt-br",
+        )
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(
+            result["Location"], "/accounts/login/sso/?next=%2F&next=%23narrow%2F5&flag="
+        )
+        self.assertEqual(result["Content-Language"], "fr")
+
     def test_start_remote_user_sso_with_desktop_app(self) -> None:
         result = self.client_get(
             "/accounts/login/start/sso/", {}, HTTP_USER_AGENT="ZulipElectron/5.0.0"
