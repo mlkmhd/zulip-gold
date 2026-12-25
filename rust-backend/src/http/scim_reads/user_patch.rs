@@ -18,7 +18,7 @@ use super::{
     Locales, Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
     group_write::lock_realm,
     missing_update_response,
-    patch::{Operation, parse_patch_operations},
+    patch::{Operation, OrderedAttributes, parse_patch_operations},
     read_user, respond, scim_error, user_audiences, user_custom_write, user_email,
     user_notice::{Notification, ProfileNotice, localized_change},
     user_role, user_role_name,
@@ -35,7 +35,7 @@ use crate::http::{
 const MAX_BODY_BYTES: usize = 4096;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Put {
     schemas: [String; 1],
     id: Option<Value>,
@@ -48,6 +48,8 @@ struct Put {
     _meta: Option<IgnoredAny>,
     #[serde(default, deserialize_with = "deserialize_name")]
     name: Option<PutName>,
+    #[serde(flatten)]
+    extra: OrderedAttributes,
 }
 
 #[derive(Default, Deserialize)]
@@ -76,8 +78,13 @@ fn deserialize_name<'de, D: Deserializer<'de>>(
 }
 
 impl Put {
-    fn parse(body: &[u8], id: i32) -> Option<Self> {
-        let document: Self = serde_json::from_slice(body).ok()?;
+    fn parse(
+        body: &[u8],
+        id: i32,
+        custom_fields: Option<&BTreeMap<String, String>>,
+        custom_order: Option<&[String]>,
+    ) -> Option<Self> {
+        let mut document: Self = serde_json::from_slice(body).ok()?;
         if document.schemas[0] != USER_SCHEMA
             || document.user_name.len() > 254
             || !standard_email(&document.user_name)
@@ -88,6 +95,21 @@ impl Put {
         {
             return None;
         }
+        if !document.extra.0.is_empty() {
+            let fields = custom_fields?;
+            if !document.extra.0.iter().all(|(attribute, value)| {
+                value.is_string() && fields.values().any(|attr| attr == attribute)
+            }) {
+                return None;
+            }
+            if document.extra.0.len() > 1 {
+                let order = custom_order?;
+                document
+                    .extra
+                    .0
+                    .sort_by_key(|(attribute, _)| order.iter().position(|attr| attr == attribute));
+            }
+        }
         Some(document)
     }
 
@@ -96,10 +118,17 @@ impl Put {
             None => None,
             Some(name) => Some(Change::name(&name.format(name_formatted))?),
         };
+        let custom = self
+            .extra
+            .0
+            .iter()
+            .map(|(attribute, value)| Some((attribute.clone(), value.as_str()?.to_owned())))
+            .collect::<Option<Vec<_>>>()?;
         Some(Change {
             name,
             active: self.active,
             role: self.role.clone(),
+            custom,
             ..Change::default()
         })
     }
@@ -111,7 +140,7 @@ struct Change {
     active: Option<bool>,
     email: Option<String>,
     role: Option<String>,
-    custom: Option<(String, String)>,
+    custom: Vec<(String, String)>,
     patch_steps: Vec<Step>,
 }
 
@@ -121,7 +150,8 @@ enum Step {
     Email,
     Role,
     SetActive,
-    Custom,
+    Custom(usize),
+    CustomBatch,
 }
 
 impl Change {
@@ -158,11 +188,14 @@ impl Change {
                 Step::Role
             }
             _ if path != "name.formatted"
-                && self.custom.is_none()
+                && self.custom.len() < 3
+                && self.custom.iter().all(|(attribute, _)| attribute != path)
                 && custom_fields.is_some_and(|fields| fields.values().any(|attr| attr == path)) =>
             {
-                self.custom = Some((path.to_owned(), value.as_str()?.to_owned()));
-                Step::Custom
+                let position = self.custom.len();
+                self.custom
+                    .push((path.to_owned(), value.as_str()?.to_owned()));
+                Step::Custom(position)
             }
             _ => return None,
         };
@@ -189,9 +222,8 @@ impl Change {
                     if operation.op.eq_ignore_ascii_case("replace")
                         && !operation.value.0.is_empty() =>
                 {
-                    let fields = custom_fields.filter(|_| operation.value.0.len() == 1);
                     for (path, value) in operation.value.0 {
-                        change.push_replace(&path, &value, fields)?;
+                        change.push_replace(&path, &value, custom_fields)?;
                     }
                 }
                 _ => return None,
@@ -203,7 +235,17 @@ impl Change {
 
     fn steps(&self) -> &[Step] {
         if self.patch_steps.is_empty() {
-            &[Step::Name, Step::Email, Step::Role, Step::SetActive]
+            if self.custom.is_empty() {
+                &[Step::Name, Step::Email, Step::Role, Step::SetActive]
+            } else {
+                &[
+                    Step::Name,
+                    Step::Email,
+                    Step::Role,
+                    Step::SetActive,
+                    Step::CustomBatch,
+                ]
+            }
         } else {
             &self.patch_steps
         }
@@ -247,8 +289,14 @@ pub(super) async fn update(
     let custom_messages = state.users.profile_messages.as_ref().filter(|messages| {
         messages.custom_fields && policy.custom_profile_notification_bot.is_some()
     });
+    let custom_fields = custom_messages.map(|_| &policy.custom_profile_fields);
     let (mut change, put_email) = if parts.method == Method::PUT {
-        let Some(document) = Put::parse(&body, id) else {
+        let Some(document) = Put::parse(
+            &body,
+            id,
+            custom_fields,
+            policy.custom_profile_field_order.as_deref(),
+        ) else {
             return fallback();
         };
         let Some(change) = document.change(policy.name_formatted) else {
@@ -256,10 +304,7 @@ pub(super) async fn update(
         };
         (change, Some(document.user_name))
     } else {
-        let Some(change) = Change::parse_patch(
-            &body,
-            custom_messages.map(|_| &policy.custom_profile_fields),
-        ) else {
+        let Some(change) = Change::parse_patch(&body, custom_fields) else {
             return fallback();
         };
         (change, None)
@@ -276,12 +321,15 @@ pub(super) async fn update(
         Some(false) => deactivation.map(|(config, _)| &config.cache),
         _ => None,
     };
-    if (change.role.is_none() && change.name.is_some() && name_cache.is_none())
+    if (change.role.is_none()
+        && change.custom.is_empty()
+        && change.name.is_some()
+        && name_cache.is_none())
         || (change.email.is_some() && email_writes.is_none())
         || (change.name.is_none()
             && change.email.is_none()
             && change.role.is_none()
-            && change.custom.is_none()
+            && change.custom.is_empty()
             && lifecycle_cache.is_none()
             && put_email.as_deref().zip(email_writes).is_none())
     {
@@ -322,7 +370,10 @@ pub(super) async fn update(
             return unavailable();
         };
         if email != current
-            || (change.role.is_none() && change.name.is_none() && lifecycle_cache.is_none())
+            || (change.role.is_none()
+                && change.name.is_none()
+                && change.custom.is_empty()
+                && lifecycle_cache.is_none())
         {
             if email_writes.is_none() || !user_email::supported_address(&email) {
                 return rollback(tx).await;
@@ -336,7 +387,12 @@ pub(super) async fn update(
     }
     let mut session_cleanup = None;
     for step in change.steps() {
-        if !invalidations.is_empty() && matches!(step, Step::Name | Step::Role | Step::Custom) {
+        if !invalidations.is_empty()
+            && matches!(
+                step,
+                Step::Name | Step::Role | Step::Custom(_) | Step::CustomBatch
+            )
+        {
             profile = match lock_profile(&tx, &policy, id).await {
                 Ok(Some(profile)) => profile,
                 Ok(None) => return rollback(tx).await,
@@ -581,22 +637,29 @@ pub(super) async fn update(
                     }
                 }
             }
-            Step::Custom => {
-                let (Some((attribute, value)), Some(messages)) =
-                    (change.custom.as_ref(), custom_messages)
-                else {
+            Step::Custom(_) | Step::CustomBatch => {
+                let Some(messages) = custom_messages else {
                     return rollback(tx).await;
                 };
-                let update = match user_custom_write::Replacement::prepare(
-                    &tx, &policy, id, attribute, value,
-                )
-                .await
-                {
-                    Ok(Some(update)) => update,
-                    Ok(None) => return rollback(tx).await,
-                    Err(_) => return unavailable(),
+                let fields = if let Step::Custom(index) = *step {
+                    std::slice::from_ref(&change.custom[index])
+                } else {
+                    &change.custom
                 };
-                if !update.changed() {
+                let mut updates = Vec::with_capacity(fields.len());
+                for (attribute, value) in fields {
+                    match user_custom_write::Replacement::prepare(
+                        &tx, &policy, id, attribute, value,
+                    )
+                    .await
+                    {
+                        Ok(Some(update)) if update.changed() => updates.push(update),
+                        Ok(Some(_)) => (),
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
+                    }
+                }
+                if updates.is_empty() {
                     continue;
                 }
                 let Ok(public) = profile.try_get("public_profiles") else {
@@ -613,7 +676,9 @@ pub(super) async fn update(
                     return unavailable();
                 };
                 let notice = if active {
-                    match update.notice(&tx, &policy, messages, &profile, id).await {
+                    match user_custom_write::notice(&tx, &policy, messages, &profile, id, &updates)
+                        .await
+                    {
                         Ok(Some(notice)) => Some(notice),
                         Ok(None) => return rollback(tx).await,
                         Err(_) => return unavailable(),
@@ -621,14 +686,18 @@ pub(super) async fn update(
                 } else {
                     None
                 };
-                match update.store(&tx, id).await {
-                    Ok(Some(event)) => events.push(Notification::Event(recipients, event)),
-                    Ok(None) => return rollback(tx).await,
-                    Err(error) => {
-                        eprintln!(
-                            "Could not update SCIM custom profile field for user {id}: {error}"
-                        );
-                        return unavailable();
+                for update in updates {
+                    match update.store(&tx, id).await {
+                        Ok(Some(event)) => {
+                            events.push(Notification::Event(recipients.clone(), event))
+                        }
+                        Ok(None) => return rollback(tx).await,
+                        Err(error) => {
+                            eprintln!(
+                                "Could not update SCIM custom profile field for user {id}: {error}"
+                            );
+                            return unavailable();
+                        }
                     }
                 }
                 if let Some(notice) = notice {
@@ -767,20 +836,89 @@ mod tests {
             let body = serde_json::to_vec(&json!({"Operations": [operation]})).unwrap();
             assert!(parse_patch(&body).is_none());
             let change = Change::parse_patch(&body, Some(&fields)).unwrap();
-            assert!(matches!(change.steps(), [Step::Custom]));
+            assert!(matches!(change.steps(), [Step::Custom(0)]));
             assert_eq!(
                 change.custom,
-                Some(("phoneNumber".to_owned(), "12345".to_owned()))
+                vec![("phoneNumber".to_owned(), "12345".to_owned())]
             );
         }
         for operation in [
             json!({"op":"replace", "path":"phoneNumber", "value":12345}),
-            json!({"op":"replace", "value":{"phoneNumber":"12345", "active":false}}),
             json!({"op":"replace", "path":"phoneNumber.type", "value":"12345"}),
         ] {
             let body = serde_json::to_vec(&json!({"Operations": [operation]})).unwrap();
             assert!(Change::parse_patch(&body, Some(&fields)).is_none());
         }
+    }
+
+    #[test]
+    fn put_accepts_one_configured_custom_field() {
+        let fields = BTreeMap::from([("phone_number".to_owned(), "phoneNumber".to_owned())]);
+        let document = |extra: &str| {
+            format!(
+                r#"{{"schemas":["{USER_SCHEMA}"],"userName":"user@example.com","name":{{"formatted":"Current Name"}}{extra}}}"#
+            )
+        };
+        let body = document(r#","phoneNumber":"12345""#);
+        assert!(Put::parse(body.as_bytes(), 19, None, None).is_none());
+        let change = Put::parse(body.as_bytes(), 19, Some(&fields), None)
+            .unwrap()
+            .change(true)
+            .unwrap();
+        assert_eq!(
+            change.custom,
+            vec![("phoneNumber".to_owned(), "12345".to_owned())]
+        );
+        assert!(matches!(
+            change.steps(),
+            [
+                Step::Name,
+                Step::Email,
+                Step::Role,
+                Step::SetActive,
+                Step::CustomBatch
+            ]
+        ));
+        for invalid in [
+            r#","phoneNumber":12345"#,
+            r#","unknown":"12345""#,
+            r#","phoneNumber":"12345","phoneNumber":"54321""#,
+        ] {
+            assert!(Put::parse(document(invalid).as_bytes(), 19, Some(&fields), None).is_none());
+        }
+    }
+
+    #[test]
+    fn custom_batch_uses_patch_order_and_put_policy_order() {
+        let fields = BTreeMap::from([
+            ("phone_number".to_owned(), "phoneNumber".to_owned()),
+            ("birthday".to_owned(), "birthday".to_owned()),
+        ]);
+        let order = ["phoneNumber".to_owned(), "birthday".to_owned()];
+        let put = format!(
+            r#"{{"schemas":["{USER_SCHEMA}"],"userName":"user@example.com","birthday":"2000-01-01","phoneNumber":"12345"}}"#
+        );
+        assert!(Put::parse(put.as_bytes(), 19, Some(&fields), None).is_none());
+        let change = Put::parse(put.as_bytes(), 19, Some(&fields), Some(&order))
+            .unwrap()
+            .change(true)
+            .unwrap();
+        assert_eq!(
+            change
+                .custom
+                .iter()
+                .map(|(attribute, _)| attribute)
+                .collect::<Vec<_>>(),
+            order.iter().collect::<Vec<_>>()
+        );
+        let patch = br#"{"Operations":[{"op":"replace","value":{"birthday":"2000-01-01","name.formatted":"Next Name","phoneNumber":"12345"}}]}"#;
+        let change = Change::parse_patch(patch, Some(&fields)).unwrap();
+        assert!(matches!(
+            change.steps(),
+            [Step::Custom(0), Step::Name, Step::Custom(1)]
+        ));
+        assert_eq!(change.custom[0].0, "birthday");
+        assert_eq!(change.custom[1].0, "phoneNumber");
     }
 
     #[test]
@@ -969,7 +1107,7 @@ mod tests {
             "role": "member", "displayName": "Display Name", "meta": {"resourceType": "User"},
             "name": {"formatted": "Display Name", "givenName": "First", "familyName": "Last"}
         }"#;
-        let document = Put::parse(body, 19).unwrap();
+        let document = Put::parse(body, 19, None, None).unwrap();
         assert_eq!(
             document.change(true).unwrap().role.as_deref(),
             Some("member")
@@ -984,6 +1122,6 @@ mod tests {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
             "userName": "test@example.test", "active": false, "name": null
         }"#;
-        assert!(Put::parse(invalid, 19).is_none());
+        assert!(Put::parse(invalid, 19, None, None).is_none());
     }
 }

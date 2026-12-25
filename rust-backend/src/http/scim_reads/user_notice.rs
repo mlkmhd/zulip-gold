@@ -162,40 +162,58 @@ pub(super) fn localized_change(
     old_value: &str,
     new_value: &str,
 ) -> Option<String> {
+    localized_changes(
+        locales,
+        profile_language,
+        [(field_name, old_value, new_value)],
+    )
+}
+
+pub(super) fn localized_changes<'a>(
+    locales: &Locales,
+    profile_language: &str,
+    changes: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Option<String> {
     const INTRO: &str = "The following changes have been made to your account.";
     const CHANGES: &str =
         "\n- **Old {field_name}:** {old_value}\n- **New {field_name}:** {new_value}\n";
     let mut content = locales.translated(profile_language, INTRO)?.to_owned();
-    let mut rest = locales.translated(profile_language, CHANGES)?;
-    let old_value = if old_value.is_empty() {
-        "*None*"
-    } else {
-        old_value
-    };
-    let new_value = if new_value.is_empty() {
-        "*None*"
-    } else {
-        new_value
-    };
-    while let Some((prefix, replacement)) = rest.split_once('{') {
-        if prefix.contains('}') {
+    let template = locales.translated(profile_language, CHANGES)?;
+    for (index, (field_name, old_value, new_value)) in changes.into_iter().enumerate() {
+        if index > 0 {
+            content.push_str("____\n\n");
+        }
+        let old_value = if old_value.is_empty() {
+            "*None*"
+        } else {
+            old_value
+        };
+        let new_value = if new_value.is_empty() {
+            "*None*"
+        } else {
+            new_value
+        };
+        let mut rest = template;
+        while let Some((prefix, replacement)) = rest.split_once('{') {
+            if prefix.contains('}') {
+                return None;
+            }
+            let (field, suffix) = replacement.split_once('}')?;
+            let value = match field {
+                "field_name" => field_name,
+                "old_value" => old_value,
+                "new_value" => new_value,
+                _ => return None,
+            };
+            content.push_str(prefix);
+            content.push_str(value);
+            rest = suffix;
+        }
+        if rest.contains('}') {
             return None;
         }
-        let (field, suffix) = replacement.split_once('}')?;
-        let value = match field {
-            "field_name" => field_name,
-            "old_value" => old_value,
-            "new_value" => new_value,
-            _ => return None,
-        };
-        content.push_str(prefix);
-        content.push_str(value);
-        rest = suffix;
+        content.push_str(rest);
     }
-    if rest.contains('}') {
-        return None;
-    }
-    content.push_str(rest);
     Some(content.trim_matches(is_python_whitespace).to_owned())
 }
 

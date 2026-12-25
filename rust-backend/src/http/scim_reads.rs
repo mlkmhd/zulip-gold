@@ -91,6 +91,7 @@ struct Policy {
     name_formatted: bool,
     #[serde(default)]
     custom_profile_fields: BTreeMap<String, String>,
+    custom_profile_field_order: Option<Vec<String>>,
     #[serde(default)]
     user_creation: bool,
     #[serde(default)]
@@ -140,6 +141,16 @@ impl Policy {
             || policy.client_name.chars().any(char::is_control)
             || policy.authorization_digest == [0; 32]
             || !user_custom_fields::valid(&policy.custom_profile_fields)
+            || policy
+                .custom_profile_field_order
+                .as_ref()
+                .is_some_and(|order| {
+                    order.len() != policy.custom_profile_fields.len()
+                        || !policy
+                            .custom_profile_fields
+                            .values()
+                            .all(|attr| order.contains(attr))
+                })
         {
             return Err(io::Error::other("Invalid SCIM read policy"));
         }
@@ -1840,6 +1851,7 @@ mod tests {
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
             custom_profile_fields: BTreeMap::new(),
+            custom_profile_field_order: None,
             user_creation: false,
             restricted_user_profile: None,
             create_guests_without_streams: false,

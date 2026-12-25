@@ -158,6 +158,7 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM custom profile updates require a field mapping and a cross-realm notification bot"
                 )
             policy["custom_profile_notification_bot"] = settings.NOTIFICATION_BOT
+            policy["custom_profile_field_order"] = list(custom_fields.values())
         if options["user_email_avatar_updates"]:
             if settings.GRAVATAR_REALM_OVERRIDE.get(realm.id, settings.ENABLE_GRAVATAR):
                 policy["user_email_avatar"] = {

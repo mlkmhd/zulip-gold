@@ -258,12 +258,15 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
             with self.assertRaisesMessage(CommandError, "require a field mapping"):
                 call_command("export_rust_scim_reads", str(path), "zulip", *options)
             self.assertFalse(path.exists())
-            with self.mock_custom_profile_field_map({"phone_number": "phoneNumber"}):
+            fields = {"phone_number": "phoneNumber", "birthday": "birthDate"}
+            with self.mock_custom_profile_field_map(fields):
                 call_command("export_rust_scim_reads", str(path), "zulip", *options)
+            policy = orjson.loads(path.read_bytes())
             self.assertEqual(
-                orjson.loads(path.read_bytes())["custom_profile_notification_bot"],
+                policy["custom_profile_notification_bot"],
                 settings.NOTIFICATION_BOT,
             )
+            self.assertEqual(policy["custom_profile_field_order"], ["phoneNumber", "birthDate"])
 
     @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
     def test_scim_http_listener_matches_django(self) -> None:

@@ -3,7 +3,7 @@ use tokio_postgres::{Error, Row, Transaction};
 
 use super::{
     Policy, ProfileMessages,
-    user_notice::{ProfileNotice, localized_change},
+    user_notice::{ProfileNotice, localized_changes},
 };
 use crate::http::profile_data_write;
 
@@ -85,34 +85,6 @@ impl Replacement {
         self.old_value.as_deref() != Some(self.value.as_str())
     }
 
-    pub(super) async fn notice(
-        &self,
-        tx: &Transaction<'_>,
-        policy: &Policy,
-        messages: &ProfileMessages,
-        profile: &Row,
-        user: i32,
-    ) -> Result<Option<ProfileNotice>, Error> {
-        let Some(content) = localized_change(
-            &messages.locales,
-            profile.try_get("default_language")?,
-            &self.field_name,
-            self.old_value.as_deref().unwrap_or_default(),
-            &self.value,
-        ) else {
-            return Ok(None);
-        };
-        ProfileNotice::prepare(
-            tx,
-            policy,
-            &messages.settings,
-            policy.custom_profile_notification_bot.as_deref(),
-            user,
-            content,
-        )
-        .await
-    }
-
     pub(super) async fn store(
         self,
         tx: &Transaction<'_>,
@@ -145,4 +117,37 @@ impl Replacement {
             "person": {"user_id": user, "custom_profile_field": data},
         })))
     }
+}
+
+pub(super) async fn notice(
+    tx: &Transaction<'_>,
+    policy: &Policy,
+    messages: &ProfileMessages,
+    profile: &Row,
+    user: i32,
+    updates: &[Replacement],
+) -> Result<Option<ProfileNotice>, Error> {
+    let changes = updates.iter().map(|update| {
+        (
+            update.field_name.as_str(),
+            update.old_value.as_deref().unwrap_or_default(),
+            update.value.as_str(),
+        )
+    });
+    let Some(content) = localized_changes(
+        &messages.locales,
+        profile.try_get("default_language")?,
+        changes,
+    ) else {
+        return Ok(None);
+    };
+    ProfileNotice::prepare(
+        tx,
+        policy,
+        &messages.settings,
+        policy.custom_profile_notification_bot.as_deref(),
+        user,
+        content,
+    )
+    .await
 }

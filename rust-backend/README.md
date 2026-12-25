@@ -9903,19 +9903,28 @@ Use the SCIM user PATCH nginx includes before the SCIM read locations.
 Grant the listener's PostgreSQL role write access to custom profile
 field values and the tables used for the account notice.
 
-The staged writer accepts one mapped short text, paragraph, or date
-attribute per request, using either a literal replace path or a single
-attribute in a pathless replace. Text accepts ordinary ASCII letters,
-digits and spaces with the existing field limits. The update stages the
-stored value, its rendered value and any active-account notice together.
-It publishes the profile event and the notice after commit in that order.
-Repeating a request with the stored value leaves the account and its
-events unchanged. A display-name replacement in a separate operation
-uses the usual name writer and retains the request order.
+The staged writer accepts up to three distinct mapped short text,
+paragraph, or date attributes using literal replace paths or a pathless
+replace. Text accepts ordinary ASCII letters, digits and spaces with the
+existing field limits. The update stages each stored value, its rendered
+value and any active-account notice together. It publishes each profile
+event and its notice in request order after commit. Repeating a request
+with the stored values leaves the account and its events unchanged.
+Supported display-name and account updates retain their request order.
 
-Django handles custom field PUT, POST, multiple custom attributes,
-unsupported values, and ambiguous field mappings. Unset the writer
-switch and restart the listener to roll back custom profile writes.
+Django handles custom field POST, repeated custom attributes,
+unsupported values, and ambiguous field mappings. Unset the writer switch
+and restart the listener to roll back custom profile writes.
+
+#### Stage SCIM custom profile PUT
+
+The same writer and nginx includes accept up to three configured custom
+attributes on individual user PUT. The profile fields apply in the
+organization's configured mapping order after the supported standard
+profile and lifecycle changes. Changed custom fields produce one event
+each and a single notice for an active account. Re-export the policy to
+include the mapping order for multi-field PUT. Earlier write policies
+still support PUT with one custom field.
 
 ### Stage SCIM group creation
 
