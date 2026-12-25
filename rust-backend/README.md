@@ -10910,6 +10910,28 @@ the organization selector at `/accounts/go/`, and both password reset
 status pages. Rust issues CSRF cookies for the forms. Django processes
 submissions, sends recovery emails and validates password reset links.
 
+### Stage localized anonymous account recovery pages
+
+Add `--localized-recovery` alongside `--auth-pages` when exporting the
+snapshot. The exporter includes the three recovery forms and both status
+pages with a URL prefix for each selected language.
+
+Enable `localized-recovery-map.conf` and `localized-recovery-routes.conf`
+alongside the public pages includes. Use the snapshot's organization host
+in the map. Rust serves anonymous GET and HEAD requests, uses the URL
+language, and checks the current organization revision. It issues Django-compatible
+CSRF cookies and form tokens for the forms. Django handles form submissions,
+password reset links, and requests outside the snapshot. Remove the two
+localized recovery includes to roll back.
+
+On a provisioned Zulip development checkout, compare the pages and verify
+the Rust-issued form tokens with Django's CSRF middleware.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+    ./tools/test-backend zerver.tests.test_urls.PublicURLTest.test_rust_localized_account_recovery_pages
+```
+
 ### Stage root-domain password reset redirects
 
 Set `ZULIP_RUST_ROOT_PASSWORD_RESET_ORIGINS` to the canonical HTTPS root

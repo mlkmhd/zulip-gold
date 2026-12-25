@@ -35,22 +35,25 @@ SNAPSHOT_HEADERS = {
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 PLATFORMS = {"Unspecified": None, "Mozilla": "Mozilla/5.0"}
 LOGIN_PATHS = ("/login/", "/accounts/login/")
+RECOVERY_FORM_PATHS = ("/accounts/password/reset/", "/accounts/find/", "/accounts/go/")
 AUTH_PATHS = (
     *LOGIN_PATHS,
     "/register/",
     "/accounts/home/",
-    "/accounts/password/reset/",
-    "/accounts/find/",
-    "/accounts/go/",
+    *RECOVERY_FORM_PATHS,
 )
 RECOVERY_STATUS_PATHS = ("/accounts/password/reset/done/", "/accounts/password/done/")
+RECOVERY_PATHS = (*RECOVERY_FORM_PATHS, *RECOVERY_STATUS_PATHS)
 ARTICLE_PATH = re.compile(r"/(?:api|policies|integrations)/[A-Za-z0-9_-]{1,100}")
 CSRF_SLOT = b' name="csrfmiddlewaretoken" value="{{ZULIP_CSRF_TOKEN}}"'
 CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"')
 
 
 def render_page(host: str, language: str, path: str, platform: str) -> dict[str, object]:
-    localized = path.startswith(f"/{language}/integrations/")
+    unprefixed_path = path.removeprefix(f"/{language}")
+    localized = unprefixed_path != path and (
+        unprefixed_path.startswith("/integrations/") or unprefixed_path in RECOVERY_PATHS
+    )
     headers = {"Host": host, "Accept-Language": language}
     user_agent = PLATFORMS[platform]
     if user_agent is not None:
@@ -59,7 +62,7 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
     repeat_headers = {**headers, "Accept-Language": "*"} if localized else headers
     repeat = Client().get(path, secure=True, headers=repeat_headers)
     head = Client().head(path, secure=True, headers=headers)
-    is_auth_page = path in AUTH_PATHS
+    is_auth_page = path in AUTH_PATHS or (localized and unprefixed_path in RECOVERY_FORM_PATHS)
     dynamic_headers = {"content-length"}
     if path in LOGIN_PATHS:
         dynamic_headers.add("expires")
@@ -168,6 +171,11 @@ class Command(ZulipBaseCommand):
         parser.add_argument(
             "--auth-pages", action="store_true", help="Include anonymous login and signup forms"
         )
+        parser.add_argument(
+            "--localized-recovery",
+            action="store_true",
+            help="Also export anonymous account recovery pages with language prefixes",
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
@@ -179,6 +187,8 @@ class Command(ZulipBaseCommand):
         assert isinstance(subdomain, str)
         assert requested_languages is None or isinstance(requested_languages, list)
         assert requested_articles is None or isinstance(requested_articles, list)
+        if options["localized_recovery"] and not options["auth_pages"]:
+            raise CommandError("Localized recovery pages require --auth-pages")
         languages = list(dict.fromkeys(requested_languages or [settings.LANGUAGE_CODE]))
         realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
         if realm is None:
@@ -242,6 +252,8 @@ class Command(ZulipBaseCommand):
         localized_paths = []
         if options["localized_integrations"]:
             localized_paths = [path for path in paths if path.startswith("/integrations/")]
+        if options["localized_recovery"]:
+            localized_paths.extend(RECOVERY_PATHS)
         snapshot = orjson.dumps(
             {
                 "format": 1,

@@ -29,9 +29,8 @@ const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 const ROOTS: [&str; 3] = ["/api/", "/policies/", "/integrations/"];
 const CATEGORIES: &str = "/integrations/category/";
 const LOGIN: [&str; 2] = ["/login/", "/accounts/login/"];
-const ACCOUNT_FORMS: [&str; 5] = [
-    "/register/",
-    "/accounts/home/",
+const ACCOUNT_FORMS: [&str; 2] = ["/register/", "/accounts/home/"];
+const RECOVERY_FORMS: [&str; 3] = [
     "/accounts/password/reset/",
     "/accounts/find/",
     "/accounts/go/",
@@ -75,6 +74,7 @@ struct Page {
     headers: HeaderMap,
     html: Bytes,
     auth_form: bool,
+    requires_realm_revision: bool,
 }
 
 struct PublicPages {
@@ -129,6 +129,7 @@ pub async fn router_with_browser_redirects(
     });
     let mut paths = ROOTS.to_vec();
     paths.extend(ACCOUNT_FORMS);
+    paths.extend(RECOVERY_FORMS);
     paths.extend(RECOVERY_STATUS);
     if browser_redirects.is_none() {
         paths.extend(LOGIN);
@@ -152,6 +153,15 @@ pub async fn router_with_browser_redirects(
     .fold(routes, |router, path| {
         router.route(path, get(serve).fallback(fallback))
     });
+    let routes = RECOVERY_FORMS
+        .into_iter()
+        .chain(RECOVERY_STATUS)
+        .fold(routes, |router, path| {
+            router.route(
+                &format!("/{{language}}{path}"),
+                get(serve).fallback(fallback),
+            )
+        });
     let routes = routes.with_state(Arc::clone(&state));
     Ok(match browser_redirects {
         Some(browser) if state.pages.auth.is_some() => routes.merge(browser.route_layer(
@@ -186,10 +196,12 @@ impl PublicPages {
             auth: snapshot.auth,
         };
         for page in snapshot.pages {
-            let login = LOGIN.contains(&page.path.as_str());
-            let auth_form = login || ACCOUNT_FORMS.contains(&page.path.as_str());
-            let recovery_status = RECOVERY_STATUS.contains(&page.path.as_str());
-            let localized = localized_integration_language(&page.path);
+            let localized = localized_page_path(&page.path);
+            let path = localized.map(|(_, path)| path).unwrap_or(&page.path);
+            let login = LOGIN.contains(&path);
+            let auth_form =
+                login || ACCOUNT_FORMS.contains(&path) || RECOVERY_FORMS.contains(&path);
+            let requires_realm_revision = auth_form || RECOVERY_STATUS.contains(&path);
             let vary = page.headers.get("vary").map(String::as_str);
             let valid_vary = if localized.is_some() {
                 vary == Some("Cookie")
@@ -197,11 +209,11 @@ impl PublicPages {
                 vary == Some("Accept-Language, Cookie")
                     || (auth_form && vary == Some("Cookie, Accept-Language"))
             };
-            if !(ROOTS.contains(&page.path.as_str())
-                || page.path.strip_prefix(CATEGORIES).is_some_and(valid_slug)
-                || valid_article(&page.path)
-                || localized == Some(&page.language)
-                || ((auth_form || recovery_status) && pages.auth.is_some()))
+            if !(ROOTS.contains(&path)
+                || path.strip_prefix(CATEGORIES).is_some_and(valid_slug)
+                || valid_article(path)
+                || (requires_realm_revision && pages.auth.is_some()))
+                || localized.is_some_and(|(language, _)| language != page.language)
                 || page.html.matches(CSRF_FIELD).count()
                     != if login { 2 } else { usize::from(auth_form) }
                 || !valid_slug(&page.language)
@@ -252,6 +264,7 @@ impl PublicPages {
                     headers,
                     html: Bytes::from(page.html),
                     auth_form,
+                    requires_realm_revision,
                 })
                 .is_some()
             {
@@ -278,8 +291,8 @@ impl PublicPages {
         {
             return None;
         }
-        let language = match localized_integration_language(uri.path()) {
-            Some(language) => language,
+        let language = match localized_page_path(uri.path()) {
+            Some((language, _)) => language,
             None => {
                 let mut languages = headers.get_all(header::ACCEPT_LANGUAGE).iter();
                 let first = languages.next();
@@ -369,17 +382,18 @@ fn valid_article(path: &str) -> bool {
     })
 }
 
-fn localized_integration_language(path: &str) -> Option<&str> {
+fn localized_page_path(path: &str) -> Option<(&str, &str)> {
     let (language, _) = path.strip_prefix('/')?.split_once('/')?;
-    let integration_path = path.get(language.len() + 1..)?;
+    let unprefixed = path.get(language.len() + 1..)?;
+    let is_integration = unprefixed.starts_with("/integrations/")
+        && (unprefixed == "/integrations/"
+            || unprefixed.strip_prefix(CATEGORIES).is_some_and(valid_slug)
+            || valid_article(unprefixed));
     (valid_slug(language)
-        && integration_path.starts_with("/integrations/")
-        && (integration_path == "/integrations/"
-            || integration_path
-                .strip_prefix(CATEGORIES)
-                .is_some_and(valid_slug)
-            || valid_article(integration_path)))
-    .then_some(language)
+        && (is_integration
+            || RECOVERY_FORMS.contains(&unprefixed)
+            || RECOVERY_STATUS.contains(&unprefixed)))
+    .then_some((language, unprefixed))
 }
 
 async fn serve(State(state): State<Arc<StateData>>, uri: Uri, headers: HeaderMap) -> Response {
@@ -409,7 +423,7 @@ async fn serve_login_or_redirect(
 
 async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let page = state.pages.select(uri, headers)?;
-    let revision = if page.auth_form || RECOVERY_STATUS.contains(&uri.path()) {
+    let revision = if page.requires_realm_revision {
         Some(state.pages.auth.as_ref()?.realm_revision.as_str())
     } else {
         None

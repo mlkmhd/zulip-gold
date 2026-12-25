@@ -1,8 +1,12 @@
 import os
+import re
+from http.cookies import SimpleCookie
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock, skipUnless
 
+import orjson
+from django.conf import settings
 from django.core.management import call_command
 from django.test import Client
 
@@ -119,6 +123,137 @@ class PublicURLTest(ZulipTestCase):
                             "GET",
                             host,
                             request_headers,
+                            path,
+                            extra_response_headers=("X-Accel-Redirect",),
+                        )
+                        self.assertEqual(status, 501)
+                        self.assertEqual(
+                            rust_headers["X-Accel-Redirect"], "@zulip_django_public_pages"
+                        )
+
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_rust_localized_account_recovery_pages(self) -> None:
+        forms = ("/fr/accounts/password/reset/", "/fr/accounts/find/", "/fr/accounts/go/")
+        status_pages = ("/fr/accounts/password/reset/done/", "/fr/accounts/password/done/")
+        selector = "/fr/accounts/go/"
+        host = self.example_user("hamlet").realm.host
+        headers = {"User-Agent": "Mozilla/5.0", "Accept-Language": "en, de;q=0.5"}
+        csrf_field = re.compile(rb'(?<= name="csrfmiddlewaretoken" value=")[A-Za-z0-9]{64}(?=")')
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(EXTERNAL_URI_SCHEME="https://", CSRF_COOKIE_SECURE=True),
+        ):
+            snapshot = Path(directory) / "pages.json"
+            call_command(
+                "export_rust_public_pages",
+                str(snapshot),
+                "zulip",
+                language=["fr"],
+                auth_pages=True,
+                localized_recovery=True,
+            )
+            environment = {"ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT": str(snapshot)}
+            with rust_http_service(environment) as port:
+                for path in (*forms, *status_pages):
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(path=path, method=method):
+                            django = Client().generic(
+                                method, path, secure=True, headers={**headers, "Host": host}
+                            )
+                            self.assertEqual(django.status_code, 200)
+                            self.assertEqual(django.headers["Content-Language"], "fr")
+                            status, body, rust_headers, _ = request_test_http(
+                                port,
+                                method,
+                                host,
+                                headers,
+                                path,
+                                extra_response_headers=(
+                                    "Content-Security-Policy",
+                                    "Referrer-Policy",
+                                    "X-Content-Type-Options",
+                                    "X-Frame-Options",
+                                ),
+                            )
+                            self.assertEqual(status, 200)
+                            for name, value in rust_headers.items():
+                                if name != "Set-Cookie":
+                                    self.assertEqual(value, django.headers.get(name), name)
+
+                            raw_cookie = rust_headers["Set-Cookie"]
+                            if path in forms:
+                                assert raw_cookie is not None
+                                name = settings.CSRF_COOKIE_NAME
+                                cookie = SimpleCookie(raw_cookie)[name]
+                                for attribute in (
+                                    "path",
+                                    "max-age",
+                                    "httponly",
+                                    "secure",
+                                    "samesite",
+                                ):
+                                    self.assertEqual(
+                                        str(cookie[attribute]), str(django.cookies[name][attribute])
+                                    )
+                                if method == "GET":
+                                    tokens = csrf_field.findall(body)
+                                    self.assert_length(tokens, 1)
+                                    # Submit to the read-only Django selector with CSRF checks enabled.
+                                    client = Client(enforce_csrf_checks=True)
+                                    client.cookies[name] = cookie.value
+                                    post_headers = {"Host": host, "Origin": f"https://{host}"}
+                                    with self.assertLogs("django.security.csrf", level="WARNING"):
+                                        rejected = client.post(
+                                            selector, secure=True, headers=post_headers
+                                        )
+                                    self.assertEqual(rejected.status_code, 403)
+                                    client.cookies[name] = cookie.value
+                                    submission = client.post(
+                                        selector,
+                                        {"csrfmiddlewaretoken": tokens[0].decode()},
+                                        secure=True,
+                                        headers=post_headers,
+                                    )
+                                    self.assertEqual(submission.status_code, 200)
+                            else:
+                                self.assertIsNone(raw_cookie)
+                            self.assertEqual(
+                                csrf_field.sub(b"CSRF", body),
+                                csrf_field.sub(b"CSRF", django.content),
+                            )
+
+                for method, path, request_headers in (
+                    ("POST", selector, headers),
+                    ("GET", "/de/accounts/password/done/", headers),
+                    ("GET", f"{selector}?next=/", headers),
+                    ("GET", selector, {**headers, "Cookie": "sessionid=fixture"}),
+                    ("GET", status_pages[0], {**headers, "Authorization": "Bearer fixture"}),
+                ):
+                    with self.subTest(path=path, method=method, fallback=True):
+                        status, _, rust_headers, _ = request_test_http(
+                            port,
+                            method,
+                            host,
+                            request_headers,
+                            path,
+                            extra_response_headers=("X-Accel-Redirect",),
+                        )
+                        self.assertEqual(status, 501)
+                        self.assertEqual(
+                            rust_headers["X-Accel-Redirect"], "@zulip_django_public_pages"
+                        )
+
+            document = orjson.loads(snapshot.read_bytes())
+            document["auth"]["realm_revision"] = "0"
+            snapshot.write_bytes(orjson.dumps(document))
+            with rust_http_service(environment) as port:
+                for path in (*forms, *status_pages):
+                    with self.subTest(path=path, stale=True):
+                        status, _, rust_headers, _ = request_test_http(
+                            port,
+                            "GET",
+                            host,
+                            headers,
                             path,
                             extra_response_headers=("X-Accel-Redirect",),
                         )

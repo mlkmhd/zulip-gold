@@ -88,6 +88,7 @@
 [انتخاب پیوند دانلود برنامهٔ دسکتاپ](README.md#stage-desktop-app-download-links)،
 [صفحه‌های ورود و ثبت‌نام برای بازدید ناشناس](README.md#stage-anonymous-login-and-registration-pages)،
 [فرم‌ها و صفحه‌های وضعیت بازیابی حساب](README.md#stage-anonymous-account-recovery-pages)،
+[صفحه‌های بازیابی حساب با پیشوند زبان](README.md#stage-localized-anonymous-account-recovery-pages)،
 [تغییرمسیر بازیابی گذرواژه روی دامنهٔ اصلی](README.md#stage-root-domain-password-reset-redirects)،
 [تولید توکن لینک بازیابی رمز](README.md#stage-password-reset-token-issuance)،
 [تغییرمسیر دسکتاپ برای بازدید ناشناس](README.md#stage-anonymous-desktop-sign-in)،
