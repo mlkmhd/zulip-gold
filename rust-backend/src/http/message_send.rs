@@ -583,7 +583,36 @@ struct WrittenDirect {
     muted: Vec<i32>,
 }
 
-impl PreparedDirect<'_> {
+pub(super) struct DirectNotice {
+    message: WrittenDirect,
+    pub recipients: Vec<i32>,
+    alerts: Vec<i32>,
+}
+
+impl DirectNotice {
+    pub(super) async fn warm(&mut self, cache: &MessageSendCache) {
+        cache
+            .warm(self.message.id, std::mem::take(&mut self.message.bytes))
+            .await;
+    }
+
+    pub(super) async fn publish(
+        self,
+        activity: &ActivityPublisher,
+        queues: BTreeMap<&str, Vec<i32>>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        publish(
+            activity,
+            queues,
+            self.message.event,
+            &self.message.muted,
+            &self.alerts,
+        )
+        .await
+    }
+}
+
+impl<'a> PreparedDirect<'a> {
     pub(super) fn for_scheduled_job(mut self, job: super::scheduled_delivery::Completion) -> Self {
         self.scheduled_job = Some(job);
         self
@@ -645,6 +674,30 @@ impl PreparedDirect<'_> {
         }
         let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
         Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
+    }
+
+    pub(super) async fn stage_notice(
+        self,
+        input: &Input,
+        client: i32,
+        cache: &MessageSendCache,
+    ) -> Result<(Transaction<'a>, DirectNotice), Box<dyn std::error::Error + Send + Sync>> {
+        if !self.internal
+            || self.effects.is_some()
+            || self.scheduled_job.is_some()
+            || self.attachment.is_some()
+        {
+            return Err("expected an internal direct notice without other message effects".into());
+        }
+        let message = self
+            .write_message(input, (client, "Internal"), cache)
+            .await?;
+        let notice = DirectNotice {
+            message,
+            recipients: self.ordered_recipients(),
+            alerts: self.alerts,
+        };
+        Ok((self.transaction, notice))
     }
 
     fn ordered_recipients(&self) -> Vec<i32> {

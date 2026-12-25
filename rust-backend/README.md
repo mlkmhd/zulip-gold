@@ -10247,7 +10247,7 @@ subscribers to the account holder after the role and group events.
 A demotion that removes access to one ordinary public channel sends
 the channel deletion event to the same account. Django handles
 changes involving unsubscribed private channels, multiple public
-channel changes, full-member channel events, and active accounts.
+channel changes, and full-member channel events.
 Promotion can use Rust when each anonymous channel permission group
 has at most one active direct member and one direct subgroup. Django
 handles larger groups to preserve the order of their membership lists.
@@ -10257,6 +10257,30 @@ for a running listener. Remove the role cache setting before restarting
 with a policy that omits the flag.
 If no other SCIM user update uses Rust, remove the SCIM PATCH map and
 routes as well.
+
+### Stage SCIM role changes for active accounts
+
+With the inactive account role routing in place, re-export the policy
+with `--user-role-changes --user-role-notifications` and set
+`ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS=1`. Set
+`ZULIP_RUST_MESSAGE_SEND_CACHE` with the message cache address, key
+prefix and offline threshold, and configure `ZULIP_RUST_MAX_MESSAGE_LENGTH`.
+Use `ZULIP_RUST_SCHEDULED_REALM_URLS` to match the SCIM HTTPS origin and
+include the exported notification bot in `ZULIP_RUST_CROSS_REALM_BOT_EMAILS`.
+
+This handles standalone changes among member, moderator, administrator
+and owner for active human accounts when the request and profile use
+English (`en`), subject to the channel and organization checks above.
+Rust stores the private notification from the notification bot in the
+transaction that changes the role and group memberships. After commit,
+it sends the role update, the message and the group updates in that
+order. Django handles other active account cases, including changes in
+restricted directories when the profile event has a cross-realm
+recipient such as the notification bot from an existing conversation.
+
+Re-export with `--user-role-changes` alone to return active account
+role changes to Django on a running listener. Remove
+`ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS` before restarting with that policy.
 
 ### Stage the SCIM user DELETE response
 

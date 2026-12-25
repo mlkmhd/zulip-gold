@@ -2,18 +2,25 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
 use crate::http::{
-    channel_details::load_channel_access_event, user_create_profile::AccountRole,
-    user_reactivate::role_count_for_realm, user_settings_write::UserCache,
+    ScheduledWriteConfig,
+    activity::ActivityPublisher,
+    api_key_write::CacheManifest,
+    channel_details::load_channel_access_event,
+    message_send::{self, DirectMode, Input},
+    scheduled_body::Body,
+    user_create_profile::AccountRole,
+    user_reactivate::role_count_for_realm,
+    user_settings_write::UserCache,
 };
 
-use super::{group_write::active_recipients, user_audiences::profile_audiences};
+use super::{Policy, group_write::active_recipients, user_audiences::profile_audiences};
 
 pub(super) struct Update {
     pub cache: UserCache,
     pub events: Vec<(Vec<i32>, Value)>,
 }
 
-pub(super) async fn change_inactive_role(
+pub(super) async fn change_role(
     tx: &Transaction<'_>,
     realm: i32,
     profile: &Row,
@@ -23,9 +30,6 @@ pub(super) async fn change_inactive_role(
     let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
         return Ok(None);
     };
-    if profile.try_get::<_, bool>("is_active")? {
-        return Ok(None);
-    }
     let gains_public_access = current == AccountRole::Guest;
     let Some(groups) = tx.query_opt(
         "SELECT old_group.usergroup_ptr_id AS old_group, new_group.usergroup_ptr_id AS new_group,
@@ -290,4 +294,147 @@ async fn full_membership(
          FROM membership",
         &[&realm, &user, &becomes_member],
     ).await
+}
+
+pub(super) struct RoleNotice {
+    input: Input,
+    body: Body,
+    sender: i32,
+    client: i32,
+    target: i32,
+}
+
+impl RoleNotice {
+    pub(super) async fn prepare(
+        tx: &Transaction<'_>,
+        policy: &Policy,
+        messages: &ScheduledWriteConfig,
+        profile: &Row,
+        next: AccountRole,
+    ) -> Result<Option<Self>, Error> {
+        let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
+            return Ok(None);
+        };
+        let (Some(old_role), Some(new_role)) = (notice_role(current), notice_role(next)) else {
+            return Ok(None);
+        };
+        if profile.try_get::<_, &str>("default_language")? != "en"
+            || messages.realm_urls.get(&policy.realm_id) != Some(&policy.origin)
+        {
+            return Ok(None);
+        }
+        let Some(email) = policy.role_notification_bot.as_deref() else {
+            return Ok(None);
+        };
+        if !messages
+            .cross_realm_bot_emails
+            .as_ref()
+            .is_some_and(|bots| crate::draft_recipients::is_cross_realm_bot(email, bots))
+        {
+            return Ok(None);
+        }
+        let Some(bot) = tx
+            .query_opt(
+                "SELECT bot.id, c.id FROM zulip.zerver_userprofile bot
+                 JOIN zulip.zerver_client c ON c.name='Internal'
+                 WHERE upper(bot.email::text)=upper($1::text) AND bot.is_bot AND bot.is_active",
+                &[&email],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let sender = bot.try_get(0)?;
+        let target = profile.try_get("id")?;
+        let content = format!(
+            "The following changes have been made to your account.\n- **Old role:** {old_role}\n- **New role:** {new_role}"
+        );
+        if content.len() > messages.max_message_length {
+            return Ok(None);
+        }
+        let Some((body, None)) = message_send::prepare_send_body(
+            tx,
+            messages,
+            policy.realm_id,
+            sender,
+            &content,
+            &policy.origin,
+            false,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            input: Input::internal_direct(content, target),
+            body,
+            sender,
+            client: bot.try_get(1)?,
+            target,
+        }))
+    }
+
+    pub(super) async fn send(
+        self,
+        tx: Transaction<'_>,
+        realm: i32,
+        messages: &ScheduledWriteConfig,
+        activity: &ActivityPublisher,
+        update: Update,
+        profile_cache: &CacheManifest,
+    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        let cache = messages
+            .send_cache
+            .as_ref()
+            .expect("validated role notice cache");
+        let Some(direct) = self
+            .input
+            .prepare_direct(
+                tx,
+                messages,
+                self.sender,
+                realm,
+                &[self.target],
+                DirectMode::BotMessage(self.body),
+            )
+            .await?
+        else {
+            return Ok(false);
+        };
+        let mut notifications = Vec::new();
+        for (audience, event) in update.events {
+            let queues = activity
+                .notification_queues(realm, &audience)
+                .await
+                .ok_or("no SCIM role event queues")?;
+            notifications.push((queues, event));
+        }
+        let mut notifications = notifications.into_iter();
+        let (role_queues, role_event) = notifications.next().ok_or("missing SCIM role event")?;
+        let (tx, mut notice) = direct.stage_notice(&self.input, self.client, cache).await?;
+        let notice_queues = activity
+            .notification_queues(realm, &notice.recipients)
+            .await
+            .ok_or("no SCIM role notice queues")?;
+        profile_cache.invalidate(&update.cache).await?;
+        notice.warm(cache).await;
+        tx.commit().await?;
+        profile_cache.invalidate(&update.cache).await?;
+        activity.notify_queues(role_queues, role_event).await?;
+        notice.publish(activity, notice_queues).await?;
+        for (queues, event) in notifications {
+            activity.notify_queues(queues, event).await?;
+        }
+        Ok(true)
+    }
+}
+
+fn notice_role(role: AccountRole) -> Option<&'static str> {
+    Some(match role {
+        AccountRole::Owner => "Organization owner",
+        AccountRole::Administrator => "Organization administrator",
+        AccountRole::Moderator => "Moderator",
+        AccountRole::Member => "Member",
+        AccountRole::Guest => return None,
+    })
 }

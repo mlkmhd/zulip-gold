@@ -2209,6 +2209,49 @@ class TestSCIMUser(SCIMTestCase):
         hamlet.refresh_from_db()
         self.assertEqual(hamlet.role, UserProfile.ROLE_REALM_ADMINISTRATOR)
 
+    def test_patch_active_role_sends_private_notice_before_group_events(self) -> None:
+        user = do_create_user(
+            "active-scim-administrator@example.org",
+            None,
+            self.realm,
+            "Active SCIM Administrator",
+            role=UserProfile.ROLE_REALM_ADMINISTRATOR,
+            acting_user=None,
+        )
+        with self.capture_send_event_calls(expected_num_events=4) as events:
+            response = self.json_patch(
+                f"/scim/v2/Users/{user.id}",
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "role", "value": "owner"}],
+                },
+                **self.scim_headers(),
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [notice["event"]["type"] for notice in events],
+            ["realm_user", "message", "user_group", "user_group"],
+        )
+        self.assertEqual(
+            [notice["event"]["op"] for notice in events[2:]],
+            ["remove_members", "add_members"],
+        )
+        notice = (
+            UserMessage.objects.select_related("message__sender")
+            .get(user_profile=user, message_id=events[1]["event"]["message"])
+            .message
+        )
+        self.assertEqual(notice.sender.email, settings.NOTIFICATION_BOT)
+        self.assertEqual(
+            notice.content,
+            "The following changes have been made to your account.\n"
+            "- **Old role:** Organization administrator\n"
+            "- **New role:** Organization owner",
+        )
+        user.refresh_from_db()
+        self.assertEqual(user.role, UserProfile.ROLE_REALM_OWNER)
+        self.assertTrue(user.is_active)
+
     def test_patch_changes_inactive_moderator_role_and_audits_group_swap(self) -> None:
         user = do_create_user(
             "inactive-scim-moderator@example.org",

@@ -224,6 +224,12 @@ pub(super) async fn update(
     let Some(policy) = state.authorized_policy(&parts.headers).await else {
         return fallback();
     };
+    let log_update = || {
+        eprintln!(
+            "SCIM {} user {id} scim-client:{:?}:realm:{}",
+            parts.method, policy.client_name, policy.realm_id
+        );
+    };
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
@@ -327,8 +333,7 @@ pub(super) async fn update(
         ) else {
             return unavailable();
         };
-        if active
-            || change.active == Some(true)
+        if change.active.is_some_and(|requested| requested != active)
             || !change.patch_steps.is_empty()
             || change.email.is_some()
             || put_email
@@ -340,8 +345,50 @@ pub(super) async fn update(
         {
             return rollback(tx).await;
         }
-        match user_role::change_inactive_role(&tx, policy.realm_id, &profile, next).await {
+        let active_notice = if active {
+            if Locales::for_request(&parts.headers) != "en" {
+                return rollback(tx).await;
+            }
+            let Some(messages) = &state.users.role_messages else {
+                return rollback(tx).await;
+            };
+            match user_role::RoleNotice::prepare(&tx, &policy, messages, &profile, next).await {
+                Ok(Some(notice)) => Some((notice, messages)),
+                Ok(None) => return rollback(tx).await,
+                Err(_) => return unavailable(),
+            }
+        } else {
+            None
+        };
+        match user_role::change_role(&tx, policy.realm_id, &profile, next).await {
             Ok(Some(update)) => {
+                if let Some((notice, messages)) = active_notice {
+                    let location = format!("{}{path}", policy.origin);
+                    let response = match read_user(&tx, &policy, id, &location).await {
+                        Ok(Some(response)) => response,
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
+                    };
+                    return match notice
+                        .send(tx, policy.realm_id, messages, activity, update, cache)
+                        .await
+                    {
+                        Ok(true) => {
+                            log_update();
+                            respond(
+                                response,
+                                &parts.headers,
+                                Resource::User.vary(),
+                                Some(location),
+                            )
+                        }
+                        Ok(false) => fallback(),
+                        Err(error) => {
+                            eprintln!("Could not send SCIM role notice for user {id}: {error}");
+                            unavailable()
+                        }
+                    };
+                }
                 invalidations.push((cache, update.cache));
                 events.extend(update.events);
                 change.name = None;
@@ -547,10 +594,7 @@ pub(super) async fn update(
     } else if tx.commit().await.is_err() {
         return unavailable();
     }
-    eprintln!(
-        "SCIM {} user {id} scim-client:{:?}:realm:{}",
-        parts.method, policy.client_name, policy.realm_id
-    );
+    log_update();
     respond(
         response,
         &parts.headers,
@@ -576,7 +620,7 @@ async fn lock_profile(
     }
     tx.query_opt(
         "SELECT u.id, u.full_name, u.email, u.delivery_email, u.api_key, u.is_bot, u.is_active, u.role,
-                r.require_unique_names
+                u.default_language, r.require_unique_names
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
          WHERE r.id = $1 AND u.id = $2 AND NOT u.is_bot
          FOR NO KEY UPDATE OF u",

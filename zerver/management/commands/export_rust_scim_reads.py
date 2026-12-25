@@ -18,6 +18,7 @@ from zerver.lib.subdomains import get_subdomain_from_hostname
 from zerver.lib.thumbnail import MEDIUM_AVATAR_SIZE
 from zerver.models import Realm
 from zerver.models.realms import InvalidFakeEmailDomainError, get_fake_email_domain
+from zerver.models.users import is_cross_realm_bot_email
 
 
 class Command(ZulipBaseCommand):
@@ -41,6 +42,11 @@ class Command(ZulipBaseCommand):
             "--user-role-changes",
             action="store_true",
             help="Include the policy for staged user role changes.",
+        )
+        parser.add_argument(
+            "--user-role-notifications",
+            action="store_true",
+            help="Include the notification bot for staged active-account role changes.",
         )
         parser.add_argument(
             "--user-deactivation",
@@ -167,6 +173,14 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM role changes require billing and the notification bouncer to be disabled"
                 )
             policy["user_role_changes"] = True
+        if options["user_role_notifications"]:
+            if not options["user_role_changes"] or not is_cross_realm_bot_email(
+                settings.NOTIFICATION_BOT
+            ):
+                raise CommandError(
+                    "Rust SCIM role notifications require role changes and a cross-realm notification bot"
+                )
+            policy["role_notification_bot"] = settings.NOTIFICATION_BOT
         if options["user_deactivation"]:
             cached_sessions = settings.SESSION_ENGINE == "zerver.lib.safe_session_cached_db"
             if (
