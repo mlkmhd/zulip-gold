@@ -10117,10 +10117,15 @@ individual events.
 Creations that require an initial subscription use Django for archived or
 private default channels and ID combinations whose subscription order depends
 on Django's unordered database read.
-With `create_guests_without_streams` enabled in the realm's SCIM settings,
-re-export the policy to stage guest creation. In the same supported realm
-configuration, a guest joins `role:everyone` and receives the welcome
-message and account email. Existing default channels are skipped.
+Guest accounts join `role:everyone` and receive the welcome message and
+account email. With `create_guests_without_streams` enabled in the realm's
+SCIM settings, Rust skips initial subscriptions. With the setting disabled,
+Rust can enroll guests in supported default channels when the user directory
+is open to guests. It backfills ordinary history only in web-public channels
+and channels that expose history to subscribers. Tracked onboarding still
+follows the realm's onboarding policy. Organizations with restricted user
+directories use Django for guest creations that require channel enrollment.
+Re-export the policy when changing `create_guests_without_streams`.
 For organizations that limit user directory access to members, deploy the
 updated listener before re-exporting the user creation policy. The export
 includes the placeholder avatar and fake email domain. For English requests,

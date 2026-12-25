@@ -13,23 +13,37 @@ struct Channel {
     id: i32,
     recipient: i32,
     web_public: bool,
+    include_history: bool,
     push_notifications: Option<bool>,
 }
 
-pub(super) struct DefaultChannels(Vec<Channel>);
+pub(super) struct DefaultChannels {
+    channels: Vec<Channel>,
+    enrolling_guest: bool,
+}
 type ChannelNotifications = Vec<(Vec<i32>, Vec<Value>)>;
 
 impl DefaultChannels {
-    pub(super) fn recipient_ids(&self) -> Vec<i32> {
-        self.0.iter().map(|channel| channel.recipient).collect()
+    pub(super) fn history_recipient_ids(&self) -> Vec<i32> {
+        self.channels
+            .iter()
+            .filter(|channel| channel.include_history)
+            .map(|channel| channel.recipient)
+            .collect()
     }
 
-    pub(super) async fn load(tx: &Transaction<'_>, realm: i32) -> Result<Option<Self>, Error> {
+    pub(super) async fn load(
+        tx: &Transaction<'_>,
+        realm: i32,
+        role: AccountRole,
+    ) -> Result<Option<Self>, Error> {
+        let enrolling_guest = role == AccountRole::Guest;
         let rows = match tx
             .query(
                 "SELECT s.id::integer, r.id, s.is_web_public, s.default_push_notifications,
                         NOT s.invite_only AND NOT s.deactivated AND r.id IS NOT NULL,
-                        (SELECT count(*) FROM zulip.zerver_defaultstream WHERE realm_id=$1)
+                        (SELECT count(*) FROM zulip.zerver_defaultstream WHERE realm_id=$1),
+                        s.is_web_public OR s.history_public_to_subscribers
                  FROM zulip.zerver_defaultstream d
                  JOIN zulip.zerver_stream s ON s.id=d.stream_id AND s.realm_id=d.realm_id
                  LEFT JOIN zulip.zerver_recipient r ON r.id=s.recipient_id AND r.type=2 AND r.type_id=s.id
@@ -59,6 +73,7 @@ impl DefaultChannels {
                 id: row.try_get(0)?,
                 recipient: row.try_get(1)?,
                 web_public: row.try_get(2)?,
+                include_history: !enrolling_guest || row.try_get(6)?,
                 push_notifications: row.try_get::<_, bool>(3)?.then_some(true),
             });
         }
@@ -83,7 +98,10 @@ impl DefaultChannels {
             .iter()
             .filter_map(|id| by_recipient.remove(id))
             .collect::<Vec<_>>();
-        Ok((ordered.len() == recipients.len()).then_some(Self(ordered)))
+        Ok((ordered.len() == recipients.len()).then_some(Self {
+            channels: ordered,
+            enrolling_guest,
+        }))
     }
 
     pub(super) async fn subscribe(
@@ -93,10 +111,14 @@ impl DefaultChannels {
         user: i32,
         subscribed_guest_profile: Option<Value>,
     ) -> Result<ChannelNotifications, Error> {
-        let recipients = self.recipient_ids();
-        let streams: Vec<_> = self.0.iter().map(|channel| channel.id).collect();
+        let recipients: Vec<_> = self
+            .channels
+            .iter()
+            .map(|channel| channel.recipient)
+            .collect();
+        let streams: Vec<_> = self.channels.iter().map(|channel| channel.id).collect();
         let pushes: Vec<_> = self
-            .0
+            .channels
             .iter()
             .map(|channel| channel.push_notifications)
             .collect();
@@ -191,7 +213,7 @@ impl DefaultChannels {
             }
         }
         let ordinary_recipients: Vec<_> = self
-            .0
+            .channels
             .iter()
             .filter(|c| !c.web_public)
             .map(|c| c.recipient)
@@ -211,7 +233,11 @@ impl DefaultChannels {
                 .or_default()
                 .push(row.try_get(1)?);
         }
-        let by_id: HashMap<_, _> = self.0.iter().map(|channel| (channel.id, channel)).collect();
+        let by_id: HashMap<_, _> = self
+            .channels
+            .iter()
+            .map(|channel| (channel.id, channel))
+            .collect();
         let event = |ids: &[i32]| json!({"type":"subscription", "op":"peer_add", "user_ids":[user], "stream_ids":ids});
         let mut events = Vec::new();
         let mut web_public = Vec::new();
@@ -220,12 +246,17 @@ impl DefaultChannels {
             let channel = by_id[&id];
             if channel.web_public {
                 web_public.push(id);
-            } else if let Some(mut peers) = extras.remove(&channel.recipient) {
-                peers.extend(&non_guests);
-                peers.sort_unstable();
-                events.push((peers, vec![event(&[id])]));
             } else {
-                ordinary.push(id);
+                let mut peers = extras.remove(&channel.recipient).unwrap_or_default();
+                // Django chooses individual events before excluding the new
+                // subscriber, who counts as a guest for this grouping.
+                if self.enrolling_guest || !peers.is_empty() {
+                    peers.extend(&non_guests);
+                    peers.sort_unstable();
+                    events.push((peers, vec![event(&[id])]));
+                } else {
+                    ordinary.push(id);
+                }
             }
         }
         if !web_public.is_empty() {

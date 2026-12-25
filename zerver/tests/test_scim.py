@@ -740,6 +740,45 @@ class TestSCIMUser(SCIMTestCase):
             ["role:everyone"],
         )
 
+    def test_post_enrolls_guest_and_respects_default_channel_history(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        protected = get_stream("Denmark", self.realm)
+        protected.history_public_to_subscribers = False
+        protected.save(update_fields=["history_public_to_subscribers"])
+        ordinary = get_stream("Verona", self.realm)
+        web = get_stream("Rome", self.realm)
+        sender = self.example_user("hamlet")
+        messages = {}
+        for channel in (protected, ordinary, web):
+            self.subscribe(sender, channel.name)
+            DefaultStream.objects.create(realm=self.realm, stream=channel)
+            messages[channel.id] = self.send_stream_message(sender, channel.name)
+        config = copy.deepcopy(settings.SCIM_CONFIG)
+        config["zulip"]["create_guests_without_streams"] = False
+        email = "guest-with-default-channels@example.org"
+        with self.settings(SCIM_CONFIG=config):
+            result = self.client_post(
+                "/scim/v2/Users",
+                {
+                    "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                    "userName": email,
+                    "name": {"formatted": "Guest With Channels"},
+                    "active": True,
+                    "role": "guest",
+                },
+                content_type="application/json",
+                **self.scim_headers(),
+            )
+        self.assertEqual(result.status_code, 201)
+        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+        self.assertTrue(user.is_guest)
+        self.assertCountEqual(get_subscribed_stream_ids_for_user(user), list(messages))
+        receipts = UserMessage.objects.filter(user_profile=user, message_id__in=messages.values())
+        self.assertCountEqual(
+            receipts.values_list("message_id", flat=True), [messages[ordinary.id], messages[web.id]]
+        )
+        self.assertTrue(all(receipt.flags.historical for receipt in receipts))
+
     def test_post_creates_accounts_with_system_roles(self) -> None:
         for role, system_group in (
             ("moderator", SystemGroups.MODERATORS),

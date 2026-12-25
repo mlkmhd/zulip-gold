@@ -187,12 +187,6 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         Err(_) => return unavailable(),
     }
     let (email, name, role) = match creation {
-        Creation::Valid {
-            role: AccountRole::Guest,
-            ..
-        } if !policy.create_guests_without_streams => {
-            return fallback();
-        }
         Creation::Valid { email, name, role } => (email, name, role),
         Creation::Invalid(detail) => {
             if tx.rollback().await.is_err() {
@@ -253,7 +247,12 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         policy.realm_id,
         (&normalized_email, &name),
         restrictions,
-        (role, restricted_profile),
+        user_create::AccountOptions {
+            role,
+            restricted_profile,
+            skip_default_channels: role == AccountRole::Guest
+                && policy.create_guests_without_streams,
+        },
         &config.messages,
         &config.policy,
     )

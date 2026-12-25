@@ -133,6 +133,12 @@ pub(super) struct Prepared<'a> {
     internal_client: i32,
 }
 
+pub(super) struct AccountOptions<'a> {
+    pub role: AccountRole,
+    pub restricted_profile: Option<&'a RestrictedProfile>,
+    pub skip_default_channels: bool,
+}
+
 pub(super) async fn prepare<'a>(
     transaction: Transaction<'a>,
     (actor, realm): (i32, i32),
@@ -149,7 +155,11 @@ pub(super) async fn prepare<'a>(
         (Some(actor), realm),
         (&identity.email, &identity.full_name),
         (false, false),
-        (AccountRole::Member, None),
+        AccountOptions {
+            role: AccountRole::Member,
+            restricted_profile: None,
+            skip_default_channels: false,
+        },
         config,
         policy,
     )
@@ -177,7 +187,7 @@ pub(super) async fn prepare_scim<'a>(
     realm: i32,
     identity: (&str, &str),
     checked_email_restrictions: (bool, bool),
-    account: (AccountRole, Option<&RestrictedProfile>),
+    account: AccountOptions<'_>,
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
@@ -198,7 +208,11 @@ async fn prepare_locked<'a>(
     (actor, realm): (Option<i32>, i32),
     (email, full_name): (&str, &str),
     (checked_domain_restriction, checked_disposable_restriction): (bool, bool),
-    (role, restricted_profile): (AccountRole, Option<&RestrictedProfile>),
+    AccountOptions {
+        role,
+        restricted_profile,
+        skip_default_channels,
+    }: AccountOptions<'_>,
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
@@ -269,11 +283,11 @@ async fn prepare_locked<'a>(
     } else {
         OnboardingHistory::default()
     };
-    let default_channels = if role != AccountRole::Guest && row.try_get(8)? {
-        if actor.is_some() {
+    let default_channels = if !skip_default_channels && row.try_get(8)? {
+        if actor.is_some() || (restrict_guests && role == AccountRole::Guest) {
             return Ok(None);
         }
-        let Some(channels) = DefaultChannels::load(&transaction, realm).await? else {
+        let Some(channels) = DefaultChannels::load(&transaction, realm, role).await? else {
             return Ok(None);
         };
         Some(channels)
@@ -528,7 +542,7 @@ impl Prepared<'_> {
         let recipients = self
             .default_channels
             .as_ref()
-            .map_or_else(Vec::new, DefaultChannels::recipient_ids);
+            .map_or_else(Vec::new, DefaultChannels::history_recipient_ids);
         self.history.write(tx, realm, target, &recipients).await?;
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
