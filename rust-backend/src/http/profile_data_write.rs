@@ -240,11 +240,15 @@ impl Item {
 }
 
 pub(super) fn render_sync_text(value: &str, field: &Row) -> Result<Option<Option<String>>, Error> {
-    let kind = field.try_get("field_type")?;
-    if !matches!(kind, SHORT_TEXT | PARAGRAPH | DATE) {
-        return Ok(None);
+    text_value(value, field.try_get("field_type")?, field)
+}
+
+pub(super) fn sync_text_display(value: &str, field: &Row) -> Result<Option<String>, Error> {
+    if value.is_empty() || field.try_get::<_, i16>("field_type")? != DROPDOWN {
+        return Ok(Some(value.to_owned()));
     }
-    text_value(value, kind, field)
+    Ok(choices(field)?
+        .and_then(|options| options.get(value)?.get("text")?.as_str().map(str::to_owned)))
 }
 
 fn text_value(value: &str, kind: i16, field: &Row) -> Result<Option<Option<String>>, Error> {

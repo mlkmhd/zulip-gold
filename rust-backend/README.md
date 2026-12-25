@@ -9903,10 +9903,12 @@ Use the SCIM user PATCH nginx includes before the SCIM read locations.
 Grant the listener's PostgreSQL role write access to custom profile
 field values and the tables used for the account notice.
 
-The staged writer accepts up to three distinct mapped short text,
-paragraph, or date attributes using literal replace paths or a pathless
-replace. Text accepts ordinary ASCII letters, digits and spaces with the
-existing field limits. The update stages each stored value, its rendered
+The staged writer accepts up to three distinct mapped fields using literal
+replace paths or a pathless replace. It supports plain short text and
+paragraphs, dates, ordinary HTTP and HTTPS links, pronouns, external account
+strings and configured dropdown keys. Dropdown notices use the displayed
+choice label. Short text and paragraphs accept ordinary ASCII letters,
+digits and spaces with the existing field limits. The update stages each stored value, its rendered
 value and any active-account notice together. It publishes each profile
 event and its notice in request order after commit. Repeating a request
 with the stored values leaves the account and its events unchanged.
@@ -10258,8 +10260,8 @@ the switch to roll back.
 
 When both SCIM account creation and
 [custom profile writes](#stage-scim-custom-profile-patch) are enabled,
-user POST accepts up to three mapped short text, paragraph, or date
-attributes. Export the policy with `--user-creation`,
+user POST accepts up to three mapped attributes supported by the writer.
+Export the policy with `--user-creation`,
 `--custom-profile-field-reads` and `--custom-profile-field-writes`.
 The same SCIM creation nginx includes apply.
 

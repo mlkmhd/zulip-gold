@@ -11,6 +11,8 @@ pub(super) struct Replacement {
     field_name: String,
     old_value: Option<String>,
     value: String,
+    old_display: String,
+    display: String,
     rendered: Option<String>,
     field_id: i64,
 }
@@ -33,7 +35,7 @@ impl Replacement {
         let mut matching = None;
         for field in tx
             .query(
-                "SELECT id, name, field_type FROM zulip.zerver_customprofilefield
+                "SELECT id, name, field_type, field_data FROM zulip.zerver_customprofilefield
                  WHERE realm_id = $1 ORDER BY id FOR SHARE",
                 &[&policy.realm_id],
             )
@@ -75,10 +77,22 @@ impl Replacement {
         {
             return Ok(None);
         }
+        let Some(display) = profile_data_write::sync_text_display(value, &field)? else {
+            return Ok(None);
+        };
+        let Some(old_display) = profile_data_write::sync_text_display(
+            old_value.as_deref().unwrap_or_default(),
+            &field,
+        )?
+        else {
+            return Ok(None);
+        };
         Ok(Some(Self {
             field_name: field.try_get("name")?,
             old_value,
             value: value.to_owned(),
+            old_display,
+            display,
             rendered,
             field_id,
         }))
@@ -133,8 +147,8 @@ pub(super) async fn notice(
     let changes = updates.iter().map(|update| {
         (
             update.field_name.as_str(),
-            update.old_value.as_deref().unwrap_or_default(),
-            update.value.as_str(),
+            update.old_display.as_str(),
+            update.display.as_str(),
         )
     });
     let Some(content) = localized_changes(&messages.locales, profile_language, changes) else {
