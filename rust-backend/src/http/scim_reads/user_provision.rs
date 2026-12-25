@@ -86,7 +86,6 @@ async fn check_address(
     email: &str,
     disposable_domains: Option<&user_email::DisposableDomains>,
 ) -> Result<AddressCheck, Error> {
-    let (local, domain) = email.split_once('@').expect("validated SCIM email address");
     let Some(row) = tx
         .query_opt(
             "SELECT r.emails_restricted_to_domains, r.disallow_disposable_email_addresses,
@@ -102,31 +101,22 @@ async fn check_address(
     };
     let restricted = row.try_get("emails_restricted_to_domains")?;
     let disallows_disposable = row.try_get("disallow_disposable_email_addresses")?;
-    if restricted {
-        if local.contains('+') {
-            return Ok(AddressCheck::Rejected(
-                "Email address can't contain + characters.",
-            ));
-        }
-        if !user_email::domain_allowed(tx, realm, &domain.to_ascii_lowercase()).await? {
-            return Ok(AddressCheck::Rejected(
-                "This email domain isn't allowed in this organization.",
-            ));
-        }
-    } else {
-        if disallows_disposable {
-            let Some(blocklist) = disposable_domains else {
-                return Ok(AddressCheck::Declined);
-            };
-            if blocklist.blocks(&domain.to_ascii_lowercase()) {
-                return Ok(AddressCheck::Rejected(
-                    "Disposable email domains are not allowed for this realm.",
-                ));
-            }
-        }
-        if local.contains('+') {
-            return Ok(AddressCheck::Declined);
-        }
+    match user_email::check_domain(
+        tx,
+        realm,
+        email,
+        (restricted, disallows_disposable),
+        disposable_domains,
+    )
+    .await?
+    {
+        user_email::DomainCheck::Allowed => (),
+        user_email::DomainCheck::Declined => return Ok(AddressCheck::Declined),
+        user_email::DomainCheck::Rejected(detail) => return Ok(AddressCheck::Rejected(detail)),
+    }
+    let (local, _) = email.split_once('@').expect("validated SCIM email address");
+    if local.contains('+') {
+        return Ok(AddressCheck::Declined);
     }
     if let Some(existing) = row.try_get::<_, Option<&str>>("delivery_email")? {
         if existing.eq_ignore_ascii_case(email) {

@@ -67,7 +67,7 @@ impl DisposableDomains {
         Ok(blocklist)
     }
 
-    pub(super) fn blocks(&self, domain: &str) -> bool {
+    fn blocks(&self, domain: &str) -> bool {
         self.domains.contains(domain)
     }
 }
@@ -86,11 +86,7 @@ pub(super) fn supported_address(address: &str) -> bool {
         })
 }
 
-pub(super) async fn domain_allowed(
-    tx: &Transaction<'_>,
-    realm: i32,
-    domain: &str,
-) -> Result<bool, Error> {
+async fn domain_allowed(tx: &Transaction<'_>, realm: i32, domain: &str) -> Result<bool, Error> {
     Ok(tx
         .query_opt(
             "SELECT 1 FROM zulip.zerver_realmdomain d
@@ -103,8 +99,49 @@ pub(super) async fn domain_allowed(
         .is_some())
 }
 
+pub(super) enum DomainCheck {
+    Allowed,
+    Declined,
+    Rejected(&'static str),
+}
+
+pub(super) async fn check_domain(
+    tx: &Transaction<'_>,
+    realm: i32,
+    address: &str,
+    (restricted, disallows_disposable): (bool, bool),
+    disposable_domains: Option<&DisposableDomains>,
+) -> Result<DomainCheck, Error> {
+    let (local, domain) = address
+        .split_once('@')
+        .expect("validated SCIM email address");
+    if restricted {
+        if local.contains('+') {
+            return Ok(DomainCheck::Rejected(
+                "Email address can't contain + characters.",
+            ));
+        }
+        if !domain_allowed(tx, realm, &domain.to_ascii_lowercase()).await? {
+            return Ok(DomainCheck::Rejected(
+                "This email domain isn't allowed in this organization.",
+            ));
+        }
+    } else if disallows_disposable {
+        let Some(blocklist) = disposable_domains else {
+            return Ok(DomainCheck::Declined);
+        };
+        if blocklist.blocks(&domain.to_ascii_lowercase()) {
+            return Ok(DomainCheck::Rejected(
+                "Disposable email domains are not allowed for this realm.",
+            ));
+        }
+    }
+    Ok(DomainCheck::Allowed)
+}
+
 pub(super) enum EmailUpdate {
     Unchanged,
+    Rejected(&'static str),
     Conflict {
         active: bool,
     },
@@ -252,21 +289,21 @@ pub(super) async fn prepare(
     if old_email == address {
         return Ok(Some(EmailUpdate::Unchanged));
     }
-    let (local, domain) = address
-        .split_once('@')
-        .expect("validated SCIM email address");
-    let domain = domain.to_ascii_lowercase();
-    if profile.try_get("emails_restricted_to_domains")? {
-        if local.contains('+') || !domain_allowed(tx, realm, &domain).await? {
-            return Ok(None);
-        }
-    } else if profile.try_get("disallow_disposable_email_addresses")?
-        && writes
-            .disposable_domains
-            .as_ref()
-            .is_none_or(|blocklist| blocklist.blocks(&domain))
+    match check_domain(
+        tx,
+        realm,
+        address,
+        (
+            profile.try_get("emails_restricted_to_domains")?,
+            profile.try_get("disallow_disposable_email_addresses")?,
+        ),
+        writes.disposable_domains.as_ref(),
+    )
+    .await?
     {
-        return Ok(None);
+        DomainCheck::Allowed => (),
+        DomainCheck::Declined => return Ok(None),
+        DomainCheck::Rejected(detail) => return Ok(Some(EmailUpdate::Rejected(detail))),
     }
     if let Some(existing) = profile.try_get::<_, Option<&str>>("existing_email")? {
         if existing.eq_ignore_ascii_case(address) {

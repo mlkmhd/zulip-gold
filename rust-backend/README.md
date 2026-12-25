@@ -10031,8 +10031,9 @@ account holder when inactive.
 
 For organizations that restrict allowed email domains, Rust reads the
 current domain and subdomain rules from `zerver_realmdomain`. Grant the
-writer read access to that table. Django returns validation errors for
-requests rejected by those rules, including local parts containing `+`.
+writer read access to that table. For staged requests, Rust returns
+the SCIM 400 errors for a disallowed domain or a local part containing
+`+` and rolls back the whole update.
 
 For organizations that reject disposable addresses, export the active
 Django list and set `ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS` to its path
@@ -10043,9 +10044,9 @@ for the Rust service.
 ```
 
 Regenerate the file and restart the listener when upgrading the Django
-domain list. Without the file, email changes subject to the disposable
-address check use Django. Organizations with an allowed-domain list
-apply that list first, as in Django.
+domain list. Rust returns SCIM 400 for a blocked domain. Without the
+file, changes subject to the disposable address check use Django.
+Organizations with an allowed-domain list apply that list first.
 
 The same switch supports `PUT /scim/v2/Users/<id>` with a new `userName`.
 When the matching name or account lifecycle switches are enabled, a PUT

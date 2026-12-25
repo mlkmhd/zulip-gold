@@ -15,7 +15,7 @@ use super::{
     group_write::lock_realm,
     missing_update_response,
     patch::{Operation, parse_patch_operations},
-    read_user, respond, user_email, user_role_name,
+    read_user, respond, scim_error, user_email, user_role_name,
 };
 use crate::draft_text::is_python_whitespace;
 use crate::http::{
@@ -369,6 +369,17 @@ pub(super) async fn update(
                     .await
                     {
                         Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
+                        Ok(Some(user_email::EmailUpdate::Rejected(detail))) => {
+                            if tx.rollback().await.is_err() {
+                                return unavailable();
+                            }
+                            return scim_error(
+                                StatusCode::BAD_REQUEST,
+                                detail.to_owned(),
+                                &parts.headers,
+                                Resource::User.vary(),
+                            );
+                        }
                         Ok(Some(user_email::EmailUpdate::Conflict { active })) => {
                             if tx.rollback().await.is_err() {
                                 return unavailable();

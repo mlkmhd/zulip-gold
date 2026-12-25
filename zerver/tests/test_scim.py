@@ -1494,6 +1494,48 @@ class TestSCIMUser(SCIMTestCase):
                 user.refresh_from_db()
                 self.assertEqual(user.delivery_email, new_email)
 
+    def test_patch_email_domain_rejection_rolls_back_earlier_name(self) -> None:
+        user = self.example_user("hamlet")
+        do_deactivate_user(user, acting_user=None)
+        self.realm.disallow_disposable_email_addresses = True
+        self.realm.save(update_fields=["disallow_disposable_email_addresses"])
+        RealmDomain.objects.create(realm=self.realm, domain="approved.example")
+        audit_id = RealmAuditLog.objects.latest("id").id
+
+        for restricted, email, detail in [
+            (
+                True,
+                "rejected@outside.example",
+                "This email domain isn't allowed in this organization.",
+            ),
+            (True, "rejected+tag@outside.example", "Email address can't contain + characters."),
+            (
+                False,
+                "rejected@MAILINATOR.COM",
+                "Disposable email domains are not allowed for this realm.",
+            ),
+        ]:
+            with self.subTest(email=email):
+                self.realm.emails_restricted_to_domains = restricted
+                self.realm.save(update_fields=["emails_restricted_to_domains"])
+                result = self.json_patch(
+                    f"/scim/v2/Users/{user.id}",
+                    {
+                        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                        "Operations": [
+                            {"op": "replace", "path": "name.formatted", "value": "Transient name"},
+                            {"op": "replace", "path": "userName", "value": email},
+                        ],
+                    },
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(orjson.loads(result.content)["detail"], detail)
+                saved = UserProfile.objects.get(id=user.id)
+                self.assertEqual(saved.full_name, user.full_name)
+                self.assertEqual(saved.delivery_email, user.delivery_email)
+                self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
+
     def test_patch_rename_before_reactivating_user(self) -> None:
         hamlet = self.example_user("hamlet")
         do_deactivate_user(hamlet, acting_user=None)
