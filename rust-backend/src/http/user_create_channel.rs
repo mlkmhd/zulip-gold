@@ -20,6 +20,10 @@ pub(super) struct DefaultChannels(Vec<Channel>);
 type ChannelNotifications = Vec<(Vec<i32>, Vec<Value>)>;
 
 impl DefaultChannels {
+    pub(super) fn recipient_ids(&self) -> Vec<i32> {
+        self.0.iter().map(|channel| channel.recipient).collect()
+    }
+
     pub(super) async fn load(tx: &Transaction<'_>, realm: i32) -> Result<Option<Self>, Error> {
         let rows = match tx
             .query(
@@ -89,7 +93,7 @@ impl DefaultChannels {
         user: i32,
         subscribed_guest_profile: Option<Value>,
     ) -> Result<ChannelNotifications, Error> {
-        let recipients: Vec<_> = self.0.iter().map(|channel| channel.recipient).collect();
+        let recipients = self.recipient_ids();
         let streams: Vec<_> = self.0.iter().map(|channel| channel.id).collect();
         let pushes: Vec<_> = self
             .0
@@ -135,36 +139,6 @@ impl DefaultChannels {
              CROSS JOIN audit
              ORDER BY position",
             &[&realm, &user, &streams],
-        )
-        .await?;
-
-        // The limits and flags match add_new_user_history for an established
-        // organization without tracked onboarding messages.
-        const RECENT: i64 = 1000;
-        const UNREAD: i64 = 20;
-        const HISTORICAL: i64 = 1 << 10;
-        const READ: i64 = 1;
-        tx.execute(
-            "WITH recent AS (
-                SELECT id FROM zulip.zerver_message WHERE realm_id=$1 AND recipient_id=ANY($2::integer[])
-                ORDER BY id DESC LIMIT $3
-             ), missing AS (
-                SELECT id, row_number() OVER (ORDER BY id DESC) AS recency FROM recent
-                WHERE NOT EXISTS (SELECT 1 FROM zulip.zerver_usermessage delivered
-                    WHERE delivered.user_profile_id=$4 AND delivered.message_id=recent.id)
-             )
-             INSERT INTO zulip.zerver_usermessage (user_profile_id, message_id, flags)
-             SELECT $4, id, $5::bigint | CASE WHEN recency > $6 THEN $7::bigint ELSE 0 END
-             FROM missing ORDER BY id",
-            &[
-                &realm,
-                &recipients,
-                &RECENT,
-                &user,
-                &HISTORICAL,
-                &UNREAD,
-                &READ,
-            ],
         )
         .await?;
 

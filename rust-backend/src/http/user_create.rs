@@ -25,6 +25,7 @@ use super::{
     scheduled_body::{self, Body},
     scheduled_previews,
     user_create_channel::DefaultChannels,
+    user_create_history::OnboardingHistory,
     user_create_profile::{self, AccountRole, Identity, NewProfile},
     user_reactivate,
     user_settings_write::UserCache,
@@ -126,6 +127,7 @@ pub(super) struct Prepared<'a> {
     restrict_guests: bool,
     email_visibility: i16,
     default_channels: Option<DefaultChannels>,
+    history: OnboardingHistory,
     workplace_is_members: bool,
     welcome_bot: i32,
     internal_client: i32,
@@ -212,7 +214,8 @@ async fn prepare_locked<'a>(
     let Some(row) = transaction.query_opt(
         "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
              workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility,
-             EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=r.id)
+             EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=r.id),
+             EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=r.id)
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
@@ -237,7 +240,6 @@ async fn prepare_locked<'a>(
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
            AND r.org_type NOT IN (30,35)
            AND (defaults.email_address_visibility=1 OR ($8 AND defaults.email_address_visibility IN (2,3,4,5)))
-           AND NOT EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=$2)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
               upper(u.delivery_email::text)=upper($3::text))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
@@ -256,6 +258,17 @@ async fn prepare_locked<'a>(
     }
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
     let email_visibility = row.try_get(7)?;
+    let history = if row.try_get(9)? {
+        if actor.is_some() {
+            return Ok(None);
+        }
+        let Some(history) = OnboardingHistory::load(&transaction, realm).await? else {
+            return Ok(None);
+        };
+        history
+    } else {
+        OnboardingHistory::default()
+    };
     let default_channels = if role != AccountRole::Guest && row.try_get(8)? {
         if actor.is_some() {
             return Ok(None);
@@ -284,6 +297,7 @@ async fn prepare_locked<'a>(
         restrict_guests,
         email_visibility,
         default_channels,
+        history,
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
@@ -511,6 +525,11 @@ impl Prepared<'_> {
                     .await?,
             );
         }
+        let recipients = self
+            .default_channels
+            .as_ref()
+            .map_or_else(Vec::new, DefaultChannels::recipient_ids);
+        self.history.write(tx, realm, target, &recipients).await?;
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,
@@ -527,6 +546,14 @@ impl Prepared<'_> {
             cache_manifest: settings.profile_cache_manifest.clone(),
         };
         let url = &settings.navigation_video_url;
+        let (tracked_text, tracked_html) = if self.history.has_tracked_messages() {
+            (
+                "  I've kicked off some conversations to help you get started. You can find them in your [Inbox](/#inbox).\n",
+                "  I've kicked off some conversations to help you get started. You can find them in your <a href=\"/#inbox\">Inbox</a>.",
+            )
+        } else {
+            (" ", " ")
+        };
         let (setup_text, setup_html) = if self.role.is_admin() {
             (
                 "  We also have a guide for [moving your organization to Zulip](/help/moving-to-zulip).\n",
@@ -536,11 +563,11 @@ impl Prepared<'_> {
             (" ", " ")
         };
         let content = format!(
-            "Hello, and welcome to Zulip!👋 \n\n\nTo learn more, check out our [getting started guide](/help/getting-started-with-zulip)!{setup_text}\n\n\nYou can always come back to the [Welcome to Zulip video]({url}) for a quick app overview."
+            "Hello, and welcome to Zulip!👋{tracked_text}\n\n\nTo learn more, check out our [getting started guide](/help/getting-started-with-zulip)!{setup_text}\n\n\nYou can always come back to the [Welcome to Zulip video]({url}) for a quick app overview."
         );
         let href = scheduled_body::attribute("href", url);
         let html = format!(
-            "<p>Hello, and welcome to Zulip!<span aria-label=\"wave\" class=\"emoji emoji-1f44b\" role=\"img\" title=\"wave\">:wave:</span> </p>\n\
+            "<p>Hello, and welcome to Zulip!<span aria-label=\"wave\" class=\"emoji emoji-1f44b\" role=\"img\" title=\"wave\">:wave:</span>{tracked_html}</p>\n\
              <p>To learn more, check out our <a href=\"/help/getting-started-with-zulip\">getting started guide</a>!{setup_html}</p>\n\
              <p>You can always come back to the <a {href}>Welcome to Zulip video</a> for a quick app overview.</p>"
         );

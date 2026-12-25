@@ -10104,11 +10104,16 @@ and owner accounts receive the organization setup link in their welcome
 message. The account notification and email reflect the new role.
 The listener also supports public and web-public default channels. It records
 channel subscriptions, subscriber counts and audit entries, respects each
-channel's push default, and backfills
-up to 1,000 recent messages across all default channels with the newest 20
-unread. Peer notifications follow the account and group events. Rust batches
-web-public channels together and public channels whose peers are the active
-non-guests together. Other public channels receive individual events.
+channel's push default, and backfills up to 1,000 recent messages across the
+default channels. The newest 20 are unread in realms without tracked
+onboarding messages. For tracked onboarding, Rust adds messages from public
+channels even outside the default channels, preserves the onboarding stars,
+and marks ordinary history as read. The welcome message links to the Inbox.
+Duplicate tracking rows and tracking for private channels or another
+organization use Django. Peer notifications follow the account and group
+events. Rust batches web-public channels together and public channels whose
+peers are the active non-guests together. Other public channels receive
+individual events.
 Creations that require an initial subscription use Django for archived or
 private default channels and ID combinations whose subscription order depends
 on Django's unordered database read.

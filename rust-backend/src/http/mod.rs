@@ -174,6 +174,7 @@ mod scheduled_emoji;
 pub mod social_auth_start;
 pub mod user_create;
 mod user_create_channel;
+mod user_create_history;
 mod user_create_profile;
 mod user_deactivate;
 mod user_name_write;

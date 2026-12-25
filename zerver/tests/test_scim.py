@@ -30,6 +30,7 @@ from zerver.lib.thumbnail import MEDIUM_AVATAR_SIZE
 from zerver.lib.user_groups import get_user_group_direct_member_ids
 from zerver.models import (
     DefaultStream,
+    OnboardingUserMessage,
     RealmAuditLog,
     RealmDomain,
     RealmUserDefault,
@@ -838,6 +839,57 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(
             [receipt.message_id for receipt in receipts if receipt.flags.read], history[:1]
         )
+
+    def test_post_keeps_only_tracked_onboarding_history_unread(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        OnboardingUserMessage.objects.filter(realm=self.realm).delete()
+        default = get_stream("Denmark", self.realm)
+        other = get_stream("Verona", self.realm)
+        DefaultStream.objects.create(realm=self.realm, stream=default)
+        sender = self.example_user("hamlet")
+        self.subscribe(sender, other.name)
+        starred = self.send_stream_message(
+            sender, other.name, "Tracked outside the default channel"
+        )
+        tracked = self.send_stream_message(sender, default.name, "Tracked in the default channel")
+        ordinary = self.send_stream_message(sender, default.name, "Ordinary recent message")
+        OnboardingUserMessage.objects.create(
+            realm=self.realm, message_id=starred, flags=OnboardingUserMessage.flags.starred
+        )
+        OnboardingUserMessage.objects.create(realm=self.realm, message_id=tracked)
+
+        email = "scim-with-onboarding@example.org"
+        result = self.client_post(
+            "/scim/v2/Users",
+            {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "userName": email,
+                "name": {"formatted": "Onboarding Member"},
+                "active": True,
+            },
+            content_type="application/json",
+            **self.scim_headers(),
+        )
+
+        self.assertEqual(result.status_code, 201)
+        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+        receipts = UserMessage.objects.filter(user_profile=user)
+        self.assertEqual(list(get_subscribed_stream_ids_for_user(user)), [default.id])
+        for message_id, read, star in [
+            (starred, False, True),
+            (tracked, False, False),
+            (ordinary, True, False),
+        ]:
+            receipt = receipts.get(message_id=message_id)
+            self.assertTrue(receipt.flags.historical)
+            self.assertEqual(receipt.flags.read.is_set, read)
+            self.assertEqual(receipt.flags.starred.is_set, star)
+        welcome = receipts.select_related("message").get(
+            message__sender__delivery_email=settings.WELCOME_BOT,
+            message__content__startswith="Hello, and welcome to Zulip!",
+        )
+        self.assertIn("[Inbox](/#inbox)", welcome.message.content)
+        self.assertTrue(welcome.flags.starred)
 
     def test_post_hides_created_profile_from_guests_with_restricted_access(self) -> None:
         DefaultStream.objects.filter(realm=self.realm).delete()
