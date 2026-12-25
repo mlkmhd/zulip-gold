@@ -17,6 +17,7 @@ use super::{
     group_membership::MembershipChange,
     group_rename,
     group_rename::RenameGroup,
+    missing_update_response,
     patch::{Operation, parse_patch_operations},
     respond,
 };
@@ -190,6 +191,16 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         Ok(None) => {
             if tx.rollback().await.is_err() {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            if let Some(id) = id {
+                return missing_update_response(
+                    &*writer,
+                    &policy,
+                    Resource::Group,
+                    id,
+                    &parts.headers,
+                )
+                .await;
             }
             return fallback();
         }

@@ -13,6 +13,7 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     Policy, Reads, Resource, USER_SCHEMA, USERS, fallback,
     group_write::lock_realm,
+    missing_update_response,
     patch::{Operation, parse_patch_operations},
     read_user, respond, user_email, user_role_name,
 };
@@ -270,7 +271,19 @@ pub(super) async fn update(
     };
     let mut profile = match lock_profile(&tx, &policy, id).await {
         Ok(Some(profile)) => profile,
-        Ok(None) => return rollback(tx).await,
+        Ok(None) => {
+            if tx.rollback().await.is_err() {
+                return unavailable();
+            }
+            return missing_update_response(
+                &*writer,
+                &policy,
+                Resource::User,
+                i64::from(id),
+                &parts.headers,
+            )
+            .await;
+        }
         Err(_) => return unavailable(),
     };
     if let Some(role) = change.role.as_deref() {

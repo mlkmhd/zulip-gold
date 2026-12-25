@@ -193,6 +193,7 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
             ("GET", user_path, 200, None),
             ("GET", group_path, 200, None),
             ("GET", f"{users}/{foreign_user.id}", 404, None),
+            ("DELETE", f"{users}/{foreign_user.id}", 404, None),
             ("GET", f"{groups}/{foreign_group.id}", 404, None),
             ("GET", f"{users}?{user_filter}", 200, None),
             ("GET", f"{groups}?startIndex=2&count=3", 200, None),

@@ -10052,6 +10052,10 @@ fields. In a PATCH, an explicit replacement with the current `role`
 can also accompany a supported change. Requests that change the role
 use Django's membership and notification workflow.
 
+Staged user and group PATCH and PUT requests return the SCIM 404 response
+when the target is absent from the authenticated organization. User
+DELETE likewise returns 404 when the account is absent.
+
 An inactive account can change both its email and name in one PATCH when
 both write switches are enabled. Rust keeps the order of the two
 operations or the two keys in a pathless replacement.

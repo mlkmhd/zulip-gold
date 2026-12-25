@@ -1068,19 +1068,14 @@ async fn read(
     let body = match body {
         Ok(Some(body)) => body,
         Ok(None)
-            if method == Method::GET
+            if matches!(method, Method::GET | Method::DELETE)
                 && matches!(
                     resource_is_missing(&*database, &policy, resource, id).await,
                     Ok(true)
                 ) =>
         {
             log_read(&path, &policy);
-            return scim_error(
-                StatusCode::NOT_FOUND,
-                format!("Resource {id} not found"),
-                &headers,
-                "Accept-Language",
-            );
+            return resource_not_found(id, &headers);
         }
         _ => return fallback(),
     };
@@ -1113,6 +1108,31 @@ struct ScimError {
     schemas: [&'static str; 1],
     detail: String,
     status: u16,
+}
+
+fn resource_not_found(id: i64, headers: &HeaderMap) -> Response {
+    scim_error(
+        StatusCode::NOT_FOUND,
+        format!("Resource {id} not found"),
+        headers,
+        "Accept-Language",
+    )
+}
+
+async fn missing_update_response(
+    database: &impl GenericClient,
+    policy: &Policy,
+    resource: Resource,
+    id: i64,
+    headers: &HeaderMap,
+) -> Response {
+    if matches!(
+        resource_is_missing(database, policy, resource, id).await,
+        Ok(true)
+    ) {
+        return resource_not_found(id, headers);
+    }
+    fallback()
 }
 
 async fn resource_is_missing(
