@@ -7,7 +7,7 @@ use crate::http::{
 };
 
 use super::{
-    Policy, RoleMessages,
+    Policy, ProfileMessages,
     group_write::active_recipients,
     user_audiences::profile_audiences,
     user_notice::{ProfileNotice, ProfileUpdate, localized_change},
@@ -292,7 +292,7 @@ async fn full_membership(
 pub(super) async fn prepare_notice(
     tx: &Transaction<'_>,
     policy: &Policy,
-    messages: &RoleMessages,
+    messages: &ProfileMessages,
     profile: &Row,
     next: AccountRole,
     language: &str,
@@ -312,7 +312,15 @@ pub(super) async fn prepare_notice(
     else {
         return Ok(None);
     };
-    ProfileNotice::prepare(tx, policy, messages, profile.try_get("id")?, content).await
+    ProfileNotice::prepare(
+        tx,
+        policy,
+        &messages.settings,
+        policy.role_notification_bot.as_deref(),
+        profile.try_get("id")?,
+        content,
+    )
+    .await
 }
 
 fn notice_role(role: AccountRole) -> &'static str {

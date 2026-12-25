@@ -49,6 +49,11 @@ class Command(ZulipBaseCommand):
             help="Include the notification bot for staged active-account role changes.",
         )
         parser.add_argument(
+            "--user-name-notifications",
+            action="store_true",
+            help="Include the notification bot for staged active-account name changes.",
+        )
+        parser.add_argument(
             "--user-deactivation",
             action="store_true",
             help="Include the policy for staged account deactivation.",
@@ -181,6 +186,10 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM role notifications require role changes and a cross-realm notification bot"
                 )
             policy["role_notification_bot"] = settings.NOTIFICATION_BOT
+        if options["user_name_notifications"]:
+            if not is_cross_realm_bot_email(settings.NOTIFICATION_BOT):
+                raise CommandError("Rust SCIM name notifications require a cross-realm notification bot")
+            policy["name_notification_bot"] = settings.NOTIFICATION_BOT
         if options["user_deactivation"]:
             cached_sessions = settings.SESSION_ENGINE == "zerver.lib.safe_session_cached_db"
             if (

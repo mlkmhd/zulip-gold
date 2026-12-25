@@ -97,6 +97,7 @@ struct Policy {
     #[serde(default)]
     user_role_changes: bool,
     role_notification_bot: Option<String>,
+    name_notification_bot: Option<String>,
     #[serde(default)]
     user_deactivation: Option<UserDeactivationPolicy>,
     #[serde(default)]
@@ -170,7 +171,7 @@ struct UserWriteState {
     creation: Option<UserCreation>,
     name_cache: Option<CacheManifest>,
     role_cache: Option<CacheManifest>,
-    role_messages: Option<RoleMessages>,
+    profile_messages: Option<ProfileMessages>,
     email: Option<user_email::EmailWrites>,
     reactivation_cache: Option<CacheManifest>,
     deactivation: Option<UserDeactivation>,
@@ -223,25 +224,37 @@ pub struct UserWrites<'a> {
     pub creation: Option<UserCreation>,
     pub name_cache: Option<&'a Path>,
     pub role_cache: Option<&'a Path>,
-    pub role_messages: Option<RoleMessages>,
+    pub profile_messages: Option<ProfileMessages>,
     pub email: Option<UserEmailFiles<'a>>,
     pub reactivation_cache: Option<&'a Path>,
     pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
 }
 
-pub struct RoleMessages {
+pub struct ProfileMessages {
     settings: ScheduledWriteConfig,
     locales: Locales,
+    roles: bool,
+    names: bool,
 }
 
-impl RoleMessages {
-    pub fn load(settings: ScheduledWriteConfig, locale_dir: &Path) -> Result<Self, Box<dyn Error>> {
+impl ProfileMessages {
+    pub fn load(
+        settings: ScheduledWriteConfig,
+        locale_dir: &Path,
+        roles: bool,
+        names: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let locales = if locale_dir.try_exists()? {
             Locales::load(locale_dir)?
         } else {
             Locales::default()
         };
-        Ok(Self { settings, locales })
+        Ok(Self {
+            settings,
+            locales,
+            roles,
+            names,
+        })
     }
 }
 
@@ -336,7 +349,7 @@ pub async fn router_with_user_writes(
             creation: None,
             name_cache: user_name_cache_path,
             role_cache: None,
-            role_messages: None,
+            profile_messages: None,
             email: None,
             reactivation_cache: user_reactivation_cache_path,
             deactivation: None,
@@ -356,7 +369,7 @@ pub async fn router_with_account_writes(
         creation: users.creation,
         name_cache: users.name_cache.map(CacheManifest::load).transpose()?,
         role_cache: users.role_cache.map(CacheManifest::load).transpose()?,
-        role_messages: users.role_messages,
+        profile_messages: users.profile_messages,
         email: users
             .email
             .map(|config| user_email::EmailWrites::load(config.cache, config.disposable_domains))
@@ -407,19 +420,21 @@ async fn router_with_activity(
     if users.role_cache.is_some() && !policy.user_role_changes {
         return Err("Export the SCIM role change policy before enabling role writes".into());
     }
-    if let Some(messages) = &users.role_messages {
-        let messages = &messages.settings;
-        messages.validate()?;
-        if users.role_cache.is_none()
-            || policy.role_notification_bot.is_none()
+    if let Some(messages) = &users.profile_messages {
+        messages.settings.validate()?;
+        if (messages.roles
+            && (users.role_cache.is_none() || policy.role_notification_bot.is_none()))
+            || (messages.names
+                && (users.name_cache.is_none() || policy.name_notification_bot.is_none()))
             || messages
+                .settings
                 .send_cache
                 .as_ref()
                 .is_none_or(|cache| cache.offline_threshold_secs.is_none())
-            || messages.cross_realm_bot_emails.is_none()
+            || messages.settings.cross_realm_bot_emails.is_none()
         {
             return Err(
-                "SCIM role notifications require exported role and message settings".into(),
+                "SCIM profile notices require exported profile and message settings".into(),
             );
         }
     }
@@ -1780,6 +1795,7 @@ mod tests {
             user_reactivation: false,
             user_role_changes: false,
             role_notification_bot: None,
+            name_notification_bot: None,
             user_deactivation: None,
             user_email_avatar: None,
         }

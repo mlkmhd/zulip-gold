@@ -15,7 +15,9 @@ use super::{
     group_write::lock_realm,
     missing_update_response,
     patch::{Operation, parse_patch_operations},
-    read_user, respond, scim_error, user_email, user_role, user_role_name,
+    read_user, respond, scim_error, user_email,
+    user_notice::{Notification, ProfileNotice, localized_change},
+    user_role, user_role_name,
 };
 use crate::draft_text::is_python_whitespace;
 use crate::http::{
@@ -112,6 +114,7 @@ struct Change {
 enum Step {
     Name,
     Email,
+    Role,
     SetActive,
 }
 
@@ -141,7 +144,7 @@ impl Change {
             }
             "role" if self.role.is_none() => {
                 self.role = Some(value.as_str()?.to_owned());
-                return Some(());
+                Step::Role
             }
             _ => return None,
         };
@@ -192,7 +195,7 @@ impl Change {
 
     fn steps(&self) -> &[Step] {
         if self.patch_steps.is_empty() {
-            &[Step::Name, Step::Email, Step::SetActive]
+            &[Step::Name, Step::Email, Step::Role, Step::SetActive]
         } else {
             &self.patch_steps
         }
@@ -233,24 +236,19 @@ pub(super) async fn update(
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };
-    let (mut change, put_email, put_name) = if parts.method == Method::PUT {
+    let (mut change, put_email) = if parts.method == Method::PUT {
         let Some(document) = Put::parse(&body, id) else {
             return fallback();
         };
         let Some(change) = document.change(policy.name_formatted) else {
             return fallback();
         };
-        let put_name = document
-            .name
-            .as_ref()
-            .filter(|_| change.role.is_some())
-            .map(|name| name.format(policy.name_formatted).into_owned());
-        (change, Some(document.user_name), put_name)
+        (change, Some(document.user_name))
     } else {
         let Some(change) = Change::parse_patch(&body) else {
             return fallback();
         };
-        (change, None, None)
+        (change, None)
     };
     let deactivation = state
         .users
@@ -278,7 +276,7 @@ pub(super) async fn update(
     let Ok(mut writer) = state.database.writer().await else {
         return unavailable();
     };
-    let Ok(tx) = writer.transaction().await else {
+    let Ok(mut tx) = writer.transaction().await else {
         return unavailable();
     };
     let mut profile = match lock_profile(&tx, &policy, id).await {
@@ -301,107 +299,9 @@ pub(super) async fn update(
     let Ok(active) = profile.try_get::<_, bool>("is_active") else {
         return unavailable();
     };
+    let language = Locales::for_request(&parts.headers);
     let mut invalidations = Vec::new();
-    let mut events = Vec::new();
-    let Ok(current_role) = profile.try_get("role") else {
-        return unavailable();
-    };
-    if let Some(role) = change
-        .role
-        .as_deref()
-        .filter(|role| user_role_name(current_role) != Some(*role))
-    {
-        let next = match role {
-            "owner" => AccountRole::Owner,
-            "administrator" => AccountRole::Administrator,
-            "moderator" => AccountRole::Moderator,
-            "member" => AccountRole::Member,
-            "guest" => AccountRole::Guest,
-            _ => return rollback(tx).await,
-        };
-        let Some(cache) = state
-            .users
-            .role_cache
-            .as_ref()
-            .filter(|_| policy.user_role_changes)
-        else {
-            return rollback(tx).await;
-        };
-        let (Ok(current_email), Ok(current_name)) = (
-            profile.try_get::<_, &str>("delivery_email"),
-            profile.try_get::<_, &str>("full_name"),
-        ) else {
-            return unavailable();
-        };
-        if change.active.is_some_and(|requested| requested != active)
-            || !change.patch_steps.is_empty()
-            || change.email.is_some()
-            || put_email
-                .as_deref()
-                .is_some_and(|email| email != current_email)
-            || put_name
-                .as_deref()
-                .is_some_and(|name| !name.is_empty() && name != current_name)
-        {
-            return rollback(tx).await;
-        }
-        let active_notice = if active {
-            let Some(messages) = &state.users.role_messages else {
-                return rollback(tx).await;
-            };
-            let language = Locales::for_request(&parts.headers);
-            match user_role::prepare_notice(&tx, &policy, messages, &profile, next, language).await
-            {
-                Ok(Some(notice)) => Some((notice, &messages.settings)),
-                Ok(None) => return rollback(tx).await,
-                Err(_) => return unavailable(),
-            }
-        } else {
-            None
-        };
-        match user_role::change_role(&tx, policy.realm_id, &profile, next).await {
-            Ok(Some(update)) => {
-                if let Some((notice, messages)) = active_notice {
-                    let location = format!("{}{path}", policy.origin);
-                    let response = match read_user(&tx, &policy, id, &location).await {
-                        Ok(Some(response)) => response,
-                        Ok(None) => return rollback(tx).await,
-                        Err(_) => return unavailable(),
-                    };
-                    return match notice
-                        .send(tx, policy.realm_id, messages, activity, update, cache)
-                        .await
-                    {
-                        Ok(true) => {
-                            log_update();
-                            respond(
-                                response,
-                                &parts.headers,
-                                Resource::User.vary(),
-                                Some(location),
-                            )
-                        }
-                        Ok(false) => fallback(),
-                        Err(error) => {
-                            eprintln!("Could not send SCIM role notice for user {id}: {error}");
-                            unavailable()
-                        }
-                    };
-                }
-                invalidations.push((cache, update.cache));
-                events.extend(update.events);
-                change.name = None;
-            }
-            Ok(None) => return rollback(tx).await,
-            Err(error) => {
-                eprintln!("SCIM role change failed for user {id}: {error}");
-                return unavailable();
-            }
-        }
-    }
-    if change.name.is_some() && name_cache.is_none() {
-        return rollback(tx).await;
-    }
+    let mut events = Vec::<Notification<'_>>::new();
     if let Some(email) = put_email {
         let Ok(current) = profile.try_get::<_, &str>("delivery_email") else {
             return unavailable();
@@ -420,42 +320,95 @@ pub(super) async fn update(
         return rollback(tx).await;
     }
     let mut session_cleanup = None;
-    for (position, step) in change.steps().iter().enumerate() {
+    for step in change.steps() {
+        if !invalidations.is_empty() && matches!(step, Step::Name | Step::Role) {
+            profile = match lock_profile(&tx, &policy, id).await {
+                Ok(Some(profile)) => profile,
+                Ok(None) => return rollback(tx).await,
+                Err(_) => return unavailable(),
+            };
+        }
         match step {
             Step::Name => {
-                if let Some((name, cache)) = change.name.as_deref().zip(name_cache) {
-                    let Ok(unique_names) = profile.try_get::<_, bool>("require_unique_names")
+                let Some(name) = change.name.as_deref().filter(|name| !name.is_empty()) else {
+                    continue;
+                };
+                let (Ok(old_name), Ok(active), Ok(unique_names)) = (
+                    profile.try_get::<_, &str>("full_name"),
+                    profile.try_get::<_, bool>("is_active"),
+                    profile.try_get::<_, bool>("require_unique_names"),
+                ) else {
+                    return unavailable();
+                };
+                if name == old_name {
+                    continue;
+                }
+                let Some(cache) = name_cache.filter(|_| !unique_names) else {
+                    return rollback(tx).await;
+                };
+                let notice = if active {
+                    let Some(messages) = state
+                        .users
+                        .profile_messages
+                        .as_ref()
+                        .filter(|messages| messages.names)
                     else {
-                        return unavailable();
+                        return rollback(tx).await;
                     };
-                    if unique_names {
+                    if change.email.is_some() || next_active.is_some() {
                         return rollback(tx).await;
                     }
-                    if position != 0 {
-                        profile = match lock_profile(&tx, &policy, id).await {
-                            Ok(Some(profile)) => profile,
-                            Ok(None) => return rollback(tx).await,
-                            Err(_) => return unavailable(),
-                        };
-                    }
-                    let Ok(old_name) = profile.try_get::<_, &str>("full_name") else {
+                    let Ok(profile_language) = profile.try_get("default_language") else {
                         return unavailable();
                     };
-                    if !name.is_empty() && name != old_name {
-                        let Ok(active) = profile.try_get::<_, bool>("is_active") else {
+                    let Some(content) = localized_change(
+                        &messages.locales,
+                        profile_language,
+                        "full name",
+                        old_name,
+                        name,
+                    ) else {
+                        return rollback(tx).await;
+                    };
+                    Some((content, &messages.settings))
+                } else {
+                    None
+                };
+                let (keys, recipients, event) =
+                    match write_name(&tx, &profile, policy.realm_id, None, name).await {
+                        Ok(update) => update,
+                        Err(error) => {
+                            eprintln!("Could not update SCIM name for user {id}: {error}");
                             return unavailable();
-                        };
-                        // Changing an active user's name also sends a private message.
-                        if active {
-                            return rollback(tx).await;
                         }
-                        let Ok((keys, recipients, event)) =
-                            write_name(&tx, &profile, policy.realm_id, None, name).await
-                        else {
+                    };
+                invalidations.push((cache, keys));
+                events.push(Notification::Event(recipients, event));
+                if let Some((content, messages)) = notice {
+                    let notice = match ProfileNotice::prepare(
+                        &tx,
+                        &policy,
+                        messages,
+                        policy.name_notification_bot.as_deref(),
+                        id,
+                        content,
+                    )
+                    .await
+                    {
+                        Ok(Some(notice)) => notice,
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
+                    };
+                    match notice.stage(tx, policy.realm_id, messages).await {
+                        Ok(Some((transaction, event))) => {
+                            tx = transaction;
+                            events.push(event);
+                        }
+                        Ok(None) => return fallback(),
+                        Err(error) => {
+                            eprintln!("Could not stage SCIM name notice for user {id}: {error}");
                             return unavailable();
-                        };
-                        invalidations.push((cache, keys));
-                        events.push((recipients, event));
+                        }
                     }
                 }
             }
@@ -501,12 +454,93 @@ pub(super) async fn update(
                             events: email_events,
                         })) => {
                             invalidations.push((&writes.cache, keys));
-                            events.extend(email_events);
+                            events.extend(email_events.into_iter().map(Notification::from));
                         }
                         Ok(None) => return rollback(tx).await,
                         Err(_) => return unavailable(),
                     }
                 }
+            }
+            Step::Role => {
+                let Ok(current_role) = profile.try_get("role") else {
+                    return unavailable();
+                };
+                let Some(role) = change
+                    .role
+                    .as_deref()
+                    .filter(|role| user_role_name(current_role) != Some(*role))
+                else {
+                    continue;
+                };
+                let next = match role {
+                    "owner" => AccountRole::Owner,
+                    "administrator" => AccountRole::Administrator,
+                    "moderator" => AccountRole::Moderator,
+                    "member" => AccountRole::Member,
+                    "guest" => AccountRole::Guest,
+                    _ => return rollback(tx).await,
+                };
+                let Some(cache) = state
+                    .users
+                    .role_cache
+                    .as_ref()
+                    .filter(|_| policy.user_role_changes)
+                else {
+                    return rollback(tx).await;
+                };
+                if change.email.is_some() || next_active.is_some() {
+                    return rollback(tx).await;
+                }
+                let notice = if active {
+                    let Some(messages) = state
+                        .users
+                        .profile_messages
+                        .as_ref()
+                        .filter(|messages| messages.roles)
+                    else {
+                        return rollback(tx).await;
+                    };
+                    match user_role::prepare_notice(
+                        &tx, &policy, messages, &profile, next, language,
+                    )
+                    .await
+                    {
+                        Ok(Some(notice)) => Some((notice, &messages.settings)),
+                        Ok(None) => return rollback(tx).await,
+                        Err(_) => return unavailable(),
+                    }
+                } else {
+                    None
+                };
+                let update =
+                    match user_role::change_role(&tx, policy.realm_id, &profile, next).await {
+                        Ok(Some(update)) => update,
+                        Ok(None) => return rollback(tx).await,
+                        Err(error) => {
+                            eprintln!("SCIM role change failed for user {id}: {error}");
+                            return unavailable();
+                        }
+                    };
+                invalidations.push((cache, update.cache));
+                let mut role_events = update.events.into_iter().map(Notification::from);
+                let Some(role_event) = role_events.next() else {
+                    return unavailable();
+                };
+                events.push(role_event);
+                if let Some((notice, messages)) = notice {
+                    match notice.stage(tx, policy.realm_id, messages).await {
+                        Ok(Some((transaction, event))) => {
+                            tx = transaction;
+                            events.push(event);
+                        }
+                        Ok(None) => return fallback(),
+                        Err(error) => {
+                            eprintln!("Could not stage SCIM role notice for user {id}: {error}");
+                            return unavailable();
+                        }
+                    }
+                }
+                events.extend(role_events);
             }
             Step::SetActive => {
                 if let Some((next, cache)) = next_active.zip(lifecycle_cache) {
@@ -525,7 +559,7 @@ pub(super) async fn update(
                         Err(_) => return unavailable(),
                     };
                     invalidations.push((cache, keys));
-                    events.extend(lifecycle_events);
+                    events.extend(lifecycle_events.into_iter().map(Notification::from));
                     if let Some((config, policy)) = deactivation.filter(|_| !next) {
                         let Ok(database) = state.database.independent_client().await else {
                             return unavailable();
@@ -545,12 +579,13 @@ pub(super) async fn update(
     };
     if !invalidations.is_empty() {
         let mut notifications = Vec::new();
-        for (recipients, event) in events {
+        for event in events {
+            let recipients = event.recipients();
             if recipients.is_empty() {
                 continue;
             }
             let Some(queues) = activity
-                .notification_queues(policy.realm_id, &recipients)
+                .notification_queues(policy.realm_id, recipients)
                 .await
             else {
                 return unavailable();
@@ -561,6 +596,9 @@ pub(super) async fn update(
             if cache.invalidate(keys).await.is_err() {
                 return unavailable();
             }
+        }
+        for (_, notification) in &mut notifications {
+            notification.warm().await;
         }
         if tx.commit().await.is_err() {
             return unavailable();
@@ -585,7 +623,7 @@ pub(super) async fn update(
         }
         // Keep the writer guard until publication so local writes emit events in commit order.
         for (queues, event) in notifications {
-            if let Err(error) = activity.notify_queues(queues, event).await {
+            if let Err(error) = event.publish(activity, queues).await {
                 eprintln!("Could not confirm SCIM update for user {id}: {error}");
                 return unavailable();
             }
@@ -793,7 +831,7 @@ mod tests {
         let patch = br#"{"Operations":[{"op":"replace","value":{"role":"member","name.formatted":"Name"}}]}"#;
         let change = Change::parse_patch(patch).unwrap();
         assert_eq!(change.role.as_deref(), Some("member"));
-        assert!(matches!(change.steps(), [Step::Name]));
+        assert!(matches!(change.steps(), [Step::Role, Step::Name]));
         let repeated = br#"{"Operations":[{"op":"replace","path":"role","value":"member"},{"op":"replace","path":"role","value":"member"}]}"#;
         assert!(Change::parse_patch(repeated).is_none());
     }

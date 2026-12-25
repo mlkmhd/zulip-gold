@@ -9965,9 +9965,9 @@ Rust stages one `replace name.formatted` operation on
 `/scim/v2/Users/<id>`. It writes a new name for an inactive human account
 in the configured organization and records an audit entry with no acting
 user. It invalidates the profile caches and sends the update to the same
-viewers as Django. Changes to active accounts that send a private message,
-unique-name policies and other profile mutations use Django. Remove both
-nginx includes and unset the switch to roll back.
+viewers as Django. Unique-name policies and other profile mutations
+use Django. Active account renames have a separate notification switch.
+Remove both nginx includes and unset the switch to roll back.
 
 ### Stage SCIM profile names through PUT
 
@@ -9977,8 +9977,7 @@ Rust applies the configured formatted or separate-name fields to an
 inactive account. A document can omit `active` or retain `active: false`.
 With both the name and reactivation switches enabled, a PUT can change the
 name and reactivate the account in one transaction. The new name is
-recorded and its event is published before reactivation. Requests to
-rename an already active account use Django's private notification path.
+recorded and its event is published before reactivation.
 
 With both switches enabled and the `scim-user-patch` nginx includes, PATCH
 can perform the same update with two ordered `replace` operations,
@@ -9992,6 +9991,28 @@ The same switches accept a `replace` operation without a `path`. Its
 followed by `active: true`. Rust preserves the JSON key order because
 Django applies each attribute as an individual operation. The reverse order,
 duplicate keys, and objects with unsupported attributes use Django.
+
+### Stage SCIM notices for active account renames
+
+With the profile-name cache manifest and routes in place, re-export the
+policy with `--user-name-notifications` and set
+`ZULIP_RUST_SCIM_USER_NAME_NOTIFICATIONS=1`. Use the same message cache,
+HTTPS origin and notification bot settings as for
+[active account role changes](#stage-scim-role-changes-for-active-accounts).
+
+Rust accepts a standalone rename through PATCH or PUT for an eligible
+active account. It stores the private message in the same transaction
+as the name change and publishes it after the profile event.
+
+To change the name and role in the same request, enable both notification
+switches and use the shared `scim-user-patch` includes in place of the
+profile-name includes. The request retains the delivery email and active
+status. PUT applies the name first. PATCH follows the request order,
+including attribute order for a pathless replacement.
+
+Re-export without `--user-name-notifications` to restore Django's rename
+notification path on a running listener. Remove the environment switch
+before restarting with that policy.
 
 ### Stage SCIM delivery email changes
 

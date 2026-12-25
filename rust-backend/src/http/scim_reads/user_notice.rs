@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tokio_postgres::{Error, Transaction};
 
@@ -5,14 +7,50 @@ use crate::draft_text::is_python_whitespace;
 use crate::http::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
-    api_key_write::CacheManifest,
     locale::Locales,
-    message_send::{self, DirectMode, Input},
+    message_send::{self, DirectMode, DirectNotice, Input, MessageSendCache},
     scheduled_body::Body,
     user_settings_write::UserCache,
 };
 
-use super::{Policy, RoleMessages};
+use super::Policy;
+
+pub(super) enum Notification<'a> {
+    Event(Vec<i32>, Value),
+    Message(DirectNotice, &'a MessageSendCache),
+}
+
+impl Notification<'_> {
+    pub(super) fn recipients(&self) -> &[i32] {
+        match self {
+            Self::Event(recipients, _) => recipients,
+            Self::Message(notice, _) => &notice.recipients,
+        }
+    }
+
+    pub(super) async fn warm(&mut self) {
+        if let Self::Message(notice, cache) = self {
+            notice.warm(cache).await;
+        }
+    }
+
+    pub(super) async fn publish(
+        self,
+        activity: &ActivityPublisher,
+        queues: BTreeMap<&str, Vec<i32>>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match self {
+            Self::Event(_, event) => Ok(activity.notify_queues(queues, event).await?),
+            Self::Message(notice, _) => notice.publish(activity, queues).await,
+        }
+    }
+}
+
+impl From<(Vec<i32>, Value)> for Notification<'_> {
+    fn from((recipients, event): (Vec<i32>, Value)) -> Self {
+        Self::Event(recipients, event)
+    }
+}
 
 pub(super) struct ProfileUpdate {
     pub cache: UserCache,
@@ -31,17 +69,17 @@ impl ProfileNotice {
     pub(super) async fn prepare(
         tx: &Transaction<'_>,
         policy: &Policy,
-        messages: &RoleMessages,
+        messages: &ScheduledWriteConfig,
+        bot_email: Option<&str>,
         target: i32,
         content: String,
     ) -> Result<Option<Self>, Error> {
-        let messages = &messages.settings;
         if messages.realm_urls.get(&policy.realm_id) != Some(&policy.origin)
             || content.chars().count() > messages.max_message_length
         {
             return Ok(None);
         }
-        let Some(email) = policy.role_notification_bot.as_deref() else {
+        let Some(email) = bot_email else {
             return Ok(None);
         };
         if !messages
@@ -85,19 +123,19 @@ impl ProfileNotice {
         }))
     }
 
-    pub(super) async fn send(
+    pub(super) async fn stage<'tx, 'config>(
         self,
-        tx: Transaction<'_>,
+        tx: Transaction<'tx>,
         realm: i32,
-        messages: &ScheduledWriteConfig,
-        activity: &ActivityPublisher,
-        update: ProfileUpdate,
-        profile_cache: &CacheManifest,
-    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        messages: &'config ScheduledWriteConfig,
+    ) -> Result<
+        Option<(Transaction<'tx>, Notification<'config>)>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
         let cache = messages
             .send_cache
             .as_ref()
-            .expect("validated role notice cache");
+            .expect("validated profile notice cache");
         let Some(direct) = self
             .input
             .prepare_direct(
@@ -110,33 +148,10 @@ impl ProfileNotice {
             )
             .await?
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let mut notifications = Vec::new();
-        for (audience, event) in update.events {
-            let queues = activity
-                .notification_queues(realm, &audience)
-                .await
-                .ok_or("no SCIM role event queues")?;
-            notifications.push((queues, event));
-        }
-        let mut notifications = notifications.into_iter();
-        let (role_queues, role_event) = notifications.next().ok_or("missing SCIM role event")?;
-        let (tx, mut notice) = direct.stage_notice(&self.input, self.client, cache).await?;
-        let notice_queues = activity
-            .notification_queues(realm, &notice.recipients)
-            .await
-            .ok_or("no SCIM role notice queues")?;
-        profile_cache.invalidate(&update.cache).await?;
-        notice.warm(cache).await;
-        tx.commit().await?;
-        profile_cache.invalidate(&update.cache).await?;
-        activity.notify_queues(role_queues, role_event).await?;
-        notice.publish(activity, notice_queues).await?;
-        for (queues, event) in notifications {
-            activity.notify_queues(queues, event).await?;
-        }
-        Ok(true)
+        let (tx, notice) = direct.stage_notice(&self.input, self.client, cache).await?;
+        Ok(Some((tx, Notification::Message(notice, cache))))
     }
 }
 
@@ -150,15 +165,57 @@ pub(super) fn localized_change(
     const INTRO: &str = "The following changes have been made to your account.";
     const CHANGES: &str =
         "\n- **Old {field_name}:** {old_value}\n- **New {field_name}:** {new_value}\n";
-    let intro = locales.translated(profile_language, INTRO)?;
-    let changes = locales
-        .translated(profile_language, CHANGES)?
-        .replace("{field_name}", field_name)
-        .replace("{old_value}", old_value)
-        .replace("{new_value}", new_value);
-    if changes.contains(['{', '}']) {
+    let mut content = locales.translated(profile_language, INTRO)?.to_owned();
+    let mut rest = locales.translated(profile_language, CHANGES)?;
+    let old_value = if old_value.is_empty() {
+        "*None*"
+    } else {
+        old_value
+    };
+    let new_value = if new_value.is_empty() {
+        "*None*"
+    } else {
+        new_value
+    };
+    while let Some((prefix, replacement)) = rest.split_once('{') {
+        if prefix.contains('}') {
+            return None;
+        }
+        let (field, suffix) = replacement.split_once('}')?;
+        let value = match field {
+            "field_name" => field_name,
+            "old_value" => old_value,
+            "new_value" => new_value,
+            _ => return None,
+        };
+        content.push_str(prefix);
+        content.push_str(value);
+        rest = suffix;
+    }
+    if rest.contains('}') {
         return None;
     }
-    let content = format!("{intro}{changes}");
+    content.push_str(rest);
     Some(content.trim_matches(is_python_whitespace).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_notice_substitutes_template_fields_once() {
+        let content = localized_change(
+            &Locales::default(),
+            "en",
+            "full name",
+            "Before {new_value}",
+            "After {field_name}",
+        )
+        .unwrap();
+        assert_eq!(
+            content,
+            "The following changes have been made to your account.\n- **Old full name:** Before {new_value}\n- **New full name:** After {field_name}"
+        );
+    }
 }

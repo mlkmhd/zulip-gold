@@ -2325,6 +2325,65 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(user.role, UserProfile.ROLE_GUEST)
         self.assertTrue(user.is_active)
 
+    def test_active_name_and_role_notices_follow_update_order(self) -> None:
+        new_name = "Updated SCIM Administrator"
+        for method in ("PUT", "PATCH"):
+            with self.subTest(method=method):
+                user = do_create_user(
+                    f"active-scim-{method.lower()}@example.org",
+                    None,
+                    self.realm,
+                    "SCIM Administrator",
+                    role=UserProfile.ROLE_REALM_ADMINISTRATOR,
+                    acting_user=None,
+                )
+                path = f"/scim/v2/Users/{user.id}"
+                with self.capture_send_event_calls(expected_num_events=6) as events:
+                    if method == "PUT":
+                        response = self.json_put(
+                            path,
+                            {
+                                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                                "userName": user.delivery_email,
+                                "name": {"formatted": new_name},
+                                "role": "owner",
+                            },
+                            **self.scim_headers(),
+                        )
+                        expected_person = {"user_id": user.id, "full_name": new_name}
+                        expected_order = ["full name", "role"]
+                    else:
+                        response = self.json_patch(
+                            path,
+                            {
+                                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                                "Operations": [
+                                    {
+                                        "op": "replace",
+                                        "value": {"role": "owner", "name.formatted": new_name},
+                                    },
+                                ],
+                            },
+                            **self.scim_headers(),
+                        )
+                        expected_person = {"user_id": user.id, "role": UserProfile.ROLE_REALM_OWNER}
+                        expected_order = ["role", "full name"]
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(events[0]["event"]["person"], expected_person)
+                notices = [
+                    UserMessage.objects.select_related("message").get(
+                        user_profile=user, message_id=event["event"]["message"]
+                    )
+                    for event in events
+                    if event["event"]["type"] == "message"
+                ]
+                for notice, field_name in zip(notices, expected_order, strict=True):
+                    self.assertIn(f"**Old {field_name}:**", notice.message.content)
+                user.refresh_from_db()
+                self.assertEqual(user.full_name, new_name)
+                self.assertEqual(user.role, UserProfile.ROLE_REALM_OWNER)
+                self.assertTrue(user.is_active)
+
     def test_patch_changes_inactive_moderator_role_and_audits_group_swap(self) -> None:
         user = do_create_user(
             "inactive-scim-moderator@example.org",
