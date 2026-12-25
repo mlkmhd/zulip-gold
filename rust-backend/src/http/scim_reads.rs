@@ -223,6 +223,7 @@ pub struct UserEmailFiles<'a> {
 pub struct UserCreation {
     policy: super::user_create::Policy,
     messages: ScheduledWriteConfig,
+    disposable_domains: Option<user_email::DisposableDomains>,
 }
 
 impl UserCreation {
@@ -234,7 +235,13 @@ impl UserCreation {
         Ok(Self {
             policy: super::user_create::Policy::from_file(path)?,
             messages,
+            disposable_domains: None,
         })
+    }
+
+    pub fn with_disposable_domains(mut self, path: Option<&Path>) -> io::Result<Self> {
+        self.disposable_domains = path.map(user_email::DisposableDomains::load).transpose()?;
+        Ok(self)
     }
 }
 

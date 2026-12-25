@@ -889,6 +889,50 @@ class TestSCIMUser(SCIMTestCase):
         self.assertFalse(user.has_usable_password())
         self.assertEqual(orjson.loads(result.content), self.generate_user_schema(user))
 
+    def test_post_disposable_email_domain(self) -> None:
+        self.realm.emails_restricted_to_domains = False
+        self.realm.disallow_disposable_email_addresses = True
+        self.realm.save(
+            update_fields=["emails_restricted_to_domains", "disallow_disposable_email_addresses"]
+        )
+        self.assertTrue(is_disposable_domain("MAILINATOR.COM"))
+        self.assertFalse(is_disposable_domain("airsi.de"))
+        existing = self.example_user("hamlet")
+        existing.delivery_email = "registered@mailinator.com"
+        existing.save(update_fields=["delivery_email"])
+        payload = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "name": {"formatted": "New User"},
+            "active": True,
+        }
+        user_count = UserProfile.objects.count()
+        audit_id = RealmAuditLog.objects.latest("id").id
+
+        for address in ("REGISTERED@MAILINATOR.COM", "newuser+tag@mailinator.com"):
+            with self.subTest(address=address):
+                result = self.client_post(
+                    "/scim/v2/Users",
+                    {**payload, "userName": address},
+                    content_type="application/json",
+                    **self.scim_headers(),
+                )
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(
+                    orjson.loads(result.content)["detail"],
+                    "Disposable email domains are not allowed for this realm.",
+                )
+        self.assertEqual(UserProfile.objects.count(), user_count)
+        self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
+
+        result = self.client_post(
+            "/scim/v2/Users",
+            {**payload, "userName": "scim-domain-override@AIRSI.DE"},
+            content_type="application/json",
+            **self.scim_headers(),
+        )
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(orjson.loads(result.content)["userName"], "scim-domain-override@airsi.de")
+
     def test_post_to_try_creating_new_user_on_different_subdomain(self) -> None:
         # A payload for creating a new user with the specified details.
         payload = {

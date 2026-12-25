@@ -132,7 +132,7 @@ pub(super) async fn prepare<'a>(
         write.transaction,
         (Some(actor), realm),
         (&identity.email, &identity.full_name),
-        false,
+        (false, false),
         config,
         policy,
     )
@@ -159,7 +159,7 @@ pub(super) async fn prepare_scim<'a>(
     transaction: Transaction<'a>,
     realm: i32,
     identity: (&str, &str),
-    checked_domain_restriction: bool,
+    checked_email_restrictions: (bool, bool),
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
@@ -167,7 +167,7 @@ pub(super) async fn prepare_scim<'a>(
         transaction,
         (None, realm),
         identity,
-        checked_domain_restriction,
+        checked_email_restrictions,
         config,
         policy,
     )
@@ -178,7 +178,7 @@ async fn prepare_locked<'a>(
     transaction: Transaction<'a>,
     (actor, realm): (Option<i32>, i32),
     (email, full_name): (&str, &str),
-    checked_domain_restriction: bool,
+    (checked_domain_restriction, checked_disposable_restriction): (bool, bool),
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
@@ -212,7 +212,7 @@ async fn prepare_locked<'a>(
            AND ($1::integer IS NULL OR EXISTS (SELECT 1 FROM zulip.zerver_userprofile admin
                 WHERE admin.id=$1 AND admin.realm_id=r.id AND admin.can_create_users AND NOT admin.is_bot))
            AND r.waiting_period_threshold=0 AND r.emails_restricted_to_domains=$5
-           AND ($5 OR NOT r.disallow_disposable_email_addresses) AND NOT r.require_unique_names
+           AND r.disallow_disposable_email_addresses=$6 AND NOT r.require_unique_names
            AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
            AND r.org_type NOT IN (30,35) AND defaults.email_address_visibility=1
@@ -224,7 +224,8 @@ async fn prepare_locked<'a>(
                 WHERE upper(i.email::text)=upper($3::text))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
-        &[&actor, &realm, &email, &policy.settings.welcome_bot_email, &checked_domain_restriction],
+        &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
+          &checked_domain_restriction, &checked_disposable_restriction],
     ).await? else {
         return Ok(None);
     };

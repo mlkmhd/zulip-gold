@@ -103,10 +103,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if scim_writes && scim_reads_policy.is_none() {
         return Err("SCIM writes require ZULIP_RUST_SCIM_READS_POLICY".into());
     }
-    if scim_disposable_domains.is_some() && scim_user_email_cache.is_none() {
+    if scim_disposable_domains.is_some()
+        && scim_user_email_cache.is_none()
+        && scim_user_create_config.is_none()
+    {
         return Err(
-            "SCIM disposable email domains require ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST"
-                .into(),
+            "SCIM disposable email domains require staged user creation or email updates".into(),
         );
     }
     let public_pages = env::var_os("ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT");
@@ -198,6 +200,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             },
                             scim_user_deactivation_cache.as_deref().map(Path::new),
                             scim_user_create_config.as_deref().map(Path::new),
+                            scim_disposable_domains.as_deref().map(Path::new),
                         )
                         .await?
                     } else {
@@ -747,6 +750,7 @@ async fn scim_write_router(
     user_writes: _zulip_backend::http::scim_reads::UserWrites<'_>,
     user_deactivation_cache: Option<&Path>,
     user_creation_config: Option<&Path>,
+    disposable_domains: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     use _zulip_backend::http::scim_reads;
 
@@ -759,7 +763,10 @@ async fn scim_write_router(
         let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
         let messages = scheduled_write_config(emoji_url_base.as_deref())?
             .ok_or("SCIM user creation requires the welcome-message settings")?;
-        users.creation = Some(scim_reads::UserCreation::from_file(path, messages)?);
+        users.creation = Some(
+            scim_reads::UserCreation::from_file(path, messages)?
+                .with_disposable_domains(disposable_domains)?,
+        );
     }
     let (secret, backends, cookie_name, csrf_cookie_name);
     if let Some(cache) = user_deactivation_cache {

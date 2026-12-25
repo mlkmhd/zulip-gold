@@ -69,16 +69,22 @@ impl NewUser {
 }
 
 enum AddressCheck {
-    Allowed { restricted: bool },
+    Allowed {
+        restricted: bool,
+        disallows_disposable: bool,
+    },
     Declined,
     Rejected(&'static str),
-    Conflict { active: bool },
+    Conflict {
+        active: bool,
+    },
 }
 
 async fn check_address(
     tx: &Transaction<'_>,
     realm: i32,
     email: &str,
+    disposable_domains: Option<&user_email::DisposableDomains>,
 ) -> Result<AddressCheck, Error> {
     let (local, domain) = email.split_once('@').expect("validated SCIM email address");
     let Some(row) = tx
@@ -95,6 +101,7 @@ async fn check_address(
         return Ok(AddressCheck::Declined);
     };
     let restricted = row.try_get("emails_restricted_to_domains")?;
+    let disallows_disposable = row.try_get("disallow_disposable_email_addresses")?;
     if restricted {
         if local.contains('+') {
             return Ok(AddressCheck::Rejected(
@@ -106,8 +113,20 @@ async fn check_address(
                 "This email domain isn't allowed in this organization.",
             ));
         }
-    } else if local.contains('+') || row.try_get("disallow_disposable_email_addresses")? {
-        return Ok(AddressCheck::Declined);
+    } else {
+        if disallows_disposable {
+            let Some(blocklist) = disposable_domains else {
+                return Ok(AddressCheck::Declined);
+            };
+            if blocklist.blocks(&domain.to_ascii_lowercase()) {
+                return Ok(AddressCheck::Rejected(
+                    "Disposable email domains are not allowed for this realm.",
+                ));
+            }
+        }
+        if local.contains('+') {
+            return Ok(AddressCheck::Declined);
+        }
     }
     if let Some(existing) = row.try_get::<_, Option<&str>>("delivery_email")? {
         if existing.eq_ignore_ascii_case(email) {
@@ -117,7 +136,10 @@ async fn check_address(
         }
         return Ok(AddressCheck::Declined);
     }
-    Ok(AddressCheck::Allowed { restricted })
+    Ok(AddressCheck::Allowed {
+        restricted,
+        disallows_disposable,
+    })
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
@@ -182,8 +204,18 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     if is_cross_realm_bot(&email, bot_emails) {
         return fallback();
     }
-    let restricted = match check_address(&tx, policy.realm_id, &email).await {
-        Ok(AddressCheck::Allowed { restricted }) => restricted,
+    let restrictions = match check_address(
+        &tx,
+        policy.realm_id,
+        &email,
+        config.disposable_domains.as_ref(),
+    )
+    .await
+    {
+        Ok(AddressCheck::Allowed {
+            restricted,
+            disallows_disposable,
+        }) => (restricted, disallows_disposable),
         Ok(AddressCheck::Declined) => return fallback(),
         Ok(AddressCheck::Conflict { active }) if Locales::for_request(&parts.headers) == "en" => {
             if tx.rollback().await.is_err() {
@@ -211,7 +243,7 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         tx,
         policy.realm_id,
         (&normalized_email, &name),
-        restricted,
+        restrictions,
         &config.messages,
         &config.policy,
     )

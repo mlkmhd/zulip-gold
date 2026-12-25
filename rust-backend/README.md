@@ -10107,6 +10107,11 @@ allowed domains and subdomains. In such realms, a plus sign in the local
 part or a disallowed domain returns SCIM 400 before the duplicate check.
 Eligible new accounts in those realms use the same staged write after
 the address passes those checks.
+For realms that block disposable domains without an allowed-domain
+list, set `ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS` to the exported
+Django list. The listener returns SCIM 400 for a blocked domain and
+can create eligible accounts with addresses that pass the check.
+Those realms use Django when the file is absent.
 Other roles, profile values, invitation state, onboarding configurations
 and translated conflicts use Django. Remove both nginx includes and unset
 the switch to roll back.

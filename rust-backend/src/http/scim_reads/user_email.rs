@@ -22,7 +22,7 @@ const MAX_DISPOSABLE_DOMAINS_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DisposableDomains {
+pub(super) struct DisposableDomains {
     domains: HashSet<String>,
 }
 
@@ -43,7 +43,7 @@ impl EmailWrites {
 }
 
 impl DisposableDomains {
-    fn load(path: &Path) -> io::Result<Self> {
+    pub(super) fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         if !file.metadata()?.is_file() {
             return Err(io::Error::other(
@@ -65,6 +65,10 @@ impl DisposableDomains {
             ));
         }
         Ok(blocklist)
+    }
+
+    pub(super) fn blocks(&self, domain: &str) -> bool {
+        self.domains.contains(domain)
     }
 }
 
@@ -260,7 +264,7 @@ pub(super) async fn prepare(
         && writes
             .disposable_domains
             .as_ref()
-            .is_none_or(|blocklist| blocklist.domains.contains(&domain))
+            .is_none_or(|blocklist| blocklist.blocks(&domain))
     {
         return Ok(None);
     }
