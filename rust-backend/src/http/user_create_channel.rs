@@ -3,7 +3,10 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
-use super::scheduled_recipients::{copied_set_order, set_order, stable_copied_set_order};
+use super::{
+    scheduled_recipients::{copied_set_order, set_order, stable_copied_set_order},
+    user_create_profile::AccountRole,
+};
 use crate::stream_color::pick_colors;
 
 struct Channel {
@@ -84,6 +87,7 @@ impl DefaultChannels {
         tx: &Transaction<'_>,
         realm: i32,
         user: i32,
+        subscribed_guest_profile: Option<Value>,
     ) -> Result<ChannelNotifications, Error> {
         let recipients: Vec<_> = self.0.iter().map(|channel| channel.recipient).collect();
         let streams: Vec<_> = self.0.iter().map(|channel| channel.id).collect();
@@ -164,7 +168,29 @@ impl DefaultChannels {
         )
         .await?;
 
-        self.peer_events(tx, realm, user, &streams).await
+        let mut events = Vec::new();
+        if let Some(profile) = subscribed_guest_profile {
+            // The account has no earlier subscriptions. Only active guests
+            // sharing one of the newly joined channels gain profile access.
+            let guests = tx
+                .query(
+                    "SELECT DISTINCT u.id FROM zulip.zerver_subscription s
+                     JOIN zulip.zerver_userprofile u ON u.id=s.user_profile_id
+                     WHERE s.recipient_id=ANY($1::integer[]) AND s.active AND s.is_user_active
+                       AND u.realm_id=$2 AND u.is_active AND u.role=$3
+                     ORDER BY u.id",
+                    &[&recipients, &realm, &AccountRole::Guest.id()],
+                )
+                .await?
+                .iter()
+                .map(|row| row.try_get(0))
+                .collect::<Result<Vec<_>, _>>()?;
+            if !guests.is_empty() {
+                events.push((guests, vec![profile]));
+            }
+        }
+        events.extend(self.peer_events(tx, realm, user, &streams).await?);
+        Ok(events)
     }
 
     async fn peer_events(

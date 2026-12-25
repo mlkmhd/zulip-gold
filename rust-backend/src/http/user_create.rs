@@ -257,7 +257,7 @@ async fn prepare_locked<'a>(
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
     let email_visibility = row.try_get(7)?;
     let default_channels = if role != AccountRole::Guest && row.try_get(8)? {
-        if actor.is_some() || restrict_guests {
+        if actor.is_some() {
             return Ok(None);
         }
         let Some(channels) = DefaultChannels::load(&transaction, realm).await? else {
@@ -440,6 +440,14 @@ impl Prepared<'_> {
             self.role,
             None,
         );
+        let subscribed_guest_profile = (self.restrict_guests && self.default_channels.is_some())
+            .then(|| {
+                let mut event = data.clone();
+                if !may_show_delivery_email(false, AccountRole::Guest.id(), self.email_visibility) {
+                    event["person"]["delivery_email"] = Value::Null;
+                }
+                event
+            });
         let group_events = self.group_ids.iter().map(|group_id| {
             json!({
                 "group_id":group_id, "user_ids":[target], "type":"user_group", "op":"add_members",
@@ -497,7 +505,11 @@ impl Prepared<'_> {
             vec![(active_recipients(tx, realm).await?, events)]
         };
         if let Some(channels) = &self.default_channels {
-            notifications.extend(channels.subscribe(tx, realm, target).await?);
+            notifications.extend(
+                channels
+                    .subscribe(tx, realm, target, subscribed_guest_profile)
+                    .await?,
+            );
         }
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,

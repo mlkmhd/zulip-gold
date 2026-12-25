@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.management import CommandError, call_command
 from typing_extensions import override
 
+from zerver.actions.create_user import do_create_user
 from zerver.actions.realm_settings import do_change_realm_permission_group_setting
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
 from zerver.actions.user_settings import do_change_user_setting
@@ -874,6 +875,58 @@ class TestSCIMUser(SCIMTestCase):
         self.assertIsNone(hidden.args[1].person.delivery_email)
         self.assertEqual(
             hidden.args[1].person.email, f"user{user.id}@{get_fake_email_domain(self.realm.host)}"
+        )
+
+    def test_post_reveals_new_profile_only_to_guests_on_a_shared_default_channel(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        subscribing_guest = self.example_user("polonius")
+        other_guest = do_create_user(
+            "unrelated-scim-guest@example.org",
+            None,
+            self.realm,
+            "Unrelated Guest",
+            role=UserProfile.ROLE_GUEST,
+            acting_user=None,
+            add_initial_stream_subscriptions=False,
+        )
+        self.realm.can_access_all_users_group = NamedUserGroup.objects.get(
+            realm_for_sharding=self.realm, name=SystemGroups.MEMBERS, is_system_group=True
+        )
+        self.realm.save(update_fields=["can_access_all_users_group"])
+        RealmUserDefault.objects.filter(realm=self.realm).update(
+            email_address_visibility=UserProfile.EMAIL_ADDRESS_VISIBILITY_ADMINS
+        )
+        channel = get_stream("Verona", self.realm)
+        self.assertIn(channel.id, get_subscribed_stream_ids_for_user(subscribing_guest))
+        self.assertNotIn(channel.id, get_subscribed_stream_ids_for_user(other_guest))
+        DefaultStream.objects.create(realm=self.realm, stream=channel)
+
+        with mock.patch("zerver.actions.create_user.send_event_on_commit") as send_event:
+            result = self.client_post(
+                "/scim/v2/Users",
+                {
+                    "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                    "userName": "new-shared-member@example.org",
+                    "name": {"formatted": "New Shared Member"},
+                    "active": True,
+                },
+                content_type="application/json",
+                **self.scim_headers(),
+            )
+
+        self.assertEqual(result.status_code, 201)
+        placeholder, revealed = [
+            call.args[1]
+            for call in send_event.call_args_list
+            if subscribing_guest.id in call.args[2]
+        ]
+        self.assertTrue(placeholder.inaccessible_user)
+        self.assertFalse(revealed.inaccessible_user)
+        self.assertEqual(revealed.person.full_name, "New Shared Member")
+        self.assertIsNone(revealed.person.delivery_email)
+        self.assertEqual(
+            [call.args[1] for call in send_event.call_args_list if other_guest.id in call.args[2]],
+            [placeholder],
         )
 
     def test_post_uses_an_alias_and_limits_access_to_delivery_email(self) -> None:
