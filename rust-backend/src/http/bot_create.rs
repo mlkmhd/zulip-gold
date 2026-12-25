@@ -204,6 +204,8 @@ impl Prepared<'_> {
             NewProfile {
                 realm,
                 email: &self.email,
+                email_visibility: 1,
+                fake_email_domain: None,
                 full_name: &self.input.full_name,
                 password_hash: &password,
                 api_key: &api_key,
@@ -236,7 +238,7 @@ impl Prepared<'_> {
         .ok_or("invalid default avatar URL")?;
         let person = user_create_profile::person_add_event(
             target,
-            &self.email,
+            (&self.email, &self.email),
             &self.input.full_name,
             &avatar,
             profile.try_get("date_joined_api")?,

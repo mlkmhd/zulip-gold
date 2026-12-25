@@ -10113,6 +10113,11 @@ the listener then sends guests the placeholder profile, sends the full
 profile to the other active accounts, and publishes the group events to all
 active accounts. A previous export or a request in another language uses Django
 for creation in those organizations.
+The same export supports all standard default delivery email visibility
+settings. When delivery email is restricted, Rust stores the generated
+display email separately and uses it in profile events. Only viewers with
+permission, including the new user when they can see the full profile,
+also receive the delivery email. The SCIM response uses the delivery email.
 For supported documents, the listener returns SCIM 400 when the
 configured name is missing or empty, or when `active` is absent or
 `false`. A missing name takes precedence over the `active` error.

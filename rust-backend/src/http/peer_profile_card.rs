@@ -181,7 +181,7 @@ impl From<Error> for ReadError {
     }
 }
 
-fn may_show_delivery_email(own: bool, role: i16, visibility: i16) -> bool {
+pub(super) fn may_show_delivery_email(own: bool, role: i16, visibility: i16) -> bool {
     own || match role {
         100 | 200 => matches!(visibility, 1 | 2 | 3 | 5),
         300 => matches!(visibility, 1 | 2 | 5),

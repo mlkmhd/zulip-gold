@@ -817,6 +817,56 @@ class TestSCIMUser(SCIMTestCase):
             hidden.args[1].person.email, f"user{user.id}@{get_fake_email_domain(self.realm.host)}"
         )
 
+    def test_post_uses_an_alias_and_limits_access_to_delivery_email(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        for visibility in (
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_MEMBERS,
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_MODERATORS,
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_ADMINS,
+            UserProfile.EMAIL_ADDRESS_VISIBILITY_NOBODY,
+        ):
+            with self.subTest(visibility=visibility):
+                RealmUserDefault.objects.filter(realm=self.realm).update(
+                    email_address_visibility=visibility
+                )
+                email = f"new-member-{visibility}@example.org"
+                with mock.patch("zerver.actions.create_user.send_event_on_commit") as send_event:
+                    result = self.client_post(
+                        "/scim/v2/Users",
+                        {
+                            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                            "userName": email,
+                            "name": {"formatted": f"New Member {visibility}"},
+                            "active": True,
+                        },
+                        content_type="application/json",
+                        **self.scim_headers(),
+                    )
+
+                self.assertEqual(result.status_code, 201)
+                self.assertEqual(orjson.loads(result.content)["userName"], email)
+                user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+                alias = f"user{user.id}@{get_fake_email_domain(self.realm.host)}"
+                self.assertEqual(user.email, alias)
+                self.assertEqual(user.email_address_visibility, visibility)
+                allowed = {
+                    viewer.id
+                    for viewer in self.realm.get_active_users()
+                    if viewer.id == user.id
+                    or visibility
+                    in UserProfile.ROLE_TO_ACCESSIBLE_EMAIL_ADDRESS_VISIBILITY_IDS[viewer.role]
+                }
+                full, redacted = send_event.call_args_list
+                self.assertEqual(set(full.args[2]), allowed)
+                self.assertEqual(
+                    set(redacted.args[2]),
+                    set(self.realm.get_active_users().values_list("id", flat=True)) - allowed,
+                )
+                self.assertEqual(full.args[1].person.email, alias)
+                self.assertEqual(redacted.args[1].person.email, alias)
+                self.assertEqual(full.args[1].person.delivery_email, email)
+                self.assertIsNone(redacted.args[1].person.delivery_email)
+
     def test_post_with_no_name_formatted_included_config(self) -> None:
         # A payload for creating a new user with the specified account details.
         payload = {

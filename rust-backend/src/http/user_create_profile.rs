@@ -100,6 +100,8 @@ impl AccountRole {
 pub(super) struct NewProfile<'a> {
     pub realm: i32,
     pub email: &'a str,
+    pub email_visibility: i16,
+    pub fake_email_domain: Option<&'a str>,
     pub full_name: &'a str,
     pub password_hash: &'a str,
     pub api_key: &'a str,
@@ -117,19 +119,22 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
         None => (None, json!({})),
     };
     tx.query_one(
-        "WITH pending AS (
+        "WITH allocated AS (
+            SELECT nextval(pg_get_serial_sequence('zulip.zerver_userprofile', 'id')) AS id
+        ), pending AS (
             SELECT jsonb_populate_record(
                 NULL::zulip.zerver_userprofile,
                 COALESCE($6::text::jsonb, to_jsonb(d) - 'id') || jsonb_build_object(
-                    'id', nextval(pg_get_serial_sequence('zulip.zerver_userprofile', 'id')),
+                    'id', allocated.id,
                     'realm_id', $1::integer,
                     'uuid', gen_random_uuid(),
                     'last_login', CURRENT_TIMESTAMP,
                     'date_joined', CURRENT_TIMESTAMP,
                     'password', $4::text,
                     'api_key', $5::text,
-                    'email', $2::text,
+                    'email', COALESCE('user' || allocated.id::text || '@' || $10::text, $2::text),
                     'delivery_email', $2::text,
+                    'email_address_visibility', $9::smallint,
                     'full_name', $3::text,
                     'default_language', 'en',
                     'enable_login_emails', true,
@@ -159,18 +164,19 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
                     'web_ui_version', ''
                 ) || $7::text::jsonb
             ) AS profile
-            FROM zulip.zerver_realmuserdefault d WHERE d.realm_id=$1
+            FROM zulip.zerver_realmuserdefault d CROSS JOIN allocated WHERE d.realm_id=$1
         )
         INSERT INTO zulip.zerver_userprofile
         SELECT (profile).* FROM pending
-        RETURNING id, realm_id, full_name, delivery_email, api_key, date_joined, role, is_active,
+        RETURNING id, realm_id, full_name, email, delivery_email, api_key, date_joined, role, is_active,
             to_char(date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')
               || CASE WHEN EXTRACT(MICROSECONDS FROM date_joined)::bigint % 1000000 = 0
                  THEN '' ELSE '.' || to_char(date_joined AT TIME ZONE 'UTC', 'US') END
               || '+00:00' AS created,
             to_char(date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') || '+00:00' AS date_joined_api",
         &[&input.realm, &input.email, &input.full_name, &input.password_hash, &input.api_key,
-          &defaults, &bot_fields.to_string(), &input.role.id()],
+          &defaults, &bot_fields.to_string(), &input.role.id(), &input.email_visibility,
+          &input.fake_email_domain],
     ).await
 }
 
@@ -202,7 +208,7 @@ pub(super) async fn insert_audit(
 
 pub(super) fn person_add_event(
     target: i32,
-    email: &str,
+    (email, delivery_email): (&str, &str),
     name: &str,
     avatar: &str,
     joined: &str,
@@ -213,7 +219,7 @@ pub(super) fn person_add_event(
         "user_id":target, "email":email, "avatar_url":avatar, "avatar_source":"G",
         "avatar_version":1,"full_name":name,"is_admin":role.is_admin(),"is_owner":role == AccountRole::Owner,
         "is_guest":role == AccountRole::Guest,"role":role.id(),"is_active":true,"is_imported_stub":false,
-        "timezone":"","date_joined":joined,"delivery_email":email,"is_bot":bot_owner.is_some(),
+        "timezone":"","date_joined":joined,"delivery_email":delivery_email,"is_bot":bot_owner.is_some(),
     });
     if let Some(owner) = bot_owner {
         person["bot_type"] = json!(1);

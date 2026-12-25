@@ -20,6 +20,7 @@ use super::{
     activity::ActivityPublisher,
     message_send::{self, DirectMode},
     own_profile_presentation::DefaultAvatarPolicy,
+    peer_profile_card::may_show_delivery_email,
     realm_write::{RealmWrite, active_recipients},
     scheduled_body::{self, Body},
     scheduled_previews,
@@ -121,6 +122,8 @@ pub(super) struct Prepared<'a> {
     group_ids: Vec<i64>,
     role: AccountRole,
     restricted_profile: Option<RestrictedProfile>,
+    restrict_guests: bool,
+    email_visibility: i16,
     workplace_is_members: bool,
     welcome_bot: i32,
     internal_client: i32,
@@ -206,7 +209,7 @@ async fn prepare_locked<'a>(
     }
     let Some(row) = transaction.query_opt(
         "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
-             workplace.name, bot.id, internal.id, user_access.name
+             workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
@@ -229,7 +232,8 @@ async fn prepare_locked<'a>(
            AND r.disallow_disposable_email_addresses=$6 AND NOT r.require_unique_names
            AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
-           AND r.org_type NOT IN (30,35) AND defaults.email_address_visibility=1
+           AND r.org_type NOT IN (30,35)
+           AND (defaults.email_address_visibility=1 OR ($9 AND defaults.email_address_visibility IN (2,3,4,5)))
            AND ($7::smallint=600 OR NOT EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=$2))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=$2)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
@@ -249,6 +253,7 @@ async fn prepare_locked<'a>(
         group_ids.push(row.try_get(2)?);
     }
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
+    let email_visibility = row.try_get(7)?;
     Ok(Some(Prepared {
         transaction,
         realm,
@@ -260,7 +265,11 @@ async fn prepare_locked<'a>(
         origin: origin.clone(),
         group_ids,
         role,
-        restricted_profile: restricted_profile.filter(|_| restrict_guests).cloned(),
+        restricted_profile: restricted_profile
+            .filter(|_| restrict_guests || email_visibility != 1)
+            .cloned(),
+        restrict_guests,
+        email_visibility,
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
@@ -359,11 +368,18 @@ impl Prepared<'_> {
         let api_key = Alphanumeric.sample_string(&mut rand::rng(), 32);
         let tx = &self.transaction;
         let realm = self.realm;
+        let fake_email_domain = self
+            .restricted_profile
+            .as_ref()
+            .filter(|_| self.email_visibility != 1)
+            .map(|profile| profile.email_domain.as_str());
         let profile = user_create_profile::insert(
             tx,
             NewProfile {
                 realm,
                 email: &self.email,
+                email_visibility: self.email_visibility,
+                fake_email_domain,
                 full_name: &self.full_name,
                 password_hash: &password_hash,
                 api_key: &api_key,
@@ -373,6 +389,7 @@ impl Prepared<'_> {
         )
         .await?;
         let target: i32 = profile.try_get("id")?;
+        let display_email: &str = profile.try_get("email")?;
         let actor = self.actor.unwrap_or(target);
         let date_joined: std::time::SystemTime = profile.try_get("date_joined")?;
         let formatted_joined: &str = profile.try_get("date_joined_api")?;
@@ -402,7 +419,7 @@ impl Prepared<'_> {
         .ok_or("invalid default avatar URL")?;
         let data = user_create_profile::person_add_event(
             target,
-            &self.email,
+            (display_email, &self.email),
             &self.full_name,
             &avatar,
             formatted_joined,
@@ -416,27 +433,39 @@ impl Prepared<'_> {
         });
         let notifications = if let Some(restricted) = &self.restricted_profile {
             let mut visible = Vec::new();
+            let mut no_delivery_email = Vec::new();
             let mut hidden = Vec::new();
             let mut all = Vec::new();
             for row in tx
                 .query(
-                    "SELECT id, role = $2 FROM zulip.zerver_userprofile
+                    "SELECT id, role FROM zulip.zerver_userprofile
                  WHERE realm_id=$1 AND is_active ORDER BY id",
-                    &[&realm, &AccountRole::Guest.id()],
+                    &[&realm],
                 )
                 .await?
             {
                 let id = row.try_get(0)?;
-                if row.try_get(1)? {
+                let role = row.try_get(1)?;
+                if self.restrict_guests && role == AccountRole::Guest.id() {
                     hidden.push(id);
-                } else {
+                } else if may_show_delivery_email(id == target, role, self.email_visibility) {
                     visible.push(id);
+                } else {
+                    no_delivery_email.push(id);
                 }
                 all.push(id);
             }
             let mut notifications = Vec::new();
+            let redacted = (!no_delivery_email.is_empty()).then(|| {
+                let mut event = data.clone();
+                event["person"]["delivery_email"] = Value::Null;
+                event
+            });
             if !visible.is_empty() {
                 notifications.push((visible, vec![data]));
+            }
+            if let Some(event) = redacted {
+                notifications.push((no_delivery_email, vec![event]));
             }
             if !hidden.is_empty() {
                 let email = format!("user{target}@{}", restricted.email_domain);
@@ -456,7 +485,7 @@ impl Prepared<'_> {
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,
-            &self.email,
+            display_email,
             &self.email,
             &api_key,
         ));
