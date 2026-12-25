@@ -32,8 +32,12 @@ pub(super) struct Form {
 
 impl Form {
     pub fn from_query(query: Option<&str>) -> Result<Self, FormError> {
+        Self::from_urlencoded(query, b"")
+    }
+
+    pub(super) fn from_urlencoded(query: Option<&str>, body: &[u8]) -> Result<Self, FormError> {
         Ok(Self {
-            fields: HashMap::new(),
+            fields: parse_urlencoded(body)?,
             query: parse_urlencoded(query.unwrap_or("").as_bytes())?,
         })
     }

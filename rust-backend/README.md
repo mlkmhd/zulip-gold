@@ -11081,6 +11081,44 @@ Custom database routers, model initialization hooks and other databases
 use Django. Both paths use one lookup for the form and redirect. Unset the
 flag and restart Django to roll back.
 
+#### Stage native organization selector submissions
+
+On an isolated HTTPS deployment with Django's standard cookie-based CSRF
+middleware, point `ZULIP_RUST_REALM_SELECTOR_CONFIG` at a JSON file:
+
+```json
+{
+    "origin": "https://zulip.testserver",
+    "login_path": "/login/",
+    "csrf_cookie_name": "csrftoken",
+    "realm_origins": {
+        "lear": "https://lear.testserver",
+        "zephyr": "https://accounts.example.test"
+    },
+    "languages": ["fr", "pt-br"]
+}
+```
+
+Set `login_path` to Django's `HOME_NOT_LOGGED_IN`. List only organization
+origins resolved by Django on this deployment, including custom hosts.
+Update the configuration and restart the listener when those settings
+change. The optional languages must match exact Django language codes.
+Load `realm-selector-map.conf` and `realm-selector-routes.conf` with the
+same request host and languages.
+
+Rust redirects valid URL-encoded POSTs for organizations listed in the
+configuration and present in PostgreSQL. It verifies the CSRF cookie and
+form token and preserves Django's encoding and order of precedence for
+`next`. Use Django's default form field limit. Requests with other
+cookies, invalid submissions and requests for unlisted organizations
+use Django. Existing GET and HEAD routes for the form are compatible
+with these includes.
+
+Remove both nginx includes to send all submissions back to Django. To
+replay approved and declined requests with the listener and real Django
+CSRF middleware, set `ZULIP_RUST_HTTP_BIN` to a local build and run
+`tools/test-backend --include-transaction-tests zerver.tests.test_rust_realm_selector`.
+
 ### Stage signup email domain checks
 
 Set `ZULIP_RUST_SIGNUP_EMAIL_DOMAINS=1` on Django with the `python`

@@ -101,6 +101,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("SCIM writes require ZULIP_RUST_SCIM_READS_POLICY".into());
     }
     let public_pages = env::var_os("ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT");
+    let realm_selector = env::var_os("ZULIP_RUST_REALM_SELECTOR_CONFIG");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -113,6 +114,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 navigation_view_writes,
             )
             .await?;
+            let app = if let Some(config) = realm_selector {
+                app.merge(
+                    _zulip_backend::http::realm_selector::router(&database, Path::new(&config))
+                        .await?,
+                )
+            } else {
+                app
+            };
             let app = if let Some(host) = logout_host {
                 app.merge(logout_router(&database, &host, logout_languages.as_deref()).await?)
             } else {
@@ -287,6 +296,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(env::VarError::NotPresent) => {
             if public_pages.is_some() {
                 return Err("Public page snapshots require ZULIP_RUST_DATABASE_URL".into());
+            }
+            if realm_selector.is_some() {
+                return Err("Realm selector requires ZULIP_RUST_DATABASE_URL".into());
             }
             if scim_reads_policy.is_some() {
                 return Err("SCIM reads require ZULIP_RUST_DATABASE_URL".into());

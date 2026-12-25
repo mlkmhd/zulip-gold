@@ -2209,6 +2209,14 @@ README موفق بودند؛ کل integrationهای Cargo اجرا نشدند. �
   به صفحهٔ ورود هدایت می‌کند. صفحهٔ سازمان غیرفعال در Django اجرا می‌شود.
   [روش فعال‌سازی مرحله‌ای](README.md#stage-localized-deactivation-notice-redirects)
 
+## ارسال فرم انتخاب سازمان
+
+- Rust درخواست `POST /accounts/go/` و معادل‌های دارای پیشوند زبان را
+  برای سازمان‌های تنظیم‌شده بررسی می‌کند. پس از اعتبارسنجی CSRF و یافتن
+  سازمان در PostgreSQL، مرورگر را به مقصد ورود آن سازمان هدایت می‌کند.
+  Django پاسخ درخواست‌های خارج از این تنظیمات را می‌دهد.
+  [روش فعال‌سازی مرحله‌ای](README.md#stage-native-organization-selector-submissions)
+
 ## آغاز ورود با REMOTE_USER در Rust
 
 - Rust درخواست ناشناس `GET` و `HEAD` روی `/accounts/login/start/sso/`

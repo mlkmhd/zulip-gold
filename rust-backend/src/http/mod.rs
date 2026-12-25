@@ -151,6 +151,7 @@ mod realm_exports;
 mod realm_linkifier_write;
 mod realm_playgrounds;
 pub mod realm_presence;
+pub mod realm_selector;
 mod realm_settings_write;
 #[doc(hidden)]
 pub mod realm_subdomain_response;
