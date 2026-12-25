@@ -15,7 +15,10 @@ use super::{
 };
 use crate::{
     draft_recipients::is_cross_realm_bot,
-    http::{user_create, user_create_profile::standard_full_name},
+    http::{
+        user_create,
+        user_create_profile::{AccountRole, standard_full_name},
+    },
 };
 
 #[derive(Deserialize)]
@@ -32,7 +35,11 @@ struct NewUser {
 }
 
 enum Creation {
-    Valid { email: String, name: String },
+    Valid {
+        email: String,
+        name: String,
+        role: AccountRole,
+    },
     Invalid(&'static str),
 }
 
@@ -58,12 +65,15 @@ impl NewUser {
         if !body.active {
             return Some(Creation::Invalid("New user must have active=True"));
         }
-        if !body.role.is_empty() && body.role != "member" {
-            return None;
-        }
+        let role = match body.role.as_str() {
+            "" | "member" => AccountRole::Member,
+            "guest" => AccountRole::Guest,
+            _ => return None,
+        };
         Some(Creation::Valid {
             email: body.user_name,
             name: name.into_owned(),
+            role,
         })
     }
 }
@@ -173,8 +183,14 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         Ok(false) => return fallback(),
         Err(_) => return unavailable(),
     }
-    let (email, name) = match creation {
-        Creation::Valid { email, name } => (email, name),
+    let (email, name, role) = match creation {
+        Creation::Valid {
+            role: AccountRole::Guest,
+            ..
+        } if !policy.create_guests_without_streams => {
+            return fallback();
+        }
+        Creation::Valid { email, name, role } => (email, name, role),
         Creation::Invalid(detail) => {
             if tx.rollback().await.is_err() {
                 return unavailable();
@@ -230,6 +246,7 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         policy.realm_id,
         (&normalized_email, &name),
         restrictions,
+        role,
         &config.messages,
         &config.policy,
     )

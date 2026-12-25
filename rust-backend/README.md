@@ -10098,6 +10098,10 @@ realm with public profile email addresses, standard defaults, and no
 initial channel subscriptions. It uses the scoped bearer policy, inserts
 a profile with an unusable password, records membership and audit as the
 created account, stores the welcome message, and queues the account email.
+With `create_guests_without_streams` enabled in the realm's SCIM settings,
+re-export the policy to stage guest creation. In the same supported realm
+configuration, a guest joins `role:everyone` and receives the welcome
+message and account email. Existing default channels are skipped.
 For supported documents, the listener returns SCIM 400 when the
 configured name is missing or empty, or when `active` is absent or
 `false`. A missing name takes precedence over the `active` error.

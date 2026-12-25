@@ -86,6 +86,8 @@ struct Policy {
     #[serde(default)]
     user_creation: bool,
     #[serde(default)]
+    create_guests_without_streams: bool,
+    #[serde(default)]
     user_reactivation: bool,
     #[serde(default)]
     user_deactivation: Option<UserDeactivationPolicy>,
@@ -1721,6 +1723,7 @@ mod tests {
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
             user_creation: false,
+            create_guests_without_streams: false,
             user_reactivation: false,
             user_deactivation: None,
             user_email_avatar: None,

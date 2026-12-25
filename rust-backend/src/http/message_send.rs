@@ -238,6 +238,10 @@ impl Input {
         let internal = !matches!(mode, DirectMode::User);
         let disable_external_notifications =
             matches!(mode, DirectMode::Welcome | DirectMode::Onboarding(..));
+        let onboarding_user = match &mode {
+            DirectMode::Onboarding(_, effects) => Some(effects.target),
+            _ => None,
+        };
         if recipients.is_empty() {
             return Ok(None);
         }
@@ -273,10 +277,10 @@ impl Input {
                         END AS muted
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
                  WHERE u.id = ANY($1::integer[]) AND u.is_active AND NOT r.deactivated
-                   AND NOT u.is_mirror_dummy AND u.role <> 600
+                   AND NOT u.is_mirror_dummy AND (u.role <> 600 OR u.id = $5)
                    AND ((r.id = $2 AND NOT u.is_bot) OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
-                &[&members, &realm, &sender, &internal],
+                &[&members, &realm, &sender, &internal, &onboarding_user],
             )
             .await?;
         if profiles.len() != members.len() {

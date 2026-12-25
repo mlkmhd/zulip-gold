@@ -26,11 +26,19 @@ from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.lib.thumbnail import MEDIUM_AVATAR_SIZE
 from zerver.lib.user_groups import get_user_group_direct_member_ids
-from zerver.models import RealmAuditLog, RealmDomain, Subscription, UserMessage, UserProfile
+from zerver.models import (
+    DefaultStream,
+    RealmAuditLog,
+    RealmDomain,
+    Subscription,
+    UserMessage,
+    UserProfile,
+)
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
-from zerver.models.groups import NamedUserGroup, SystemGroups
+from zerver.models.groups import NamedUserGroup, SystemGroups, UserGroupMembership
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_realm
+from zerver.models.streams import get_stream
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as TestHttpResponse
@@ -101,6 +109,26 @@ class SCIMTestCase(ZulipTestCase):
 
 
 class TestRustSCIMReadPolicy(SCIMTestCase):
+    def test_exports_guest_creation_only_when_explicitly_enabled(self) -> None:
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(
+                EXTERNAL_URI_SCHEME="https://",
+                BILLING_ENABLED=False,
+                ZULIP_SERVICE_PUSH_NOTIFICATIONS=False,
+                EXTRA_INSTALLED_APPS=[],
+            ),
+        ):
+            path = Path(directory) / "policy.json"
+            call_command("export_rust_scim_reads", str(path), "zulip", user_creation=True)
+            self.assertNotIn("create_guests_without_streams", orjson.loads(path.read_bytes()))
+
+            config = copy.deepcopy(settings.SCIM_CONFIG)
+            config["zulip"]["create_guests_without_streams"] = True
+            with self.settings(SCIM_CONFIG=config):
+                call_command("export_rust_scim_reads", str(path), "zulip", user_creation=True)
+            self.assertIs(orjson.loads(path.read_bytes())["create_guests_without_streams"], True)
+
     def test_exports_the_effective_email_avatar_policy(self) -> None:
         default_url = "https://assets.example.com/avatar.png?default=1#preview"
         with (
@@ -663,6 +691,9 @@ class TestSCIMUser(SCIMTestCase):
             with self.settings(SCIM_CONFIG=config_dict):
                 yield
 
+        DefaultStream.objects.get_or_create(
+            realm=self.realm, stream=get_stream("Denmark", self.realm)
+        )
         payload = {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
             "userName": "newuser@zulip.com",
@@ -687,6 +718,14 @@ class TestSCIMUser(SCIMTestCase):
         self.assertEqual(output_data, expected_response_schema)
 
         self.assertEqual(list(get_subscribed_stream_ids_for_user(new_user)), [])
+        self.assertEqual(
+            list(
+                UserGroupMembership.objects.filter(user_profile=new_user).values_list(
+                    "user_group__named_user_group__name", flat=True
+                )
+            ),
+            ["role:everyone"],
+        )
 
     def test_post_with_no_name_formatted_included_config(self) -> None:
         # A payload for creating a new user with the specified account details.

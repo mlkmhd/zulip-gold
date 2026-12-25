@@ -137,6 +137,8 @@ class Command(ZulipBaseCommand):
                     "Rust SCIM user creation requires standard application, billing, and notification settings"
                 )
             policy["user_creation"] = True
+            if config.get("create_guests_without_streams") is True:
+                policy["create_guests_without_streams"] = True
         if options["user_reactivation"]:
             if settings.BILLING_ENABLED or uses_notification_bouncer():
                 raise CommandError(

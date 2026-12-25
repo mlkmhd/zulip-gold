@@ -207,6 +207,7 @@ impl Prepared<'_> {
                 full_name: &self.input.full_name,
                 password_hash: &password,
                 api_key: &api_key,
+                role: user_create_profile::AccountRole::Member,
                 bot: Some(BotProfile {
                     model_defaults: &policy.default_properties,
                     owner,
@@ -239,6 +240,7 @@ impl Prepared<'_> {
             &self.input.full_name,
             &avatar,
             profile.try_get("date_joined_api")?,
+            user_create_profile::AccountRole::Member,
             Some(owner),
         );
         let recipients = self.write.recipients().await?;

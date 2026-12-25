@@ -62,12 +62,28 @@ pub(super) struct BotProfile<'a> {
     pub subscribe_to_all_public: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AccountRole {
+    Member,
+    Guest,
+}
+
+impl AccountRole {
+    pub(super) fn id(self) -> i16 {
+        match self {
+            Self::Member => 400,
+            Self::Guest => 600,
+        }
+    }
+}
+
 pub(super) struct NewProfile<'a> {
     pub realm: i32,
     pub email: &'a str,
     pub full_name: &'a str,
     pub password_hash: &'a str,
     pub api_key: &'a str,
+    pub role: AccountRole,
     pub bot: Option<BotProfile<'a>>,
 }
 
@@ -104,7 +120,7 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
                     'is_active', true,
                     'is_deleted', false,
                     'is_bot', false,
-                    'role', 400,
+                    'role', $8::smallint,
                     'long_term_idle', false,
                     'is_mirror_dummy', false,
                     'is_imported_stub', false,
@@ -134,7 +150,7 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
               || '+00:00' AS created,
             to_char(date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') || '+00:00' AS date_joined_api",
         &[&input.realm, &input.email, &input.full_name, &input.password_hash, &input.api_key,
-          &defaults, &bot_fields.to_string()],
+          &defaults, &bot_fields.to_string(), &input.role.id()],
     ).await
 }
 
@@ -170,12 +186,13 @@ pub(super) fn person_add_event(
     name: &str,
     avatar: &str,
     joined: &str,
+    role: AccountRole,
     bot_owner: Option<i32>,
 ) -> Value {
     let mut person = json!({
         "user_id":target, "email":email, "avatar_url":avatar, "avatar_source":"G",
         "avatar_version":1,"full_name":name,"is_admin":false,"is_owner":false,
-        "is_guest":false,"role":400,"is_active":true,"is_imported_stub":false,
+        "is_guest":role == AccountRole::Guest,"role":role.id(),"is_active":true,"is_imported_stub":false,
         "timezone":"","date_joined":joined,"delivery_email":email,"is_bot":bot_owner.is_some(),
     });
     if let Some(owner) = bot_owner {
