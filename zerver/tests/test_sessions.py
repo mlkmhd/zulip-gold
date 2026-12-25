@@ -17,11 +17,13 @@ from django.test import SimpleTestCase, TransactionTestCase
 from django.utils.timezone import now as timezone_now
 from typing_extensions import override
 
+from zerver.actions.create_realm import do_create_realm
 from zerver.actions.realm_settings import do_set_realm_property
 from zerver.actions.users import change_user_is_active
 from zerver.lib import safe_session_cached_db
 from zerver.lib import sessions as session_actions
 from zerver.lib.cache import cache_delete, user_profile_narrow_by_id_cache_key
+from zerver.lib.create_user import create_user
 from zerver.lib.sessions import (
     delete_all_deactivated_user_sessions,
     delete_all_user_sessions,
@@ -509,10 +511,11 @@ class TestCachedSessionExpiredCleanup(TransactionTestCase):
         self.assertTrue(await Session.objects.filter(session_key=boundary).aexists())
 
 
-@skipUnless(
-    session_actions._start_revocation_scan is not None, "Rust session revocation scan is disabled"
-)
 class TestCachedSessionRevocationScan(TransactionTestCase):
+    @skipUnless(
+        session_actions._start_revocation_scan is not None,
+        "Rust session revocation scan is disabled",
+    )
     def test_native_all_session_revocation_reads_only_keys(self) -> None:
         cache = caches[settings.SESSION_CACHE_ALIAS]
         keys = ["e" * 32, "l" * 32]
@@ -541,6 +544,70 @@ class TestCachedSessionRevocationScan(TransactionTestCase):
             self.assertIs(scan.call_args.args[1], False)
         self.assertFalse(Session.objects.exists())
         self.assertEqual(cache.get_many(cache_keys), {})
+
+    def make_account(
+        self, subdomain: str, *, is_active: bool = True, deactivated: bool = False
+    ) -> UserProfile:
+        with self.settings(CORPORATE_ENABLED=False):
+            realm = do_create_realm(subdomain, subdomain)
+        email = f"member@{subdomain}.example.com"
+        user = create_user(email, None, realm, "Member", active=is_active)
+        if deactivated:
+            Realm.objects.filter(id=realm.id).update(deactivated=True)
+            cache_delete(user_profile_narrow_by_id_cache_key(user.id))
+        self.addCleanup(cache_delete, user_profile_narrow_by_id_cache_key(user.id))
+        return user
+
+    def make_cached_session(self, user: UserProfile) -> DjangoSessionStore:
+        store = DjangoSessionStore()
+        store[SESSION_KEY] = str(user.id)
+        store.save()
+        self.addCleanup(store.delete)
+        return store
+
+    def test_native_realm_session_revocation_includes_inactive_accounts(self) -> None:
+        read_members = session_actions._read_revocation_realm_members
+        if read_members is None:
+            self.skipTest("Rust organization membership lookup is disabled")
+
+        inactive = self.make_account("inactive-member", is_active=False)
+        outside = self.make_account("outside-member")
+        removed = [self.make_cached_session(inactive), self.make_cached_session(inactive)]
+        preserved = self.make_cached_session(outside)
+
+        with (
+            mock.patch.object(session_actions, "session_engine", safe_session_cached_db),
+            mock.patch.object(
+                session_actions, "_read_revocation_realm_members", wraps=read_members
+            ) as read,
+        ):
+            delete_realm_user_sessions(inactive.realm)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1], inactive.realm_id)
+
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        for store in removed:
+            self.assertFalse(Session.objects.filter(session_key=store.session_key).exists())
+            self.assertIsNone(cache.get(store.cache_key))
+        self.assertTrue(Session.objects.filter(session_key=preserved.session_key).exists())
+        self.assertIsNotNone(cache.get(preserved.cache_key))
+
+    def test_deactivated_session_cleanup_preserves_active_organization(self) -> None:
+        active = self.make_account("active-organization")
+        deactivated = self.make_account("deactivated-organization", deactivated=True)
+        active_session = self.make_cached_session(active)
+        deactivated_session = self.make_cached_session(deactivated)
+
+        with mock.patch.object(session_actions, "session_engine", safe_session_cached_db):
+            delete_all_deactivated_user_sessions()
+
+        self.assertTrue(Session.objects.filter(session_key=active_session.session_key).exists())
+        self.assertFalse(
+            Session.objects.filter(session_key=deactivated_session.session_key).exists()
+        )
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        self.assertIsNotNone(cache.get(active_session.cache_key))
+        self.assertIsNone(cache.get(deactivated_session.cache_key))
 
 
 class TestSessions(ZulipTestCase):
@@ -594,39 +661,6 @@ class TestSessions(ZulipTestCase):
             False,
         )
 
-    def test_native_realm_session_revocation_includes_inactive_accounts(self) -> None:
-        read_members = session_actions._read_revocation_realm_members
-        if read_members is None:
-            self.skipTest("Rust organization membership lookup is disabled")
-
-        realm = get_realm("zulip")
-        inactive = self.example_user("othello")
-        change_user_is_active(inactive, False)
-        outside = self.lear_user("cordelia")
-        removed = [DjangoSessionStore(), DjangoSessionStore()]
-        preserved = DjangoSessionStore()
-        for user, store in ((inactive, removed[0]), (inactive, removed[1]), (outside, preserved)):
-            store[SESSION_KEY] = str(user.id)
-            store.save()
-            self.addCleanup(store.delete)
-
-        with (
-            mock.patch.object(session_actions, "session_engine", safe_session_cached_db),
-            mock.patch.object(
-                session_actions, "_read_revocation_realm_members", wraps=read_members
-            ) as read,
-        ):
-            delete_realm_user_sessions(realm)
-            read.assert_called_once()
-            self.assertEqual(read.call_args.args[1], realm.id)
-
-        cache = caches[settings.SESSION_CACHE_ALIAS]
-        for store in removed:
-            self.assertFalse(Session.objects.filter(session_key=store.session_key).exists())
-            self.assertIsNone(cache.get(store.cache_key))
-        self.assertTrue(Session.objects.filter(session_key=preserved.session_key).exists())
-        self.assertIsNotNone(cache.get(preserved.cache_key))
-
     def test_delete_all_user_sessions(self) -> None:
         self.do_test_session(
             self.example_user("hamlet"),
@@ -679,27 +713,6 @@ class TestSessions(ZulipTestCase):
         result = self.client_get("/")
         self.assertEqual(result.status_code, 200)
         self.assertTrue('is_spectator":true' in str(result.content))
-
-    def test_deactivated_session_cleanup_preserves_active_organization(self) -> None:
-        active = self.example_user("othello")
-        deactivated = self.lear_user("cordelia")
-        active_session, deactivated_session = DjangoSessionStore(), DjangoSessionStore()
-        for user, store in ((active, active_session), (deactivated, deactivated_session)):
-            store[SESSION_KEY] = str(user.id)
-            store.save()
-            self.addCleanup(store.delete)
-            cache_key = user_profile_narrow_by_id_cache_key(user.id)
-            cache_delete(cache_key)
-            self.addCleanup(cache_delete, cache_key)
-        Realm.objects.filter(id=deactivated.realm_id).update(deactivated=True)
-
-        delete_all_deactivated_user_sessions()
-
-        self.assertTrue(Session.objects.filter(session_key=active_session.session_key).exists())
-        self.assertFalse(
-            Session.objects.filter(session_key=deactivated_session.session_key).exists()
-        )
-        self.assertIsNone(caches[settings.SESSION_CACHE_ALIAS].get(deactivated_session.cache_key))
 
 
 class TestExpirableSessionVars(ZulipTestCase):
