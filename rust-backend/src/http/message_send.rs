@@ -575,6 +575,14 @@ pub(super) struct PreparedDirect<'a> {
     scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
 
+struct WrittenDirect {
+    id: i32,
+    bytes: Vec<u8>,
+    attachment_event: Option<Value>,
+    event: Value,
+    muted: Vec<i32>,
+}
+
 impl PreparedDirect<'_> {
     pub(super) fn for_scheduled_job(mut self, job: super::scheduled_delivery::Completion) -> Self {
         self.scheduled_job = Some(job);
@@ -588,17 +596,8 @@ impl PreparedDirect<'_> {
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
     ) -> Result<(i32, String), Box<dyn std::error::Error + Send + Sync>> {
-        let profile = &self.profiles[self.sender_index];
-        let user = self.members[self.sender_index];
         let realm = self.realm;
-        // Django sends to the sender first to reduce the latency of the local echo.
-        let others: Vec<_> = self
-            .members
-            .iter()
-            .copied()
-            .filter(|id| *id != user)
-            .collect();
-        let ordered: Vec<_> = std::iter::once(user).chain(set_order(&others)).collect();
+        let ordered = self.ordered_recipients();
         let queues = activity
             .notification_queues(realm, &ordered)
             .await
@@ -616,6 +615,59 @@ impl PreparedDirect<'_> {
                 account_queues.push(queues);
             }
         }
+        let stored = self.write_message(input, client, cache).await?;
+        let id = stored.id;
+
+        if let Some(removal) = &scheduled_removal {
+            removal.record(&self.transaction, id).await?;
+        }
+        cache.warm(id, stored.bytes).await;
+        self.transaction.commit().await?;
+        if let Some(event) = stored.attachment_event {
+            activity
+                .notify_event(realm, &[self.members[self.sender_index]], event)
+                .await?;
+        }
+        if let Some(effects) = self.effects {
+            effects.cache.invalidate(&effects.cache_manifest).await?;
+            for ((_, events), queues) in effects.notifications.into_iter().zip(account_queues) {
+                for event in events {
+                    activity.notify_queues(queues.clone(), event).await?;
+                }
+            }
+            activity
+                .publish(super::user_create::QUEUE, effects.email)
+                .await?;
+        }
+        publish(activity, queues, stored.event, &stored.muted, &self.alerts).await?;
+        if let Some(removal) = scheduled_removal {
+            removal.publish(activity).await?;
+        }
+        let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
+        Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
+    }
+
+    fn ordered_recipients(&self) -> Vec<i32> {
+        let sender = self.members[self.sender_index];
+        // Django sends to the sender first to reduce the latency of the local echo.
+        let others: Vec<_> = self
+            .members
+            .iter()
+            .copied()
+            .filter(|id| *id != sender)
+            .collect();
+        std::iter::once(sender).chain(set_order(&others)).collect()
+    }
+
+    async fn write_message(
+        &self,
+        input: &Input,
+        client: (i32, &str),
+        cache: &MessageSendCache,
+    ) -> Result<WrittenDirect, Box<dyn std::error::Error + Send + Sync>> {
+        let profile = &self.profiles[self.sender_index];
+        let user = self.members[self.sender_index];
+        let realm = self.realm;
         let recipient = group_recipient(&self.transaction, &self.members)
             .await?
             .ok_or("missing DM recipient")?;
@@ -696,31 +748,13 @@ impl PreparedDirect<'_> {
             "disable_external_notifications": self.disable_external_notifications,
         });
         input.add_local_fields(&mut event);
-        if let Some(removal) = &scheduled_removal {
-            removal.record(&self.transaction, id).await?;
-        }
-        cache.warm(id, bytes).await;
-        self.transaction.commit().await?;
-        if let Some(event) = attachment_event {
-            activity.notify_event(realm, &[user], event).await?;
-        }
-        if let Some(effects) = self.effects {
-            effects.cache.invalidate(&effects.cache_manifest).await?;
-            for ((_, events), queues) in effects.notifications.into_iter().zip(account_queues) {
-                for event in events {
-                    activity.notify_queues(queues.clone(), event).await?;
-                }
-            }
-            activity
-                .publish(super::user_create::QUEUE, effects.email)
-                .await?;
-        }
-        publish(activity, queues, event, &muted, &self.alerts).await?;
-        if let Some(removal) = scheduled_removal {
-            removal.publish(activity).await?;
-        }
-        let slug = encode_user_ids(self.members.into_iter().map(i64::from).collect(), true);
-        Ok((id, format!("{}/#narrow/{slug}/near/{id}", self.origin)))
+        Ok(WrittenDirect {
+            id,
+            bytes,
+            attachment_event,
+            event,
+            muted,
+        })
     }
 
     async fn idle_recipients(
