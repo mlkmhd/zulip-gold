@@ -147,7 +147,19 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
             ("GET", f"{groups}/{foreign_group.id}", 404, None),
             ("GET", f"{users}?{user_filter}", 200, None),
             ("GET", f"{groups}?startIndex=2&count=3", 200, None),
+            ("GET", f"{users}?startIndex=0&count=invalid&filter=invalid", 400, None),
+            ("GET", f"{groups}?count=-1", 400, None),
+            ("GET", f"{users}?count=", 400, None),
+            ("GET", f"{groups}?count=x%27y", 400, None),
+            ("GET", f"{groups}?startIndex=3&count=-1", 200, None),
+            ("GET", f"{users}?startIndex=+%2B0_2+&count=%2B0_2", 200, None),
+            ("GET", f"{users}?filter=active+eq+true&count=-1", 200, None),
+            ("GET", f"{groups}?filter=displayName+co+%22a%22&startIndex=2&count=-3", 200, None),
             ("POST", f"{search_path}?startIndex=2&count=2", 200, search),
+            ("POST", f"{search_path}?startIndex=-1", 400, search),
+            ("POST", f"{search_path}?count=not-a-number", 400, search),
+            ("POST", f"{search_path}?count=-1", 200, search),
+            ("POST", f"{search_path}?startIndex=0", 400, b"{}"),
             ("POST", search_path, 400, None),
             ("POST", search_path, 400, b"{}"),
             ("POST", search_path, 400, b'{"schemas":[]}'),
@@ -219,7 +231,7 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
                             self.assertEqual(
                                 rust_headers[header], django.headers.get(header), header
                             )
-                        if method == "POST" and status == 400:
+                        if status == 400:
                             self.assertEqual(rust_body, django.content)
                         elif django.content:
                             self.assertEqual(orjson.loads(rust_body), orjson.loads(django.content))

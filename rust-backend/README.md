@@ -9822,6 +9822,13 @@ with `and`, `or`, `not (...)` and parentheses. As in Django, unparenthesized
 `and` and `or` associate left at equal precedence. The total and page use
 the same filter.
 
+For Users and Groups listing and user search, Rust accepts bounded ASCII
+pagination values with signs, whitespace, and digit separators. It
+matches Django's SCIM 400 errors for invalid values and unfiltered
+negative indexing. Filtered results use Django's negative slice behavior,
+including empty pages. The 100-resource page limit still applies, and
+pagination values outside the supported numeric range use Django.
+
 The includes also stage `POST /scim/v2/Users/.search` with the same
 user filters. Rust accepts SearchRequest documents up to 4,096 bytes with
 `Content-Type: application/scim+json` or `application/json`. The JSON

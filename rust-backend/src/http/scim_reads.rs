@@ -549,22 +549,92 @@ struct Page {
     count: i64,
 }
 
+enum PageError {
+    Invalid(String),
+    Unsupported,
+}
+
 impl Page {
-    fn parse(form: &Form) -> Option<Self> {
+    fn parse(form: &Form, filtered: bool) -> Result<Self, PageError> {
         let start = form
             .value("startIndex")
-            .map(|value| value.parse())
-            .transpose()
-            .ok()?
+            .map(pagination_integer)
+            .transpose()?
             .unwrap_or(1);
-        let count = form
+        if start < 1 {
+            return Err(PageError::Invalid(
+                "Invalid startIndex (must be >= 1)".to_owned(),
+            ));
+        }
+        let mut count = form
             .value("count")
-            .map(|value| value.parse())
-            .transpose()
-            .ok()?
+            .map(pagination_integer)
+            .transpose()?
             .unwrap_or(DEFAULT_PAGE_SIZE);
-        (start >= 1 && (0..=MAX_PAGE_SIZE).contains(&count)).then_some(Self { start, count })
+        if count > MAX_PAGE_SIZE {
+            return Err(PageError::Unsupported);
+        }
+        if count < 0 {
+            if start - 1 + count >= 0 {
+                count = 0;
+            } else if !filtered {
+                return Err(PageError::Invalid(
+                    "Negative indexing is not supported.".to_owned(),
+                ));
+            }
+        }
+        Ok(Self { start, count })
     }
+
+    fn fits(&self, total: i64) -> bool {
+        self.count >= 0 || total + self.count <= MAX_PAGE_SIZE
+    }
+}
+
+fn pagination_integer(value: &str) -> Result<i64, PageError> {
+    if value.len() > 128 || !value.is_ascii() {
+        return Err(PageError::Unsupported);
+    }
+    let trimmed = value.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    if digits
+        .split('_')
+        .all(|segment| !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return trimmed
+            .replace('_', "")
+            .parse()
+            .map_err(|_| PageError::Unsupported);
+    }
+
+    // Match Python's repr of an invalid ASCII input in int()'s ValueError.
+    let quote = if value.contains('\'') && !value.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut detail =
+        String::from("Invalid pagination values: invalid literal for int() with base 10: ");
+    detail.push(quote);
+    for byte in value.bytes() {
+        match byte {
+            b'\t' => detail.push_str("\\t"),
+            b'\n' => detail.push_str("\\n"),
+            b'\r' => detail.push_str("\\r"),
+            b'\\' => detail.push_str("\\\\"),
+            byte if char::from(byte) == quote => {
+                detail.push('\\');
+                detail.push(quote);
+            }
+            32..=126 => detail.push(char::from(byte)),
+            byte => {
+                use std::fmt::Write as _;
+                write!(detail, "\\x{byte:02x}").expect("write to string");
+            }
+        }
+    }
+    detail.push(quote);
+    Err(PageError::Invalid(detail))
 }
 
 const MAX_FILTER_BYTES: usize = 1024;
@@ -792,13 +862,23 @@ fn page_form(query: Option<&str>) -> Option<Form> {
         .then_some(form)
 }
 
-fn list_query(resource: Resource, query: Option<&str>) -> Option<(Page, Option<Filter>)> {
+fn list_query(resource: Resource, query: Option<&str>) -> Option<ListQuery> {
     let form = page_form(query)?;
-    let filter = match form.value("filter") {
-        None | Some("") => None,
+    paginate(&form, resource, form.value("filter"))
+}
+
+fn paginate(form: &Form, resource: Resource, expression: Option<&str>) -> Option<ListQuery> {
+    let expression = expression.filter(|value| !value.is_empty());
+    let page = match Page::parse(form, expression.is_some()) {
+        Ok(page) => page,
+        Err(PageError::Invalid(detail)) => return Some(ListQuery::Invalid(detail)),
+        Err(PageError::Unsupported) => return None,
+    };
+    let filter = match expression {
+        None => None,
         Some(value) => Some(Filter::parse(resource, value)?),
     };
-    Some((Page::parse(&form)?, filter))
+    Some(ListQuery::Page(page, filter))
 }
 
 fn read_body_is_empty(headers: &HeaderMap) -> bool {
@@ -807,12 +887,12 @@ fn read_body_is_empty(headers: &HeaderMap) -> bool {
         .is_none_or(|value| value == "0")
 }
 
-enum SearchQuery {
-    Filtered(Page, Filter),
-    Invalid(&'static str),
+enum ListQuery {
+    Page(Page, Option<Filter>),
+    Invalid(String),
 }
 
-fn search_query(query: Option<&str>, body: &[u8]) -> Option<SearchQuery> {
+fn search_query(query: Option<&str>, body: &[u8]) -> Option<ListQuery> {
     let form = page_form(query)?;
     let body = body.trim_ascii();
     let data: serde_json::Value =
@@ -827,8 +907,8 @@ fn search_query(query: Option<&str>, body: &[u8]) -> Option<SearchQuery> {
     if !matches!(fields.get("schemas").and_then(serde_json::Value::as_array).map(Vec::as_slice),
         Some([schema]) if schema.as_str() == Some(SEARCH_SCHEMA))
     {
-        return Some(SearchQuery::Invalid(
-            "Invalid schema uri. Must be SearchRequest.",
+        return Some(ListQuery::Invalid(
+            "Invalid schema uri. Must be SearchRequest.".to_owned(),
         ));
     }
     let expression = match fields.get("filter") {
@@ -837,12 +917,9 @@ fn search_query(query: Option<&str>, body: &[u8]) -> Option<SearchQuery> {
         None => form.value("filter"),
     };
     let Some(expression) = expression.filter(|expression| !expression.is_empty()) else {
-        return Some(SearchQuery::Invalid("No filter query specified"));
+        return Some(ListQuery::Invalid("No filter query specified".to_owned()));
     };
-    Some(SearchQuery::Filtered(
-        Page::parse(&form)?,
-        Filter::parse(Resource::User, expression)?,
-    ))
+    paginate(&form, Resource::User, Some(expression))
 }
 
 async fn search_users(State(state): State<Arc<Reads>>, request: Request) -> Response {
@@ -862,12 +939,12 @@ async fn search_users(State(state): State<Arc<Reads>>, request: Request) -> Resp
         return fallback();
     };
     let (page, filter) = match search_query(parts.uri.query(), &body) {
-        Some(SearchQuery::Filtered(page, filter)) => (page, filter),
-        Some(SearchQuery::Invalid(detail)) if active_realm(&database, &policy).await => {
+        Some(ListQuery::Page(page, Some(filter))) => (page, filter),
+        Some(ListQuery::Invalid(detail)) if active_realm(&database, &policy).await => {
             log_read(USER_SEARCH, &policy);
             return scim_error(
                 StatusCode::BAD_REQUEST,
-                detail.to_owned(),
+                detail,
                 &parts.headers,
                 "Accept-Language",
             );
@@ -894,11 +971,19 @@ async fn list(state: Arc<Reads>, resource: Resource, uri: Uri, headers: HeaderMa
     if uri.path() != resource.path() || !read_body_is_empty(&headers) {
         return fallback();
     }
-    let Some((page, filter)) = list_query(resource, uri.query()) else {
+    let Some(query) = list_query(resource, uri.query()) else {
         return fallback();
     };
     let Some((policy, database)) = state.authorize(&headers).await else {
         return fallback();
+    };
+    let (page, filter) = match query {
+        ListQuery::Page(page, filter) => (page, filter),
+        ListQuery::Invalid(detail) if active_realm(&database, &policy).await => {
+            log_read(resource.path(), &policy);
+            return scim_error(StatusCode::BAD_REQUEST, detail, &headers, "Accept-Language");
+        }
+        ListQuery::Invalid(_) => return fallback(),
     };
     let response = match resource {
         Resource::User => read_users(&*database, &policy, &page, filter.as_ref())
@@ -1287,12 +1372,17 @@ async fn read_users(
          ), eligible AS NOT MATERIALIZED (
              SELECT u.* FROM zulip.zerver_userprofile u JOIN realm r ON r.id = u.realm_id
              WHERE NOT u.is_bot {condition}
+         ), totals AS (
+             SELECT count(*) AS total FROM eligible
          )
-         SELECT (SELECT count(*) FROM eligible) AS total, page.*
-         FROM realm
+         SELECT totals.total, page.*
+         FROM realm CROSS JOIN totals
          LEFT JOIN LATERAL (
              SELECT {USER_FIELDS} FROM eligible u
-             ORDER BY u.id LIMIT $4 OFFSET $5
+             ORDER BY u.id
+             LIMIT CASE WHEN $4::bigint < 0
+                        THEN LEAST({MAX_PAGE_SIZE}, GREATEST(0, (SELECT total FROM totals) + $4))
+                        ELSE $4 END OFFSET $5
          ) AS page ON TRUE
          ORDER BY page.id"
     );
@@ -1300,6 +1390,10 @@ async fn read_users(
     let Some(first) = rows.first() else {
         return Ok(None);
     };
+    let total = first.try_get("total")?;
+    if !page.fits(total) {
+        return Ok(None);
+    }
     let mut users = Vec::with_capacity(rows.len());
     for row in &rows {
         let Some(id) = row.try_get::<_, Option<i32>>("id")? else {
@@ -1313,7 +1407,7 @@ async fn read_users(
     }
     Ok(Some(json(&ResourceList {
         schemas: [LIST_SCHEMA],
-        total_results: first.try_get("total")?,
+        total_results: total,
         items_per_page: users.len(),
         start_index: page.start,
         resources: users,
@@ -1368,6 +1462,10 @@ async fn read_groups(
     let Some(rows) = group_rows(database, policy, None, page, filter).await? else {
         return Ok(None);
     };
+    let total = rows[0].try_get("total")?;
+    if !page.fits(total) {
+        return Ok(None);
+    }
     let groups = groups_from_rows(&rows, policy)?;
     let vary = if groups.is_empty() {
         "Accept-Language"
@@ -1377,7 +1475,7 @@ async fn read_groups(
     Ok(Some((
         json(&ResourceList {
             schemas: [LIST_SCHEMA],
-            total_results: rows[0].try_get("total")?,
+            total_results: total,
             items_per_page: groups.len(),
             start_index: page.start,
             resources: groups,
@@ -1417,8 +1515,13 @@ async fn group_rows(
                       ON ug.id = g.usergroup_ptr_id AND ug.realm_id = g.realm_id
                  JOIN realm r ON r.id = ug.realm_id
                  WHERE NOT g.deactivated AND ($4::bigint IS NULL OR ug.id = $4) {condition}
+             ), totals AS (
+                 SELECT count(*) AS total FROM eligible
              ), paged AS (
-                 SELECT * FROM eligible ORDER BY group_id LIMIT $5 OFFSET $6
+                 SELECT * FROM eligible ORDER BY group_id
+                 LIMIT CASE WHEN $5::bigint < 0
+                            THEN LEAST({MAX_PAGE_SIZE}, GREATEST(0, (SELECT total FROM totals) + $5))
+                            ELSE $5 END OFFSET $6
              ), resources AS (
                  SELECT g.group_id, g.name, member.id AS user_id, member.full_name
                  FROM paged g
@@ -1432,8 +1535,8 @@ async fn group_rows(
                  ) member ON TRUE
                  ORDER BY g.group_id, member.id LIMIT $7
              )
-             SELECT counts.total, resources.*
-             FROM (SELECT count(*) AS total FROM eligible) counts
+             SELECT totals.total, resources.*
+             FROM totals
              LEFT JOIN resources ON TRUE
              WHERE EXISTS(SELECT 1 FROM realm)
              ORDER BY resources.group_id, resources.user_id"
@@ -1642,12 +1745,22 @@ mod tests {
 
     #[test]
     fn pagination_accepts_bounded_pages_and_simple_filters() {
-        let (defaults, filter) = list_query(Resource::User, None).unwrap();
+        let Some(ListQuery::Page(defaults, filter)) = list_query(Resource::User, None) else {
+            panic!("expected default pagination");
+        };
         assert_eq!((defaults.start, defaults.count), (1, 50));
         assert!(filter.is_none());
-        let (empty, _) = list_query(Resource::Group, Some("startIndex=99&count=0")).unwrap();
+        let Some(ListQuery::Page(empty, _)) =
+            list_query(Resource::Group, Some("startIndex=99&count=0"))
+        else {
+            panic!("expected a zero-size page");
+        };
         assert_eq!((empty.start, empty.count), (99, 0));
-        let (_, filter) = list_query(Resource::User, Some("filter=active+Eq+true")).unwrap();
+        let Some(ListQuery::Page(_, filter)) =
+            list_query(Resource::User, Some("filter=active+Eq+true"))
+        else {
+            panic!("expected a filtered page");
+        };
         assert!(matches!(
             filter,
             Some(Filter::Comparison(Comparison {
@@ -1655,19 +1768,18 @@ mod tests {
                 ..
             }))
         ));
-        let (_, filter) = list_query(
+        let Some(ListQuery::Page(_, filter)) = list_query(
             Resource::User,
             Some("filter=userName+eW+%22%40zulip.com%22"),
-        )
-        .unwrap();
+        ) else {
+            panic!("expected a filtered page");
+        };
         assert!(
             matches!(filter, Some(Filter::Comparison(Comparison { value: FilterValue::Text(value), .. })) if value == "%@zulip.com")
         );
         for unsupported in [
-            "startIndex=0",
             "count=101",
-            "count=-1",
-            "count=all",
+            "count=%D9%A1",
             "filter=active+eq+TRUE",
             "filter=active+eq+true+or+active",
             "filter=displayName+eq+%22Example%22",
@@ -1711,11 +1823,50 @@ mod tests {
     }
 
     #[test]
+    fn pagination_errors_and_negative_counts_follow_django_slicing() {
+        for (query, expected) in [
+            (
+                "startIndex=0&count=invalid&filter=invalid",
+                "Invalid startIndex (must be >= 1)",
+            ),
+            ("count=-1", "Negative indexing is not supported."),
+            (
+                "count=",
+                "Invalid pagination values: invalid literal for int() with base 10: ''",
+            ),
+            (
+                "count=x%27y",
+                "Invalid pagination values: invalid literal for int() with base 10: \"x'y\"",
+            ),
+        ] {
+            assert!(matches!(
+                list_query(Resource::User, Some(query)),
+                Some(ListQuery::Invalid(detail)) if detail == expected
+            ));
+        }
+        let Some(ListQuery::Page(empty, None)) =
+            list_query(Resource::Group, Some("startIndex=+%2B0_3+&count=-1"))
+        else {
+            panic!("expected an empty page");
+        };
+        assert_eq!((empty.start, empty.count), (3, 0));
+        let Some(ListQuery::Page(filtered, Some(_))) =
+            list_query(Resource::User, Some("count=-1&filter=active+eq+true"))
+        else {
+            panic!("expected a filtered negative stop");
+        };
+        assert_eq!((filtered.start, filtered.count), (1, -1));
+        assert!(filtered.fits(101));
+        assert!(!filtered.fits(102));
+        assert!(list_query(Resource::User, Some("count=10000000000000000000000")).is_none());
+    }
+
+    #[test]
     fn search_uses_the_body_filter_and_query_pagination() {
         let document = format!(
             r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":"active eq true","startIndex":7,"count":23}}"#
         );
-        let Some(SearchQuery::Filtered(page, filter)) = search_query(
+        let Some(ListQuery::Page(page, Some(filter))) = search_query(
             Some("filter=active+eq+false&startIndex=2&count=4"),
             document.as_bytes(),
         ) else {
@@ -1733,9 +1884,9 @@ mod tests {
         let document = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"]}}"#);
         assert!(matches!(
             search_query(None, document.as_bytes()),
-            Some(SearchQuery::Invalid("No filter query specified"))
+            Some(ListQuery::Invalid(detail)) if detail == "No filter query specified"
         ));
-        let Some(SearchQuery::Filtered(_, filter)) =
+        let Some(ListQuery::Page(_, Some(filter))) =
             search_query(Some("filter=active+eq+false"), document.as_bytes())
         else {
             panic!("expected a search with the query filter");
@@ -1751,19 +1902,15 @@ mod tests {
         let invalid = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":null}}"#);
         assert!(matches!(
             search_query(Some("filter=active+eq+false"), invalid.as_bytes()),
-            Some(SearchQuery::Invalid("No filter query specified"))
+            Some(ListQuery::Invalid(detail)) if detail == "No filter query specified"
         ));
         assert!(matches!(
             search_query(None, br#"{"schemas":[],"filter":"active eq false"}"#),
-            Some(SearchQuery::Invalid(
-                "Invalid schema uri. Must be SearchRequest."
-            ))
+            Some(ListQuery::Invalid(detail)) if detail == "Invalid schema uri. Must be SearchRequest."
         ));
         assert!(matches!(
             search_query(None, b"  "),
-            Some(SearchQuery::Invalid(
-                "Invalid schema uri. Must be SearchRequest."
-            ))
+            Some(ListQuery::Invalid(detail)) if detail == "Invalid schema uri. Must be SearchRequest."
         ));
         assert!(search_query(None, b"{").is_none());
     }
