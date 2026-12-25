@@ -1,3 +1,6 @@
+use std::{collections::HashSet, fs::File, io, io::Read, path::Path};
+
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
@@ -6,6 +9,56 @@ use crate::http::{
     api_key_write::CacheManifest, password_api_key::standard_email,
     user_name_write::display_recipient_keys, user_settings_write::UserCache,
 };
+
+const MAX_DISPOSABLE_DOMAINS_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisposableDomains {
+    domains: HashSet<String>,
+}
+
+pub(super) struct EmailWrites {
+    pub cache: CacheManifest,
+    disposable_domains: Option<DisposableDomains>,
+}
+
+impl EmailWrites {
+    pub(super) fn load(cache: &Path, disposable_domains: Option<&Path>) -> io::Result<Self> {
+        Ok(Self {
+            cache: CacheManifest::load(cache)?,
+            disposable_domains: disposable_domains
+                .map(DisposableDomains::load)
+                .transpose()?,
+        })
+    }
+}
+
+impl DisposableDomains {
+    fn load(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other(
+                "SCIM requires a disposable email domain file",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_DISPOSABLE_DOMAINS_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_DISPOSABLE_DOMAINS_BYTES {
+            return Err(io::Error::other(
+                "SCIM disposable email domain file is too large",
+            ));
+        }
+        let blocklist: Self = serde_json::from_slice(&bytes)?;
+        if blocklist.domains.is_empty() {
+            return Err(io::Error::other(
+                "SCIM disposable email domain list is empty",
+            ));
+        }
+        Ok(blocklist)
+    }
+}
 
 pub(super) fn supported_address(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
@@ -35,11 +88,12 @@ pub(super) async fn prepare(
     realm: i32,
     user: i32,
     address: &str,
-    cache: &CacheManifest,
+    writes: &EmailWrites,
 ) -> Result<Option<EmailUpdate>, Error> {
     let Some(profile) = tx
         .query_opt(
-            "SELECT u.delivery_email, u.api_key
+            "SELECT u.delivery_email, u.api_key, r.emails_restricted_to_domains,
+                    r.disallow_disposable_email_addresses
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
              JOIN zulip.zerver_namedusergroup p
@@ -47,8 +101,7 @@ pub(super) async fn prepare(
               AND p.realm_id = r.id AND p.is_system_group AND p.name = 'role:everyone'
              WHERE u.id = $1 AND r.id = $2 AND NOT u.is_bot AND NOT u.is_deleted
                AND NOT u.is_mirror_dummy AND u.email_address_visibility = 1
-               AND u.email = u.delivery_email AND u.avatar_source IN ('J', 'U')
-               AND NOT r.emails_restricted_to_domains AND NOT r.disallow_disposable_email_addresses",
+               AND u.email = u.delivery_email AND u.avatar_source IN ('J', 'U')",
             &[&user, &realm],
         )
         .await?
@@ -56,11 +109,38 @@ pub(super) async fn prepare(
         return Ok(None);
     };
     let old_email: &str = profile.try_get("delivery_email")?;
-    if cache.is_cross_realm_bot(address) || cache.is_cross_realm_bot(old_email) {
+    if writes.cache.is_cross_realm_bot(address) || writes.cache.is_cross_realm_bot(old_email) {
         return Ok(None);
     }
     if old_email == address {
         return Ok(Some(EmailUpdate::Unchanged));
+    }
+    let (local, domain) = address
+        .split_once('@')
+        .expect("validated SCIM email address");
+    let domain = domain.to_ascii_lowercase();
+    if profile.try_get("emails_restricted_to_domains")? {
+        if local.contains('+')
+            || tx
+                .query_opt(
+                    "SELECT 1 FROM zulip.zerver_realmdomain d
+                 WHERE d.realm_id = $1 AND (d.domain = $2 OR
+                     (d.allow_subdomains AND right($2, length(d.domain) + 1) = '.' || d.domain))
+                 LIMIT 1",
+                    &[&realm, &domain],
+                )
+                .await?
+                .is_none()
+        {
+            return Ok(None);
+        }
+    } else if profile.try_get("disallow_disposable_email_addresses")?
+        && writes
+            .disposable_domains
+            .as_ref()
+            .is_none_or(|blocklist| blocklist.domains.contains(&domain))
+    {
+        return Ok(None);
     }
     match tx
         .execute(

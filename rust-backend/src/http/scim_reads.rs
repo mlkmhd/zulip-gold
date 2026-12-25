@@ -157,7 +157,7 @@ struct Reads {
 struct UserWriteState {
     creation: Option<UserCreation>,
     name_cache: Option<CacheManifest>,
-    email_cache: Option<CacheManifest>,
+    email: Option<user_email::EmailWrites>,
     reactivation_cache: Option<CacheManifest>,
     deactivation: Option<UserDeactivation>,
 }
@@ -208,9 +208,14 @@ pub struct GroupWrites {
 pub struct UserWrites<'a> {
     pub creation: Option<UserCreation>,
     pub name_cache: Option<&'a Path>,
-    pub email_cache: Option<&'a Path>,
+    pub email: Option<UserEmailFiles<'a>>,
     pub reactivation_cache: Option<&'a Path>,
     pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
+}
+
+pub struct UserEmailFiles<'a> {
+    pub cache: &'a Path,
+    pub disposable_domains: Option<&'a Path>,
 }
 
 pub struct UserCreation {
@@ -291,7 +296,7 @@ pub async fn router_with_user_writes(
         UserWrites {
             creation: None,
             name_cache: user_name_cache_path,
-            email_cache: None,
+            email: None,
             reactivation_cache: user_reactivation_cache_path,
             deactivation: None,
         },
@@ -309,7 +314,10 @@ pub async fn router_with_account_writes(
     let users = UserWriteState {
         creation: users.creation,
         name_cache: users.name_cache.map(CacheManifest::load).transpose()?,
-        email_cache: users.email_cache.map(CacheManifest::load).transpose()?,
+        email: users
+            .email
+            .map(|config| user_email::EmailWrites::load(config.cache, config.disposable_domains))
+            .transpose()?,
         reactivation_cache: users
             .reactivation_cache
             .map(CacheManifest::load)
@@ -381,7 +389,7 @@ async fn router_with_activity(
         .options(unsupported_method)
         .delete(user);
     if users.name_cache.is_some()
-        || users.email_cache.is_some()
+        || users.email.is_some()
         || users.reactivation_cache.is_some()
         || users.deactivation.is_some()
     {

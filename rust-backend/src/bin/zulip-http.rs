@@ -87,6 +87,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_user_create_config = env::var_os("ZULIP_RUST_SCIM_USER_CREATE_CONFIG");
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
     let scim_user_email_cache = env::var_os("ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST");
+    let scim_disposable_domains = env::var_os("ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS");
     let scim_user_reactivation_cache =
         env::var_os("ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST");
     let scim_user_deactivation_cache =
@@ -101,6 +102,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || scim_user_deactivation_cache.is_some();
     if scim_writes && scim_reads_policy.is_none() {
         return Err("SCIM writes require ZULIP_RUST_SCIM_READS_POLICY".into());
+    }
+    if scim_disposable_domains.is_some() && scim_user_email_cache.is_none() {
+        return Err(
+            "SCIM disposable email domains require ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST"
+                .into(),
+        );
     }
     let public_pages = env::var_os("ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT");
     let realm_selector = env::var_os("ZULIP_RUST_REALM_SELECTOR_CONFIG");
@@ -175,7 +182,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             },
                             _zulip_backend::http::scim_reads::UserWrites {
                                 name_cache: scim_user_name_cache.as_deref().map(Path::new),
-                                email_cache: scim_user_email_cache.as_deref().map(Path::new),
+                                email: scim_user_email_cache.as_deref().map(|cache| {
+                                    _zulip_backend::http::scim_reads::UserEmailFiles {
+                                        cache: Path::new(cache),
+                                        disposable_domains: scim_disposable_domains
+                                            .as_deref()
+                                            .map(Path::new),
+                                    }
+                                }),
                                 reactivation_cache: scim_user_reactivation_cache
                                     .as_deref()
                                     .map(Path::new),

@@ -17,11 +17,12 @@ from typing_extensions import override
 
 from zerver.actions.user_groups import check_add_user_group, do_deactivate_user_group
 from zerver.actions.users import do_deactivate_user
+from zerver.lib.name_restrictions import is_disposable_domain
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
 from zerver.lib.user_groups import get_user_group_direct_member_ids
-from zerver.models import RealmAuditLog, UserMessage, UserProfile
+from zerver.models import RealmAuditLog, RealmDomain, UserMessage, UserProfile
 from zerver.models.custom_profile_fields import CustomProfileField, CustomProfileFieldValue
 from zerver.models.groups import NamedUserGroup
 from zerver.models.realm_audit_logs import AuditLogEventType
@@ -96,6 +97,20 @@ class SCIMTestCase(ZulipTestCase):
 
 
 class TestRustSCIMReadPolicy(SCIMTestCase):
+    def test_exports_the_effective_disposable_email_domains(self) -> None:
+        with (
+            TemporaryDirectory() as directory,
+            mock.patch(
+                "zerver.management.commands.export_rust_disposable_email_domains.DISPOSABLE_DOMAINS",
+                {"mailinator.com", "airsi.de"},
+            ),
+        ):
+            path = Path(directory) / "domains.json"
+            call_command("export_rust_disposable_email_domains", str(path))
+            self.assertTrue(is_disposable_domain("mailinator.com"))
+            self.assertFalse(is_disposable_domain("airsi.de"))
+            self.assertEqual(orjson.loads(path.read_bytes()), {"domains": ["mailinator.com"]})
+
     def test_exports_the_canonical_organization_and_a_private_digest(self) -> None:
         with TemporaryDirectory() as directory, self.settings(EXTERNAL_URI_SCHEME="https://"):
             path = Path(directory) / "scim.json"
@@ -1082,6 +1097,39 @@ class TestSCIMUser(SCIMTestCase):
             audit.extra_data,
             {RealmAuditLog.OLD_VALUE: original_email, RealmAuditLog.NEW_VALUE: new_email},
         )
+
+    def test_patch_delivery_email_uses_realm_domain_policy(self) -> None:
+        user = self.example_user("hamlet")
+        self.realm.emails_restricted_to_domains = True
+        self.realm.disallow_disposable_email_addresses = True
+        self.realm.save(
+            update_fields=["emails_restricted_to_domains", "disallow_disposable_email_addresses"]
+        )
+        RealmDomain.objects.create(realm=self.realm, domain="mailinator.com", allow_subdomains=True)
+        RealmDomain.objects.create(realm=self.realm, domain="example.org", allow_subdomains=False)
+        path = f"/scim/v2/Users/{user.id}"
+
+        def patch_status(email: str) -> int:
+            return self.json_patch(
+                path,
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "userName", "value": email}],
+                },
+                **self.scim_headers(),
+            ).status_code
+
+        new_email = "allowed@Sub.Mailinator.com"
+        self.assertEqual(patch_status(new_email), 200)
+        for rejected in (
+            "denied@notmailinator.com",
+            "denied@sub.example.org",
+            "denied+x@example.org",
+        ):
+            with self.subTest(email=rejected):
+                self.assertEqual(patch_status(rejected), 400)
+                user.refresh_from_db()
+                self.assertEqual(user.delivery_email, new_email)
 
     def test_patch_rename_before_reactivating_user(self) -> None:
         hamlet = self.example_user("hamlet")

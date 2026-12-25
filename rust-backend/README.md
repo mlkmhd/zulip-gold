@@ -10001,11 +10001,27 @@ The writer needs permission to update both email columns on
 Rust accepts one `replace userName` operation on
 `PATCH /scim/v2/Users/<id>`, including the equivalent pathless form.
 It handles standard ASCII addresses for accounts with publicly visible
-email and a generated or uploaded avatar. The organization's allowed-domain
-and disposable-address restrictions must both be disabled. Both email
-columns and the audit record change in one
-transaction. Rust evicts profile and recipient caches and publishes
-the delivery-email update before the public-email update.
+email and a generated or uploaded avatar. Both email columns and the audit
+record change in one transaction. Rust evicts profile and recipient caches
+and publishes the delivery-email update before the public-email update.
+
+For organizations that restrict allowed email domains, Rust reads the
+current domain and subdomain rules from `zerver_realmdomain`. Grant the
+writer read access to that table. Django returns validation errors for
+requests rejected by those rules, including local parts containing `+`.
+
+For organizations that reject disposable addresses, export the active
+Django list and set `ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS` to its path
+for the Rust service.
+
+```bash
+./manage.py export_rust_disposable_email_domains "$PWD/var/rust-disposable-email-domains.json"
+```
+
+Regenerate the file and restart the listener when upgrading the Django
+domain list. Without the file, email changes subject to the disposable
+address check use Django. Organizations with an allowed-domain list
+apply that list first, as in Django.
 
 The same switch supports `PUT /scim/v2/Users/<id>` with a new `userName`.
 When the matching name or account lifecycle switches are enabled, a PUT
@@ -10013,10 +10029,10 @@ can apply the supported name and active-state changes in the same
 transaction. Rust applies the name, then the email, then the active
 state. Unsupported attributes use Django.
 
-Django handles duplicate addresses, restricted email or profile access
-policies, Gravatars, cross-realm bots, other address formats, and mixed
-PATCH updates. To roll back, unset the switch. Remove the nginx includes
-when no other staged user PUT or PATCH uses them.
+Django handles duplicate addresses, restricted profile access, Gravatars,
+cross-realm bots, other address formats, and mixed PATCH updates. To roll
+back, unset both of the email environment variables. Remove the nginx
+includes when no other staged user PUT or PATCH uses them.
 
 ### Stage SCIM user creation
 

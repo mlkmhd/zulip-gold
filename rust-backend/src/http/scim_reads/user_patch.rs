@@ -265,18 +265,18 @@ pub(super) async fn update(
         .as_ref()
         .zip(policy.user_deactivation.as_ref());
     let name_cache = state.users.name_cache.as_ref();
-    let email_cache = state.users.email_cache.as_ref();
+    let email_writes = state.users.email.as_ref();
     let lifecycle_cache = match change.active {
         Some(true) if policy.user_reactivation => state.users.reactivation_cache.as_ref(),
         Some(false) => deactivation.map(|(config, _)| &config.cache),
         _ => None,
     };
     if (change.name.is_some() && name_cache.is_none())
-        || (change.email.is_some() && email_cache.is_none())
+        || (change.email.is_some() && email_writes.is_none())
         || (change.name.is_none()
             && change.email.is_none()
             && lifecycle_cache.is_none()
-            && put_email.as_deref().zip(email_cache).is_none())
+            && put_email.as_deref().zip(email_writes).is_none())
     {
         return fallback();
     }
@@ -297,7 +297,7 @@ pub(super) async fn update(
             return unavailable();
         };
         if email != current || (change.name.is_none() && lifecycle_cache.is_none()) {
-            if email_cache.is_none() || !user_email::supported_address(&email) {
+            if email_writes.is_none() || !user_email::supported_address(&email) {
                 return rollback(tx).await;
             }
             change.email = Some(email);
@@ -353,15 +353,15 @@ pub(super) async fn update(
                 }
             }
             Step::Email => {
-                if let Some((email, cache)) = change.email.as_deref().zip(email_cache) {
-                    match user_email::prepare(&tx, policy.realm_id, id, email, cache).await {
+                if let Some((email, writes)) = change.email.as_deref().zip(email_writes) {
+                    match user_email::prepare(&tx, policy.realm_id, id, email, writes).await {
                         Ok(Some(user_email::EmailUpdate::Unchanged)) => (),
                         Ok(Some(user_email::EmailUpdate::Changed {
                             keys,
                             recipients,
                             events: email_events,
                         })) => {
-                            invalidations.push((cache, keys));
+                            invalidations.push((&writes.cache, keys));
                             events.extend(
                                 email_events
                                     .into_iter()
