@@ -9,6 +9,7 @@ import orjson
 from django.conf import settings
 from django.core.management import call_command
 from django.test import Client
+from django.utils.http import parse_http_date_safe
 
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
@@ -261,6 +262,134 @@ class PublicURLTest(ZulipTestCase):
                         self.assertEqual(
                             rust_headers["X-Accel-Redirect"], "@zulip_django_public_pages"
                         )
+
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_rust_localized_login_and_signup_pages(self) -> None:
+        login = ("/fr/login/", "/fr/accounts/login/")
+        signup = ("/fr/register/", "/fr/accounts/home/")
+        host = self.example_user("hamlet").realm.host
+        headers = {"User-Agent": "Mozilla/5.0", "Accept-Language": "en, de;q=0.5"}
+        csrf_field = re.compile(rb'(?<= name="csrfmiddlewaretoken" value=")[A-Za-z0-9]{64}(?=")')
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(EXTERNAL_URI_SCHEME="https://", CSRF_COOKIE_SECURE=True),
+        ):
+            snapshot = Path(directory) / "pages.json"
+            call_command(
+                "export_rust_public_pages",
+                str(snapshot),
+                "zulip",
+                language=["fr"],
+                auth_pages=True,
+                localized_login_and_signup=True,
+            )
+            secret = Path(directory) / "session-signing-key"
+            secret.write_text("localized-entry-test-key", encoding="utf-8")
+            secret.chmod(0o600)
+            snapshot_env = {"ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT": str(snapshot)}
+            browser_env = {
+                **snapshot_env,
+                "ZULIP_RUST_BROWSER_REDIRECT_ORIGIN_WITHOUT_2FA": f"https://{host}",
+                "ZULIP_RUST_BROWSER_REDIRECT_REALM": "zulip",
+                "ZULIP_RUST_BROWSER_REDIRECT_LANGUAGES": "fr,pt-br",
+                "ZULIP_RUST_DJANGO_SECRET_KEY_FILE": str(secret),
+                "ZULIP_RUST_DJANGO_AUTH_BACKENDS": '["zproject.backends.EmailAuthBackend"]',
+                "ZULIP_RUST_SESSION_COOKIE_NAME": settings.SESSION_COOKIE_NAME,
+                "ZULIP_RUST_CSRF_COOKIE_NAME": settings.CSRF_COOKIE_NAME,
+            }
+            with rust_http_service(browser_env) as port:
+                for path in (*login, *signup):
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(path=path, method=method):
+                            django = Client().generic(
+                                method, path, secure=True, headers={**headers, "Host": host}
+                            )
+                            self.assertEqual(django.status_code, 200)
+                            self.assertEqual(django.headers["Content-Language"], "fr")
+                            status, body, rust_headers, expires = request_test_http(
+                                port, method, host, headers, path
+                            )
+                            self.assertEqual(status, 200)
+                            for name in (
+                                "Content-Type",
+                                "Content-Length",
+                                "Content-Language",
+                                "Vary",
+                                "Cache-Control",
+                            ):
+                                self.assertEqual(rust_headers[name], django.headers.get(name), name)
+                            if path in login:
+                                assert expires is not None
+                                rust_expires = parse_http_date_safe(expires)
+                                django_expires = parse_http_date_safe(django.headers["Expires"])
+                                assert rust_expires is not None and django_expires is not None
+                                self.assertLessEqual(abs(rust_expires - django_expires), 5)
+                            else:
+                                self.assertIsNone(expires)
+                            self.assertEqual(
+                                csrf_field.sub(b"CSRF", body),
+                                csrf_field.sub(b"CSRF", django.content),
+                            )
+                            raw_cookie = rust_headers["Set-Cookie"]
+                            assert raw_cookie is not None
+                            cookie_name = settings.CSRF_COOKIE_NAME
+                            client = Client(enforce_csrf_checks=True)
+                            client.cookies[cookie_name] = SimpleCookie(raw_cookie)[
+                                cookie_name
+                            ].value
+                            if method == "GET":
+                                tokens = csrf_field.findall(body)
+                                self.assert_length(tokens, 2 if path in login else 1)
+                                for token in tokens:
+                                    result = client.post(
+                                        "/fr/accounts/go/",
+                                        {"csrfmiddlewaretoken": token.decode()},
+                                        secure=True,
+                                        headers={"Host": host, "Origin": f"https://{host}"},
+                                    )
+                                    self.assertEqual(result.status_code, 200)
+
+                for path, request_headers, fallback in (
+                    ("/pt-br/login/", headers, "@zulip_django_browser_redirect"),
+                    (f"{login[0]}?preview=1", headers, "@zulip_django_browser_redirect"),
+                    (
+                        login[1],
+                        {**headers, "Cookie": "theme=fixture"},
+                        "@zulip_django_browser_redirect",
+                    ),
+                    (
+                        signup[0],
+                        {**headers, "Cookie": "theme=fixture"},
+                        "@zulip_django_public_pages",
+                    ),
+                ):
+                    with self.subTest(path=path, fallback=True):
+                        status, _, rust_headers, _ = request_test_http(
+                            port,
+                            "GET",
+                            host,
+                            request_headers,
+                            path,
+                            extra_response_headers=("X-Accel-Redirect",),
+                        )
+                        self.assertEqual(status, 501)
+                        self.assertEqual(rust_headers["X-Accel-Redirect"], fallback)
+
+            with rust_http_service(snapshot_env) as port:
+                for path in (*login, "/accounts/login/"):
+                    with self.subTest(path=path, browser_redirects=False):
+                        request_headers = (
+                            {**headers, "Accept-Language": "fr"}
+                            if path == "/accounts/login/"
+                            else headers
+                        )
+                        status, _, rust_headers, expires = request_test_http(
+                            port, "HEAD", host, request_headers, path
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertEqual(rust_headers["Content-Language"], "fr")
+                        self.assertIsNotNone(rust_headers["Set-Cookie"])
+                        self.assertIsNotNone(expires)
 
     def test_design_testing_pages(self) -> None:
         urls = {

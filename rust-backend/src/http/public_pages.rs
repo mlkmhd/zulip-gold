@@ -74,6 +74,7 @@ struct Page {
     headers: HeaderMap,
     html: Bytes,
     auth_form: bool,
+    login: bool,
     requires_realm_revision: bool,
 }
 
@@ -153,15 +154,18 @@ pub async fn router_with_browser_redirects(
     .fold(routes, |router, path| {
         router.route(path, get(serve).fallback(fallback))
     });
-    let routes = RECOVERY_FORMS
-        .into_iter()
-        .chain(RECOVERY_STATUS)
-        .fold(routes, |router, path| {
-            router.route(
-                &format!("/{{language}}{path}"),
-                get(serve).fallback(fallback),
-            )
-        });
+    let mut localized_forms = ACCOUNT_FORMS.to_vec();
+    localized_forms.extend(RECOVERY_FORMS);
+    localized_forms.extend(RECOVERY_STATUS);
+    if browser_redirects.is_none() {
+        localized_forms.extend(LOGIN);
+    }
+    let routes = localized_forms.into_iter().fold(routes, |router, path| {
+        router.route(
+            &format!("/{{language}}{path}"),
+            get(serve).fallback(fallback),
+        )
+    });
     let routes = routes.with_state(Arc::clone(&state));
     Ok(match browser_redirects {
         Some(browser) if state.pages.auth.is_some() => routes.merge(browser.route_layer(
@@ -264,6 +268,7 @@ impl PublicPages {
                     headers,
                     html: Bytes::from(page.html),
                     auth_form,
+                    login,
                     requires_realm_revision,
                 })
                 .is_some()
@@ -334,7 +339,7 @@ impl AuthSettings {
             && matches!(self.same_site.as_str(), "Lax" | "Strict")
     }
 
-    fn render(&self, page: &Page, login: bool) -> Option<Response> {
+    fn render(&self, page: &Page) -> Option<Response> {
         let (secret, token) = csrf::new_cookie_and_form_token();
         let now = SystemTime::now();
         let expires =
@@ -346,7 +351,7 @@ impl AuthSettings {
         .ok()?;
         let mut headers = page.headers.clone();
         headers.insert(header::SET_COOKIE, cookie);
-        if login {
+        if page.login {
             headers.insert(
                 header::EXPIRES,
                 HeaderValue::from_str(&httpdate::fmt_http_date(now)).ok()?,
@@ -383,6 +388,9 @@ fn valid_article(path: &str) -> bool {
 }
 
 fn localized_page_path(path: &str) -> Option<(&str, &str)> {
+    if LOGIN.contains(&path) {
+        return None;
+    }
     let (language, _) = path.strip_prefix('/')?.split_once('/')?;
     let unprefixed = path.get(language.len() + 1..)?;
     let is_integration = unprefixed.starts_with("/integrations/")
@@ -391,6 +399,8 @@ fn localized_page_path(path: &str) -> Option<(&str, &str)> {
             || valid_article(unprefixed));
     (valid_slug(language)
         && (is_integration
+            || LOGIN.contains(&unprefixed)
+            || ACCOUNT_FORMS.contains(&unprefixed)
             || RECOVERY_FORMS.contains(&unprefixed)
             || RECOVERY_STATUS.contains(&unprefixed)))
     .then_some((language, unprefixed))
@@ -409,7 +419,8 @@ async fn serve_login_or_redirect(
     next: Next,
 ) -> Response {
     let uri = request.uri();
-    if LOGIN.contains(&uri.path())
+    let path = localized_page_path(uri.path()).map_or(uri.path(), |(_, path)| path);
+    if LOGIN.contains(&path)
         && matches!(request.method(), &Method::GET | &Method::HEAD)
         && let Some(mut response) = load_page(&state, uri, request.headers()).await
     {
@@ -444,11 +455,7 @@ async fn load_page(state: &StateData, uri: &Uri, headers: &HeaderMap) -> Option<
     .await
     .ok()??;
     if page.auth_form {
-        return state
-            .pages
-            .auth
-            .as_ref()?
-            .render(page, LOGIN.contains(&uri.path()));
+        return state.pages.auth.as_ref()?.render(page);
     }
     Some((page.headers.clone(), page.html.clone()).into_response())
 }

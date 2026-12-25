@@ -35,13 +35,9 @@ SNAPSHOT_HEADERS = {
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 PLATFORMS = {"Unspecified": None, "Mozilla": "Mozilla/5.0"}
 LOGIN_PATHS = ("/login/", "/accounts/login/")
+ENTRY_PATHS = (*LOGIN_PATHS, "/register/", "/accounts/home/")
 RECOVERY_FORM_PATHS = ("/accounts/password/reset/", "/accounts/find/", "/accounts/go/")
-AUTH_PATHS = (
-    *LOGIN_PATHS,
-    "/register/",
-    "/accounts/home/",
-    *RECOVERY_FORM_PATHS,
-)
+AUTH_PATHS = (*ENTRY_PATHS, *RECOVERY_FORM_PATHS)
 RECOVERY_STATUS_PATHS = ("/accounts/password/reset/done/", "/accounts/password/done/")
 RECOVERY_PATHS = (*RECOVERY_FORM_PATHS, *RECOVERY_STATUS_PATHS)
 ARTICLE_PATH = re.compile(r"/(?:api|policies|integrations)/[A-Za-z0-9_-]{1,100}")
@@ -52,7 +48,9 @@ CSRF_FIELD = re.compile(rb' name="csrfmiddlewaretoken" value="([A-Za-z0-9]{64})"
 def render_page(host: str, language: str, path: str, platform: str) -> dict[str, object]:
     unprefixed_path = path.removeprefix(f"/{language}")
     localized = unprefixed_path != path and (
-        unprefixed_path.startswith("/integrations/") or unprefixed_path in RECOVERY_PATHS
+        unprefixed_path.startswith("/integrations/")
+        or unprefixed_path in RECOVERY_PATHS
+        or unprefixed_path in ENTRY_PATHS
     )
     headers = {"Host": host, "Accept-Language": language}
     user_agent = PLATFORMS[platform]
@@ -62,16 +60,17 @@ def render_page(host: str, language: str, path: str, platform: str) -> dict[str,
     repeat_headers = {**headers, "Accept-Language": "*"} if localized else headers
     repeat = Client().get(path, secure=True, headers=repeat_headers)
     head = Client().head(path, secure=True, headers=headers)
-    is_auth_page = path in AUTH_PATHS or (localized and unprefixed_path in RECOVERY_FORM_PATHS)
+    base_path = unprefixed_path if localized else path
+    is_auth_page = base_path in AUTH_PATHS
     dynamic_headers = {"content-length"}
-    if path in LOGIN_PATHS:
+    if base_path in LOGIN_PATHS:
         dynamic_headers.add("expires")
     contents = response.content
     repeated = repeat.content
     if is_auth_page:
-        contents = auth_page_content(response, path)
-        repeated = auth_page_content(repeat, path)
-        auth_page_content(head, path)
+        contents = auth_page_content(response, base_path)
+        repeated = auth_page_content(repeat, base_path)
+        auth_page_content(head, base_path)
     stable_headers = response_headers(response)
     vary = response.headers.get("Vary")
     if localized:
@@ -176,6 +175,11 @@ class Command(ZulipBaseCommand):
             action="store_true",
             help="Also export anonymous account recovery pages with language prefixes",
         )
+        parser.add_argument(
+            "--localized-login-and-signup",
+            action="store_true",
+            help="Also export anonymous login and signup forms with language prefixes",
+        )
 
     @override
     def handle(self, *args: object, **options: object) -> None:
@@ -189,6 +193,8 @@ class Command(ZulipBaseCommand):
         assert requested_articles is None or isinstance(requested_articles, list)
         if options["localized_recovery"] and not options["auth_pages"]:
             raise CommandError("Localized recovery pages require --auth-pages")
+        if options["localized_login_and_signup"] and not options["auth_pages"]:
+            raise CommandError("Localized login and signup pages require --auth-pages")
         languages = list(dict.fromkeys(requested_languages or [settings.LANGUAGE_CODE]))
         realm = Realm.objects.filter(string_id=subdomain, deactivated=False).first()
         if realm is None:
@@ -254,6 +260,8 @@ class Command(ZulipBaseCommand):
             localized_paths = [path for path in paths if path.startswith("/integrations/")]
         if options["localized_recovery"]:
             localized_paths.extend(RECOVERY_PATHS)
+        if options["localized_login_and_signup"]:
+            localized_paths.extend(ENTRY_PATHS)
         snapshot = orjson.dumps(
             {
                 "format": 1,

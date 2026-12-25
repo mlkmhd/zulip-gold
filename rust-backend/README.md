@@ -10902,6 +10902,30 @@ restart the listener after organization or deployment settings change.
 Remove the `auth-pages` nginx includes, omit `--auth-pages` and re-export
 to roll back.
 
+### Stage localized anonymous login and registration pages
+
+Add `--localized-login-and-signup` alongside `--auth-pages` when exporting
+the organization snapshot. Rust uses the URL prefix to select an exported
+variant of `/login/`, `/accounts/login/`, `/register/` or `/accounts/home/`.
+It checks the current organization revision and issues a CSRF cookie and
+matching form tokens for anonymous GET and HEAD requests.
+
+Use the localized browser redirect includes for login and the
+`localized-signup-pages` includes for registration. Set the maps to the
+snapshot's HTTPS organization origin. When the browser redirect listener
+shares the login routes, it still handles signed-in redirects. Django
+processes submissions and handles requests outside the supported variants.
+To roll back the forms, omit `--localized-login-and-signup`, export again
+and restart the listener. Remove the localized signup includes.
+
+On a provisioned Zulip development checkout, compare the rendered forms and
+verify the Rust-issued tokens with Django's CSRF middleware.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+    ./tools/test-backend zerver.tests.test_urls.PublicURLTest.test_rust_localized_login_and_signup_pages
+```
+
 ### Stage anonymous account recovery pages
 
 The same export and nginx includes cover the anonymous password reset
