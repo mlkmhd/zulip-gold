@@ -727,34 +727,48 @@ class TestSCIMUser(SCIMTestCase):
             ["role:everyone"],
         )
 
-    def test_post_creates_moderator_with_system_membership(self) -> None:
-        email = "scim-moderator@example.org"
-        result = self.client_post(
-            "/scim/v2/Users",
-            {
-                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
-                "userName": email,
-                "name": {"formatted": "SCIM Moderator"},
-                "active": True,
-                "role": "moderator",
-            },
-            content_type="application/json",
-            **self.scim_headers(),
-        )
-        self.assertEqual(result.status_code, 201)
-        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
-        self.assertEqual(user.role, UserProfile.ROLE_MODERATOR)
-        self.assertFalse(user.is_realm_admin)
-        self.assertFalse(user.is_realm_owner)
-        self.assertEqual(orjson.loads(result.content), self.generate_user_schema(user))
-        self.assertEqual(
-            list(
-                UserGroupMembership.objects.filter(user_profile=user).values_list(
-                    "user_group__named_user_group__name", flat=True
+    def test_post_creates_accounts_with_system_roles(self) -> None:
+        for role, system_group in (
+            ("moderator", SystemGroups.MODERATORS),
+            ("administrator", SystemGroups.ADMINISTRATORS),
+            ("owner", SystemGroups.OWNERS),
+        ):
+            with self.subTest(role=role):
+                email = f"scim-{role}@example.org"
+                result = self.client_post(
+                    "/scim/v2/Users",
+                    {
+                        "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                        "userName": email,
+                        "name": {"formatted": f"SCIM {role.title()}"},
+                        "active": True,
+                        "role": role,
+                    },
+                    content_type="application/json",
+                    **self.scim_headers(),
                 )
-            ),
-            ["role:moderators"],
-        )
+                self.assertEqual(result.status_code, 201)
+                user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+                self.assertEqual(user.role, UserProfile.ROLE_API_NAME_TO_ID[role])
+                self.assertEqual(user.is_realm_admin, role != "moderator")
+                self.assertEqual(user.is_realm_owner, role == "owner")
+                self.assertEqual(orjson.loads(result.content), self.generate_user_schema(user))
+                self.assertEqual(
+                    list(
+                        UserGroupMembership.objects.filter(user_profile=user).values_list(
+                            "user_group__named_user_group__name", flat=True
+                        )
+                    ),
+                    [system_group],
+                )
+                welcome = UserMessage.objects.select_related("message").get(
+                    user_profile=user,
+                    message__sender__delivery_email=settings.WELCOME_BOT,
+                    message__content__startswith="Hello, and welcome to Zulip!",
+                )
+                self.assertEqual(
+                    "/help/moving-to-zulip" in welcome.message.content, user.is_realm_admin
+                )
 
     def test_post_with_no_name_formatted_included_config(self) -> None:
         # A payload for creating a new user with the specified account details.

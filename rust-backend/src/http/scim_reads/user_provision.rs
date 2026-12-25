@@ -66,6 +66,8 @@ impl NewUser {
             return Some(Creation::Invalid("New user must have active=True"));
         }
         let role = match body.role.as_str() {
+            "owner" => AccountRole::Owner,
+            "administrator" => AccountRole::Administrator,
             "moderator" => AccountRole::Moderator,
             "" | "member" => AccountRole::Member,
             "guest" => AccountRole::Guest,

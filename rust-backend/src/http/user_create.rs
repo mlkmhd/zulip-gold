@@ -304,7 +304,7 @@ impl Prepared<'_> {
                 "corporate_enabled":settings.corporate_enabled,
                 "realm_creation":false,
             "email":self.email,
-                "is_realm_admin":false,
+                "is_realm_admin":self.role.is_admin(),
                 "getting_organization_started_link":format!("{}/help/moving-to-zulip",self.origin),
                 "getting_user_started_link":format!("{}/help/getting-started-with-zulip",self.origin),
             },
@@ -422,13 +422,21 @@ impl Prepared<'_> {
             cache_manifest: settings.profile_cache_manifest.clone(),
         };
         let url = &settings.navigation_video_url;
+        let (setup_text, setup_html) = if self.role.is_admin() {
+            (
+                "  We also have a guide for [moving your organization to Zulip](/help/moving-to-zulip).\n",
+                "  We also have a guide for <a href=\"/help/moving-to-zulip\">moving your organization to Zulip</a>.",
+            )
+        } else {
+            (" ", " ")
+        };
         let content = format!(
-            "Hello, and welcome to Zulip!👋 \n\n\nTo learn more, check out our [getting started guide](/help/getting-started-with-zulip)! \n\n\nYou can always come back to the [Welcome to Zulip video]({url}) for a quick app overview."
+            "Hello, and welcome to Zulip!👋 \n\n\nTo learn more, check out our [getting started guide](/help/getting-started-with-zulip)!{setup_text}\n\n\nYou can always come back to the [Welcome to Zulip video]({url}) for a quick app overview."
         );
         let href = scheduled_body::attribute("href", url);
         let html = format!(
             "<p>Hello, and welcome to Zulip!<span aria-label=\"wave\" class=\"emoji emoji-1f44b\" role=\"img\" title=\"wave\">:wave:</span> </p>\n\
-             <p>To learn more, check out our <a href=\"/help/getting-started-with-zulip\">getting started guide</a>! </p>\n\
+             <p>To learn more, check out our <a href=\"/help/getting-started-with-zulip\">getting started guide</a>!{setup_html}</p>\n\
              <p>You can always come back to the <a {href}>Welcome to Zulip video</a> for a quick app overview.</p>"
         );
         let mut body = Body::without_uploads(content.clone(), html);

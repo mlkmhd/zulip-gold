@@ -10098,8 +10098,10 @@ realm with public profile email addresses, standard defaults, and no
 initial channel subscriptions. It uses the scoped bearer policy, inserts
 a profile with an unusable password, records membership and audit as the
 created account, stores the welcome message, and queues the account email.
-The same staged writer accepts the explicit `moderator` role in those
-realms and records its direct `role:moderators` membership.
+The same staged writer also creates `moderator`, `administrator` and
+`owner` accounts with their direct system group membership. Administrator
+and owner accounts receive the organization setup link in their welcome
+message. The account notification and email reflect the new role.
 With `create_guests_without_streams` enabled in the realm's SCIM settings,
 re-export the policy to stage guest creation. In the same supported realm
 configuration, a guest joins `role:everyone` and receives the welcome
@@ -10122,7 +10124,7 @@ Those realms use Django when the file is absent.
 In realms without an allowed-domain list, eligible addresses may include
 `+` in the local part. Rust preserves the tag and normalizes the domain
 to lowercase.
-Other roles, profile values, invitation state, onboarding configurations
+Unknown roles, other profile values, invitation state, onboarding configurations
 and translated conflicts use Django. Remove both nginx includes and unset
 the switch to roll back.
 

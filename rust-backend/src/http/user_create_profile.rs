@@ -64,6 +64,8 @@ pub(super) struct BotProfile<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AccountRole {
+    Owner,
+    Administrator,
     Moderator,
     Member,
     Guest,
@@ -72,6 +74,8 @@ pub(super) enum AccountRole {
 impl AccountRole {
     pub(super) fn id(self) -> i16 {
         match self {
+            Self::Owner => 100,
+            Self::Administrator => 200,
             Self::Moderator => 300,
             Self::Member => 400,
             Self::Guest => 600,
@@ -80,10 +84,16 @@ impl AccountRole {
 
     pub(super) fn primary_group(self) -> &'static str {
         match self {
+            Self::Owner => "role:owners",
+            Self::Administrator => "role:administrators",
             Self::Moderator => "role:moderators",
             Self::Member => "role:members",
             Self::Guest => "role:everyone",
         }
+    }
+
+    pub(super) fn is_admin(self) -> bool {
+        matches!(self, Self::Administrator | Self::Owner)
     }
 }
 
@@ -201,7 +211,7 @@ pub(super) fn person_add_event(
 ) -> Value {
     let mut person = json!({
         "user_id":target, "email":email, "avatar_url":avatar, "avatar_source":"G",
-        "avatar_version":1,"full_name":name,"is_admin":false,"is_owner":false,
+        "avatar_version":1,"full_name":name,"is_admin":role.is_admin(),"is_owner":role == AccountRole::Owner,
         "is_guest":role == AccountRole::Guest,"role":role.id(),"is_active":true,"is_imported_stub":false,
         "timezone":"","date_joined":joined,"delivery_email":email,"is_bot":bot_owner.is_some(),
     });
