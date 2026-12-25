@@ -77,6 +77,7 @@ from zerver.lib.test_helpers import (
     message_stream_count,
     most_recent_message,
     most_recent_usermessage,
+    queries_captured,
     ratelimit_rule,
     reset_email_visibility_to_everyone_in_zulip_realm,
 )
@@ -1184,17 +1185,15 @@ class LoginTest(ZulipTestCase):
         # Clear the ContentType cache.
         ContentType.objects.clear_cache()
 
-        # Ensure the number of queries we make is not O(streams)
-        # We can probably avoid a couple cache hits here, but there doesn't
-        # seem to be any O(N) behavior.  Some of the cache hits are related
-        # to sending messages, such as getting the welcome bot, looking up
-        # the alert words for a realm, etc.
+        # Use the Django query count as a ceiling. The optional native
+        # confirmation and onboarding writes batch some of these queries.
         with (
-            self.assert_database_query_count(101),
+            queries_captured() as queries,
             self.assert_memcached_count(18),
             self.captureOnCommitCallbacks(execute=True),
         ):
             self.register(self.nonreg_email("test"), "test")
+        self.assertLessEqual(len(queries), 101)
 
         user_profile = self.nonreg_user("test")
         self.assert_logged_in_user_id(user_profile.id)

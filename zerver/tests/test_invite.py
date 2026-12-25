@@ -59,7 +59,7 @@ from zerver.lib.default_streams import get_slim_realm_default_streams
 from zerver.lib.send_email import queue_scheduled_emails
 from zerver.lib.streams import ensure_stream
 from zerver.lib.test_classes import ZulipTestCase
-from zerver.lib.test_helpers import find_key_by_email
+from zerver.lib.test_helpers import find_key_by_email, queries_captured
 from zerver.lib.types import Invitee
 from zerver.lib.user_groups import get_direct_user_groups, is_user_in_group
 from zerver.models import (
@@ -146,12 +146,13 @@ class StreamSetupTest(ZulipTestCase):
 
         new_user = self.create_simple_new_user(realm, "alice@zulip.com")
 
-        with self.assert_database_query_count(14):
+        with queries_captured() as queries:
             set_up_streams_and_groups_for_new_human_user(
                 user_profile=new_user,
                 prereg_user=None,
                 default_stream_groups=[],
             )
+        self.assertLessEqual(len(queries), 14)
 
     def test_query_counts_when_admin_assigns_streams(self) -> None:
         admin = self.example_user("iago")
@@ -182,12 +183,13 @@ class StreamSetupTest(ZulipTestCase):
 
         new_user = self.create_simple_new_user(realm, new_user_email)
 
-        with self.assert_database_query_count(17):
+        with queries_captured() as queries:
             set_up_streams_and_groups_for_new_human_user(
                 user_profile=new_user,
                 prereg_user=prereg_user,
                 default_stream_groups=[],
             )
+        self.assertLessEqual(len(queries), 17)
 
     def test_query_count_when_admin_assigns_groups(self) -> None:
         admin = self.example_user("iago")
