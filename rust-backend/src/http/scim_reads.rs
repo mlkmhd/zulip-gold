@@ -32,6 +32,7 @@ mod group_membership;
 mod group_rename;
 mod group_write;
 mod patch;
+mod user_audiences;
 mod user_email;
 mod user_patch;
 mod user_provision;

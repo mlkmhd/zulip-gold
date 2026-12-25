@@ -8,14 +8,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
-use super::{Resource, group_write::active_recipients, scim_error_response};
+use super::{Resource, scim_error_response, user_audiences::profile_audiences};
 use crate::http::{
     api_key_write::CacheManifest,
     own_profile_presentation::{gravatar_url, version_default_url},
     password_api_key::standard_email,
     user_name_write::display_recipient_keys,
     user_settings_write::UserCache,
-    visible_target::event_viewers,
 };
 
 const MAX_DISPOSABLE_DOMAINS_BYTES: u64 = 2 * 1024 * 1024;
@@ -195,40 +194,6 @@ impl AvatarPolicy {
             }
         }))
     }
-}
-
-async fn profile_audiences(
-    tx: &Transaction<'_>,
-    realm: i32,
-    user: i32,
-    public_profiles: bool,
-) -> Result<Option<(Vec<i32>, Vec<i32>)>, Error> {
-    if public_profiles {
-        let active = active_recipients(tx, realm).await?;
-        return Ok(Some((active.clone(), active)));
-    }
-    let mut viewers = event_viewers(tx, realm, user, false).await?;
-    // Django includes the target in profile updates even when inactive.
-    if let Err(position) = viewers.binary_search(&user) {
-        viewers.insert(position, user);
-    }
-    let profiles = tx
-        .query(
-            "SELECT id, realm_id, is_active FROM zulip.zerver_userprofile
-             WHERE id = ANY($1) ORDER BY id",
-            &[&viewers],
-        )
-        .await?;
-    let mut active = Vec::new();
-    for profile in profiles {
-        if profile.try_get::<_, i32>("realm_id")? != realm {
-            return Ok(None);
-        }
-        if profile.try_get("is_active")? {
-            active.push(profile.try_get("id")?);
-        }
-    }
-    Ok(Some((active, viewers)))
 }
 
 pub(super) async fn prepare(
