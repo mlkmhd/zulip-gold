@@ -10095,8 +10095,11 @@ realm with public profile email addresses, standard defaults, and no
 initial channel subscriptions. It uses the scoped bearer policy, inserts
 a profile with an unusable password, records membership and audit as the
 created account, stores the welcome message, and queues the account email.
-Other roles, profile values, invitation state and onboarding configurations
-use Django. Remove both nginx includes and unset the switch to roll back.
+For eligible English requests, an email used by an active or deactivated
+account in the same organization returns 409 with SCIM type `uniqueness`.
+Other roles, profile values, invitation state, onboarding configurations
+and translated conflicts use Django. Remove both nginx includes and unset
+the switch to roll back.
 
 ### Stage SCIM user reactivation
 

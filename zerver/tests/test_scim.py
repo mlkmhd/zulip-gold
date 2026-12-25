@@ -729,10 +729,26 @@ class TestSCIMUser(SCIMTestCase):
             "active": True,
         }
 
+        original_user_count = UserProfile.objects.count()
+        for email in (hamlet.delivery_email, hamlet.delivery_email.upper()):
+            with self.subTest(email=email):
+                payload["userName"] = email
+                result = self.client_post(
+                    "/scim/v2/Users",
+                    payload,
+                    content_type="application/json",
+                    **self.scim_headers(),
+                )
+                self.assert_uniqueness_error(result, f"['{email} already has an account']")
+
+        do_deactivate_user(hamlet, acting_user=None)
+        audit_id = RealmAuditLog.objects.latest("id").id
         result = self.client_post(
             "/scim/v2/Users", payload, content_type="application/json", **self.scim_headers()
         )
-        self.assert_uniqueness_error(result, f"['{hamlet.delivery_email} already has an account']")
+        self.assert_uniqueness_error(result, "['Account has been deactivated.']")
+        self.assertEqual(UserProfile.objects.count(), original_user_count)
+        self.assertFalse(RealmAuditLog.objects.filter(id__gt=audit_id).exists())
 
     def test_post_name_attribute_missing(self) -> None:
         # A payload for creating a new user without a name, which should make this request fail.

@@ -7,13 +7,17 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
+use tokio_postgres::{Error, Transaction};
 
 use super::{
-    Reads, Resource, USER_SCHEMA, USERS, fallback, group_write::lock_realm, json, respond,
-    user_from_row, user_patch::PutName,
+    Locales, Reads, Resource, USER_SCHEMA, USERS, fallback, group_write::lock_realm, json, respond,
+    scim_error_response, user_from_row, user_patch::PutName,
 };
-use crate::http::{
-    password_api_key::standard_email, user_create, user_create_profile::standard_full_name,
+use crate::{
+    draft_recipients::is_cross_realm_bot,
+    http::{
+        password_api_key::standard_email, user_create, user_create_profile::standard_full_name,
+    },
 };
 
 #[derive(Deserialize)]
@@ -50,11 +54,32 @@ impl NewUser {
         {
             return None;
         }
-        Some((
-            format!("{local}@{}", domain.to_ascii_lowercase()),
-            name.into_owned(),
-        ))
+        Some((body.user_name, name.into_owned()))
     }
+}
+
+async fn existing_account_active(
+    tx: &Transaction<'_>,
+    realm: i32,
+    email: &str,
+) -> Result<Option<bool>, Error> {
+    let Some(row) = tx
+        .query_opt(
+            "SELECT u.delivery_email, u.is_active
+             FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+             WHERE r.id = $1 AND upper(u.delivery_email::text) = upper($2::text)
+               AND NOT r.emails_restricted_to_domains AND NOT r.disallow_disposable_email_addresses",
+            &[&realm, &email],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let stored: &str = row.try_get(0)?;
+    if stored.eq_ignore_ascii_case(email) {
+        return Ok(Some(row.try_get(1)?));
+    }
+    Ok(None)
 }
 
 pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) -> Response {
@@ -87,6 +112,12 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
     let Some((email, name)) = NewUser::parse(&body, policy.name_formatted) else {
         return fallback();
     };
+    let Some(bot_emails) = config.messages.cross_realm_bot_emails.as_deref() else {
+        return fallback();
+    };
+    if is_cross_realm_bot(&email, bot_emails) {
+        return fallback();
+    }
     let unavailable = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let Ok(mut writer) = state.database.writer().await else {
         return unavailable();
@@ -99,10 +130,35 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
         Ok(false) => return fallback(),
         Err(_) => return unavailable(),
     }
+    if Locales::for_request(&parts.headers) == "en" {
+        match existing_account_active(&tx, policy.realm_id, &email).await {
+            Ok(Some(active)) => {
+                if tx.rollback().await.is_err() {
+                    return unavailable();
+                }
+                let message = if active {
+                    format!("{email} already has an account")
+                } else {
+                    "Account has been deactivated.".to_owned()
+                };
+                return scim_error_response(
+                    StatusCode::CONFLICT,
+                    format!("Email address already in use: ['{message}']"),
+                    Some("uniqueness"),
+                    &parts.headers,
+                    Resource::User.vary(),
+                );
+            }
+            Ok(None) => (),
+            Err(_) => return unavailable(),
+        }
+    }
+    let (local, domain) = email.split_once('@').expect("validated SCIM email address");
+    let normalized_email = format!("{local}@{}", domain.to_ascii_lowercase());
     let prepared = match user_create::prepare_scim(
         tx,
         policy.realm_id,
-        (&email, &name),
+        (&normalized_email, &name),
         &config.messages,
         &config.policy,
     )
