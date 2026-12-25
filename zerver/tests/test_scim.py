@@ -779,6 +779,55 @@ class TestSCIMUser(SCIMTestCase):
                     "/help/moving-to-zulip" in welcome.message.content, user.is_realm_admin
                 )
 
+    def test_post_subscribes_member_to_default_channel_and_backfills_recent_messages(self) -> None:
+        DefaultStream.objects.filter(realm=self.realm).delete()
+        channel = get_stream("Denmark", self.realm)
+        assert channel.recipient_id is not None
+        channel.default_push_notifications = True
+        channel.save(update_fields=["default_push_notifications"])
+        DefaultStream.objects.create(realm=self.realm, stream=channel)
+        sender = self.example_user("hamlet")
+        history = [
+            self.send_stream_message(sender, channel.name, f"Topic message {i}") for i in range(21)
+        ]
+        email = "scim-member-with-channel@example.org"
+        result = self.client_post(
+            "/scim/v2/Users",
+            {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "userName": email,
+                "name": {"formatted": "New Channel Member"},
+                "active": True,
+            },
+            content_type="application/json",
+            **self.scim_headers(),
+        )
+        self.assertEqual(result.status_code, 201)
+        user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
+        self.assertEqual(list(get_subscribed_stream_ids_for_user(user)), [channel.id])
+        subscription = Subscription.objects.get(
+            user_profile=user, recipient_id=channel.recipient_id
+        )
+        self.assertIs(subscription.push_notifications, True)
+        audit = RealmAuditLog.objects.get(
+            realm=self.realm,
+            modified_user=user,
+            modified_stream=channel,
+            event_type=AuditLogEventType.SUBSCRIPTION_CREATED,
+        )
+        self.assertIsNone(audit.acting_user_id)
+        self.assertEqual(audit.event_last_message_id, history[-1])
+        receipts = list(
+            UserMessage.objects.filter(user_profile=user, message_id__in=history).order_by(
+                "message_id"
+            )
+        )
+        self.assertEqual([receipt.message_id for receipt in receipts], history)
+        self.assertTrue(all(receipt.flags.historical for receipt in receipts))
+        self.assertEqual(
+            [receipt.message_id for receipt in receipts if receipt.flags.read], history[:1]
+        )
+
     def test_post_hides_created_profile_from_guests_with_restricted_access(self) -> None:
         DefaultStream.objects.filter(realm=self.realm).delete()
         RealmUserDefault.objects.filter(realm=self.realm).update(

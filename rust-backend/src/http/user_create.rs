@@ -24,6 +24,7 @@ use super::{
     realm_write::{RealmWrite, active_recipients},
     scheduled_body::{self, Body},
     scheduled_previews,
+    user_create_channel::DefaultChannel,
     user_create_profile::{self, AccountRole, Identity, NewProfile},
     user_reactivate,
     user_settings_write::UserCache,
@@ -124,6 +125,7 @@ pub(super) struct Prepared<'a> {
     restricted_profile: Option<RestrictedProfile>,
     restrict_guests: bool,
     email_visibility: i16,
+    default_channel: Option<DefaultChannel>,
     workplace_is_members: bool,
     welcome_bot: i32,
     internal_client: i32,
@@ -209,11 +211,12 @@ async fn prepare_locked<'a>(
     }
     let Some(row) = transaction.query_opt(
         "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
-             workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility
+             workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility,
+             EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=r.id)
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
-            AND primary_group.name=$8 AND primary_group.is_system_group
+            AND primary_group.name=$7 AND primary_group.is_system_group
          JOIN zulip.zerver_namedusergroup full_members ON full_members.realm_id=r.id
             AND full_members.name='role:fullmembers' AND full_members.is_system_group
          JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
@@ -221,7 +224,7 @@ async fn prepare_locked<'a>(
             AND workplace.name IN ('role:members','role:everyone')
          JOIN zulip.zerver_namedusergroup user_access ON user_access.usergroup_ptr_id=r.can_access_all_users_group_id
             AND user_access.realm_id=r.id AND user_access.is_system_group
-            AND (user_access.name='role:everyone' OR ($9 AND user_access.name='role:members'))
+            AND (user_access.name='role:everyone' OR ($8 AND user_access.name='role:members'))
          JOIN zulip.zerver_userprofile bot ON upper(bot.email::text)=upper($4::text)
             AND bot.is_bot AND bot.is_active
          JOIN zulip.zerver_client internal ON internal.name='Internal'
@@ -233,8 +236,7 @@ async fn prepare_locked<'a>(
            AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
            AND r.org_type NOT IN (30,35)
-           AND (defaults.email_address_visibility=1 OR ($9 AND defaults.email_address_visibility IN (2,3,4,5)))
-           AND ($7::smallint=600 OR NOT EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=$2))
+           AND (defaults.email_address_visibility=1 OR ($8 AND defaults.email_address_visibility IN (2,3,4,5)))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=$2)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
               upper(u.delivery_email::text)=upper($3::text))
@@ -243,7 +245,7 @@ async fn prepare_locked<'a>(
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
-          &checked_domain_restriction, &checked_disposable_restriction, &role.id(), &role.primary_group(),
+          &checked_domain_restriction, &checked_disposable_restriction, &role.primary_group(),
           &restricted_profile.is_some()],
     ).await? else {
         return Ok(None);
@@ -254,6 +256,17 @@ async fn prepare_locked<'a>(
     }
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
     let email_visibility = row.try_get(7)?;
+    let default_channel = if role != AccountRole::Guest && row.try_get(8)? {
+        if actor.is_some() || restrict_guests {
+            return Ok(None);
+        }
+        let Some(channel) = DefaultChannel::load(&transaction, realm).await? else {
+            return Ok(None);
+        };
+        Some(channel)
+    } else {
+        None
+    };
     Ok(Some(Prepared {
         transaction,
         realm,
@@ -270,6 +283,7 @@ async fn prepare_locked<'a>(
             .cloned(),
         restrict_guests,
         email_visibility,
+        default_channel,
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
@@ -431,7 +445,7 @@ impl Prepared<'_> {
                 "group_id":group_id, "user_ids":[target], "type":"user_group", "op":"add_members",
             })
         });
-        let notifications = if let Some(restricted) = &self.restricted_profile {
+        let mut notifications = if let Some(restricted) = &self.restricted_profile {
             let mut visible = Vec::new();
             let mut no_delivery_email = Vec::new();
             let mut hidden = Vec::new();
@@ -482,6 +496,10 @@ impl Prepared<'_> {
             let events = std::iter::once(data).chain(group_events).collect();
             vec![(active_recipients(tx, realm).await?, events)]
         };
+        if let Some(channel) = &self.default_channel {
+            let (peers, event) = channel.subscribe(tx, realm, target).await?;
+            notifications.push((peers, vec![event]));
+        }
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
             realm,

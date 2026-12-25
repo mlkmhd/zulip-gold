@@ -10102,6 +10102,14 @@ The same staged writer also creates `moderator`, `administrator` and
 `owner` accounts with their direct system group membership. Administrator
 and owner accounts receive the organization setup link in their welcome
 message. The account notification and email reflect the new role.
+With the user directory open to guests, the listener also supports one
+ordinary public or web-public default channel. It records the subscription,
+subscriber count and audit entry, applies the channel's push default,
+and backfills up to 1,000 recent messages with the newest 20 unread. The
+peer notification follows the account and group events. Organizations with
+multiple default channels, an archived or private default channel, or
+guest-restricted directory access with a default channel use Django for
+creations that require an initial subscription.
 With `create_guests_without_streams` enabled in the realm's SCIM settings,
 re-export the policy to stage guest creation. In the same supported realm
 configuration, a guest joins `role:everyone` and receives the welcome
