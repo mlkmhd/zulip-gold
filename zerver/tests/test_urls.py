@@ -12,6 +12,7 @@ from zerver.lib.url_redirects import (
     API_DOCUMENTATION_REDIRECTS,
     LANDING_PAGE_REDIRECTS,
     POLICY_DOCUMENTATION_REDIRECTS,
+    get_integration_category_redirects,
 )
 from zerver.models import Stream
 
@@ -252,6 +253,74 @@ class ErrorPageTest(ZulipTestCase):
 
 
 class RedirectURLTest(ZulipTestCase):
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_rust_localized_integration_redirects(self) -> None:
+        host = self.example_user("hamlet").realm.host
+        internal = "/_zulip_rust/documentation-redirect"
+        headers = {"Accept-Language": "de"}
+        redirects = [
+            (entry.old_url, entry.new_url) for entry in get_integration_category_redirects()
+        ]
+        redirects.extend(
+            [
+                ("/integrations/doc/github", "/integrations/github"),
+                ("/integrations/doc/github/", "/integrations/github"),
+            ]
+        )
+        query = "?x=a%20b&x=%2F&x=3"
+        with rust_http_service({}) as port:
+            for prefix in ("", "/en", "/fr", "/pt-br"):
+                for source, target in redirects:
+                    path = f"{prefix}{source}{query}"
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(path=path, method=method):
+                            django = Client().generic(
+                                method, path, secure=True, headers={**headers, "Host": host}
+                            )
+                            self.assertEqual(django.status_code, 301)
+                            self.assertEqual(django.headers["Location"], f"{target}{query}")
+                            self.assertEqual(django.headers["Content-Language"], prefix[1:] or "de")
+                            status, body, rust_headers, _ = request_test_http(
+                                port,
+                                method,
+                                host,
+                                headers,
+                                f"{internal}{path}",
+                            )
+                            self.assertEqual(status, 301)
+                            self.assertEqual(body, django.content)
+                            for name in (
+                                "Location",
+                                "Content-Type",
+                                "Content-Length",
+                                "Content-Language",
+                                "Vary",
+                            ):
+                                self.assertEqual(rust_headers[name], django.headers.get(name), name)
+
+            for method, path, extra_headers in (
+                ("POST", "/fr/integrations/doc/github", {}),
+                ("GET", "/zz/integrations/doc/github", {}),
+                ("GET", "/fr/integrations/github", {}),
+                ("GET", "/fr/integrations/doc/%67ithub", {}),
+                ("GET", "/fr/integrations/doc/github?x={y}", {}),
+                ("GET", "/fr/integrations/doc/github", {"Cookie": "sessionid=fixture"}),
+                ("GET", "/fr/integrations/doc/github", {"Authorization": "Bearer fixture"}),
+            ):
+                with self.subTest(path=path, method=method, fallback=True):
+                    status, _, rust_headers, _ = request_test_http(
+                        port,
+                        method,
+                        host,
+                        {**headers, **extra_headers},
+                        f"{internal}{path}",
+                        extra_response_headers=("X-Accel-Redirect",),
+                    )
+                    self.assertEqual(status, 501)
+                    self.assertEqual(
+                        rust_headers["X-Accel-Redirect"], "@zulip_django_documentation_redirect"
+                    )
+
     def test_api_redirects(self) -> None:
         for redirect in API_DOCUMENTATION_REDIRECTS:
             if redirect.old_url not in [

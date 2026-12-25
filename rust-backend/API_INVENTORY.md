@@ -135,7 +135,8 @@
 [صفحه‌های ادغام با پیشوند زبان](README.md#stage-localized-integration-pages)،
 [دریافت گزارش‌های سیاست امنیت محتوا از مرورگر](README.md#stage-browser-csp-reports)،
 [بررسی آمادگی سرویس در `/health`](README.md#stage-the-deployment-readiness-route)،
-[تغییرمسیر نشانی‌های قدیمی مستندات و ادغام‌ها](README.md#stage-legacy-documentation-redirects) و
+[تغییرمسیر نشانی‌های قدیمی مستندات و ادغام‌ها](README.md#stage-legacy-documentation-redirects)،
+[تغییرمسیر نشانی‌های قدیمی ادغام با پیشوند زبان](README.md#stage-localized-legacy-integration-redirects) و
 [تغییرمسیر پیوندهای ثابت مستندات](README.md#stage-public-documentation-permalinks)
 
 پایلوت `POST /api/v1/users/me/dm_conversations/pin` و نام مستعار وب

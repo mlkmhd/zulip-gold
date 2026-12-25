@@ -10122,6 +10122,29 @@ Django serves the documentation articles and handles session-bearing
 requests. Add new paths to the staging map when routing them through Rust.
 Remove both nginx includes to roll back.
 
+### Stage localized legacy integration redirects
+
+Enable `localized-integration-redirects-map.conf` and
+`localized-integration-redirects-routes.conf` alongside the legacy
+documentation redirect includes. Set the same Django-allowed host in the
+map and the enabled language prefixes in both includes. Load these routes
+before `localized-integrations-routes.conf` so old category URLs redirect
+before the public article rules run.
+
+Rust serves anonymous `GET` and `HEAD` requests for the listed category
+aliases and `/integrations/doc/<name>` aliases with a language prefix. The
+prefix sets the response language. Rust uses the same unprefixed destination
+as Django and preserves supported query strings.
+Remove the two localized redirect includes to roll back this routing.
+
+On a provisioned Zulip development checkout, compare the redirect responses
+with the reference Django routes.
+
+```sh
+ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
+    ./tools/test-backend zerver.tests.test_urls.RedirectURLTest.test_rust_localized_integration_redirects
+```
+
 ### Stage deployment-specific landing redirects
 
 Set `ZULIP_RUST_DEPLOYMENT_REDIRECT_ORIGIN` to the canonical HTTPS origin

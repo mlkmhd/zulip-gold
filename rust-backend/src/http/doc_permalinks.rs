@@ -49,6 +49,16 @@ pub(super) fn legacy_router() -> Router<Locales> {
     let mut router = Router::new()
         .route("/integrations/doc/{name}", get(integration_redirect))
         .route("/integrations/doc/{name}/", get(integration_redirect));
+    for path in [
+        "/{language}/integrations/doc/{name}",
+        "/{language}/integrations/doc/{name}/",
+        "/{language}/integrations/{category}",
+    ] {
+        router = router.route(
+            path,
+            get(localized_integration_redirect).fallback(|| async { legacy_fallback() }),
+        );
+    }
     for (path, target) in destinations {
         router = router.route(&path, get(move |headers| legacy_redirect(target, headers)));
     }
@@ -196,33 +206,80 @@ async fn legacy_redirect(location: String, headers: HeaderMap) -> Response {
 }
 
 async fn integration_redirect(uri: Uri, headers: HeaderMap) -> Response {
-    let path = uri.path().trim_end_matches('/');
-    let Some(name) = path.strip_prefix("/integrations/doc/") else {
+    let Some(name) = uri
+        .path()
+        .strip_prefix('/')
+        .and_then(integration_article_name)
+    else {
         return legacy_fallback();
     };
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
-    {
-        return legacy_fallback();
-    }
     redirect_with_query(format!("/integrations/{name}"), uri, headers).await
 }
 
-async fn redirect_with_query(mut location: String, uri: Uri, headers: HeaderMap) -> Response {
+fn integration_article_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("integrations/doc/")?;
+    let name = name.strip_suffix('/').unwrap_or(name);
+    (!name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)))
+    .then_some(name)
+}
+
+async fn localized_integration_redirect(uri: Uri, headers: HeaderMap) -> Response {
+    if !anonymous(&headers)
+        || headers.contains_key(header::TRANSFER_ENCODING)
+        || headers
+            .get(header::CONTENT_LENGTH)
+            .is_some_and(|value| value != "0")
+    {
+        return legacy_fallback();
+    }
+    if let Some((language, path)) = uri
+        .path()
+        .strip_prefix('/')
+        .and_then(|path| path.split_once('/'))
+        && Locales::supported_language(language) == Some(language)
+        && let Some(location) = localized_integration_destination(path)
+        && let Some(location) = location_with_raw_query(location, &uri)
+    {
+        return redirect_response(StatusCode::MOVED_PERMANENTLY, &location, language, "Cookie");
+    }
+    legacy_fallback()
+}
+
+fn localized_integration_destination(path: &str) -> Option<String> {
+    if let Some(name) = integration_article_name(path) {
+        return Some(format!("/integrations/{name}"));
+    }
+    let category = path.strip_prefix("integrations/")?;
+    LEGACY_REDIRECTS
+        .integration_categories
+        .iter()
+        .any(|slug| slug == category)
+        .then(|| format!("/integrations/category/{category}"))
+}
+
+async fn redirect_with_query(location: String, uri: Uri, headers: HeaderMap) -> Response {
+    match location_with_raw_query(location, &uri) {
+        Some(location) => legacy_redirect(location, headers).await,
+        None => legacy_fallback(),
+    }
+}
+
+fn location_with_raw_query(mut location: String, uri: &Uri) -> Option<String> {
     if let Some(query) = uri.query().filter(|query| !query.is_empty()) {
         // Django preserves the raw query and URI-encodes other characters.
         if !query
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-._~/#%[]=:;$&()+,!?*@'".contains(&byte))
         {
-            return legacy_fallback();
+            return None;
         }
         location.push('?');
         location.push_str(query);
     }
-    legacy_redirect(location, headers).await
+    Some(location)
 }
 
 fn legacy_fallback() -> Response {
