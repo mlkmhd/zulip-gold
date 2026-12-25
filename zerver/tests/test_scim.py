@@ -1762,6 +1762,7 @@ class TestSCIMGroup(SCIMTestCase):
 
         # Now try a sequence of operations and verify the final result
         # is as expected.
+        last_audit_id = RealmAuditLog.objects.latest("id").id
         payload = {
             "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
             "Operations": [
@@ -1788,6 +1789,20 @@ class TestSCIMGroup(SCIMTestCase):
 
         self.assertEqual(
             set(get_user_group_direct_member_ids(test_group)), {hamlet.id, othello.id, cordelia.id}
+        )
+        self.assertEqual(
+            list(
+                RealmAuditLog.objects.filter(modified_user_group=test_group, id__gt=last_audit_id)
+                .order_by("id")
+                .values_list("event_type", flat=True)
+            ),
+            [
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED,
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_REMOVED,
+                AuditLogEventType.USER_GROUP_DIRECT_USER_MEMBERSHIP_ADDED,
+            ],
         )
 
         output_data = orjson.loads(result.content)

@@ -23,6 +23,7 @@ use super::{
 
 const MAX_BODY_BYTES: usize = 4096;
 const MAX_MEMBER_IDS: usize = 100;
+const MAX_PATCH_UPDATES: usize = 16;
 
 pub(super) struct Prepared {
     pub(super) id: i64,
@@ -37,62 +38,58 @@ pub(super) struct Notification {
 
 enum Change {
     Create(NewGroup),
-    Rename(i64, RenameGroup),
-    Members(i64, MembershipChange),
-    Replace(i64, RenameGroup, MembershipChange, Order),
+    Update(i64, Vec<Update>),
 }
 
-enum Order {
-    NameFirst,
-    MembersFirst,
+enum Update {
+    Rename(RenameGroup),
+    Members(MembershipChange),
 }
 
 impl Change {
     fn parse_patch(body: &[u8], id: i64, writes: &GroupWrites) -> Option<Self> {
-        let [operation] = parse_patch_operations(body)?;
-        match operation {
-            Operation::WithPath(operation) if operation.path == "displayName" && writes.rename => {
-                RenameGroup::parse(operation).map(|rename| Self::Rename(id, rename))
-            }
-            Operation::WithPath(operation) if writes.membership => {
-                MembershipChange::parse(operation).map(|change| Self::Members(id, change))
-            }
-            Operation::WithoutPath(operation) if operation.op.eq_ignore_ascii_case("replace") => {
-                let mut attributes = operation.value.0;
-                if let Some(position) = attributes.iter().position(|(name, _)| name == "id") {
-                    let (_, value) = attributes.remove(position);
-                    if !matches_id(&value, id) {
+        let operations: Vec<Operation> = parse_patch_operations(body)?;
+        let mut updates = Vec::new();
+        for operation in operations {
+            match operation {
+                Operation::WithPath(operation)
+                    if operation.path == "displayName" && writes.rename =>
+                {
+                    updates.push(Update::Rename(RenameGroup::parse(operation)?));
+                }
+                Operation::WithPath(operation) if writes.membership => {
+                    updates.push(Update::Members(MembershipChange::parse(operation)?));
+                }
+                Operation::WithoutPath(operation)
+                    if operation.op.eq_ignore_ascii_case("replace") =>
+                {
+                    let before = updates.len();
+                    for (path, value) in operation.value.0 {
+                        match path.as_str() {
+                            "id" if matches_id(&value, id) => (),
+                            "displayName" if writes.rename => {
+                                updates
+                                    .push(Update::Rename(RenameGroup::from_name(value.as_str()?)?));
+                            }
+                            "members" if writes.membership => {
+                                updates.push(Update::Members(MembershipChange::replacement(
+                                    value.as_array()?,
+                                )?));
+                            }
+                            _ => return None,
+                        }
+                    }
+                    if updates.len() == before {
                         return None;
                     }
                 }
-                match attributes.as_slice() {
-                    [(path, value)] if path == "displayName" && writes.rename => {
-                        Some(Self::Rename(id, RenameGroup::from_name(value.as_str()?)?))
-                    }
-                    [(path, value)] if path == "members" && writes.membership => Some(
-                        Self::Members(id, MembershipChange::replacement(value.as_array()?)?),
-                    ),
-                    [(first_path, first), (second_path, second)]
-                        if writes.rename && writes.membership =>
-                    {
-                        let (name, members, order) =
-                            match (first_path.as_str(), second_path.as_str()) {
-                                ("displayName", "members") => (first, second, Order::NameFirst),
-                                ("members", "displayName") => (second, first, Order::MembersFirst),
-                                _ => return None,
-                            };
-                        Some(Self::Replace(
-                            id,
-                            RenameGroup::from_name(name.as_str()?)?,
-                            MembershipChange::replacement(members.as_array()?)?,
-                            order,
-                        ))
-                    }
-                    _ => None,
-                }
+                _ => return None,
             }
-            _ => None,
+            if updates.len() > MAX_PATCH_UPDATES {
+                return None;
+            }
         }
+        (!updates.is_empty()).then_some(Self::Update(id, updates))
     }
 }
 
@@ -116,19 +113,15 @@ impl Put {
         {
             return None;
         }
-        let rename = RenameGroup::from_name(&document.display_name)?;
+        let mut updates = vec![Update::Rename(RenameGroup::from_name(
+            &document.display_name,
+        )?)];
         let members = document.members.as_deref().unwrap_or_default();
         // The Django group adapter retains membership for omitted and empty arrays.
-        if members.is_empty() {
-            Some(Change::Rename(id, rename))
-        } else {
-            Some(Change::Replace(
-                id,
-                rename,
-                MembershipChange::replacement(members)?,
-                Order::NameFirst,
-            ))
+        if !members.is_empty() {
+            updates.push(Update::Members(MembershipChange::replacement(members)?));
         }
+        Some(Change::Update(id, updates))
     }
 }
 
@@ -189,11 +182,7 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let prepared = match change {
-        Change::Rename(id, rename) => group_rename::prepare(&tx, &policy, id, &rename).await,
-        Change::Members(id, change) => group_membership::prepare(&tx, &policy, id, &change).await,
-        Change::Replace(id, rename, members, order) => {
-            prepare_replacement(&tx, &policy, id, &rename, &members, order).await
-        }
+        Change::Update(id, updates) => prepare_updates(&tx, &policy, id, updates).await,
         Change::Create(group) => group_create::prepare(&tx, &policy, &group).await,
     };
     let prepared = match prepared {
@@ -249,44 +238,38 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     response
 }
 
-async fn prepare_replacement(
+async fn prepare_updates(
     tx: &Transaction<'_>,
     policy: &Policy,
     id: i64,
-    rename: &RenameGroup,
-    members: &MembershipChange,
-    order: Order,
+    updates: Vec<Update>,
 ) -> Result<Option<Prepared>, tokio_postgres::Error> {
-    let (first, last) = match order {
-        Order::NameFirst => {
-            let Some(first) = group_rename::prepare(tx, policy, id, rename).await? else {
-                return Ok(None);
-            };
-            (
-                first,
-                group_membership::prepare(tx, policy, id, members).await?,
-            )
-        }
-        Order::MembersFirst => {
-            let Some(first) = group_membership::prepare(tx, policy, id, members).await? else {
-                return Ok(None);
-            };
-            (first, group_rename::prepare(tx, policy, id, rename).await?)
-        }
-    };
-    let Some(mut changed) = last else {
-        return Ok(None);
-    };
-    if let Some(mut first) = first.notification {
-        if let Some(last) = changed.notification {
-            if first.recipients != last.recipients {
-                return Ok(None);
+    let mut result = None;
+    let mut notification: Option<Notification> = None;
+    for update in updates {
+        let prepared = match update {
+            Update::Rename(rename) => group_rename::prepare(tx, policy, id, &rename).await?,
+            Update::Members(members) => group_membership::prepare(tx, policy, id, &members).await?,
+        };
+        let Some(mut prepared) = prepared else {
+            return Ok(None);
+        };
+        if let Some(step) = prepared.notification.take() {
+            if let Some(previous) = &mut notification {
+                if previous.recipients != step.recipients {
+                    return Ok(None);
+                }
+                previous.events.extend(step.events);
+            } else {
+                notification = Some(step);
             }
-            first.events.extend(last.events);
         }
-        changed.notification = Some(first);
+        result = Some(prepared);
     }
-    Ok(Some(changed))
+    Ok(result.map(|mut prepared| {
+        prepared.notification = notification;
+        prepared
+    }))
 }
 
 pub(super) async fn lock_realm(
@@ -360,6 +343,44 @@ pub(super) async fn members_in_realm(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn patch_parses_bounded_sequences_without_skipping_unsupported_operations() {
+        let writes = GroupWrites {
+            rename: true,
+            membership: true,
+            ..GroupWrites::default()
+        };
+        let parse = |operations: &[Value]| {
+            Change::parse_patch(
+                &serde_json::to_vec(&json!({"Operations": operations})).unwrap(),
+                17,
+                &writes,
+            )
+        };
+        let add = json!({"op":"add","path":"members","value":[{"value":"5"}]});
+        let remove = json!({"op":"remove","path":"members[value eq \"7\"]"});
+        let replace = json!({"op":"replace","value":{"displayName":"Team","members":[]}});
+        assert!(matches!(
+            parse(&[add.clone(), remove, replace]),
+            Some(Change::Update(17, updates)) if matches!(
+                updates.as_slice(),
+                [Update::Members(_), Update::Members(_), Update::Rename(_), Update::Members(_)]
+            )
+        ));
+        let largest = vec![add.clone(); MAX_PATCH_UPDATES];
+        assert!(parse(&largest).is_some());
+        assert!(parse(&vec![add.clone(); MAX_PATCH_UPDATES + 1]).is_none());
+        assert!(
+            parse(&[
+                add,
+                json!({"op":"replace","path":"externalId","value":"42"})
+            ])
+            .is_none()
+        );
+        assert!(parse(&[]).is_none());
+    }
 
     #[test]
     fn pathless_group_replacement_preserves_attribute_order_and_write_switches() {
@@ -378,19 +399,19 @@ mod tests {
         let name_first = r#"{"id":"17","displayName":"Team","members":[]}"#;
         assert!(matches!(
             parse(name_first, &writes),
-            Some(Change::Replace(17, _, _, Order::NameFirst))
+            Some(Change::Update(17, updates)) if matches!(updates.as_slice(), [Update::Rename(_), Update::Members(_)])
         ));
         assert!(matches!(
             parse(r#"{"members":[],"displayName":"Team","id":17}"#, &writes),
-            Some(Change::Replace(17, _, _, Order::MembersFirst))
+            Some(Change::Update(17, updates)) if matches!(updates.as_slice(), [Update::Members(_), Update::Rename(_)])
         ));
         assert!(matches!(
             parse(r#"{"id":17,"displayName":"Team"}"#, &writes),
-            Some(Change::Rename(17, _))
+            Some(Change::Update(17, updates)) if matches!(updates.as_slice(), [Update::Rename(_)])
         ));
         assert!(matches!(
             parse(r#"{"members":[]}"#, &writes),
-            Some(Change::Members(17, _))
+            Some(Change::Update(17, updates)) if matches!(updates.as_slice(), [Update::Members(_)])
         ));
         for value in [
             r#"{"id":18,"displayName":"Team"}"#,

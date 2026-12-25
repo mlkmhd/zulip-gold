@@ -9935,6 +9935,13 @@ order. A PATCH with `members: []` removes the active direct members,
 matching Django. Unsupported operations and groups use the same
 fallback as path-based PATCH requests.
 
+Rust also accepts sequences of up to 16 supported group changes in one
+PATCH request. It evaluates each operation against the result of the
+preceding operation. It applies the sequence in one PostgreSQL
+transaction and publishes notifications in request order. When a step
+requires Django, the listener rolls back the transaction before passing
+the original request to Django.
+
 ### Stage SCIM profile name changes
 
 With staged reads and RabbitMQ configured, set
