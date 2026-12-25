@@ -10229,7 +10229,7 @@ includes. The export requires billing and the notification bouncer to be
 disabled. Configure the Tornado RabbitMQ routes as for the other SCIM
 writes.
 
-Rust handles standalone role changes among member, moderator,
+Rust handles standalone role changes among guest, member, moderator,
 administrator and owner for inactive human accounts in organizations
 where everyone or only members can view all user profiles. It accepts a
 role replacement through PATCH or a PUT that keeps the account inactive
@@ -10241,9 +10241,11 @@ restricted, the account holder, active non-guests and active shared
 channel or group DM participants receive the profile update. All active
 users receive the group membership updates. Changes involving the member
 role reconcile direct full-member group membership using the
-organization's waiting period. Django handles changes that may affect
-private channel visibility or need channel events for the full-member
-group. Guest role changes and changes to active accounts use Django.
+organization's waiting period. For changes to or from guest, the
+account must be subscribed to every unarchived channel with ordinary
+public or private visibility. Django handles changes that may affect
+channel visibility, changes that need channel events for the
+full-member group, and changes to active accounts.
 
 Re-export without `--user-role-changes` to route role changes to Django
 for a running listener. Remove the role cache setting before restarting

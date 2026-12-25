@@ -310,6 +310,7 @@ pub(super) async fn update(
             "administrator" => AccountRole::Administrator,
             "moderator" => AccountRole::Moderator,
             "member" => AccountRole::Member,
+            "guest" => AccountRole::Guest,
             _ => return rollback(tx).await,
         };
         let Some(cache) = state

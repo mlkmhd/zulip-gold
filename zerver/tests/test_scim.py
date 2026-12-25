@@ -2387,6 +2387,75 @@ class TestSCIMUser(SCIMTestCase):
                         expected_types,
                     )
 
+    def test_patch_inactive_guest_role_channel_events(self) -> None:
+        user = do_create_user(
+            "inactive-scim-guest@example.org",
+            None,
+            self.realm,
+            "Inactive SCIM Guest",
+            role=UserProfile.ROLE_GUEST,
+            acting_user=None,
+        )
+        Stream.objects.filter(realm=self.realm).update(deactivated=True)
+        shared = self.make_stream("scim-guest-shared")
+        self.subscribe(user, shared.name)
+        self.make_stream("scim-guest-web-public", is_web_public=True)
+        do_deactivate_user(user, acting_user=None)
+
+        groups = NamedUserGroup.objects.filter(realm=self.realm)
+        everyone = groups.get(name=SystemGroups.EVERYONE)
+        moderators = groups.get(name=SystemGroups.MODERATORS)
+        unsubscribed = self.make_stream("scim-guest-unsubscribed")
+        unsubscribed.deactivated = True
+        unsubscribed.save(update_fields=["deactivated"])
+
+        for role, old_group, new_group in (
+            ("moderator", everyone, moderators),
+            ("guest", moderators, everyone),
+        ):
+            with self.subTest(role=role):
+                if role == "guest":
+                    unsubscribed.deactivated = False
+                    unsubscribed.save(update_fields=["deactivated"])
+                with self.capture_send_event_calls(
+                    expected_num_events=4 if role == "guest" else 3
+                ) as events:
+                    response = self.json_patch(
+                        f"/scim/v2/Users/{user.id}",
+                        {
+                            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                            "Operations": [{"op": "replace", "path": "role", "value": role}],
+                        },
+                        **self.scim_headers(),
+                    )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    [notice["event"]["op"] for notice in events[:3]],
+                    ["update", "remove_members", "add_members"],
+                )
+                self.assertEqual(events[1]["event"]["group_id"], old_group.id)
+                self.assertEqual(events[2]["event"]["group_id"], new_group.id)
+                if role == "guest":
+                    self.assertEqual(events[3]["users"], [user.id])
+                    self.assertEqual(
+                        events[3]["event"],
+                        {
+                            "type": "stream",
+                            "op": "delete",
+                            "streams": [{"stream_id": unsubscribed.id}],
+                            "stream_ids": [unsubscribed.id],
+                            "for_archiving": False,
+                        },
+                    )
+        user.refresh_from_db()
+        self.assertEqual(user.role, UserProfile.ROLE_GUEST)
+        self.assertFalse(user.is_active)
+        self.assertTrue(
+            Subscription.objects.filter(
+                user_profile=user, recipient=shared.recipient, active=True
+            ).exists()
+        )
+
     def test_patch_deactivate_reactivate_user(self) -> None:
         hamlet = self.example_user("hamlet")
         # Payload for a PATCH request to deactivate the user.

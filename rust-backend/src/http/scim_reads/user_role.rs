@@ -23,12 +23,11 @@ pub(super) async fn change_inactive_role(
     let Some(current) = AccountRole::from_id(profile.try_get("role")?) else {
         return Ok(None);
     };
-    if current == AccountRole::Guest
-        || next == AccountRole::Guest
-        || profile.try_get::<_, bool>("is_active")?
-    {
+    if profile.try_get::<_, bool>("is_active")? {
         return Ok(None);
     }
+    // Guests also need subscriptions to see metadata for non-web-public channels.
+    let guest_transition = current == AccountRole::Guest || next == AccountRole::Guest;
     let Some(groups) = tx.query_opt(
         "SELECT old_group.usergroup_ptr_id AS old_group, new_group.usergroup_ptr_id AS new_group,
                 r.workplace_users_group_id, workplace.name AS workplace_role,
@@ -51,10 +50,17 @@ pub(super) async fn change_inactive_role(
                WHERE user_profile_id=$2 AND user_group_id=new_group.usergroup_ptr_id)
            AND ($5 OR NOT EXISTS (
                SELECT 1 FROM zulip.zerver_stream s WHERE s.realm_id=r.id
-                 AND s.invite_only AND NOT s.is_web_public AND NOT s.deactivated
+                 AND (s.invite_only OR $6) AND NOT s.is_web_public AND NOT s.deactivated
                  AND NOT EXISTS (SELECT 1 FROM zulip.zerver_subscription sub
                      WHERE sub.user_profile_id=$2 AND sub.recipient_id=s.recipient_id AND sub.active)))",
-        &[&realm, &user, &current.primary_group(), &next.primary_group(), &(current.is_admin() && next.is_admin())],
+        &[
+            &realm,
+            &user,
+            &current.primary_group(),
+            &next.primary_group(),
+            &(current.is_admin() && next.is_admin()),
+            &guest_transition,
+        ],
     ).await? else {
         return Ok(None);
     };
