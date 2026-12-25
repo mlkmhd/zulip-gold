@@ -518,6 +518,95 @@ class ErrorPageTest(ZulipTestCase):
 
 class RedirectURLTest(ZulipTestCase):
     @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
+    def test_rust_localized_social_auth_starts(self) -> None:
+        host = self.example_user("hamlet").realm.host
+        headers = {"Accept-Language": "de", "User-Agent": "Mozilla/5.0"}
+        query = "?next=ignored&next=%2Fa+b%2A~&multiuse_object_key=%2B"
+        paths = (
+            "/accounts/login/social/github",
+            "/accounts/register/social/github",
+            "/accounts/login/google/",
+            "/accounts/register/social/oidc/fixture-idp",
+            "/accounts/login/social/saml/test_idp",
+        )
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(
+                EXTERNAL_URI_SCHEME="https://",
+                SOCIAL_AUTH_SUBDOMAIN="auth",
+                SOCIAL_AUTH_GITHUB_KEY="fixture",
+                SOCIAL_AUTH_GITHUB_SECRET="fixture",
+                SOCIAL_AUTH_GOOGLE_KEY="fixture",
+                SOCIAL_AUTH_GOOGLE_SECRET="fixture",
+                SOCIAL_AUTH_OIDC_ENABLED_IDPS={
+                    "fixture-idp": {
+                        "oidc_url": "https://idp.example.test",
+                        "client_id": "fixture",
+                        "secret": "fixture",
+                    }
+                },
+            ),
+        ):
+            policy_path = Path(directory) / "settings.json"
+            call_command("export_rust_public_settings", str(policy_path), social_auth_start=True)
+            environment = {
+                "ZULIP_RUST_PUBLIC_SETTINGS_POLICY": str(policy_path),
+                "ZULIP_RUST_SOCIAL_AUTH_START_REALM": "zulip",
+                "ZULIP_RUST_SOCIAL_AUTH_START_LANGUAGES": "fr,pt-br",
+            }
+            with rust_http_service(environment) as port:
+                for prefix in ("", "/fr", "/pt-br"):
+                    for path in paths:
+                        target = f"{prefix}{path}{query}"
+                        for method in ("GET", "HEAD"):
+                            with self.subTest(path=target, method=method):
+                                django = Client().generic(
+                                    method, target, secure=True, headers={**headers, "Host": host}
+                                )
+                                self.assertEqual(django.status_code, 302)
+                                self.assertEqual(
+                                    django.headers["Content-Language"], prefix[1:] or "de"
+                                )
+                                status, body, rust_headers, _ = request_test_http(
+                                    port, method, host, headers, target
+                                )
+                                self.assertEqual(status, 302)
+                                self.assertEqual(body, django.content)
+                                for name in (
+                                    "Location",
+                                    "Content-Type",
+                                    "Content-Length",
+                                    "Content-Language",
+                                    "Vary",
+                                ):
+                                    self.assertEqual(
+                                        rust_headers[name], django.headers.get(name), name
+                                    )
+
+                github = f"/fr{paths[0]}"
+                for target, request_headers in (
+                    (f"/de{paths[0]}", headers),
+                    ("/fr/accounts/login/social/oidc/unconfigured", headers),
+                    (f"{github}?mobile_flow_otp=fixture", headers),
+                    (f"{github}?desktop_flow_otp=fixture", headers),
+                    (github, {**headers, "User-Agent": "ZulipElectron/5.0.0"}),
+                    (github, {**headers, "Cookie": "sessionid=fixture"}),
+                ):
+                    with self.subTest(path=target, fallback=True):
+                        status, _, rust_headers, _ = request_test_http(
+                            port,
+                            "GET",
+                            host,
+                            request_headers,
+                            target,
+                            extra_response_headers=("X-Accel-Redirect",),
+                        )
+                        self.assertEqual(status, 501)
+                        self.assertEqual(
+                            rust_headers["X-Accel-Redirect"], "@zulip_django_social_auth_start"
+                        )
+
+    @skipUnless(os.environ.get("ZULIP_RUST_HTTP_BIN"), "Rust HTTP listener is unavailable")
     def test_rust_localized_root_password_reset(self) -> None:
         root_hosts = ("testserver", "www.testserver")
         destination = "/accounts/go/?next=%2Faccounts%2Fpassword%2Freset%2F"

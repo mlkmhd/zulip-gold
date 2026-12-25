@@ -51,6 +51,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("Anonymous home requires ZULIP_RUST_PUBLIC_SETTINGS_POLICY".into());
     }
     let social_auth_start = optional_env("ZULIP_RUST_SOCIAL_AUTH_START_REALM")?;
+    let social_auth_languages = optional_env("ZULIP_RUST_SOCIAL_AUTH_START_LANGUAGES")?;
+    if social_auth_languages.is_some() && social_auth_start.is_none() {
+        return Err("Social authentication languages require a social authentication realm".into());
+    }
     if social_auth_start.is_some() && public_settings_policy.is_none() {
         return Err(
             "Social authentication redirects require ZULIP_RUST_PUBLIC_SETTINGS_POLICY".into(),
@@ -260,7 +264,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         let app = app.merge(pilot);
                         if let Some(subdomain) = social_auth_start.as_deref() {
                             app.merge(_zulip_backend::http::social_auth_start::router(
-                                &policy, subdomain,
+                                &policy,
+                                subdomain,
+                                social_auth_languages.as_deref(),
                             )?)
                         } else {
                             app

@@ -10285,6 +10285,21 @@ identity provider slugs. Django handles the provider handshake, callbacks,
 desktop and mobile cases. Remove the two nginx includes and unset the
 switch to roll back.
 
+### Stage localized OAuth sign-in and signup redirects
+
+With the OAuth start redirects configured, set
+`ZULIP_RUST_SOCIAL_AUTH_START_LANGUAGES` to a comma-separated list of exact
+Django language codes such as `fr,pt-br`. Enable
+`localized-social-auth-start-map.conf` and
+`localized-social-auth-start-routes.conf` alongside the original pair.
+Match the configured organization host and language codes in the includes.
+
+Rust selects the response language from the URL prefix. It uses the same
+provider destination and query parameters as Django for browser GET and
+HEAD requests. Django handles the provider handshake and unsupported
+providers, identity providers, session or device flows. Remove the two
+localized includes to roll back the prefixed routes independently.
+
 ### Stage provider OAuth authorization queries
 
 Set `ZULIP_RUST_OAUTH_AUTHORIZATION_QUERY=1` on Django with the `python`

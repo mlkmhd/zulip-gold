@@ -1,4 +1,4 @@
-use std::{error::Error, path::Path, sync::Arc};
+use std::{collections::HashSet, error::Error, path::Path, sync::Arc};
 
 use axum::{
     Router,
@@ -10,8 +10,11 @@ use axum::{
 
 use super::{
     form::Form,
+    locale::Locales,
     public_settings::{SettingsPolicy, SocialAuthStartPolicy, ordinary_realm_host},
-    remote_sso_start::{django_query, ordinary_browser, redirect_response},
+    remote_sso_start::{
+        django_query, localized_redirect_response, ordinary_browser, redirect_response,
+    },
     video_call_create::origin,
 };
 
@@ -25,9 +28,14 @@ struct SocialAuthStart {
     host: HeaderValue,
     subdomain: String,
     policy: SocialAuthStartPolicy,
+    languages: HashSet<&'static str>,
 }
 
-pub fn router(policy_file: &Path, subdomain: &str) -> Result<Router, Box<dyn Error>> {
+pub fn router(
+    policy_file: &Path,
+    subdomain: &str,
+    languages: Option<&str>,
+) -> Result<Router, Box<dyn Error>> {
     let settings = SettingsPolicy::from_file(policy_file)?;
     let Some(host) = ordinary_realm_host(subdomain, &settings) else {
         return Err("Social authentication redirects require an ordinary subdomain".into());
@@ -58,17 +66,33 @@ pub fn router(policy_file: &Path, subdomain: &str) -> Result<Router, Box<dyn Err
                 .into(),
         );
     }
-    Ok(Router::new()
-        .route(&format!("{LOGIN}{{provider}}"), get(redirect))
-        .route(&format!("{LOGIN}{{provider}}/{{idp}}"), get(redirect))
-        .route(&format!("{SIGNUP}{{provider}}"), get(redirect))
-        .route(&format!("{SIGNUP}{{provider}}/{{idp}}"), get(redirect))
-        .route(LEGACY_GOOGLE, get(redirect))
-        .with_state(Arc::new(SocialAuthStart {
-            host: HeaderValue::from_str(&host)?,
-            subdomain: subdomain.to_owned(),
-            policy,
-        })))
+    let languages = languages
+        .into_iter()
+        .flat_map(|list| list.split(','))
+        .map(|code| {
+            Locales::supported_language(code)
+                .filter(|&language| language == code)
+                .ok_or("Social authentication redirects require exact Django language codes")
+        })
+        .collect::<Result<_, _>>()?;
+    let routes = [
+        format!("{LOGIN}{{provider}}"),
+        format!("{LOGIN}{{provider}}/{{idp}}"),
+        format!("{SIGNUP}{{provider}}"),
+        format!("{SIGNUP}{{provider}}/{{idp}}"),
+        LEGACY_GOOGLE.to_owned(),
+    ];
+    let router = routes.iter().fold(Router::new(), |router, path| {
+        router
+            .route(path, get(redirect))
+            .route(&format!("/{{language}}{path}"), get(redirect))
+    });
+    Ok(router.with_state(Arc::new(SocialAuthStart {
+        host: HeaderValue::from_str(&host)?,
+        subdomain: subdomain.to_owned(),
+        policy,
+        languages,
+    })))
 }
 
 async fn redirect(
@@ -82,19 +106,28 @@ async fn redirect(
     {
         return fallback();
     }
-    let Some(location) = state.destination(&uri) else {
+    let Some((location, language)) = state.destination(&uri) else {
         return fallback();
     };
-    redirect_response(&headers, &location)
+    match language {
+        Some(language) => localized_redirect_response(&location, language),
+        None => redirect_response(&headers, &location),
+    }
 }
 
 impl SocialAuthStart {
-    fn destination(&self, uri: &Uri) -> Option<String> {
-        let (provider, signup) = if let Some(provider) = uri.path().strip_prefix(LOGIN) {
+    fn destination(&self, uri: &Uri) -> Option<(String, Option<&'static str>)> {
+        let path = uri.path();
+        let language = path
+            .strip_prefix('/')
+            .and_then(|path| path.split_once('/'))
+            .and_then(|(code, _)| self.languages.get(code).copied());
+        let path = language.map_or(path, |code| &path[code.len() + 1..]);
+        let (provider, signup) = if let Some(provider) = path.strip_prefix(LOGIN) {
             (provider, "0")
-        } else if let Some(provider) = uri.path().strip_prefix(SIGNUP) {
+        } else if let Some(provider) = path.strip_prefix(SIGNUP) {
             (provider, "1")
-        } else if uri.path() == LEGACY_GOOGLE {
+        } else if path == LEGACY_GOOGLE {
             ("google", "0")
         } else {
             return None;
@@ -127,10 +160,13 @@ impl SocialAuthStart {
         if let Some(next) = form.value("next").filter(|value| !value.is_empty()) {
             query.append_pair("next", next);
         }
-        Some(format!(
-            "{}/login/{provider}/?{}",
-            self.policy.origin,
-            django_query(query.finish())
+        Some((
+            format!(
+                "{}/login/{provider}/?{}",
+                self.policy.origin,
+                django_query(query.finish())
+            ),
+            language,
         ))
     }
 }
@@ -157,26 +193,28 @@ mod tests {
                 providers: ["github".into()].into(),
                 idps: [("saml".into(), ["fixture-idp".into()].into())].into(),
             },
+            languages: HashSet::from(["fr", "pt-br"]),
         };
         let path =
             "/accounts/register/social/github?next=ignored&next=%2Fa+b*~&multiuse_object_key=%2B";
         assert_eq!(
-            state.destination(&path.parse().unwrap()).as_deref(),
-            Some(
-                "https://auth.testserver/login/github/?subdomain=zulip&is_signup=1&multiuse_object_key=%2B&next=%2Fa+b%2A~"
-            ),
+            state.destination(&path.parse().unwrap()),
+            Some((
+                "https://auth.testserver/login/github/?subdomain=zulip&is_signup=1&multiuse_object_key=%2B&next=%2Fa+b%2A~".into(),
+                None,
+            )),
         );
         assert_eq!(
             state
                 .destination(
-                    &"/accounts/login/social/saml/fixture-idp?idp=ignored"
+                    &"/fr/accounts/login/social/saml/fixture-idp?idp=ignored"
                         .parse()
                         .unwrap()
-                )
-                .as_deref(),
-            Some(
-                "https://auth.testserver/login/saml/?idp=fixture-idp&subdomain=zulip&is_signup=0&multiuse_object_key="
-            ),
+                ),
+            Some((
+                "https://auth.testserver/login/saml/?idp=fixture-idp&subdomain=zulip&is_signup=0&multiuse_object_key=".into(),
+                Some("fr"),
+            )),
         );
         for path in [
             LEGACY_GOOGLE,
@@ -184,6 +222,8 @@ mod tests {
             "/accounts/login/social/saml/unknown",
             "/accounts/login/social/github?desktop_flow_otp=fixture",
             "/accounts/login/social/github?mobile_flow_otp=fixture",
+            "/de/accounts/login/social/github",
+            "/pt-br/accounts/login/social/github?desktop_flow_otp=fixture",
         ] {
             assert!(state.destination(&path.parse().unwrap()).is_none());
         }
