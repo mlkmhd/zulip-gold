@@ -1108,6 +1108,8 @@ struct ScimError {
     schemas: [&'static str; 1],
     detail: String,
     status: u16,
+    #[serde(rename = "scimType", skip_serializing_if = "Option::is_none")]
+    scim_type: Option<&'static str>,
 }
 
 fn resource_not_found(id: i64, headers: &HeaderMap) -> Response {
@@ -1232,11 +1234,22 @@ async fn reject_group_write(
 }
 
 fn scim_error(status: StatusCode, detail: String, headers: &HeaderMap, vary: &str) -> Response {
+    scim_error_response(status, detail, None, headers, vary)
+}
+
+fn scim_error_response(
+    status: StatusCode,
+    detail: String,
+    scim_type: Option<&'static str>,
+    headers: &HeaderMap,
+    vary: &str,
+) -> Response {
     let mut response = respond(
         json(&ScimError {
             schemas: [ERROR_SCHEMA],
             detail,
             status: status.as_u16(),
+            scim_type,
         }),
         headers,
         vary,

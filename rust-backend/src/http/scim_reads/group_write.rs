@@ -18,7 +18,7 @@ use super::{
     group_rename,
     group_rename::RenameGroup,
     patch::{Operation, parse_patch_operations},
-    reject_group_write, respond,
+    reject_group_write, respond, scim_error_response,
 };
 
 const MAX_BODY_BYTES: usize = 4096;
@@ -39,6 +39,18 @@ pub(super) struct Notification {
 enum Change {
     Create(NewGroup),
     Update(i64, Vec<Update>),
+}
+
+pub(super) enum Preparation {
+    Ready(Prepared),
+    Declined,
+    NameConflict(String),
+}
+
+impl From<Option<Prepared>> for Preparation {
+    fn from(prepared: Option<Prepared>) -> Self {
+        prepared.map_or(Self::Declined, Self::Ready)
+    }
 }
 
 enum Update {
@@ -183,11 +195,25 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     };
     let prepared = match change {
         Change::Update(id, updates) => prepare_updates(&tx, &policy, id, updates).await,
-        Change::Create(group) => group_create::prepare(&tx, &policy, &group).await,
+        Change::Create(group) => group_create::prepare(&tx, &policy, &group)
+            .await
+            .map(Preparation::from),
     };
     let prepared = match prepared {
-        Ok(Some(prepared)) => prepared,
-        Ok(None) => {
+        Ok(Preparation::Ready(prepared)) => prepared,
+        Ok(Preparation::NameConflict(name)) => {
+            if tx.rollback().await.is_err() {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            return scim_error_response(
+                StatusCode::CONFLICT,
+                format!("Group name already in use: {name}"),
+                Some("uniqueness"),
+                &parts.headers,
+                Resource::Group.vary(),
+            );
+        }
+        Ok(Preparation::Declined) => {
             if tx.rollback().await.is_err() {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
@@ -254,21 +280,23 @@ async fn prepare_updates(
     policy: &Policy,
     id: i64,
     updates: Vec<Update>,
-) -> Result<Option<Prepared>, tokio_postgres::Error> {
+) -> Result<Preparation, tokio_postgres::Error> {
     let mut result = None;
     let mut notification: Option<Notification> = None;
     for update in updates {
         let prepared = match update {
             Update::Rename(rename) => group_rename::prepare(tx, policy, id, &rename).await?,
-            Update::Members(members) => group_membership::prepare(tx, policy, id, &members).await?,
+            Update::Members(members) => group_membership::prepare(tx, policy, id, &members)
+                .await?
+                .into(),
         };
-        let Some(mut prepared) = prepared else {
-            return Ok(None);
+        let Preparation::Ready(mut prepared) = prepared else {
+            return Ok(prepared);
         };
         if let Some(step) = prepared.notification.take() {
             if let Some(previous) = &mut notification {
                 if previous.recipients != step.recipients {
-                    return Ok(None);
+                    return Ok(Preparation::Declined);
                 }
                 previous.events.extend(step.events);
             } else {
@@ -277,10 +305,12 @@ async fn prepare_updates(
         }
         result = Some(prepared);
     }
-    Ok(result.map(|mut prepared| {
-        prepared.notification = notification;
-        prepared
-    }))
+    Ok(result
+        .map(|mut prepared| {
+            prepared.notification = notification;
+            prepared
+        })
+        .into())
 }
 
 pub(super) async fn lock_realm(

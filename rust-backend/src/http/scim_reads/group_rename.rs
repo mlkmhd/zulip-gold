@@ -4,7 +4,7 @@ use tokio_postgres::{Transaction, error::SqlState};
 use super::super::group_metadata_write::supported_name;
 use super::{
     Policy,
-    group_write::{Notification, Prepared, active_recipients, lock_realm},
+    group_write::{Notification, Preparation, Prepared, active_recipients, lock_realm},
     patch::PatchOperation,
     read_group,
 };
@@ -29,27 +29,34 @@ pub(super) async fn prepare(
     policy: &Policy,
     id: i64,
     change: &RenameGroup,
-) -> Result<Option<Prepared>, tokio_postgres::Error> {
+) -> Result<Preparation, tokio_postgres::Error> {
     if !lock_realm(tx, policy).await? {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     }
     let realm = policy.realm_id;
     let Some(row) = tx.query_opt(
-        "SELECT g.name FROM zulip.zerver_namedusergroup g
+        "SELECT g.name, EXISTS (
+             SELECT 1 FROM zulip.zerver_namedusergroup
+             WHERE realm_id = $1 AND name = $3
+         ) AS name_taken
+         FROM zulip.zerver_namedusergroup g
          JOIN zulip.zerver_usergroup base ON base.id = g.usergroup_ptr_id AND base.realm_id = g.realm_id
          WHERE g.realm_id = $1 AND g.usergroup_ptr_id = $2 AND NOT g.is_system_group AND NOT g.deactivated
          FOR NO KEY UPDATE OF g, base",
-        &[&realm, &id],
+        &[&realm, &id, &change.0],
     ).await? else {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     };
     let old_name: &str = row.try_get(0)?;
     let notification = if old_name == change.0 {
         None
     } else {
+        if row.try_get("name_taken")? {
+            return Ok(Preparation::NameConflict(change.0.clone()));
+        }
         let recipients = active_recipients(tx, realm).await?;
         if recipients.is_empty() {
-            return Ok(None);
+            return Ok(Preparation::Declined);
         }
         let change_result = tx.execute(
             "UPDATE zulip.zerver_namedusergroup SET name = $3 WHERE realm_id = $1 AND usergroup_ptr_id = $2
@@ -57,9 +64,11 @@ pub(super) async fn prepare(
             &[&realm, &id, &change.0],
         ).await;
         match change_result {
-            Ok(0) => return Ok(None),
+            Ok(0) => return Ok(Preparation::Declined),
             Ok(_) => (),
-            Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => return Ok(None),
+            Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
+                return Ok(Preparation::Declined);
+            }
             Err(error) => return Err(error),
         }
         let audit = json!({"1": old_name, "2": change.0}).to_string();
@@ -79,9 +88,9 @@ pub(super) async fn prepare(
         })
     };
     let Some(response) = read_group(tx, policy, id).await? else {
-        return Ok(None);
+        return Ok(Preparation::Declined);
     };
-    Ok(Some(Prepared {
+    Ok(Preparation::Ready(Prepared {
         id,
         response,
         notification,

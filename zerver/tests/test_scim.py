@@ -2065,6 +2065,36 @@ class TestSCIMGroup(SCIMTestCase):
             },
         )
 
+    def test_patch_group_name_conflict_rolls_back_earlier_steps(self) -> None:
+        user = self.example_user("hamlet")
+        member = self.example_user("othello")
+        group = check_add_user_group(self.realm, "Original group", [user], acting_user=user)
+        conflict = check_add_user_group(self.realm, "Taken group", [], acting_user=user)
+        last_audit_id = RealmAuditLog.objects.latest("id").id
+        payload = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "add", "path": "members", "value": [{"value": str(member.id)}]},
+                {"op": "replace", "path": "displayName", "value": "Temporary group"},
+                {"op": "replace", "path": "displayName", "value": conflict.name},
+            ],
+        }
+        response = self.json_patch(f"/scim/v2/Groups/{group.id}", payload, **self.scim_headers())
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            orjson.loads(response.content),
+            {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                "detail": f"Group name already in use: {conflict.name}",
+                "status": 409,
+                "scimType": "uniqueness",
+            },
+        )
+        group.refresh_from_db()
+        self.assertEqual(group.name, "Original group")
+        self.assertCountEqual(get_user_group_direct_member_ids(group), [user.id])
+        self.assertFalse(RealmAuditLog.objects.filter(id__gt=last_audit_id).exists())
+
     def test_put_change_name_and_members(self) -> None:
         realm = get_realm("zulip")
         hamlet = self.example_user("hamlet")
