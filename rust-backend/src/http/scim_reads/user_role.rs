@@ -26,8 +26,7 @@ pub(super) async fn change_inactive_role(
     if profile.try_get::<_, bool>("is_active")? {
         return Ok(None);
     }
-    // Guests also need subscriptions to see metadata for non-web-public channels.
-    let guest_transition = current == AccountRole::Guest || next == AccountRole::Guest;
+    let gains_public_access = current == AccountRole::Guest;
     let Some(groups) = tx.query_opt(
         "SELECT old_group.usergroup_ptr_id AS old_group, new_group.usergroup_ptr_id AS new_group,
                 r.workplace_users_group_id, workplace.name AS workplace_role,
@@ -59,10 +58,33 @@ pub(super) async fn change_inactive_role(
             &current.primary_group(),
             &next.primary_group(),
             &(current.is_admin() && next.is_admin()),
-            &guest_transition,
+            &gains_public_access,
         ],
     ).await? else {
         return Ok(None);
+    };
+    let lost_channel = if next == AccountRole::Guest {
+        let channels = tx
+            .query(
+                "SELECT s.id::bigint, s.recipient_id IS NOT NULL AS has_recipient
+             FROM zulip.zerver_stream s
+             WHERE s.realm_id=$1 AND NOT s.invite_only AND NOT s.is_web_public AND NOT s.deactivated
+               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_subscription sub
+                   WHERE sub.user_profile_id=$2 AND sub.recipient_id=s.recipient_id AND sub.active)
+             LIMIT 2",
+                &[&realm, &user],
+            )
+            .await?;
+        // Django emits the channel IDs in the order of its unordered channel query.
+        match channels.as_slice() {
+            [] => None,
+            [channel] if channel.try_get::<_, bool>("has_recipient")? => {
+                Some(channel.try_get::<_, i64>(0)?)
+            }
+            _ => return Ok(None),
+        }
+    } else {
+        None
     };
     let recipients = active_recipients(tx, realm).await?;
     if recipients.is_empty() {
@@ -176,6 +198,13 @@ pub(super) async fn change_inactive_role(
         events.push((
             recipients,
             json!({"type":"user_group","op":op,"group_id":group,"user_ids":[user]}),
+        ));
+    }
+    if let Some(channel) = lost_channel {
+        events.push((
+            vec![user],
+            json!({"type":"stream","op":"delete","streams":[{"stream_id":channel}],
+                   "stream_ids":[channel],"for_archiving":false}),
         ));
     }
     Ok(Some(Update { cache, events }))

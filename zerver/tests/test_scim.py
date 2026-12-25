@@ -2404,21 +2404,30 @@ class TestSCIMUser(SCIMTestCase):
 
         groups = NamedUserGroup.objects.filter(realm=self.realm)
         everyone = groups.get(name=SystemGroups.EVERYONE)
-        moderators = groups.get(name=SystemGroups.MODERATORS)
+        members = groups.get(name=SystemGroups.MEMBERS)
+        full_members = groups.get(name=SystemGroups.FULL_MEMBERS)
+        nobody = groups.get(name=SystemGroups.NOBODY)
+        self.realm.waiting_period_threshold = 0
+        self.realm.save(update_fields=["waiting_period_threshold"])
         unsubscribed = self.make_stream("scim-guest-unsubscribed")
         unsubscribed.deactivated = True
         unsubscribed.save(update_fields=["deactivated"])
+        Stream.objects.filter(realm=self.realm).update(
+            can_add_subscribers_group=nobody,
+            can_administer_channel_group=nobody,
+            can_subscribe_group=nobody,
+        )
 
         for role, old_group, new_group in (
-            ("moderator", everyone, moderators),
-            ("guest", moderators, everyone),
+            ("member", everyone, members),
+            ("guest", members, everyone),
         ):
             with self.subTest(role=role):
                 if role == "guest":
                     unsubscribed.deactivated = False
                     unsubscribed.save(update_fields=["deactivated"])
                 with self.capture_send_event_calls(
-                    expected_num_events=4 if role == "guest" else 3
+                    expected_num_events=5 if role == "guest" else 4
                 ) as events:
                     response = self.json_patch(
                         f"/scim/v2/Users/{user.id}",
@@ -2435,10 +2444,14 @@ class TestSCIMUser(SCIMTestCase):
                 )
                 self.assertEqual(events[1]["event"]["group_id"], old_group.id)
                 self.assertEqual(events[2]["event"]["group_id"], new_group.id)
+                self.assertEqual(events[3]["event"]["group_id"], full_members.id)
+                self.assertEqual(
+                    events[3]["event"]["op"], "remove_members" if role == "guest" else "add_members"
+                )
                 if role == "guest":
-                    self.assertEqual(events[3]["users"], [user.id])
+                    self.assertEqual(events[4]["users"], [user.id])
                     self.assertEqual(
-                        events[3]["event"],
+                        events[4]["event"],
                         {
                             "type": "stream",
                             "op": "delete",

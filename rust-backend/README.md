@@ -10241,11 +10241,14 @@ restricted, the account holder, active non-guests and active shared
 channel or group DM participants receive the profile update. All active
 users receive the group membership updates. Changes involving the member
 role reconcile direct full-member group membership using the
-organization's waiting period. For changes to or from guest, the
-account must be subscribed to every unarchived channel with ordinary
-public or private visibility. Django handles changes that may affect
-channel visibility, changes that need channel events for the
-full-member group, and changes to active accounts.
+organization's waiting period. To promote a guest, the account must
+be subscribed to every unarchived channel with ordinary public or
+private visibility. When a demotion to guest removes access to one
+ordinary public channel, Rust sends the account holder Django's
+channel deletion event after the role and group events. Django
+handles changes involving access to an unsubscribed private channel,
+multiple public channel losses, full-member channel events, and
+active accounts.
 
 Re-export without `--user-role-changes` to route role changes to Django
 for a running listener. Remove the role cache setting before restarting
