@@ -52,6 +52,8 @@ const MAX_GROUP_ROWS: i64 = 10_000;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 100;
 const UNSUPPORTED_ROUTES: &[&str] = &[
+    "/scim/v2/",
+    "/scim/v2/.search",
     "/scim/v2/Groups/.search",
     "/scim/v2/Me",
     "/scim/v2/ServiceProviderConfig",
@@ -477,19 +479,24 @@ async fn unsupported_route(
 
 async fn authorize_active_realm(state: &Reads, headers: &HeaderMap) -> Option<Policy> {
     let (policy, database) = state.authorize(headers).await?;
-    database
-        .query_opt(
-            "SELECT 1 FROM zulip.zerver_realm
+    active_realm(&database, &policy).await.then_some(policy)
+}
+
+async fn active_realm(database: &Client, policy: &Policy) -> bool {
+    matches!(
+        database
+            .query_opt(
+                "SELECT 1 FROM zulip.zerver_realm
          WHERE id = $1 AND uuid::text = $2 AND string_id = $3 AND NOT deactivated",
-            &[
-                &policy.realm_id,
-                &policy.realm_uuid,
-                &policy.realm_subdomain,
-            ],
-        )
-        .await
-        .ok()??;
-    Some(policy)
+                &[
+                    &policy.realm_id,
+                    &policy.realm_uuid,
+                    &policy.realm_subdomain,
+                ],
+            )
+            .await,
+        Ok(Some(_))
+    )
 }
 
 fn allowed_methods(path: &str) -> Option<&'static str> {
@@ -799,9 +806,16 @@ fn read_body_is_empty(headers: &HeaderMap) -> bool {
         .is_none_or(|value| value == "0")
 }
 
-fn search_query(query: Option<&str>, body: &[u8]) -> Option<(Page, Filter)> {
+enum SearchQuery {
+    Filtered(Page, Filter),
+    Invalid(&'static str),
+}
+
+fn search_query(query: Option<&str>, body: &[u8]) -> Option<SearchQuery> {
     let form = page_form(query)?;
-    let data: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let body = body.trim_ascii();
+    let data: serde_json::Value =
+        serde_json::from_slice(if body.is_empty() { b"{}" } else { body }).ok()?;
     let fields = data.as_object()?;
     if fields
         .keys()
@@ -809,15 +823,22 @@ fn search_query(query: Option<&str>, body: &[u8]) -> Option<(Page, Filter)> {
     {
         return None;
     }
-    let schemas = fields.get("schemas")?.as_array()?;
-    if schemas.len() != 1 || schemas[0].as_str() != Some(SEARCH_SCHEMA) {
-        return None;
+    if !matches!(fields.get("schemas").and_then(serde_json::Value::as_array).map(Vec::as_slice),
+        Some([schema]) if schema.as_str() == Some(SEARCH_SCHEMA))
+    {
+        return Some(SearchQuery::Invalid(
+            "Invalid schema uri. Must be SearchRequest.",
+        ));
     }
     let expression = match fields.get("filter") {
-        Some(expression) => expression.as_str()?,
-        None => form.value("filter")?,
+        Some(serde_json::Value::Null) => None,
+        Some(expression) => Some(expression.as_str()?),
+        None => form.value("filter"),
     };
-    Some((
+    let Some(expression) = expression.filter(|expression| !expression.is_empty()) else {
+        return Some(SearchQuery::Invalid("No filter query specified"));
+    };
+    Some(SearchQuery::Filtered(
         Page::parse(&form)?,
         Filter::parse(Resource::User, expression)?,
     ))
@@ -839,8 +860,18 @@ async fn search_users(State(state): State<Arc<Reads>>, request: Request) -> Resp
     let Ok(body) = to_bytes(body, MAX_SEARCH_BYTES).await else {
         return fallback();
     };
-    let Some((page, filter)) = search_query(parts.uri.query(), &body) else {
-        return fallback();
+    let (page, filter) = match search_query(parts.uri.query(), &body) {
+        Some(SearchQuery::Filtered(page, filter)) => (page, filter),
+        Some(SearchQuery::Invalid(detail)) if active_realm(&database, &policy).await => {
+            log_read(USER_SEARCH, &policy);
+            return scim_error(
+                StatusCode::BAD_REQUEST,
+                detail.to_owned(),
+                &parts.headers,
+                "Accept-Language",
+            );
+        }
+        _ => return fallback(),
     };
     let Ok(Some(body)) = read_users(&*database, &policy, &page, Some(&filter)).await else {
         return fallback();
@@ -1683,11 +1714,12 @@ mod tests {
         let document = format!(
             r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":"active eq true","startIndex":7,"count":23}}"#
         );
-        let (page, filter) = search_query(
+        let Some(SearchQuery::Filtered(page, filter)) = search_query(
             Some("filter=active+eq+false&startIndex=2&count=4"),
             document.as_bytes(),
-        )
-        .unwrap();
+        ) else {
+            panic!("expected a filtered search");
+        };
         assert_eq!((page.start, page.count), (2, 4));
         assert!(matches!(
             filter,
@@ -1698,9 +1730,15 @@ mod tests {
         ));
 
         let document = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"]}}"#);
-        assert!(search_query(None, document.as_bytes()).is_none());
-        let (_, filter) =
-            search_query(Some("filter=active+eq+false"), document.as_bytes()).unwrap();
+        assert!(matches!(
+            search_query(None, document.as_bytes()),
+            Some(SearchQuery::Invalid("No filter query specified"))
+        ));
+        let Some(SearchQuery::Filtered(_, filter)) =
+            search_query(Some("filter=active+eq+false"), document.as_bytes())
+        else {
+            panic!("expected a search with the query filter");
+        };
         assert!(matches!(
             filter,
             Filter::Comparison(Comparison {
@@ -1710,8 +1748,23 @@ mod tests {
         ));
 
         let invalid = format!(r#"{{"schemas":["{SEARCH_SCHEMA}"],"filter":null}}"#);
-        assert!(search_query(Some("filter=active+eq+false"), invalid.as_bytes()).is_none());
-        assert!(search_query(None, br#"{"schemas":[],"filter":"active eq false"}"#).is_none());
+        assert!(matches!(
+            search_query(Some("filter=active+eq+false"), invalid.as_bytes()),
+            Some(SearchQuery::Invalid("No filter query specified"))
+        ));
+        assert!(matches!(
+            search_query(None, br#"{"schemas":[],"filter":"active eq false"}"#),
+            Some(SearchQuery::Invalid(
+                "Invalid schema uri. Must be SearchRequest."
+            ))
+        ));
+        assert!(matches!(
+            search_query(None, b"  "),
+            Some(SearchQuery::Invalid(
+                "Invalid schema uri. Must be SearchRequest."
+            ))
+        ));
+        assert!(search_query(None, b"{").is_none());
     }
 
     #[tokio::test]

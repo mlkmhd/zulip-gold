@@ -9827,7 +9827,11 @@ user filters. Rust accepts SearchRequest documents up to 4,096 bytes with
 `Content-Type: application/scim+json` or `application/json`. The JSON
 `filter` takes precedence over the query parameter, and pagination comes
 from the query string as it does in Django. The response includes the
-canonical search URL in `Location`.
+canonical search URL in `Location`. With valid credentials for an active
+organization, Rust also returns the matching SCIM 400 response for an
+empty request body, an absent or incorrect SearchRequest schema, or a
+missing, null or empty string filter. Malformed JSON and other unsupported
+request shapes go to Django.
 
 For individual GET requests, Rust returns the standard SCIM 404 when an
 authorized lookup confirms that the user or group is absent from the
@@ -9835,9 +9839,10 @@ current organization. Bot accounts and deactivated groups are outside the
 lookup scope. With the same nginx includes, Rust returns Django's empty
 405 responses to authorized HEAD and OPTIONS requests for Users, Groups,
 their individual resources, and Users/.search. It returns the corresponding
-`Allow` header without looking up an individual resource. Django handles group
-search, other filter expressions, custom profile field mappings,
-authorization failures, and database failures.
+`Allow` header without looking up an individual resource. Django handles
+other filter expressions, custom profile field mappings, authorization
+failures, and database failures. The separate explicit 501 includes also
+cover group search.
 Disable the nginx includes before changing Django's SCIM configuration,
 export the updated policy, and re-enable the includes. Rust reads atomic
 policy replacements without a restart. Remove both nginx includes to roll back.
@@ -10031,9 +10036,10 @@ request shapes and unknown resources.
 With staged reads configured, add `scim-unsupported-map.conf` and
 `scim-unsupported-routes.conf` for the organization's HTTPS host.
 Rust returns Django's empty `application/scim+json` response with status
-501 for `Groups/.search`, `Me`, `ServiceProviderConfig`, `ResourceTypes`,
-`Schemas` and `Bulk` after checking the configured SCIM credentials and
-current organization. The `ResourceTypes` and `Schemas` routes also
+501 for `/scim/v2/`, global `.search`, `Groups/.search`, `Me`,
+`ServiceProviderConfig`, `ResourceTypes`, `Schemas` and `Bulk` after
+checking the configured SCIM credentials and current organization. The
+`ResourceTypes` and `Schemas` routes also
 accept canonical resource IDs. Requests outside those conditions use
 Django. Remove the two includes to roll back.
 

@@ -136,13 +136,9 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
         ).order_by("id")[0]
         users, groups = "/scim/v2/Users", "/scim/v2/Groups"
         user_path, group_path = f"{users}/{hamlet.id}", f"{groups}/{group.id}"
-        search_path = f"{users}/.search?startIndex=2&count=2"
-        search = orjson.dumps(
-            {
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:SearchRequest"],
-                "filter": 'userName ew "@zulip.com"',
-            }
-        )
+        search_path = f"{users}/.search"
+        search_schema = {"schemas": ["urn:ietf:params:scim:api:messages:2.0:SearchRequest"]}
+        search = orjson.dumps({**search_schema, "filter": 'userName ew "@zulip.com"'})
         user_filter = urlencode({"filter": "active eq true", "startIndex": 2, "count": 3})
         cases = [
             ("GET", user_path, 200, None),
@@ -151,13 +147,30 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
             ("GET", f"{groups}/{foreign_group.id}", 404, None),
             ("GET", f"{users}?{user_filter}", 200, None),
             ("GET", f"{groups}?startIndex=2&count=3", 200, None),
-            ("POST", search_path, 200, search),
+            ("POST", f"{search_path}?startIndex=2&count=2", 200, search),
+            ("POST", search_path, 400, None),
+            ("POST", search_path, 400, b"{}"),
+            ("POST", search_path, 400, b'{"schemas":[]}'),
+            ("POST", search_path, 400, orjson.dumps(search_schema)),
+            ("POST", search_path, 400, orjson.dumps({**search_schema, "filter": ""})),
+            (
+                "POST",
+                f"{search_path}?{user_filter}",
+                400,
+                orjson.dumps({**search_schema, "filter": None}),
+            ),
+            ("POST", f"{search_path}?{user_filter}", 200, orjson.dumps(search_schema)),
             ("DELETE", user_path, 400, None),
             ("DELETE", group_path, 501, None),
             ("HEAD", user_path, 405, None),
             ("OPTIONS", group_path, 405, None),
             ("OPTIONS", search_path, 405, None),
         ]
+        root_paths = ("/scim/v2/", "/scim/v2/.search")
+        for path in root_paths:
+            for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+                body = b"{}" if method in {"POST", "PUT", "PATCH"} else None
+                cases.append((method, f"{path}?fixture=1", 501, body))
         headers = {
             "Authorization": self.scim_headers()["HTTP_AUTHORIZATION"],
             "Accept-Language": "en",
@@ -183,7 +196,11 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
                             host,
                             {
                                 **headers,
-                                **({"Content-Type": "application/scim+json"} if body else {}),
+                                **(
+                                    {"Content-Type": "application/scim+json"}
+                                    if body is not None or method == "POST"
+                                    else {}
+                                ),
                             },
                             path,
                             body=body,
@@ -202,7 +219,9 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
                             self.assertEqual(
                                 rust_headers[header], django.headers.get(header), header
                             )
-                        if django.content:
+                        if method == "POST" and status == 400:
+                            self.assertEqual(rust_body, django.content)
+                        elif django.content:
                             self.assertEqual(orjson.loads(rust_body), orjson.loads(django.content))
                         else:
                             self.assertEqual(rust_body, b"")
@@ -211,19 +230,41 @@ class TestRustSCIMReadPolicy(SCIMTestCase):
                     (host, "Bearer other-fixture-token"),
                     (foreign_user.realm.host, headers["Authorization"]),
                 ):
-                    with self.subTest(host=request_host, fallback=True):
-                        status, _, rust_headers, _ = request_test_http(
-                            port,
-                            "GET",
-                            request_host,
-                            {"Authorization": authorization},
-                            user_path,
-                            extra_response_headers=("X-Accel-Redirect",),
-                        )
-                        self.assertEqual(status, 501)
-                        self.assertEqual(
-                            rust_headers["X-Accel-Redirect"], "@zulip_django_scim_reads"
-                        )
+                    for method, path in (
+                        ("GET", user_path),
+                        ("GET", root_paths[0]),
+                        ("POST", search_path),
+                    ):
+                        with self.subTest(
+                            host=request_host, method=method, path=path, fallback=True
+                        ):
+                            status, _, rust_headers, _ = request_test_http(
+                                port,
+                                method,
+                                request_host,
+                                {
+                                    "Authorization": authorization,
+                                    "Content-Type": "application/scim+json",
+                                },
+                                path,
+                                extra_response_headers=("X-Accel-Redirect",),
+                            )
+                            self.assertEqual(status, 501)
+                            self.assertEqual(
+                                rust_headers["X-Accel-Redirect"], "@zulip_django_scim_reads"
+                            )
+
+                status, _, rust_headers, _ = request_test_http(
+                    port,
+                    "POST",
+                    host,
+                    {**headers, "Content-Type": "application/scim+json"},
+                    search_path,
+                    body=b"{",
+                    extra_response_headers=("X-Accel-Redirect",),
+                )
+                self.assertEqual(status, 501)
+                self.assertEqual(rust_headers["X-Accel-Redirect"], "@zulip_django_scim_reads")
 
 
 class TestNonSCIMAPIAccess(SCIMTestCase):
