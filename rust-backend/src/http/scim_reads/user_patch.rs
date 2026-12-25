@@ -574,11 +574,7 @@ async fn lock_profile(
     }
     tx.query_opt(
         "SELECT u.id, u.full_name, u.email, u.delivery_email, u.api_key, u.is_bot, u.is_active, u.role,
-                r.require_unique_names,
-                EXISTS(SELECT 1 FROM zulip.zerver_namedusergroup permission
-                       WHERE permission.usergroup_ptr_id = r.can_access_all_users_group_id
-                         AND permission.realm_id = r.id AND permission.is_system_group
-                         AND permission.name = 'role:everyone') AS public_profiles
+                r.require_unique_names
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
          WHERE r.id = $1 AND u.id = $2 AND NOT u.is_bot
          FOR NO KEY UPDATE OF u",

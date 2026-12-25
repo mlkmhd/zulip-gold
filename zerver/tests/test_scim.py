@@ -44,6 +44,7 @@ from zerver.models.custom_profile_fields import CustomProfileField, CustomProfil
 from zerver.models.groups import NamedUserGroup, SystemGroups, UserGroupMembership
 from zerver.models.realm_audit_logs import AuditLogEventType
 from zerver.models.realms import get_fake_email_domain, get_realm
+from zerver.models.recipients import get_or_create_direct_message_group
 from zerver.models.streams import get_stream
 
 if TYPE_CHECKING:
@@ -2255,6 +2256,64 @@ class TestSCIMUser(SCIMTestCase):
         )
         self.assertIn(SystemGroups.ADMINISTRATORS, role_groups)
         self.assertNotIn(SystemGroups.MODERATORS, role_groups)
+
+    def test_patch_inactive_role_events_respect_restricted_profile_access(self) -> None:
+        user = do_create_user(
+            "scim-moderator@example.org",
+            None,
+            self.realm,
+            "SCIM Moderator",
+            role=UserProfile.ROLE_MODERATOR,
+            acting_user=None,
+        )
+        sharing_guest = self.example_user("cordelia")
+        dm_guest = self.example_user("desdemona")
+        other_guest = self.example_user("othello")
+        guests = [sharing_guest, dm_guest, other_guest]
+        UserProfile.objects.filter(id__in=[guest.id for guest in guests]).update(
+            role=UserProfile.ROLE_GUEST
+        )
+        Subscription.objects.filter(user_profile__in=[user, *guests]).update(active=False)
+        channel = self.make_stream("scim-role-viewers")
+        self.subscribe(user, channel.name)
+        self.subscribe(sharing_guest, channel.name)
+        get_or_create_direct_message_group([user.id, dm_guest.id, self.example_user("hamlet").id])
+        members = NamedUserGroup.objects.get(name=SystemGroups.MEMBERS, realm=self.realm)
+        do_change_realm_permission_group_setting(
+            self.realm, "can_access_all_users_group", members, acting_user=None
+        )
+        do_deactivate_user(user, acting_user=None)
+        Stream.objects.filter(realm=self.realm, invite_only=True).update(deactivated=True)
+
+        with self.capture_send_event_calls(expected_num_events=3) as events:
+            response = self.json_patch(
+                f"/scim/v2/Users/{user.id}",
+                {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "role", "value": "administrator"}],
+                },
+                **self.scim_headers(),
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [notice["event"]["op"] for notice in events],
+            ["update", "remove_members", "add_members"],
+        )
+        active_users = list(self.realm.get_active_users().values_list("id", flat=True))
+        active_non_guests = self.realm.get_active_users().exclude(role=UserProfile.ROLE_GUEST)
+        self.assertNotIn(user.id, active_users)
+        self.assertIn(other_guest.id, active_users)
+        self.assertCountEqual(
+            events[0]["users"],
+            [
+                user.id,
+                sharing_guest.id,
+                dm_guest.id,
+                *active_non_guests.values_list("id", flat=True),
+            ],
+        )
+        for event in events[1:]:
+            self.assertCountEqual(event["users"], active_users)
 
     def test_patch_deactivate_reactivate_user(self) -> None:
         hamlet = self.example_user("hamlet")

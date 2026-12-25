@@ -10230,13 +10230,17 @@ disabled. Configure the Tornado RabbitMQ routes as for the other SCIM
 writes.
 
 Rust handles standalone role changes among moderator, administrator and
-owner for inactive human accounts in organizations with a public user
-directory. It accepts a role replacement through PATCH or a PUT that
-keeps the account inactive and preserves its name and delivery email.
+owner for inactive human accounts in organizations where everyone or
+only members can view all user profiles. It accepts a role replacement
+through PATCH or a PUT that keeps the account inactive and preserves
+its name and delivery email.
 Rust swaps the direct system role membership, records the role and
 membership audits, invalidates the profile and role caches, and
-publishes the events in Django's order. Changes that may affect private
-channel visibility and other role changes use Django.
+publishes the events in Django's order. When profile access is
+restricted, the account holder, active non-guests and active shared
+channel or group DM participants receive the profile update. All active
+users receive the group membership updates. Changes that may affect
+private channel visibility and other role changes use Django.
 
 Re-export without `--user-role-changes` to route role changes to Django
 for a running listener. Remove the role cache setting before restarting
