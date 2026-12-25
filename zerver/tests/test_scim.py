@@ -21,6 +21,7 @@ from zerver.actions.user_settings import do_change_user_setting
 from zerver.actions.users import do_deactivate_user
 from zerver.lib.avatar import avatar_url, get_avatar_for_inaccessible_user
 from zerver.lib.name_restrictions import is_disposable_domain
+from zerver.lib.stream_color import STREAM_ASSIGNMENT_COLORS
 from zerver.lib.stream_subscription import get_subscribed_stream_ids_for_user
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_rust_http import request_test_http, rust_http_service
@@ -31,6 +32,7 @@ from zerver.models import (
     RealmAuditLog,
     RealmDomain,
     RealmUserDefault,
+    Recipient,
     Subscription,
     UserMessage,
     UserProfile,
@@ -779,16 +781,19 @@ class TestSCIMUser(SCIMTestCase):
                     "/help/moving-to-zulip" in welcome.message.content, user.is_realm_admin
                 )
 
-    def test_post_subscribes_member_to_default_channel_and_backfills_recent_messages(self) -> None:
+    def test_post_subscribes_member_to_default_channels_and_backfills_recent_messages(self) -> None:
         DefaultStream.objects.filter(realm=self.realm).delete()
-        channel = get_stream("Denmark", self.realm)
-        assert channel.recipient_id is not None
-        channel.default_push_notifications = True
-        channel.save(update_fields=["default_push_notifications"])
-        DefaultStream.objects.create(realm=self.realm, stream=channel)
+        denmark = get_stream("Denmark", self.realm)
+        verona = get_stream("Verona", self.realm)
         sender = self.example_user("hamlet")
+        for channel, push in ((denmark, True), (verona, False)):
+            channel.default_push_notifications = push
+            channel.save(update_fields=["default_push_notifications"])
+            DefaultStream.objects.create(realm=self.realm, stream=channel)
+            self.subscribe(sender, channel.name)
         history = [
-            self.send_stream_message(sender, channel.name, f"Topic message {i}") for i in range(21)
+            self.send_stream_message(sender, (denmark, verona)[i % 2].name, f"Topic message {i}")
+            for i in range(21)
         ]
         email = "scim-member-with-channel@example.org"
         result = self.client_post(
@@ -804,19 +809,24 @@ class TestSCIMUser(SCIMTestCase):
         )
         self.assertEqual(result.status_code, 201)
         user = UserProfile.objects.get(realm=self.realm, delivery_email=email)
-        self.assertEqual(list(get_subscribed_stream_ids_for_user(user)), [channel.id])
-        subscription = Subscription.objects.get(
-            user_profile=user, recipient_id=channel.recipient_id
+        self.assertCountEqual(get_subscribed_stream_ids_for_user(user), [denmark.id, verona.id])
+        subs = Subscription.objects.filter(
+            user_profile=user, recipient__type=Recipient.STREAM
+        ).order_by("recipient_id")
+        self.assertEqual(list(subs.values_list("color", flat=True)), STREAM_ASSIGNMENT_COLORS[:2])
+        self.assertEqual(
+            dict(subs.values_list("recipient_id", "push_notifications")),
+            {denmark.recipient_id: True, verona.recipient_id: None},
         )
-        self.assertIs(subscription.push_notifications, True)
-        audit = RealmAuditLog.objects.get(
+        audits = RealmAuditLog.objects.filter(
             realm=self.realm,
             modified_user=user,
-            modified_stream=channel,
             event_type=AuditLogEventType.SUBSCRIPTION_CREATED,
         )
-        self.assertIsNone(audit.acting_user_id)
-        self.assertEqual(audit.event_last_message_id, history[-1])
+        self.assertCountEqual(
+            audits.values_list("modified_stream_id", "acting_user_id", "event_last_message_id"),
+            [(denmark.id, None, history[-1]), (verona.id, None, history[-1])],
+        )
         receipts = list(
             UserMessage.objects.filter(user_profile=user, message_id__in=history).order_by(
                 "message_id"

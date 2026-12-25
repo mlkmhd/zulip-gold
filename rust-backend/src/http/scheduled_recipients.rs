@@ -39,7 +39,11 @@ fn requested_order(ids: &[i32]) -> Option<impl Iterator<Item = i32>> {
     ordered_ids(ids, ids.len().saturating_mul(64).max(1 << 20))
 }
 
-fn ordered_ids(ids: &[i32], mut budget: usize) -> Option<impl Iterator<Item = i32>> {
+fn ordered_ids(ids: &[i32], budget: usize) -> Option<impl Iterator<Item = i32>> {
+    Some(integer_set(ids, budget)?.into_iter().flatten())
+}
+
+fn integer_set(ids: &[i32], mut budget: usize) -> Option<Vec<Option<i32>>> {
     let mut table = vec![None; 8];
     let mut used = 0usize;
     for &id in ids {
@@ -55,7 +59,43 @@ fn ordered_ids(ids: &[i32], mut budget: usize) -> Option<impl Iterator<Item = i3
             }
         }
     }
-    Some(table.into_iter().flatten())
+    Some(table)
+}
+
+fn copy_capacity(len: usize) -> usize {
+    if len < 5 {
+        8
+    } else {
+        (len * 2 + 1).next_power_of_two()
+    }
+}
+
+// CPython copies insert-only sets into a table sized for their current length.
+pub(super) fn copied_set_order(ids: &[i32]) -> Vec<i32> {
+    let source = integer_set(ids, usize::MAX).expect("trusted IDs fit the probe budget");
+    let capacity = copy_capacity(source.iter().flatten().count());
+    if source.len() == capacity {
+        return source.into_iter().flatten().collect();
+    }
+    let mut table = vec![None; capacity];
+    let mut budget = usize::MAX;
+    for id in source.into_iter().flatten() {
+        insert(&mut table, id, &mut budget).expect("trusted IDs fit the probe budget");
+    }
+    table.into_iter().flatten().collect()
+}
+
+// Positive IDs with separate hash slots iterate in the same order after a
+// copy regardless of the order in which PostgreSQL returned the source rows.
+pub(super) fn stable_copied_set_order(ids: &[i32]) -> Option<Vec<i32>> {
+    let mask = copy_capacity(ids.len()) - 1;
+    let slot = |id: i32| id as usize & mask;
+    let mut ordered = ids.to_vec();
+    ordered.sort_unstable_by_key(|id| slot(*id));
+    (!ordered
+        .windows(2)
+        .any(|pair| slot(pair[0]) == slot(pair[1])))
+    .then_some(ordered)
 }
 
 // An edit retaining the conversation uses display-recipient order
@@ -162,5 +202,19 @@ mod tests {
         ] {
             assert_eq!(set_order(&ids).collect::<Vec<_>>(), expected);
         }
+    }
+
+    #[test]
+    fn matches_copied_set_order() {
+        assert_eq!(copied_set_order(&[9, 17, 25, 33]), [9, 33, 17, 25]);
+        assert_eq!(
+            copied_set_order(&[33, 17, 5, 9, 85, 67, 32]),
+            [32, 33, 17, 67, 5, 85, 9]
+        );
+        assert_eq!(
+            stable_copied_set_order(&[8, 7, 3, 1]),
+            Some(vec![8, 1, 3, 7])
+        );
+        assert_eq!(stable_copied_set_order(&[9, 17, 25, 33]), None);
     }
 }

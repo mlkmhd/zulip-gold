@@ -24,7 +24,7 @@ use super::{
     realm_write::{RealmWrite, active_recipients},
     scheduled_body::{self, Body},
     scheduled_previews,
-    user_create_channel::DefaultChannel,
+    user_create_channel::DefaultChannels,
     user_create_profile::{self, AccountRole, Identity, NewProfile},
     user_reactivate,
     user_settings_write::UserCache,
@@ -125,7 +125,7 @@ pub(super) struct Prepared<'a> {
     restricted_profile: Option<RestrictedProfile>,
     restrict_guests: bool,
     email_visibility: i16,
-    default_channel: Option<DefaultChannel>,
+    default_channels: Option<DefaultChannels>,
     workplace_is_members: bool,
     welcome_bot: i32,
     internal_client: i32,
@@ -256,14 +256,14 @@ async fn prepare_locked<'a>(
     }
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
     let email_visibility = row.try_get(7)?;
-    let default_channel = if role != AccountRole::Guest && row.try_get(8)? {
+    let default_channels = if role != AccountRole::Guest && row.try_get(8)? {
         if actor.is_some() || restrict_guests {
             return Ok(None);
         }
-        let Some(channel) = DefaultChannel::load(&transaction, realm).await? else {
+        let Some(channels) = DefaultChannels::load(&transaction, realm).await? else {
             return Ok(None);
         };
-        Some(channel)
+        Some(channels)
     } else {
         None
     };
@@ -283,7 +283,7 @@ async fn prepare_locked<'a>(
             .cloned(),
         restrict_guests,
         email_visibility,
-        default_channel,
+        default_channels,
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
@@ -496,9 +496,8 @@ impl Prepared<'_> {
             let events = std::iter::once(data).chain(group_events).collect();
             vec![(active_recipients(tx, realm).await?, events)]
         };
-        if let Some(channel) = &self.default_channel {
-            let (peers, event) = channel.subscribe(tx, realm, target).await?;
-            notifications.push((peers, vec![event]));
+        if let Some(channels) = &self.default_channels {
+            notifications.extend(channels.subscribe(tx, realm, target).await?);
         }
         let cache = UserCache::from_keys(user_reactivate::profile_keys(
             target,
