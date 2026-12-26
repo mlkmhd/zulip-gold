@@ -255,6 +255,8 @@ route families.
   supplies organization settings, channel structure and group membership.
   [The public account export](README.md#export-public-organization-accounts)
   supplies scrubbed account profiles and channel subscriptions.
+  [The local media export](README.md#export-local-organization-media)
+  supplies uploaded avatars, custom emoji and organization icons.
   Remaining archive tables, object storage uploads and organization import
   still need native implementations.
 

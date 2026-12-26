@@ -692,6 +692,82 @@ SQL
     fi
     test ! -e "$scratch/missing-accounts.json"
 
+    createdb --template=second_server media_export_fixture
+    psql -X -v ON_ERROR_STOP=1 -d media_export_fixture <<'SQL'
+UPDATE zulip.zerver_userprofile SET avatar_source = 'U', avatar_version = 7 WHERE id = 61;
+UPDATE zulip.zerver_userprofile SET avatar_source = 'U', avatar_version = 3
+    WHERE email = 'welcome-bot@zulip.com';
+INSERT INTO zulip.zerver_realmemoji (name, file_name, is_animated, deactivated, author_id, realm_id)
+VALUES ('media-fixture', 'fixture-media.png', false, false, 61, 21);
+SQL
+    printf '%s' 'fixture-avatar-salt' >"$scratch/avatar-salt"
+    owner_hash=$(psql -XAt -d media_export_fixture <<'SQL'
+SELECT left(encode(sha256(convert_to('61:7:fixture-avatar-salt', 'UTF8')), 'hex'), 40);
+SQL
+)
+    bot_hash=$(psql -XAt -d media_export_fixture <<'SQL'
+SELECT left(encode(sha256(convert_to(id || ':3:fixture-avatar-salt', 'UTF8')), 'hex'), 40)
+FROM zulip.zerver_userprofile WHERE email = 'welcome-bot@zulip.com';
+SQL
+)
+    mkdir -p "$scratch/avatar-source/21/realm" "$scratch/avatar-source/21/emoji/images"
+    printf '%s\n' 'owner avatar original' >"$scratch/avatar-source/21/$owner_hash.original"
+    printf '%s\n' 'owner avatar resized' >"$scratch/avatar-source/21/$owner_hash.png"
+    printf '%s\n' 'owner avatar medium' >"$scratch/avatar-source/21/$owner_hash-medium.png"
+    printf '%s\n' 'system avatar' >"$scratch/avatar-source/21/$bot_hash.original"
+    printf '%s\n' 'emoji rendered' >"$scratch/avatar-source/21/emoji/images/fixture-media.png"
+    printf '%s\n' 'emoji original' >"$scratch/avatar-source/21/emoji/images/fixture-media.png.original"
+    printf '%s\n' 'organization icon' >"$scratch/avatar-source/21/realm/icon.png"
+    printf '%s\n' 'organization night logo original' >"$scratch/avatar-source/21/realm/night_logo.original"
+    printf '%s\n' 'hidden icon entry' >"$scratch/avatar-source/21/realm/.staging"
+    PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" export-realm-media '' "$scratch/avatar-source" "$scratch/avatar-salt" "$scratch/media"
+    test "$(stat -c %a "$scratch/media")" = 700
+    for file in "$owner_hash".{original,png} "$bot_hash.original"; do
+        cmp "$scratch/avatar-source/21/$file" "$scratch/media/avatars/21/$file"
+        test "$(stat -c %a "$scratch/media/avatars/21/$file")" = 600
+    done
+    test ! -e "$scratch/media/avatars/21/$owner_hash-medium.png"
+    test ! -e "$scratch/media/realm_icons/21/.staging"
+    for file in fixture-media.png fixture-media.png.original; do
+        cmp "$scratch/avatar-source/21/emoji/images/$file" "$scratch/media/emoji/21/emoji/images/$file"
+    done
+    for file in icon.png night_logo.original; do
+        cmp "$scratch/avatar-source/21/realm/$file" "$scratch/media/realm_icons/21/$file"
+    done
+    psql -XAt -v ON_ERROR_STOP=1 -d media_export_fixture -v media="$scratch/media" <<'SQL' | grep -Fx t
+WITH media AS (
+    SELECT pg_read_file(:'media' || '/avatars/records.json')::jsonb AS avatars,
+        pg_read_file(:'media' || '/emoji/records.json')::jsonb AS emoji,
+        pg_read_file(:'media' || '/realm_icons/records.json')::jsonb AS icons
+)
+SELECT jsonb_array_length(avatars) = 3 AND jsonb_array_length(emoji) = 2 AND jsonb_array_length(icons) = 2
+    AND (
+        SELECT count(*) = 2 FROM jsonb_array_elements(avatars) a
+        WHERE (a->>'user_profile_id')::integer = 61 AND (a->>'avatar_version')::integer = 7
+            AND a->>'path' = a->>'s3_path' AND (a->>'size')::integer > 0
+            AND jsonb_typeof(a->'last_modified') = 'number' AND a->'content_type' = 'null'::jsonb
+    )
+    AND emoji->0->>'path' = '21/emoji/images/fixture-media.png'
+    AND emoji->1->>'path' = '21/emoji/images/fixture-media.png.original'
+    AND (emoji->1->>'author')::integer = 61
+    AND icons->0->>'s3_path' = '21/icon.png'
+    AND icons->1->>'path' = '21/night_logo.original'
+FROM media;
+SQL
+    PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" export-realm-media system-test "$scratch/avatar-source" "$scratch/avatar-salt" "$scratch/system-media"
+    for category in avatars emoji realm_icons; do
+        test "$(cat "$scratch/system-media/$category/records.json")" = '[]'
+    done
+    ln -s "$scratch/avatar-salt" "$scratch/avatar-source/21/realm/link.png"
+    if PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" export-realm-media '' "$scratch/avatar-source" "$scratch/avatar-salt" "$scratch/linked-media"; then
+        echo "Expected the media export to reject a symbolic link" >&2
+        exit 1
+    fi
+    test ! -e "$scratch/linked-media"
+
     createdb --template=second_server upgrade_0803
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \
         -f "$(dirname "$0")/seed_native_upgrade_0803.sql"

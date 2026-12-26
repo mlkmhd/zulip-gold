@@ -8,7 +8,6 @@ use std::{
 };
 
 use md5::{Digest, Md5};
-use sha2::Sha256;
 
 use crate::avatar_source_plan::{AvatarSourcePlan, select};
 
@@ -187,14 +186,8 @@ impl AvatarUploadUrls<'_> {
                 public_upload_root
             }
         };
-        let mut key = Sha256::new();
-        key.update(format!("{user_id}:{version}:").as_bytes());
-        key.update(storage_salt.as_bytes());
-        let hash = key.finalize();
-        let mut url = format!("{base}{realm_id}/");
-        append_hex(&mut url, &hash[..20]);
-        url.push_str(".png");
-        Some(url)
+        let path = crate::avatar_storage::base_path(user_id, version, realm_id, storage_salt);
+        Some(format!("{base}{path}.png"))
     }
 }
 

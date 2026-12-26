@@ -18,12 +18,16 @@ mod attachments;
 mod first_realm;
 #[path = "zulip-db/initialize.rs"]
 mod initialize;
+#[path = "zulip-db/local_files.rs"]
+mod local_files;
 #[path = "zulip-db/messages.rs"]
 mod messages;
 #[path = "zulip-db/realm.rs"]
 mod realm;
 #[path = "zulip-db/realm_accounts.rs"]
 mod realm_accounts;
+#[path = "zulip-db/realm_media.rs"]
+mod realm_media;
 #[path = "zulip-db/realm_settings.rs"]
 mod realm_settings;
 #[path = "zulip-db/site.rs"]
@@ -48,6 +52,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-analytics REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE
+  PGDATABASE=NAME zulip-db export-realm-media REALM_SUBDOMAIN LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-realm-migration-status
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
@@ -236,6 +241,17 @@ fn main() -> Result<()> {
                 .ok_or("Expected a UTF-8 realm subdomain")?,
             Path::new(output),
         ),
+        [action, subdomain, source, salt, directory] if action == "export-realm-media" => {
+            realm_media::export(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Path::new(source),
+                Path::new(salt),
+                Path::new(directory),
+            )
+        }
         [action] if action == "export-realm-migration-status" => {
             realm::export_migration_status(&database_name()?)
         }
