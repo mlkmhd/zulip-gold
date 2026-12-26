@@ -271,6 +271,8 @@ route families.
   exported as `analytics.json`.
   [The settings export](README.md#export-organization-settings-and-channel-structure)
   supplies organization settings, channel structure and group membership.
+  Consent-based and full scopes also export eligible direct conversation
+  structure and subscriptions.
   [The public account export](README.md#export-public-organization-accounts)
   supplies scrubbed account profiles and channel subscriptions. Operators can
   also extract these tables with member consent or full organization scope.

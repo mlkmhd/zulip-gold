@@ -1,9 +1,7 @@
 -- Emit the organization and channel settings in the Django export field
 -- format. Project an explicit field manifest so newly added columns do not
 -- become part of the archive without review.
-WITH realm AS MATERIALIZED (
-    SELECT * FROM zulip.zerver_realm WHERE string_id = :'realm'
-), channels AS MATERIALIZED (
+channels AS MATERIALIZED (
     SELECT s.* FROM zulip.zerver_stream AS s JOIN realm AS r ON r.id = s.realm_id
 ), groups AS MATERIALIZED (
     SELECT g.* FROM zulip.zerver_usergroup AS g JOIN realm AS r ON r.id = g.realm_id
@@ -20,6 +18,9 @@ WITH realm AS MATERIALIZED (
     SELECT 'zerver_groupgroupmembership', m.id, to_jsonb(m)
     FROM zulip.zerver_groupgroupmembership AS m JOIN groups AS g ON g.id = m.supergroup_id
     UNION ALL
+    SELECT 'zerver_huddle', h.id, to_jsonb(h)
+    FROM zulip.zerver_huddle AS h JOIN direct_groups AS g ON g.group_id = h.id
+    UNION ALL
     SELECT 'zerver_namedusergroup', g.usergroup_ptr_id,
         to_jsonb(g) || jsonb_build_object('id', g.usergroup_ptr_id)
     FROM zulip.zerver_namedusergroup AS g JOIN realm AS r ON r.id = g.realm_id
@@ -27,7 +28,8 @@ WITH realm AS MATERIALIZED (
     SELECT 'zerver_presencesequence', p.id, to_jsonb(p)
     FROM zulip.zerver_presencesequence AS p JOIN realm AS r ON r.id = p.realm_id
     UNION ALL
-    SELECT 'zerver_realm', r.id, to_jsonb(r) FROM realm AS r
+    SELECT 'zerver_realm', record.id, to_jsonb(record)
+    FROM zulip.zerver_realm AS record JOIN realm AS r ON r.id = record.id
     UNION ALL
     SELECT 'zerver_realmauthenticationmethod', a.id, to_jsonb(a)
     FROM zulip.zerver_realmauthenticationmethod AS a JOIN realm AS r ON r.id = a.realm_id
@@ -48,8 +50,9 @@ WITH realm AS MATERIALIZED (
     FROM zulip.zerver_realmuserdefault AS d JOIN realm AS r ON r.id = d.realm_id
     UNION ALL
     SELECT 'zerver_recipient', r.id, to_jsonb(r)
-    FROM zulip.zerver_recipient AS r JOIN channels AS c ON c.id = r.type_id
-    WHERE r.type = 2
+    FROM zulip.zerver_recipient AS r
+    WHERE (r.type = 2 AND r.type_id IN (SELECT id FROM channels))
+        OR r.id IN (SELECT recipient_id FROM direct_groups)
     UNION ALL
     SELECT 'zerver_stream', c.id, to_jsonb(c) FROM channels AS c
     UNION ALL

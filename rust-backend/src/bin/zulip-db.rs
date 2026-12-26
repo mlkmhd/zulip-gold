@@ -79,7 +79,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-consented-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-full-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-analytics REALM_SUBDOMAIN NEW_FILE
-  PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE
+  PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE [--scope=consent|--scope=full]
   PGDATABASE=NAME zulip-db export-realm-media REALM_SUBDOMAIN LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-realm-migration-status
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
@@ -446,6 +446,21 @@ fn main() -> Result<()> {
                 .ok_or("Expected a UTF-8 realm subdomain")?,
             Path::new(output),
         ),
+        [action, subdomain, output, option] if action == "export-realm-settings" => {
+            let scope = match option.to_str() {
+                Some("--scope=consent") => export_snapshot::Scope::Consent,
+                Some("--scope=full") => export_snapshot::Scope::Full,
+                _ => return Err("Expected --scope=consent or --scope=full".into()),
+            };
+            realm_settings::export_scoped(
+                database_name()?.as_str().into(),
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                scope,
+                Path::new(output),
+            )
+        }
         [action, subdomain, output] if action == "export-realm-settings" => realm_settings::export(
             database_name()?.as_str().into(),
             subdomain

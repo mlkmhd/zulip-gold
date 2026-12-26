@@ -49,6 +49,11 @@
         },
         "timestamps": []
     },
+    "zerver_huddle": {
+        "include": ["id", "huddle_hash", "group_size"],
+        "rename": {"recipient_id": "recipient"},
+        "timestamps": []
+    },
     "zerver_namedusergroup": {
         "include": ["date_created", "deactivated", "description", "id", "is_system_group", "name"],
         "rename": {

@@ -1,15 +1,6 @@
 -- Project organization accounts and channel subscriptions for an export.
 manifest AS MATERIALIZED (
     SELECT :'account_fields'::jsonb AS data
-), bot_addresses(email) AS (
-    VALUES ('notification-bot@zulip.com'), ('emailgateway@zulip.com'), ('welcome-bot@zulip.com')
-), crossrealm_bots AS MATERIALIZED (
-    SELECT u.id, address.email, u.is_active
-    FROM zulip.zerver_userprofile AS u
-    JOIN zulip.zerver_realm AS system_realm ON system_realm.id = u.realm_id
-    JOIN bot_addresses AS address ON lower(u.email) = address.email
-    WHERE system_realm.string_id = :'system_bot_realm' AND u.is_bot
-        AND EXISTS (SELECT FROM realm WHERE string_id <> :'system_bot_realm')
 ), preferences AS MATERIALIZED (
     SELECT CASE WHEN count(*) = jsonb_array_length(manifest.data->'default_preferences')
         THEN jsonb_object_agg(field.key, field.value)
@@ -32,7 +23,7 @@ manifest AS MATERIALIZED (
             'groups', '[]'::jsonb,
             'user_permissions', '[]'::jsonb
         ) AS fields
-    FROM zulip.zerver_userprofile AS u JOIN realm AS r ON r.id = u.realm_id
+    FROM zulip.zerver_userprofile AS u JOIN realm_profiles AS r ON r.id = u.id
     LEFT JOIN consenting ON consenting.id = u.id
     CROSS JOIN LATERAL (
         SELECT CASE :'export_scope' WHEN 'full' THEN false
@@ -54,7 +45,6 @@ manifest AS MATERIALIZED (
             ELSE u.delivery_email
         END AS delivery_email
     ) AS redacted
-    WHERE lower(u.email) NOT IN (SELECT email FROM bot_addresses)
 ), subscribers AS (
     SELECT id, is_active, private_preferences FROM profiles
     UNION ALL
@@ -79,9 +69,12 @@ manifest AS MATERIALIZED (
     FROM zulip.zerver_subscription AS subscription
     JOIN subscribers AS subscriber ON subscriber.id = subscription.user_profile_id
     JOIN zulip.zerver_recipient AS recipient ON recipient.id = subscription.recipient_id
-    JOIN zulip.zerver_stream AS channel ON channel.id = recipient.type_id
-    JOIN realm AS r ON r.id = channel.realm_id
-    WHERE recipient.type = 2
+    WHERE (
+        recipient.type = 2 AND EXISTS (
+            SELECT FROM zulip.zerver_stream channel JOIN realm ON realm.id = channel.realm_id
+            WHERE channel.id = recipient.type_id
+        )
+    ) OR recipient.id IN (SELECT recipient_id FROM direct_groups)
     UNION ALL
     SELECT CASE WHEN is_mirror_dummy THEN 'zerver_userprofile_mirrordummy'
         ELSE 'zerver_userprofile' END, id, fields

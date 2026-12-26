@@ -604,6 +604,20 @@ SELECT NOT EXISTS (
     WHERE profile ?| ARRAY['api_key', 'password', 'uuid']
 );
 SQL
+    for scope in consent full; do
+        PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+            "$zulip_db" export-realm-settings '' "$scratch/scope-$scope-settings.json" "--scope=$scope"
+    done
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture \
+        -v consented="$scratch/scope-consent-settings.json" -v full="$scratch/scope-full-settings.json" \
+        -v accounts="$scratch/scope-consented-accounts.json" <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT jsonb_array_length(pg_read_file(:'consented')::jsonb->'zerver_huddle') = 1;
+SELECT jsonb_array_length(pg_read_file(:'full')::jsonb->'zerver_huddle') = 2;
+SELECT count(*) = 2
+FROM jsonb_array_elements(pg_read_file(:'accounts')::jsonb->'zerver_subscription') AS subscription
+JOIN jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_huddle') AS huddle
+    ON subscription->>'recipient' = huddle->>'recipient';
+SQL
     dropdb private_export_fixture
 
     psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'

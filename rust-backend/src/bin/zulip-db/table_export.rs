@@ -12,7 +12,7 @@ pub(super) fn export_table_file(
     destination: &Path,
     sql: &[u8],
     settings: &[String],
-    names: &'static [&'static str],
+    names: &[&str],
 ) -> Result<()> {
     if destination.symlink_metadata().is_ok() {
         return Err(format!("Destination already exists: {}", destination.display()).into());
@@ -113,15 +113,15 @@ fn read_realm_header(reader: &mut impl BufRead, subdomain: &str) -> Result<()> {
 
 // PostgreSQL orders the records by table name and row ID. Fill in empty tables
 // so the resulting JSON object always has all of the declared arrays.
-pub(super) struct TableArrays<W> {
-    tables: &'static [&'static str],
+pub(super) struct TableArrays<'a, W> {
+    tables: &'a [&'a str],
     file: W,
     table: usize,
     has_record: bool,
 }
 
-impl<W: Write> TableArrays<W> {
-    pub(super) fn new(mut file: W, tables: &'static [&'static str]) -> Result<Self> {
+impl<'a, W: Write> TableArrays<'a, W> {
+    pub(super) fn new(mut file: W, tables: &'a [&'a str]) -> Result<Self> {
         write!(file, "{{\"{}\":[", tables[0])?;
         Ok(Self {
             tables,

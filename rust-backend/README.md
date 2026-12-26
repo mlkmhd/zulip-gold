@@ -3807,6 +3807,11 @@ accounts, and message content. This file is one component of an
 administrative export. A complete organization archive also needs the
 other required tables and files.
 
+Pass `--scope=consent` or `--scope=full` to include eligible direct
+conversation groups and their recipient IDs. Use the same scope when exporting
+accounts and messages. The account export includes subscriptions to those
+direct conversations alongside channel subscriptions.
+
 ### Export public organization accounts
 
 `zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE` writes five
