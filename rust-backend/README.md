@@ -3902,19 +3902,19 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0780
+## Upgrade a database from zerver migration 0772
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0780_delete_pushdevice` or a later migration in the
+`0772_clean_up_imageattachments` or a later migration in the
 supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending migrations from 0781 through 0822 and records them
+The command applies pending zerver migrations from 0773 through 0822 and records them
 in the existing migration ledger. For a database before 0792 with organization
 emoji in local storage, run `zulip-db upgrade LOCAL_AVATARS_DIR` with libvips
 42 available. It regenerates the still PNGs before applying the database
@@ -3922,6 +3922,9 @@ migrations. A repeated upgrade can regenerate those PNGs after a database
 rollback. For object storage, first apply migration 0792 using the existing
 deployment's migration runner.
 
+The upgrade updates organization and navigation settings, replaces the legacy
+device table, and applies the dependent Zilencer migrations through 0071.
+Zilencer migration 0068 requires the older remote device table to be empty.
 The upgrade backfills workplace group permissions, sets the initial media
 preview size, and adds linkifier metadata. It adds external authentication
 fields to pending registrations and drops superseded single-column message

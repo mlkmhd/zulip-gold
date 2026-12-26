@@ -1067,16 +1067,27 @@ SQL
     createdb --template=upgrade_0788 upgrade_0780
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0780 \
         -f "$(dirname "$0")/seed_native_upgrade_0780.sql"
-    createdb --template=upgrade_0780 conflict_0780
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0780 \
+    createdb --template=upgrade_0780 upgrade_0772
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0772 \
+        -f "$(dirname "$0")/seed_native_upgrade_0772.sql"
+    createdb --template=upgrade_0772 conflict_0772
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0772 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0780 "$zulip_db" upgrade; then
-        echo "Expected the 0780 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0772 "$zulip_db" upgrade; then
+        echo "Expected the 0772 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0780 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0772 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0781' AND '0803')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0773' AND '0803')
+  AND to_regclass('zulip.zerver_device') IS NULL
+  AND EXISTS (SELECT FROM zulip.zerver_pushdevice WHERE push_account_id = 772)
+  AND NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zilencer'
+       AND name = '0068_add_remotepushdevice_token_id_and_more')
+  AND EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+       AND table_name = 'zilencer_remotepushdevice' AND column_name = 'push_account_id')
+  AND EXISTS (SELECT FROM zulip.zerver_realm WHERE giphy_rating = 2)
+  AND EXISTS (SELECT FROM zulip.zerver_userprofile WHERE web_home_view = 'recent_topics')
   AND EXISTS (SELECT FROM zulip.zerver_usergroup WHERE id = 708002)
   AND EXISTS (SELECT FROM zulip.zerver_groupgroupmembership WHERE supergroup_id = 708002)
   AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_realm'
@@ -1330,6 +1341,39 @@ FROM information_schema.columns WHERE table_schema = 'zulip' AND (
 SQL
     PGDATABASE=upgrade_0780 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0780-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0780-status.json"
+
+    PGDATABASE=upgrade_0772 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0772 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0772 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT to_regclass('zulip.zerver_pushdevice') IS NULL
+  AND to_regclass('zulip.zerver_device_user_id_0420cd51') IS NOT NULL
+  AND to_regclass('zulip.zerver_device_user_push_token_id_idx') IS NOT NULL
+  AND EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'retained-0772-legacy-token')
+  AND (SELECT count(*) FROM zulip.zerver_device) = 0;
+SELECT count(*) = 4 FROM pg_constraint WHERE conrelid = 'zulip.zerver_device'::regclass
+AND conname IN ('zerver_device_pkey', 'push_key_id_lte_max_push_key_id',
+    'zerver_device_push_key_id_check', 'zerver_device_user_id_0420cd51_fk_zerver_userprofile_id');
+SELECT EXISTS (SELECT FROM zulip.zerver_realm WHERE gif_rating_policy = 2 AND default_avatar_source = 'J'
+    AND rendered_description IS NULL AND rendered_description_version IS NULL)
+  AND EXISTS (SELECT FROM zulip.zerver_realmuserdefault WHERE web_home_view = 'recent')
+  AND EXISTS (SELECT FROM zulip.zerver_userprofile WHERE web_home_view = 'recent')
+  AND EXISTS (SELECT FROM zulip.zerver_userprofile WHERE delivery_email = 'peer-0792@example.test'
+              AND web_home_view = 'inbox');
+SELECT count(*) = 2 AND bool_and(CASE column_name
+    WHEN 'use_for_user_matching' THEN column_default = 'false'
+    ELSE column_default IS NULL END)
+FROM information_schema.columns WHERE table_schema = 'zulip' AND (
+    (table_name = 'zerver_customprofilefield' AND column_name = 'use_for_user_matching')
+    OR (table_name = 'zerver_realm' AND column_name = 'default_avatar_source')
+);
+SELECT EXISTS (SELECT FROM zulip.zilencer_remoterealm WHERE host = 'remote-0772.example.test'
+    AND description = '' AND icon_url = '' AND invite_required AND NOT communities_directory_listing_requested)
+  AND EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'zulip.zilencer_remotepushdevice'::regclass
+       AND conname = 'unique_remote_push_device_token_id_realm_remote_realm')
+  AND to_regclass('zulip.zilencer_remoterealm_communities_directory_list_a1f2d6b1') IS NOT NULL;
+SQL
+    PGDATABASE=upgrade_0772 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0772-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0772-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

@@ -123,18 +123,18 @@ jobs:
           install -m 644 /usr/share/hunspell/en_US.dic "$RUNNER_TEMP/en_us.dict"
           install -m 644 /usr/share/hunspell/en_US.aff "$RUNNER_TEMP/en_us.affix"
           install -m 644 puppet/zulip/files/postgresql/zulip_english.stop "$RUNNER_TEMP/zulip_english.stop"
+          install -d -m 755 "$RUNNER_TEMP/native-database-tests"
+          install -m 644 rust-backend/tests/check_native_{database_admin,realm_archives}.sh \
+            rust-backend/tests/seed_native_messaging_read.sql rust-backend/tests/seed_native_upgrade_*.sql \
+            "$RUNNER_TEMP/native-database-tests/"
           docker run --rm --network none --user postgres \
             --env ZULIP_TEST_DATABASE_BOOTSTRAP=1 \
             --mount "type=bind,src=$RUNNER_TEMP/zulip-db,dst=/tmp/zulip-db,readonly" \
-            --mount "type=bind,src=$PWD/rust-backend/tests/check_native_database_admin.sh,dst=/tmp/check-native-database-admin.sh,readonly" \
-            --mount "type=bind,src=$PWD/rust-backend/tests/check_native_realm_archives.sh,dst=/tmp/check-native-realm-archives.sh,readonly" \
-            --mount "type=bind,src=$PWD/rust-backend/tests/seed_native_messaging_read.sql,dst=/tmp/seed_native_messaging_read.sql,readonly" \
-            --mount "type=bind,src=$PWD/rust-backend/tests/seed_native_upgrade_0800.sql,dst=/tmp/seed_native_upgrade_0800.sql,readonly" \
-            --mount "type=bind,src=$PWD/rust-backend/tests/seed_native_upgrade_0803.sql,dst=/tmp/seed_native_upgrade_0803.sql,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/native-database-tests,dst=/tests,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/en_us.dict,dst=/usr/share/postgresql/17/tsearch_data/en_us.dict,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/en_us.affix,dst=/usr/share/postgresql/17/tsearch_data/en_us.affix,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/zulip_english.stop,dst=/usr/share/postgresql/17/tsearch_data/zulip_english.stop,readonly" \
             postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 \
             bash -euc 'if command -v python || command -v python3; then exit 1; fi
-              bash /tmp/check-native-database-admin.sh /tmp/zulip-db
-              exec bash /tmp/check-native-realm-archives.sh /tmp/zulip-db'
+              bash /tests/check_native_database_admin.sh /tmp/zulip-db
+              exec bash /tests/check_native_realm_archives.sh /tmp/zulip-db'
