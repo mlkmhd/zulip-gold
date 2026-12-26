@@ -714,6 +714,7 @@ async fn verify_private_http(
     });
     let config = |profile| UserReadConfig {
         database: &dsn,
+        native_events_secret: None,
         external_host: &transport.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: profile,

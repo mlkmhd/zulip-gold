@@ -170,6 +170,7 @@ async fn verify_tcp(root: &Path) {
     let uploads = PathBuf::from(fs::read_to_string(root.join("channel-icon-upload-root")).unwrap());
     let config = |enabled: bool, spectator: bool| UserReadConfig {
         database: &dsn,
+        native_events_secret: None,
         external_host: &fixture.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: None,

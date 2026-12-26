@@ -117,6 +117,7 @@ async fn verify_tcp(root: &Path) {
     let backends = fixture.auth_backends.to_string();
     let config = |threshold| UserReadConfig {
         database: &dsn,
+        native_events_secret: None,
         external_host: &fixture.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: None,
