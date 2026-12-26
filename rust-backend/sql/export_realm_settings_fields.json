@@ -1,402 +1,356 @@
 {
-  "zerver_channelfolder": {
-    "include": [
-      "date_created",
-      "description",
-      "id",
-      "is_archived",
-      "name",
-      "order",
-      "rendered_description"
-    ],
-    "rename": {
-      "creator_id": "creator",
-      "realm_id": "realm"
+    "zerver_channelfolder": {
+        "include": [
+            "date_created",
+            "description",
+            "id",
+            "is_archived",
+            "name",
+            "order",
+            "rendered_description"
+        ],
+        "rename": {
+            "creator_id": "creator",
+            "realm_id": "realm"
+        },
+        "timestamps": ["date_created"]
     },
-    "timestamps": [
-      "date_created"
-    ]
-  },
-  "zerver_customprofilefield": {
-    "include": [
-      "display_in_profile_summary",
-      "editable_by_user",
-      "field_data",
-      "field_type",
-      "hint",
-      "id",
-      "name",
-      "order",
-      "required",
-      "use_for_user_matching"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_customprofilefield": {
+        "include": [
+            "display_in_profile_summary",
+            "editable_by_user",
+            "field_data",
+            "field_type",
+            "hint",
+            "id",
+            "name",
+            "order",
+            "required",
+            "use_for_user_matching"
+        ],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_defaultstream": {
-    "include": [
-      "id"
-    ],
-    "rename": {
-      "realm_id": "realm",
-      "stream_id": "stream"
+    "zerver_defaultstream": {
+        "include": ["id"],
+        "rename": {
+            "realm_id": "realm",
+            "stream_id": "stream"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_groupgroupmembership": {
-    "include": [
-      "id"
-    ],
-    "rename": {
-      "subgroup_id": "subgroup",
-      "supergroup_id": "supergroup"
+    "zerver_groupgroupmembership": {
+        "include": ["id"],
+        "rename": {
+            "subgroup_id": "subgroup",
+            "supergroup_id": "supergroup"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_namedusergroup": {
-    "include": [
-      "date_created",
-      "deactivated",
-      "description",
-      "id",
-      "is_system_group",
-      "name"
-    ],
-    "rename": {
-      "can_add_members_group_id": "can_add_members_group",
-      "can_join_group_id": "can_join_group",
-      "can_leave_group_id": "can_leave_group",
-      "can_manage_group_id": "can_manage_group",
-      "can_mention_group_id": "can_mention_group",
-      "can_remove_members_group_id": "can_remove_members_group",
-      "creator_id": "creator",
-      "realm_id": "realm_for_sharding",
-      "usergroup_ptr_id": "usergroup_ptr"
+    "zerver_namedusergroup": {
+        "include": ["date_created", "deactivated", "description", "id", "is_system_group", "name"],
+        "rename": {
+            "can_add_members_group_id": "can_add_members_group",
+            "can_join_group_id": "can_join_group",
+            "can_leave_group_id": "can_leave_group",
+            "can_manage_group_id": "can_manage_group",
+            "can_mention_group_id": "can_mention_group",
+            "can_remove_members_group_id": "can_remove_members_group",
+            "creator_id": "creator",
+            "realm_id": "realm_for_sharding",
+            "usergroup_ptr_id": "usergroup_ptr"
+        },
+        "timestamps": ["date_created"]
     },
-    "timestamps": [
-      "date_created"
-    ]
-  },
-  "zerver_presencesequence": {
-    "include": [
-      "id",
-      "last_update_id"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_presencesequence": {
+        "include": ["id", "last_update_id"],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_realm": {
-    "include": [
-      "allow_message_editing",
-      "avatar_changes_disabled",
-      "custom_upload_quota_gb",
-      "date_created",
-      "deactivated",
-      "deactivated_redirect",
-      "default_avatar_source",
-      "default_code_block_language",
-      "default_language",
-      "demo_organization_scheduled_deletion_date",
-      "description",
-      "digest_emails_enabled",
-      "digest_weekday",
-      "disallow_disposable_email_addresses",
-      "email_changes_disabled",
-      "emails_restricted_to_domains",
-      "enable_guest_user_dm_warning",
-      "enable_guest_user_indicator",
-      "enable_reaction_notifications",
-      "enable_read_receipts",
-      "enable_spectator_access",
-      "expire_saved_messages",
-      "first_visible_message_id",
-      "gif_rating_policy",
-      "icon_source",
-      "icon_version",
-      "id",
-      "inline_image_preview",
-      "inline_url_embed_preview",
-      "invite_required",
-      "jitsi_server_url",
-      "logo_source",
-      "logo_version",
-      "media_preview_size",
-      "message_content_allowed_in_email_notifications",
-      "message_content_delete_limit_seconds",
-      "message_content_edit_limit_seconds",
-      "message_edit_history_visibility_policy",
-      "message_retention_days",
-      "message_visibility_limit",
-      "move_messages_between_streams_limit_seconds",
-      "move_messages_within_stream_limit_seconds",
-      "name",
-      "name_changes_disabled",
-      "night_logo_source",
-      "night_logo_version",
-      "org_type",
-      "owner_full_content_access",
-      "plan_type",
-      "push_notifications_enabled",
-      "push_notifications_enabled_end_timestamp",
-      "rendered_description",
-      "rendered_description_version",
-      "require_e2ee_push_notifications",
-      "require_unique_names",
-      "scheduled_deletion_date",
-      "send_channel_events_messages",
-      "send_welcome_emails",
-      "string_id",
-      "topics_policy",
-      "uuid",
-      "video_chat_provider",
-      "waiting_period_threshold",
-      "want_advertise_in_communities_directory",
-      "welcome_message_custom_text",
-      "zulip_update_announcements_level"
-    ],
-    "rename": {
-      "can_access_all_users_group_id": "can_access_all_users_group",
-      "can_add_custom_emoji_group_id": "can_add_custom_emoji_group",
-      "can_add_subscribers_group_id": "can_add_subscribers_group",
-      "can_create_bots_group_id": "can_create_bots_group",
-      "can_create_groups_id": "can_create_groups",
-      "can_create_private_channel_group_id": "can_create_private_channel_group",
-      "can_create_public_channel_group_id": "can_create_public_channel_group",
-      "can_create_web_public_channel_group_id": "can_create_web_public_channel_group",
-      "can_create_write_only_bots_group_id": "can_create_write_only_bots_group",
-      "can_delete_any_message_group_id": "can_delete_any_message_group",
-      "can_delete_own_message_group_id": "can_delete_own_message_group",
-      "can_invite_users_group_id": "can_invite_users_group",
-      "can_manage_all_groups_id": "can_manage_all_groups",
-      "can_manage_billing_group_id": "can_manage_billing_group",
-      "can_mention_many_users_group_id": "can_mention_many_users_group",
-      "can_move_messages_between_channels_group_id": "can_move_messages_between_channels_group",
-      "can_move_messages_between_topics_group_id": "can_move_messages_between_topics_group",
-      "can_resolve_topics_group_id": "can_resolve_topics_group",
-      "can_set_delete_message_policy_group_id": "can_set_delete_message_policy_group",
-      "can_set_topics_policy_group_id": "can_set_topics_policy_group",
-      "can_summarize_topics_group_id": "can_summarize_topics_group",
-      "create_multiuse_invite_group_id": "create_multiuse_invite_group",
-      "direct_message_initiator_group_id": "direct_message_initiator_group",
-      "direct_message_permission_group_id": "direct_message_permission_group",
-      "max_invites": "_max_invites",
-      "moderation_request_channel_id": "moderation_request_channel",
-      "new_stream_announcements_stream_id": "new_stream_announcements_stream",
-      "signup_announcements_stream_id": "signup_announcements_stream",
-      "workplace_users_group_id": "workplace_users_group",
-      "zulip_update_announcements_stream_id": "zulip_update_announcements_stream"
+    "zerver_realm": {
+        "include": [
+            "allow_message_editing",
+            "avatar_changes_disabled",
+            "custom_upload_quota_gb",
+            "date_created",
+            "deactivated",
+            "deactivated_redirect",
+            "default_avatar_source",
+            "default_code_block_language",
+            "default_language",
+            "demo_organization_scheduled_deletion_date",
+            "description",
+            "digest_emails_enabled",
+            "digest_weekday",
+            "disallow_disposable_email_addresses",
+            "email_changes_disabled",
+            "emails_restricted_to_domains",
+            "enable_guest_user_dm_warning",
+            "enable_guest_user_indicator",
+            "enable_reaction_notifications",
+            "enable_read_receipts",
+            "enable_spectator_access",
+            "expire_saved_messages",
+            "first_visible_message_id",
+            "gif_rating_policy",
+            "icon_source",
+            "icon_version",
+            "id",
+            "inline_image_preview",
+            "inline_url_embed_preview",
+            "invite_required",
+            "jitsi_server_url",
+            "logo_source",
+            "logo_version",
+            "media_preview_size",
+            "message_content_allowed_in_email_notifications",
+            "message_content_delete_limit_seconds",
+            "message_content_edit_limit_seconds",
+            "message_edit_history_visibility_policy",
+            "message_retention_days",
+            "message_visibility_limit",
+            "move_messages_between_streams_limit_seconds",
+            "move_messages_within_stream_limit_seconds",
+            "name",
+            "name_changes_disabled",
+            "night_logo_source",
+            "night_logo_version",
+            "org_type",
+            "owner_full_content_access",
+            "plan_type",
+            "push_notifications_enabled",
+            "push_notifications_enabled_end_timestamp",
+            "rendered_description",
+            "rendered_description_version",
+            "require_e2ee_push_notifications",
+            "require_unique_names",
+            "scheduled_deletion_date",
+            "send_channel_events_messages",
+            "send_welcome_emails",
+            "string_id",
+            "topics_policy",
+            "uuid",
+            "video_chat_provider",
+            "waiting_period_threshold",
+            "want_advertise_in_communities_directory",
+            "welcome_message_custom_text",
+            "zulip_update_announcements_level"
+        ],
+        "rename": {
+            "can_access_all_users_group_id": "can_access_all_users_group",
+            "can_add_custom_emoji_group_id": "can_add_custom_emoji_group",
+            "can_add_subscribers_group_id": "can_add_subscribers_group",
+            "can_create_bots_group_id": "can_create_bots_group",
+            "can_create_groups_id": "can_create_groups",
+            "can_create_private_channel_group_id": "can_create_private_channel_group",
+            "can_create_public_channel_group_id": "can_create_public_channel_group",
+            "can_create_web_public_channel_group_id": "can_create_web_public_channel_group",
+            "can_create_write_only_bots_group_id": "can_create_write_only_bots_group",
+            "can_delete_any_message_group_id": "can_delete_any_message_group",
+            "can_delete_own_message_group_id": "can_delete_own_message_group",
+            "can_invite_users_group_id": "can_invite_users_group",
+            "can_manage_all_groups_id": "can_manage_all_groups",
+            "can_manage_billing_group_id": "can_manage_billing_group",
+            "can_mention_many_users_group_id": "can_mention_many_users_group",
+            "can_move_messages_between_channels_group_id": "can_move_messages_between_channels_group",
+            "can_move_messages_between_topics_group_id": "can_move_messages_between_topics_group",
+            "can_resolve_topics_group_id": "can_resolve_topics_group",
+            "can_set_delete_message_policy_group_id": "can_set_delete_message_policy_group",
+            "can_set_topics_policy_group_id": "can_set_topics_policy_group",
+            "can_summarize_topics_group_id": "can_summarize_topics_group",
+            "create_multiuse_invite_group_id": "create_multiuse_invite_group",
+            "direct_message_initiator_group_id": "direct_message_initiator_group",
+            "direct_message_permission_group_id": "direct_message_permission_group",
+            "max_invites": "_max_invites",
+            "moderation_request_channel_id": "moderation_request_channel",
+            "new_stream_announcements_stream_id": "new_stream_announcements_stream",
+            "signup_announcements_stream_id": "signup_announcements_stream",
+            "workplace_users_group_id": "workplace_users_group",
+            "zulip_update_announcements_stream_id": "zulip_update_announcements_stream"
+        },
+        "timestamps": [
+            "date_created",
+            "demo_organization_scheduled_deletion_date",
+            "push_notifications_enabled_end_timestamp",
+            "scheduled_deletion_date"
+        ]
     },
-    "timestamps": [
-      "date_created",
-      "demo_organization_scheduled_deletion_date",
-      "push_notifications_enabled_end_timestamp",
-      "scheduled_deletion_date"
-    ]
-  },
-  "zerver_realmauthenticationmethod": {
-    "include": [
-      "id",
-      "name"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_realmauthenticationmethod": {
+        "include": ["id", "name"],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_realmdomain": {
-    "include": [
-      "allow_subdomains",
-      "domain",
-      "id"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_realmdomain": {
+        "include": ["allow_subdomains", "domain", "id"],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_realmemoji": {
-    "include": [
-      "deactivated",
-      "file_name",
-      "id",
-      "is_animated",
-      "name"
-    ],
-    "rename": {
-      "author_id": "author",
-      "realm_id": "realm"
+    "zerver_realmemoji": {
+        "include": ["deactivated", "file_name", "id", "is_animated", "name"],
+        "rename": {
+            "author_id": "author",
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_realmfilter": {
-    "include": [
-      "alternative_url_templates",
-      "example_input",
-      "id",
-      "order",
-      "pattern",
-      "reverse_template",
-      "url_template"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_realmfilter": {
+        "include": [
+            "alternative_url_templates",
+            "example_input",
+            "id",
+            "order",
+            "pattern",
+            "reverse_template",
+            "url_template"
+        ],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_realmplayground": {
-    "include": [
-      "id",
-      "name",
-      "pygments_language",
-      "url_template"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_realmplayground": {
+        "include": ["id", "name", "pygments_language", "url_template"],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_realmuserdefault": {
-    "include": [
-      "allow_private_data_export",
-      "automatically_follow_topics_policy",
-      "automatically_follow_topics_where_mentioned",
-      "automatically_unmute_topics_in_muted_streams_policy",
-      "color_scheme",
-      "default_language",
-      "demote_inactive_streams",
-      "desktop_icon_count_display",
-      "display_emoji_reaction_users",
-      "email_address_visibility",
-      "email_notifications_batching_period_seconds",
-      "emojiset",
-      "enable_desktop_notifications",
-      "enable_digest_emails",
-      "enable_drafts_synchronization",
-      "enable_followed_topic_audible_notifications",
-      "enable_followed_topic_desktop_notifications",
-      "enable_followed_topic_email_notifications",
-      "enable_followed_topic_push_notifications",
-      "enable_followed_topic_wildcard_mentions_notify",
-      "enable_login_emails",
-      "enable_marketing_emails",
-      "enable_offline_email_notifications",
-      "enable_offline_push_notifications",
-      "enable_online_push_notifications",
-      "enable_sounds",
-      "enable_stream_audible_notifications",
-      "enable_stream_desktop_notifications",
-      "enable_stream_email_notifications",
-      "enable_stream_push_notifications",
-      "enter_sends",
-      "fluid_layout_width",
-      "hide_ai_features",
-      "high_contrast_mode",
-      "id",
-      "left_side_userlist",
-      "message_content_in_email_notifications",
-      "notification_sound",
-      "pm_content_in_desktop_notifications",
-      "presence_enabled",
-      "realm_name_in_email_notifications_policy",
-      "receives_typing_notifications",
-      "resolved_topic_notice_auto_read_policy",
-      "send_private_typing_notifications",
-      "send_read_receipts",
-      "send_stream_typing_notifications",
-      "starred_message_counts",
-      "translate_emoticons",
-      "twenty_four_hour_time",
-      "user_list_style",
-      "web_animate_image_previews",
-      "web_channel_default_view",
-      "web_escape_navigates_to_home_view",
-      "web_font_size_px",
-      "web_home_view",
-      "web_inbox_show_channel_folders",
-      "web_left_sidebar_show_channel_folders",
-      "web_left_sidebar_unreads_count_summary",
-      "web_line_height_percent",
-      "web_mark_read_on_scroll_policy",
-      "web_navigate_to_sent_message",
-      "web_stream_unreads_count_display_policy",
-      "web_suggest_update_timezone",
-      "wildcard_mentions_notify"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_realmuserdefault": {
+        "include": [
+            "allow_private_data_export",
+            "automatically_follow_topics_policy",
+            "automatically_follow_topics_where_mentioned",
+            "automatically_unmute_topics_in_muted_streams_policy",
+            "color_scheme",
+            "default_language",
+            "demote_inactive_streams",
+            "desktop_icon_count_display",
+            "display_emoji_reaction_users",
+            "email_address_visibility",
+            "email_notifications_batching_period_seconds",
+            "emojiset",
+            "enable_desktop_notifications",
+            "enable_digest_emails",
+            "enable_drafts_synchronization",
+            "enable_followed_topic_audible_notifications",
+            "enable_followed_topic_desktop_notifications",
+            "enable_followed_topic_email_notifications",
+            "enable_followed_topic_push_notifications",
+            "enable_followed_topic_wildcard_mentions_notify",
+            "enable_login_emails",
+            "enable_marketing_emails",
+            "enable_offline_email_notifications",
+            "enable_offline_push_notifications",
+            "enable_online_push_notifications",
+            "enable_sounds",
+            "enable_stream_audible_notifications",
+            "enable_stream_desktop_notifications",
+            "enable_stream_email_notifications",
+            "enable_stream_push_notifications",
+            "enter_sends",
+            "fluid_layout_width",
+            "hide_ai_features",
+            "high_contrast_mode",
+            "id",
+            "left_side_userlist",
+            "message_content_in_email_notifications",
+            "notification_sound",
+            "pm_content_in_desktop_notifications",
+            "presence_enabled",
+            "realm_name_in_email_notifications_policy",
+            "receives_typing_notifications",
+            "resolved_topic_notice_auto_read_policy",
+            "send_private_typing_notifications",
+            "send_read_receipts",
+            "send_stream_typing_notifications",
+            "starred_message_counts",
+            "translate_emoticons",
+            "twenty_four_hour_time",
+            "user_list_style",
+            "web_animate_image_previews",
+            "web_channel_default_view",
+            "web_escape_navigates_to_home_view",
+            "web_font_size_px",
+            "web_home_view",
+            "web_inbox_show_channel_folders",
+            "web_left_sidebar_show_channel_folders",
+            "web_left_sidebar_unreads_count_summary",
+            "web_line_height_percent",
+            "web_mark_read_on_scroll_policy",
+            "web_navigate_to_sent_message",
+            "web_stream_unreads_count_display_policy",
+            "web_suggest_update_timezone",
+            "wildcard_mentions_notify"
+        ],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  },
-  "zerver_recipient": {
-    "include": [
-      "id",
-      "type",
-      "type_id"
-    ],
-    "rename": {},
-    "timestamps": []
-  },
-  "zerver_stream": {
-    "include": [
-      "date_created",
-      "deactivated",
-      "default_push_notifications",
-      "description",
-      "first_message_id",
-      "history_public_to_subscribers",
-      "icon_key",
-      "id",
-      "invite_only",
-      "is_recently_active",
-      "is_web_public",
-      "message_retention_days",
-      "name",
-      "rendered_description",
-      "subscriber_count",
-      "topics_policy"
-    ],
-    "rename": {
-      "can_add_subscribers_group_id": "can_add_subscribers_group",
-      "can_administer_channel_group_id": "can_administer_channel_group",
-      "can_create_topic_group_id": "can_create_topic_group",
-      "can_delete_any_message_group_id": "can_delete_any_message_group",
-      "can_delete_own_message_group_id": "can_delete_own_message_group",
-      "can_move_messages_out_of_channel_group_id": "can_move_messages_out_of_channel_group",
-      "can_move_messages_within_channel_group_id": "can_move_messages_within_channel_group",
-      "can_remove_subscribers_group_id": "can_remove_subscribers_group",
-      "can_resolve_topics_group_id": "can_resolve_topics_group",
-      "can_send_message_group_id": "can_send_message_group",
-      "can_subscribe_group_id": "can_subscribe_group",
-      "creator_id": "creator",
-      "folder_id": "folder",
-      "realm_id": "realm",
-      "recipient_id": "recipient"
+    "zerver_recipient": {
+        "include": ["id", "type", "type_id"],
+        "rename": {},
+        "timestamps": []
     },
-    "timestamps": [
-      "date_created"
-    ]
-  },
-  "zerver_usergroup": {
-    "include": [
-      "id"
-    ],
-    "rename": {
-      "realm_id": "realm"
+    "zerver_stream": {
+        "include": [
+            "date_created",
+            "deactivated",
+            "default_push_notifications",
+            "description",
+            "first_message_id",
+            "history_public_to_subscribers",
+            "icon_key",
+            "id",
+            "invite_only",
+            "is_recently_active",
+            "is_web_public",
+            "message_retention_days",
+            "name",
+            "rendered_description",
+            "subscriber_count",
+            "topics_policy"
+        ],
+        "rename": {
+            "can_add_subscribers_group_id": "can_add_subscribers_group",
+            "can_administer_channel_group_id": "can_administer_channel_group",
+            "can_create_topic_group_id": "can_create_topic_group",
+            "can_delete_any_message_group_id": "can_delete_any_message_group",
+            "can_delete_own_message_group_id": "can_delete_own_message_group",
+            "can_move_messages_out_of_channel_group_id": "can_move_messages_out_of_channel_group",
+            "can_move_messages_within_channel_group_id": "can_move_messages_within_channel_group",
+            "can_remove_subscribers_group_id": "can_remove_subscribers_group",
+            "can_resolve_topics_group_id": "can_resolve_topics_group",
+            "can_send_message_group_id": "can_send_message_group",
+            "can_subscribe_group_id": "can_subscribe_group",
+            "creator_id": "creator",
+            "folder_id": "folder",
+            "realm_id": "realm",
+            "recipient_id": "recipient"
+        },
+        "timestamps": ["date_created"]
     },
-    "timestamps": []
-  },
-  "zerver_usergroupmembership": {
-    "include": [
-      "id"
-    ],
-    "rename": {
-      "user_group_id": "user_group",
-      "user_profile_id": "user_profile"
+    "zerver_usergroup": {
+        "include": ["id"],
+        "rename": {
+            "realm_id": "realm"
+        },
+        "timestamps": []
     },
-    "timestamps": []
-  }
+    "zerver_usergroupmembership": {
+        "include": ["id"],
+        "rename": {
+            "user_group_id": "user_group",
+            "user_profile_id": "user_profile"
+        },
+        "timestamps": []
+    }
 }

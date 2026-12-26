@@ -290,8 +290,7 @@
             "enable_login_emails": true,
             "translate_emoticons": false,
             "enable_digest_emails": true,
-            "third_party_api_state": {
-            },
+            "third_party_api_state": {},
             "twenty_four_hour_time": false,
             "can_change_user_emails": false,
             "last_active_message_id": null,
@@ -433,8 +432,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -448,8 +446,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -463,8 +460,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -478,8 +474,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -493,8 +488,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -508,8 +502,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -523,8 +516,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -538,8 +530,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 701,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": null,
@@ -554,9 +545,7 @@
             "backfilled": false,
             "event_type": 705,
             "extra_data": {
-                "subgroup_ids": [
-                    10
-                ]
+                "subgroup_ids": [10]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -572,9 +561,7 @@
             "backfilled": false,
             "event_type": 707,
             "extra_data": {
-                "supergroup_ids": [
-                    11
-                ]
+                "supergroup_ids": [11]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -590,9 +577,7 @@
             "backfilled": false,
             "event_type": 705,
             "extra_data": {
-                "subgroup_ids": [
-                    11
-                ]
+                "subgroup_ids": [11]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -608,9 +593,7 @@
             "backfilled": false,
             "event_type": 707,
             "extra_data": {
-                "supergroup_ids": [
-                    12
-                ]
+                "supergroup_ids": [12]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -626,9 +609,7 @@
             "backfilled": false,
             "event_type": 705,
             "extra_data": {
-                "subgroup_ids": [
-                    12
-                ]
+                "subgroup_ids": [12]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -644,9 +625,7 @@
             "backfilled": false,
             "event_type": 707,
             "extra_data": {
-                "supergroup_ids": [
-                    13
-                ]
+                "supergroup_ids": [13]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -662,9 +641,7 @@
             "backfilled": false,
             "event_type": 705,
             "extra_data": {
-                "subgroup_ids": [
-                    13
-                ]
+                "subgroup_ids": [13]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -680,9 +657,7 @@
             "backfilled": false,
             "event_type": 707,
             "extra_data": {
-                "supergroup_ids": [
-                    14
-                ]
+                "supergroup_ids": [14]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -698,9 +673,7 @@
             "backfilled": false,
             "event_type": 705,
             "extra_data": {
-                "subgroup_ids": [
-                    14
-                ]
+                "subgroup_ids": [14]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -716,9 +689,7 @@
             "backfilled": false,
             "event_type": 707,
             "extra_data": {
-                "supergroup_ids": [
-                    15
-                ]
+                "supergroup_ids": [15]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -734,9 +705,7 @@
             "backfilled": false,
             "event_type": 705,
             "extra_data": {
-                "subgroup_ids": [
-                    15
-                ]
+                "subgroup_ids": [15]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -752,9 +721,7 @@
             "backfilled": false,
             "event_type": 707,
             "extra_data": {
-                "supergroup_ids": [
-                    16
-                ]
+                "supergroup_ids": [16]
             },
             "acting_user_id": null,
             "modified_user_id": null,
@@ -769,8 +736,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 601,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": 1,
@@ -784,8 +750,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 601,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": 2,
@@ -799,8 +764,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 601,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": null,
             "modified_stream_id": 3,
@@ -841,8 +805,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 703,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": 8,
             "modified_user_id": 8,
             "modified_stream_id": null,
@@ -856,8 +819,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 301,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": 8,
             "modified_stream_id": 1,
@@ -871,8 +833,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 301,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": 8,
             "modified_stream_id": 2,
@@ -886,8 +847,7 @@
             "scrubbed": false,
             "backfilled": false,
             "event_type": 301,
-            "extra_data": {
-            },
+            "extra_data": {},
             "acting_user_id": null,
             "modified_user_id": 8,
             "modified_stream_id": 3,

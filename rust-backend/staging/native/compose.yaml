@@ -33,7 +33,17 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "zulip"]
+      test:
+        [
+          "CMD",
+          "pg_isready",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "postgres",
+          "-d",
+          "zulip",
+        ]
       interval: 2s
       timeout: 1s
       retries: 20
@@ -87,7 +97,16 @@ services:
       gateway:
         condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "2", "http://127.0.0.1:9997/health/rust-alert-words"]
+      test:
+        [
+          "CMD",
+          "curl",
+          "--fail",
+          "--silent",
+          "--max-time",
+          "2",
+          "http://127.0.0.1:9997/health/rust-alert-words",
+        ]
       interval: 2s
       timeout: 3s
       retries: 10
