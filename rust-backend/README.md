@@ -3907,6 +3907,24 @@ outcome is uncertain, the utility reports the path of the retained files.
 Accounts receive new API keys and start with unusable passwords. Use a
 trusted archive from a Zulip installation you control.
 
+For a destination using S3, provide its uploads bucket, avatars bucket and
+avatar salt. Apply the same S3 environment settings as for
+`export-public-content-s3`. The credentials need permission to check whether
+keys exist, upload objects and delete objects created by a rejected import.
+Allow version-specific deletes in versioned buckets. The endpoint must support
+conditional writes and deletes when other processes can access the destination
+object keys. The tool stages files in `TMPDIR`.
+
+```sh
+PGDATABASE=zulip zulip-db import-public-realm-s3 imported example-export \
+    example-uploads example-avatars /path/to/avatar-salt
+```
+
+The importer uploads media under the reserved organization ID and checks for
+existing objects before writing. If PostgreSQL rejects the transaction, the
+importer removes the objects it created. If PostgreSQL disconnects before the
+commit result is known, the tool retains the objects and prints their prefixes.
+
 ### Set a local account password
 
 Use the account's delivery email and the organization subdomain. Pass an

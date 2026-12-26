@@ -23,6 +23,11 @@ pub(super) struct Download {
     pub(super) headers: BTreeMap<String, String>,
 }
 
+pub(super) enum Created {
+    Version(String),
+    Etag(String),
+}
+
 impl Download {
     pub(super) fn len(&self) -> Result<u64> {
         Ok(self.body.as_file().metadata()?.len())
@@ -166,25 +171,16 @@ impl Bucket {
     ) -> Result<Option<Download>> {
         let headers = NamedTempFile::new()?;
         let body = staging.map_or_else(NamedTempFile::new, NamedTempFile::new_in)?;
-        let status = self.request(key, &headers, &body, &[], None)?;
+        let status = self.request("GET", &self.object_url(key)?, &headers, &body, &[], None)?;
         if status == 404 || (status == 403 && try_fallback) {
             return Ok(None);
         }
         if status != 200 {
             return Err(format!("S3 could not read {key:?} (HTTP {status})").into());
         }
-        let mut fields = BTreeMap::new();
-        for line in BufReader::new(headers.reopen()?).lines() {
-            let line = line?;
-            if line.starts_with("HTTP/") {
-                fields.clear();
-            } else if let Some((name, value)) = line.split_once(':') {
-                fields.insert(name.to_ascii_lowercase(), value.trim().to_owned());
-            }
-        }
         Ok(Some(Download {
             body,
-            headers: fields,
+            headers: response_fields(&headers)?,
         }))
     }
 
@@ -196,21 +192,85 @@ impl Bucket {
         let mut metadata = source.metadata.clone();
         metadata.push("Content-Type: image/png".into());
         metadata.push("Cache-Control: public, max-age=31536000, immutable".into());
-        let status = self.request(key, &headers, &body, &metadata, Some(&upload))?;
+        let status = self.request(
+            "PUT",
+            &self.object_url(key)?,
+            &headers,
+            &body,
+            &metadata,
+            Some(upload.path()),
+        )?;
         if !(200..300).contains(&status) {
             return Err(format!("S3 could not write {key:?} (HTTP {status})").into());
         }
         Ok(())
     }
 
-    fn request(
-        &self,
-        key: &str,
-        response_headers: &NamedTempFile,
-        body: &NamedTempFile,
-        request_headers: &[String],
-        upload: Option<&NamedTempFile>,
-    ) -> Result<u16> {
+    pub(super) fn create(&self, key: &str, source: &Path, metadata: &[String]) -> Result<Created> {
+        let url = self.object_url(key)?;
+        if self.head(key, &url)?.is_some() {
+            return Err(format!("S3 object {key:?} already exists").into());
+        }
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        let mut metadata = metadata.to_vec();
+        metadata.push("If-None-Match: *".into());
+        let status = self
+            .request("PUT", &url, &headers, &body, &metadata, Some(source))
+            .map_err(|error| format!("S3 could not confirm creation of {key:?}: {error}"))?;
+        if !(200..300).contains(&status) {
+            return Err(format!("S3 could not create {key:?} (HTTP {status})").into());
+        }
+        let mut fields = response_fields(&headers)?;
+        if let Some(version) = fields
+            .remove("x-amz-version-id")
+            .filter(|version| version != "null")
+        {
+            return Ok(Created::Version(version));
+        }
+        fields
+            .remove("etag")
+            .map(Created::Etag)
+            .ok_or_else(|| format!("S3 object {key:?} was created without an ETag").into())
+    }
+
+    pub(super) fn remove(&self, key: &str, created: &Created) -> Result<()> {
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        let mut url = self.object_url(key)?;
+        let mut conditions = Vec::new();
+        match created {
+            Created::Version(version) => {
+                url.query_pairs_mut().append_pair("versionId", version);
+            }
+            Created::Etag(etag) => {
+                let Some(fields) = self.head(key, &url)? else {
+                    return Ok(());
+                };
+                if fields.get("etag") != Some(etag) {
+                    return Err(format!("S3 object {key:?} has changed since import").into());
+                }
+                conditions.push(format!("If-Match: {etag}"));
+            }
+        }
+        let status = self.request("DELETE", &url, &headers, &body, &conditions, None)?;
+        if !(200..300).contains(&status) && status != 404 {
+            return Err(format!("S3 could not remove {key:?} (HTTP {status})").into());
+        }
+        Ok(())
+    }
+
+    fn head(&self, key: &str, url: &Url) -> Result<Option<BTreeMap<String, String>>> {
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        match self.request("HEAD", url, &headers, &body, &[], None)? {
+            200 => Ok(Some(response_fields(&headers)?)),
+            404 => Ok(None),
+            status => Err(format!("S3 could not inspect {key:?} (HTTP {status})").into()),
+        }
+    }
+
+    fn object_url(&self, key: &str) -> Result<Url> {
         let mut url = self.endpoint.clone();
         {
             let mut path = url
@@ -222,6 +282,18 @@ impl Bucket {
                 path.push(component);
             }
         }
+        Ok(url)
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        url: &Url,
+        response_headers: &NamedTempFile,
+        body: &NamedTempFile,
+        request_headers: &[String],
+        upload: Option<&Path>,
+    ) -> Result<u16> {
         // Keep credentials and session tokens off the command line.
         let mut config = tempfile::tempfile()?;
         write_option(
@@ -248,6 +320,8 @@ impl Bucket {
             "--silent",
             "--show-error",
             "--globoff",
+            "--request",
+            method,
             "--proto",
             "=https,http",
             "--connect-timeout",
@@ -268,12 +342,28 @@ impl Bucket {
         .stdin(config)
         .stderr(Stdio::inherit());
         if let Some(upload) = upload {
-            curl.arg("--upload-file").arg(upload.path());
+            curl.arg("--upload-file").arg(upload);
+        }
+        if method == "HEAD" {
+            curl.arg("--head");
         }
         let output = curl.output()?;
         check_status(curl.get_program(), output.status)?;
         Ok(str::from_utf8(&output.stdout)?.parse()?)
     }
+}
+
+fn response_fields(headers: &NamedTempFile) -> Result<BTreeMap<String, String>> {
+    let mut fields = BTreeMap::new();
+    for line in BufReader::new(headers.reopen()?).lines() {
+        let line = line?;
+        if line.starts_with("HTTP/") {
+            fields.clear();
+        } else if let Some((name, value)) = line.split_once(':') {
+            fields.insert(name.to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+    Ok(fields)
 }
 
 fn env_value(names: &[&str]) -> Option<String> {

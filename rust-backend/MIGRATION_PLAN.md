@@ -280,9 +280,10 @@ route families.
   configured buckets.
   [The public organization importer](README.md#import-a-public-organization-archive)
   restores public data, local message attachments, avatars, custom emoji and
-  organization icons into an initialized server. An archive exported from S3
-  can be imported into local storage. Importing into object storage and
-  consent-based and full exports and imports still need native implementations.
+  organization icons into an initialized server. Public archives can be
+  restored to local storage or written to configured S3 buckets with remapped
+  organization and profile IDs. Consent-based and full exports and imports
+  still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior

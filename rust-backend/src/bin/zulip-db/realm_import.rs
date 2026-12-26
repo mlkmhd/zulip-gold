@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::{env, ffi::OsStr};
@@ -6,8 +6,12 @@ use std::{env, ffi::OsStr};
 use serde_json::{Map, Value};
 
 use super::{
-    Result, check_status, import_directory::ImportDirectory, import_media::Media,
-    import_uploads::Uploads, realm, run_sql_file, write_copy_line,
+    Result, check_status,
+    import_directory::ImportDirectory,
+    import_media::{Media, allocate_users},
+    import_s3,
+    import_uploads::Uploads,
+    realm, run_sql_file, write_copy_line,
 };
 
 const IMPORT_SQL: &[u8] = include_bytes!("../../../sql/import_public_realm.sql");
@@ -33,8 +37,7 @@ pub(super) fn import(
     database: &str,
     subdomain: &str,
     directory: &Path,
-    files: Option<&Path>,
-    avatar_destination: Option<(&Path, &Path)>,
+    destination: Location<'_>,
 ) -> Result<()> {
     if subdomain.len() < 3
         || subdomain.len() > 40
@@ -53,6 +56,22 @@ pub(super) fn import(
         return Err("Expected a Zulip organization archive".into());
     }
     let data = read_realm_tables(directory)?;
+    let target;
+    let (files, avatar_destination, s3) = match destination {
+        Location::Local { files, avatars } => (files, avatars, None),
+        Location::S3 {
+            uploads,
+            avatars,
+            salt,
+        } => {
+            target = import_s3::Target::new(uploads, avatars)?;
+            (
+                Some(target.uploads_root.as_path()),
+                Some((target.avatars_root.as_path(), salt)),
+                Some((&target, salt)),
+            )
+        }
+    };
     let mut realm_id = None;
     let uploads = Uploads::stage(database, directory, report.realm_id, files, &mut realm_id)?;
     let media = Media::stage(
@@ -63,6 +82,25 @@ pub(super) fn import(
         &mut realm_id,
         avatar_destination,
     )?;
+    let system_realm =
+        env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
+    let mut profile_ids = media
+        .as_ref()
+        .map(|media| media.user_ids.clone())
+        .unwrap_or_default();
+    if s3.is_some() && realm_id.is_some() {
+        let mut missing = BTreeSet::new();
+        let users = data["zerver_userprofile"]
+            .as_array()
+            .ok_or("Missing exported profiles")?;
+        for user in users {
+            let id = import_s3::profile_id(&user["id"])?;
+            if !profile_ids.contains_key(&id) {
+                missing.insert(id);
+            }
+        }
+        profile_ids.extend(allocate_users(database, &missing)?);
+    }
 
     let mut sql = tempfile::tempfile()?;
     {
@@ -74,8 +112,6 @@ COPY pg_temp.zulip_import_settings FROM STDIN;
 ",
         )?;
         write_copy_line(&mut writer, "subdomain", subdomain)?;
-        let system_realm =
-            env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
         write_copy_line(&mut writer, "system_realm", &system_realm)?;
         if let Some(realm_id) = realm_id {
             write_copy_line(&mut writer, "reserved_realm_id", &realm_id.to_string())?;
@@ -86,10 +122,8 @@ CREATE TEMP TABLE zulip_import_avatar_ids (old_id bigint PRIMARY KEY, new_id big
 COPY pg_temp.zulip_import_avatar_ids FROM STDIN;
 ",
         )?;
-        if let Some(media) = &media {
-            for (old, new) in &media.user_ids {
-                writeln!(writer, "{old}\t{new}")?;
-            }
+        for (old, new) in &profile_ids {
+            writeln!(writer, "{old}\t{new}")?;
         }
         writer.write_all(
             b"\\.
@@ -97,12 +131,12 @@ CREATE TEMP TABLE zulip_import_rows (name text NOT NULL, data jsonb NOT NULL) ON
 COPY pg_temp.zulip_import_rows FROM STDIN;
 ",
         )?;
-        for (table, rows) in data {
+        for (table, rows) in &data {
             let Value::Array(rows) = rows else {
                 return Err(format!("Expected {table} records").into());
             };
             for row in rows {
-                write_copy_line(&mut writer, &table, &serde_json::to_string(&row)?)?;
+                write_copy_line(&mut writer, table, &serde_json::to_string(row)?)?;
             }
         }
         copy_tables(&mut writer, &directory.join("analytics.json"))?;
@@ -126,6 +160,26 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
         writer.flush()?;
     }
     sql.rewind()?;
+    if let Some((target, salt)) = s3
+        && let Some(realm_id) = realm_id
+    {
+        let context =
+            import_s3::Context::new(database, &system_realm, realm_id, &data, &profile_ids)?;
+        let publication = target.publish(&context, uploads.as_ref(), media.as_ref(), salt)?;
+        let status = run_sql_file(database, sql);
+        match &status {
+            Ok(status) if status.success() => (),
+            Ok(status) if status.code() == Some(3) => publication.remove()?,
+            _ => {
+                return Err(format!(
+                    "Import outcome could not be verified. Files are held in {}",
+                    target.descriptions(realm_id),
+                )
+                .into());
+            }
+        }
+        return check_status(OsStr::new("psql"), status?);
+    }
     let mut published = Vec::new();
     for storage in uploads
         .iter()
@@ -160,6 +214,18 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
         }
     }
     check_status(OsStr::new("psql"), status?)
+}
+
+pub(super) enum Location<'a> {
+    Local {
+        files: Option<&'a Path>,
+        avatars: Option<(&'a Path, &'a Path)>,
+    },
+    S3 {
+        uploads: &'a str,
+        avatars: &'a str,
+        salt: &'a Path,
+    },
 }
 
 fn remove_published(directories: &[&ImportDirectory]) -> Result<()> {

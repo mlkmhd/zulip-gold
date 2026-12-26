@@ -108,7 +108,7 @@ impl Media {
             .ok_or("Provide LOCAL_AVATARS_DIR and AVATAR_SALT_FILE to import organization media")?;
         let realm_id = reserve_realm_id(database, realm_id)?;
         let storage = ImportDirectory::new(root, realm_id)?;
-        let user_ids = allocate_users(database, &users)?;
+        let user_ids = allocate_users(database, &users.keys().copied().collect())?;
         if !users.is_empty() || !avatars.is_empty() {
             let salt = read_salt(salt_file)?;
             let source = local_files::open_root(&directory.join("avatars"))?;
@@ -276,7 +276,7 @@ fn relative_file(record: &Record, source_realm: i32) -> Result<&str> {
     Ok(path)
 }
 
-fn allocate_users(database: &str, users: &BTreeMap<i32, i16>) -> Result<BTreeMap<i32, i32>> {
+pub(super) fn allocate_users(database: &str, users: &BTreeSet<i32>) -> Result<BTreeMap<i32, i32>> {
     if users.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -290,7 +290,7 @@ fn allocate_users(database: &str, users: &BTreeMap<i32, i16>) -> Result<BTreeMap
     if ids.len() != users.len() {
         return Err("PostgreSQL did not reserve the requested profile IDs".into());
     }
-    Ok(users.keys().copied().zip(ids).collect())
+    Ok(users.iter().copied().zip(ids).collect())
 }
 
 fn render_image(source: &Path, target: &Path, shape: Shape) -> Result<()> {

@@ -22,6 +22,8 @@ mod first_realm;
 mod import_directory;
 #[path = "zulip-db/import_media.rs"]
 mod import_media;
+#[path = "zulip-db/import_s3.rs"]
+mod import_s3;
 #[path = "zulip-db/import_uploads.rs"]
 mod import_uploads;
 #[path = "zulip-db/initialize.rs"]
@@ -79,6 +81,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
+  PGDATABASE=NAME zulip-db import-public-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
   PGDATABASE=NAME zulip-db upgrade-s3 AVATAR_BUCKET
@@ -435,10 +438,32 @@ fn main() -> Result<()> {
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 Path::new(directory),
-                options.first().map(Path::new),
-                match options {
-                    [_, avatars, salt] => Some((Path::new(avatars), Path::new(salt))),
-                    _ => None,
+                realm_import::Location::Local {
+                    files: options.first().map(Path::new),
+                    avatars: match options {
+                        [_, avatars, salt] => Some((Path::new(avatars), Path::new(salt))),
+                        _ => None,
+                    },
+                },
+            )
+        }
+        [action, subdomain, directory, uploads, avatars, salt]
+            if action == "import-public-realm-s3" =>
+        {
+            realm_import::import(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Path::new(directory),
+                realm_import::Location::S3 {
+                    uploads: uploads
+                        .to_str()
+                        .ok_or("Expected a UTF-8 uploads bucket name")?,
+                    avatars: avatars
+                        .to_str()
+                        .ok_or("Expected a UTF-8 avatars bucket name")?,
+                    salt: Path::new(salt),
                 },
             )
         }
