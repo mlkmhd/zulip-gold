@@ -97,6 +97,9 @@ pub mod account_identity;
 #[cfg(any(feature = "http", feature = "database-admin"))]
 pub mod avatar_storage;
 
+#[cfg(any(feature = "http", feature = "database-admin"))]
+pub mod local_image_resize;
+
 #[cfg(feature = "event-http")]
 pub mod event_http;
 

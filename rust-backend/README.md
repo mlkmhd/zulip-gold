@@ -3865,15 +3865,26 @@ so the service can read the restored files.
 PGDATABASE=zulip zulip-db import-public-realm imported example-export /path/to/uploads/files
 ```
 
+For uploaded avatars, custom emoji, icons and logos, also pass the local
+avatars directory and a file with the destination installation's exact avatar
+salt. Install libvips 42 to generate the medium avatar and animated emoji still
+images when importing those assets.
+
+```sh
+PGDATABASE=zulip zulip-db import-public-realm imported example-export \
+    /path/to/uploads/files /path/to/uploads/avatars /path/to/avatar-salt
+```
+
 The importer checks migration compatibility, assigns new database IDs and
 commits the organization and its public content in one transaction. It
 copies attachment files into a new organization directory and updates links
-in message text, rendered HTML and edit history. A rejected transaction removes
-the new directory. If the database connection fails and the transaction's
+in message text, rendered HTML and edit history. Avatar paths use the
+destination user IDs and salt. Cross-realm bot avatars use the destination
+server's system accounts. A rejected transaction removes the newly published
+directories. If the database connection fails and the transaction's
 outcome is uncertain, the utility reports the path of the retained files.
 Accounts receive new API keys and start with unusable passwords. Use a
-trusted archive from a Zulip installation you control. Imported archives
-must have empty avatar, emoji image, and organization icon records.
+trusted archive from a Zulip installation you control.
 
 ## Upgrade a database from zerver migration 0803
 

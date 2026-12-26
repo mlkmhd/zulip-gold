@@ -916,6 +916,109 @@ SQL
     fi
     test ! -e "$scratch/linked-public-realm.tar.gz"
 
+    rm "$scratch/avatar-source/21/realm/link.png"
+    base64 -d >"$scratch/avatar-source/21/$owner_hash.original" <<'PNG'
+iVBORw0KGgoAAAANSUhEUgAAABAAAAAQAQMAAAAlPW0iAAAAA1BMVEUAAP+KeNJXAAAADElEQVQI
+12NgIA0AAAAwAAHHqoWOAAAAAElFTkSuQmCC
+PNG
+    cp "$scratch/avatar-source/21/$owner_hash.original" "$scratch/avatar-source/21/$owner_hash.png"
+    cp "$scratch/avatar-source/21/$owner_hash.png" "$scratch/avatar-source/21/realm/icon.png"
+    printf '%s' 'destination-avatar-salt' >"$scratch/import-media-salt"
+    export PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test
+    mkdir -p "$scratch/empty-uploads/21/fixture"
+    cp "$scratch/import-upload-source/21/fixture/example.txt" "$scratch/empty-uploads/21/fixture/example.txt"
+    psql -X -v ON_ERROR_STOP=1 <<'SQL'
+SET search_path = pg_catalog, zulip;
+UPDATE zulip.zerver_realm SET icon_source = 'U' WHERE id = 21;
+UPDATE zulip.zerver_message
+SET rendered_content = '<img src="/user_avatars/21/emoji/images/fixture-media.png">',
+    has_attachment = true
+WHERE realm_id = 21 AND content = 'Native visible message';
+INSERT INTO zulip.zerver_reaction (emoji_code, emoji_name, reaction_type, user_profile_id, message_id)
+SELECT e.id::text, e.name, 'realm_emoji', e.author_id, m.id
+FROM zulip.zerver_realmemoji AS e JOIN zulip.zerver_message AS m ON m.realm_id = e.realm_id
+WHERE e.name = 'media-fixture' AND m.content = 'Native visible message';
+WITH attachment AS (
+    INSERT INTO zulip.zerver_attachment
+        (file_name, path_id, create_time, size, content_type, is_realm_public, is_web_public, owner_id, realm_id)
+    VALUES ('example.txt', '21/fixture/example.txt', now(), 19, 'text/plain', true, false, 61, 21)
+    RETURNING id
+)
+INSERT INTO zulip.zerver_attachment_messages (attachment_id, message_id)
+SELECT a.id, m.id FROM attachment AS a CROSS JOIN zulip.zerver_message AS m
+WHERE m.realm_id = 21 AND m.content = 'Native visible message';
+SQL
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        base64 -d >"$scratch/avatar-source/21/emoji/images/animated.gif" <<'GIF'
+R0lGODlhDAAMAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAADAAMAAAC
+CoSPqcvtD6OclBUAIfkEAAwAAAAsAAAAAAwADACAAAD/AAAAAgqEj6nL7Q+jnJQVADs=
+GIF
+        cp "$scratch/avatar-source/21/emoji/images/animated.gif" \
+            "$scratch/avatar-source/21/emoji/images/animated.gif.original"
+        psql -X -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO zulip.zerver_realmemoji (name, file_name, is_animated, deactivated, author_id, realm_id)
+VALUES ('animated', 'animated.gif', true, false, 61, 21);
+SQL
+    fi
+    "$zulip_db" export-public-realm '' "$scratch/empty-uploads" "$scratch/avatar-source" \
+        "$scratch/avatar-salt" "$scratch/import-media.tar.gz"
+    "$zulip_db" unpack-realm "$scratch/import-media.tar.gz" "$scratch/import-media"
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" != 1 ]; then
+        # A supplied medium variant can be imported without libvips.
+        medium="$scratch/import-media/avatars/21/$owner_hash-medium.png"
+        cp "$scratch/avatar-source/21/$owner_hash.png" "$medium"
+        psql -XAt -v ON_ERROR_STOP=1 -v records="$scratch/import-media/avatars/records.json" \
+            -v path="21/$owner_hash-medium.png" -v size="$(stat -c %s "$medium")" <<'SQL' >"$scratch/avatars-with-medium.json"
+SELECT pg_read_file(:'records')::jsonb || jsonb_build_array(jsonb_build_object(
+    'realm_id', 21, 'user_profile_id', 61, 'avatar_version', 7, 'path', :'path', 'size', :'size'::integer
+));
+SQL
+        mv "$scratch/avatars-with-medium.json" "$scratch/import-media/avatars/records.json"
+    fi
+    mkdir "$scratch/restored-media" "$scratch/restored-files"
+    "$zulip_db" import-public-realm media-imported "$scratch/import-media" "$scratch/restored-files" \
+        "$scratch/restored-media" "$scratch/import-media-salt"
+    read -r restored_id restored_hash restored_attachment < <(psql -XAt -F ' ' -v ON_ERROR_STOP=1 <<'SQL'
+SELECT r.id,
+    left(encode(sha256(convert_to(u.id || ':7:destination-avatar-salt', 'UTF8')), 'hex'), 40), a.path_id
+FROM zulip.zerver_realm AS r
+JOIN zulip.zerver_userprofile AS u ON u.realm_id = r.id
+JOIN zulip.zerver_realmemoji AS e ON e.realm_id = r.id AND e.author_id = u.id
+JOIN zulip.zerver_message AS m ON m.realm_id = r.id
+JOIN zulip.zerver_reaction AS reaction ON reaction.message_id = m.id AND reaction.emoji_code = e.id::text
+JOIN zulip.zerver_attachment_messages AS link ON link.message_id = m.id
+JOIN zulip.zerver_attachment AS a ON a.id = link.attachment_id AND a.realm_id = r.id
+WHERE r.string_id = 'media-imported' AND r.icon_source = 'U' AND u.id <> 61
+    AND u.avatar_source = 'U' AND u.avatar_version = 7 AND e.name = 'media-fixture'
+    AND m.rendered_content = '<img src="/user_avatars/' || r.id || '/emoji/images/fixture-media.png">';
+SQL
+)
+    test "$restored_hash" != "$owner_hash"
+    restored="$scratch/restored-media/$restored_id"
+    for suffix in .original .png; do
+        cmp "$scratch/avatar-source/21/$owner_hash$suffix" "$restored/$restored_hash$suffix"
+    done
+    cmp "$scratch/avatar-source/21/realm/icon.png" "$restored/realm/icon.png"
+    cmp "$scratch/avatar-source/21/emoji/images/fixture-media.png" "$restored/emoji/images/fixture-media.png"
+    cmp "$scratch/empty-uploads/21/fixture/example.txt" "$scratch/restored-files/$restored_attachment"
+    test ! -e "$restored/$bot_hash.original"
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        # PNG stores width and height in network byte order in its IHDR chunk.
+        test "$(od -An -tx1 -j16 -N8 "$restored/$restored_hash-medium.png" | tr -d ' \n')" = 000001f4000001f4
+        test "$(od -An -tx1 -j16 -N8 "$restored/emoji/images/still/animated.png" | tr -d ' \n')" = 0000000c0000000c
+        cmp "$scratch/avatar-source/21/emoji/images/animated.gif" "$restored/emoji/images/animated.gif"
+    else
+        cmp "$medium" "$restored/$restored_hash-medium.png"
+    fi
+    if "$zulip_db" import-public-realm media-imported "$scratch/import-media" "$scratch/restored-files" \
+        "$scratch/restored-media" "$scratch/import-media-salt"; then
+        echo "Expected a conflicting media import to roll back" >&2
+        exit 1
+    fi
+    test "$(find "$scratch/restored-media" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+    test "$(find "$scratch/restored-files" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+    unset PGDATABASE ZULIP_SYSTEM_BOT_REALM
+
     createdb --template=second_server upgrade_0803
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \
         -f "$(dirname "$0")/seed_native_upgrade_0803.sql"

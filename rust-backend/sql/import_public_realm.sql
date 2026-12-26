@@ -86,6 +86,8 @@ DECLARE
     column_names text;
     row_id bigint;
     realm_id_new integer;
+    old_avatar_urls text;
+    new_avatar_urls text;
     subdomain text;
     system_realm text;
     group_ids jsonb;
@@ -120,6 +122,14 @@ BEGIN
             INSERT INTO pg_temp.zulip_import_ids
             SELECT table_name, (data->>'id')::bigint, reserved_realm_id
             FROM pg_temp.zulip_import_rows WHERE name = table_name;
+        ELSIF table_name = 'zerver_userprofile' THEN
+            INSERT INTO pg_temp.zulip_import_ids
+            SELECT table_name, (source_profile.data->>'id')::bigint,
+                coalesce(avatar.new_id, nextval(pg_get_serial_sequence('zulip.zerver_userprofile', 'id')))
+            FROM pg_temp.zulip_import_rows AS source_profile
+            LEFT JOIN pg_temp.zulip_import_avatar_ids AS avatar ON avatar.old_id = (source_profile.data->>'id')::bigint
+            WHERE source_profile.name = table_name
+            ORDER BY (source_profile.data->>'id')::bigint;
         ELSIF table_name = 'zerver_namedusergroup' THEN
             INSERT INTO pg_temp.zulip_import_ids
             SELECT table_name, (data->>'id')::bigint,
@@ -154,6 +164,9 @@ BEGIN
     WHERE source_bot.name = 'zerver_userprofile_crossrealm';
 
     SELECT new_id INTO STRICT realm_id_new FROM pg_temp.zulip_import_ids WHERE name = 'zerver_realm';
+    SELECT '/user_avatars/' || old_id || '/', '/user_avatars/' || new_id || '/'
+    INTO STRICT old_avatar_urls, new_avatar_urls
+    FROM pg_temp.zulip_import_ids WHERE name = 'zerver_realm';
 
     INSERT INTO pg_temp.zulip_import_attachment_links
     SELECT (a.data->>'id')::bigint, archived_message.id::bigint, a.data->>'source_path_id', a.data->>'path_id'
@@ -188,9 +201,6 @@ BEGIN
             row_id := pg_temp.import_identifier(table_name, (source->>'id')::bigint);
             CASE table_name
                 WHEN 'zerver_realm' THEN
-                    IF 'U' IN (source->>'icon_source', source->>'logo_source', source->>'night_logo_source') THEN
-                        RAISE EXCEPTION 'Import of uploaded organization icons or logos is unavailable';
-                    END IF;
                     source := source || jsonb_build_object(
                         'string_id', subdomain, 'uuid', gen_random_uuid(),
                         'uuid_owner_secret', 'zuliprealm_' || replace(gen_random_uuid()::text, '-', ''),
@@ -205,9 +215,6 @@ BEGIN
                 WHEN 'zerver_stream' THEN
                     source := source || jsonb_build_object('first_message_id', NULL, 'subscriber_count', 0);
                 WHEN 'zerver_userprofile' THEN
-                    IF source->>'avatar_source' = 'U' THEN
-                        RAISE EXCEPTION 'Import of uploaded avatars is unavailable';
-                    END IF;
                     source := source || jsonb_build_object(
                         'uuid', gen_random_uuid(), 'api_key', replace(gen_random_uuid()::text, '-', ''),
                         'password', '!' || gen_random_uuid()::text, 'last_login', NULL,
@@ -236,6 +243,11 @@ BEGIN
                         SELECT FROM pg_temp.zulip_import_attachment_links AS l
                         WHERE l.message_id = (source->>'id')::bigint
                     ));
+                    IF source->>'rendered_content' IS NOT NULL THEN
+                        source := jsonb_set(source, '{rendered_content}', to_jsonb(replace(
+                            source->>'rendered_content', old_avatar_urls || 'emoji/', new_avatar_urls || 'emoji/'
+                        )));
+                    END IF;
                     FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_attachment_links AS l
                         WHERE l.message_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
                     LOOP
@@ -255,6 +267,11 @@ BEGIN
                                     pg_temp.import_identifier('zerver_userprofile', (edit->>'user_id')::bigint)
                                 ));
                             END IF;
+                            IF edit->>'prev_rendered_content' IS NOT NULL THEN
+                                edit := jsonb_set(edit, '{prev_rendered_content}', to_jsonb(replace(
+                                    edit->>'prev_rendered_content', old_avatar_urls || 'emoji/', new_avatar_urls || 'emoji/'
+                                )));
+                            END IF;
                             FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_attachment_links AS l
                                 WHERE l.message_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
                             LOOP
@@ -272,9 +289,11 @@ BEGIN
                     END IF;
                 WHEN 'zerver_attachment' THEN
                     source := source || jsonb_build_object('is_realm_public', false, 'is_web_public', false);
-                WHEN 'zerver_realmemoji' THEN
-                    IF source->>'file_name' IS NOT NULL OR (source->>'deactivated')::boolean IS DISTINCT FROM true THEN
-                        RAISE EXCEPTION 'Import of uploaded emoji is unavailable';
+                WHEN 'zerver_reaction' THEN
+                    IF source->>'reaction_type' = 'realm_emoji' THEN
+                        source := jsonb_set(source, '{emoji_code}', to_jsonb(
+                            pg_temp.import_identifier('zerver_realmemoji', (source->>'emoji_code')::bigint)::text
+                        ));
                     END IF;
                 WHEN 'zerver_realmexport' THEN
                     source := source || jsonb_build_object('status', 6, 'export_path', NULL, 'acting_user', NULL);

@@ -18,6 +18,10 @@ mod attachments;
 mod export_snapshot;
 #[path = "zulip-db/first_realm.rs"]
 mod first_realm;
+#[path = "zulip-db/import_directory.rs"]
+mod import_directory;
+#[path = "zulip-db/import_media.rs"]
+mod import_media;
 #[path = "zulip-db/import_uploads.rs"]
 mod import_uploads;
 #[path = "zulip-db/initialize.rs"]
@@ -65,7 +69,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-realm-migration-status
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
-  PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR]
+  PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade
 
@@ -164,6 +168,20 @@ fn sql_command(database: &str) -> Command {
 
 fn run_sql_file(database: &str, sql: File) -> std::io::Result<ExitStatus> {
     sql_command(database).stdin(sql).status()
+}
+
+fn reserve_realm_id(database: &str, reserved: &mut Option<i32>) -> Result<i32> {
+    if let Some(id) = *reserved {
+        return Ok(id);
+    }
+    let id = table_export::read_query(
+        database.into(),
+        b"SELECT nextval(pg_catalog.pg_get_serial_sequence('zulip.zerver_realm', 'id'));",
+        &[],
+        |reader| Ok(serde_json::from_reader(reader)?),
+    )?;
+    *reserved = Some(id);
+    Ok(id)
 }
 
 fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
@@ -290,7 +308,7 @@ fn main() -> Result<()> {
             realm::local_status(&database_name()?)?,
         ),
         [action, subdomain, directory, options @ ..]
-            if action == "import-public-realm" && options.len() <= 1 =>
+            if action == "import-public-realm" && matches!(options.len(), 0 | 1 | 3) =>
         {
             realm_import::import(
                 &database_name()?,
@@ -299,6 +317,10 @@ fn main() -> Result<()> {
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 Path::new(directory),
                 options.first().map(Path::new),
+                match options {
+                    [_, avatars, salt] => Some((Path::new(avatars), Path::new(salt))),
+                    _ => None,
+                },
             )
         }
         [action, directory, server_status] if action == "check-realm-import" => {

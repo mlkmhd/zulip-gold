@@ -43,13 +43,7 @@ pub(super) fn export(
         return Err(format!("Destination already exists: {}", destination.display()).into());
     }
     let source = local_files::open_root(source)?;
-    let mut salt = String::new();
-    File::open(salt_file)?
-        .take(MAX_SALT_BYTES + 1)
-        .read_to_string(&mut salt)?;
-    if salt.is_empty() || salt.len() as u64 > MAX_SALT_BYTES {
-        return Err("Expected a nonempty avatar salt of at most 4096 bytes".into());
-    }
+    let salt = read_salt(salt_file)?;
     let staging = archive::private_directory(output_parent(destination))?;
     let system_realm =
         env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
@@ -61,6 +55,17 @@ pub(super) fn export(
         |reader| write_media(reader, &source, &salt, staging.path()),
     )?;
     archive::publish_directory(&staging, destination)
+}
+
+pub(super) fn read_salt(path: &Path) -> Result<String> {
+    let mut salt = String::new();
+    File::open(path)?
+        .take(MAX_SALT_BYTES + 1)
+        .read_to_string(&mut salt)?;
+    if salt.is_empty() || salt.len() as u64 > MAX_SALT_BYTES {
+        return Err("Expected a nonempty avatar salt of at most 4096 bytes".into());
+    }
+    Ok(salt)
 }
 
 fn write_media(reader: impl BufRead, source: &File, salt: &str, directory: &Path) -> Result<()> {

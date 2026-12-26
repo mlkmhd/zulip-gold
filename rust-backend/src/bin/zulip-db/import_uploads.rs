@@ -1,13 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rand::distr::{Alphanumeric, SampleString};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use tempfile::TempDir;
 
-use super::{Result, archive, local_files, realm, table_export::read_query};
+use super::{Result, import_directory::ImportDirectory, local_files, realm, reserve_realm_id};
 
 #[derive(Deserialize)]
 struct UploadRecord {
@@ -19,10 +17,8 @@ struct UploadRecord {
 }
 
 pub(super) struct Uploads {
-    pub(super) realm_id: i64,
     pub(super) rows: Vec<Map<String, Value>>,
-    destination: PathBuf,
-    staging: TempDir,
+    pub(super) storage: ImportDirectory,
 }
 
 impl Uploads {
@@ -31,6 +27,7 @@ impl Uploads {
         source: &Path,
         source_realm: i64,
         files: Option<&Path>,
+        realm_id: &mut Option<i32>,
     ) -> Result<Option<Self>> {
         let mut attachment: BTreeMap<String, Vec<Map<String, Value>>> =
             realm::read_json(&source.join("attachment.json"))?;
@@ -43,8 +40,6 @@ impl Uploads {
             return Ok(None);
         }
         let files = files.ok_or("Provide LOCAL_FILES_DIR to import attachment files")?;
-        local_files::open_root(files)?;
-        let files = files.canonicalize()?;
         let mut records_by_path = BTreeMap::new();
         for record in &records {
             if records_by_path
@@ -55,13 +50,8 @@ impl Uploads {
             }
         }
         let source = local_files::open_root(&source)?;
-        let realm_id: i64 = read_query(
-            database.into(),
-            b"SELECT nextval(pg_catalog.pg_get_serial_sequence('zulip.zerver_realm', 'id'));",
-            &[],
-            |reader| Ok(serde_json::from_reader(reader)?),
-        )?;
-        let staging = archive::private_directory(&files)?;
+        let realm_id = reserve_realm_id(database, realm_id)?;
+        let storage = ImportDirectory::new(files, realm_id)?;
         let mut seen_ids = BTreeSet::new();
         let mut rng = rand::rng();
         for row in &mut rows {
@@ -100,7 +90,7 @@ impl Uploads {
             let token = Alphanumeric.sample_string(&mut rng, 24);
             let relative = format!("import/{token}/{filename}");
             let metadata =
-                local_files::copy(&source, &record.path, &staging.path().join(&relative))?;
+                local_files::copy(&source, &record.path, &storage.path().join(&relative))?;
             if metadata.len() != record.size {
                 return Err("Attachment file size does not match its upload record".into());
             }
@@ -110,36 +100,7 @@ impl Uploads {
         if !records_by_path.is_empty() {
             return Err("Archive contains upload records without attachments".into());
         }
-        Ok(Some(Self {
-            realm_id,
-            rows,
-            destination: files.join(realm_id.to_string()),
-            staging,
-        }))
-    }
-
-    pub(super) fn publish(&self) -> Result<()> {
-        sync_directories(self.staging.path())?;
-        archive::publish_directory(&self.staging, &self.destination)?;
-        if let Err(error) = self.sync_parent() {
-            self.remove()?;
-            return Err(error.into());
-        }
-        Ok(())
-    }
-
-    pub(super) fn remove(&self) -> Result<()> {
-        fs::remove_dir_all(&self.destination)?;
-        self.sync_parent()?;
-        Ok(())
-    }
-
-    pub(super) fn destination(&self) -> &Path {
-        &self.destination
-    }
-
-    fn sync_parent(&self) -> std::io::Result<()> {
-        File::open(self.destination.parent().expect("upload root has a parent"))?.sync_all()
+        Ok(Some(Self { rows, storage }))
     }
 }
 
@@ -162,14 +123,4 @@ fn storage_filename(name: &str) -> String {
     } else {
         name
     }
-}
-
-fn sync_directories(directory: &Path) -> std::io::Result<()> {
-    for entry in directory.read_dir()? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            sync_directories(&entry.path())?;
-        }
-    }
-    File::open(directory)?.sync_all()
 }
