@@ -74,6 +74,8 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-consented-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-full-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-realm-s3 REALM_SUBDOMAIN UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE NEW_ARCHIVE
+  PGDATABASE=NAME zulip-db export-consented-realm-s3 REALM_SUBDOMAIN UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE NEW_ARCHIVE
+  PGDATABASE=NAME zulip-db export-full-realm-s3 REALM_SUBDOMAIN UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-consented-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-full-messages REALM_SUBDOMAIN NEW_DIRECTORY
@@ -93,6 +95,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db import-private-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db import-public-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
+  PGDATABASE=NAME zulip-db import-private-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
   PGDATABASE=NAME zulip-db upgrade-s3 AVATAR_BUCKET
@@ -347,10 +350,13 @@ fn main() -> Result<()> {
                         | "export-consented-realm"
                         | "export-full-realm"
                         | "export-public-realm-s3"
+                        | "export-consented-realm-s3"
+                        | "export-full-realm-s3"
                 )
             ) =>
         {
-            let (uploads, media) = if action != "export-public-realm-s3" {
+            let action = action.to_str().expect("matched export command");
+            let (uploads, media) = if !action.ends_with("-s3") {
                 (
                     attachments::Location::Local(Path::new(files)),
                     realm_media::Location::Local(Path::new(avatars)),
@@ -369,9 +375,11 @@ fn main() -> Result<()> {
                     ),
                 )
             };
-            let scope = match action.to_str() {
-                Some("export-consented-realm") => export_snapshot::Scope::Consent,
-                Some("export-full-realm") => export_snapshot::Scope::Full,
+            let scope = match action {
+                "export-consented-realm" | "export-consented-realm-s3" => {
+                    export_snapshot::Scope::Consent
+                }
+                "export-full-realm" | "export-full-realm-s3" => export_snapshot::Scope::Full,
                 _ => export_snapshot::Scope::Public,
             };
             public_realm::export(
@@ -539,7 +547,7 @@ fn main() -> Result<()> {
             )
         }
         [action, subdomain, directory, uploads, avatars, salt]
-            if action == "import-public-realm-s3" =>
+            if action == "import-public-realm-s3" || action == "import-private-realm-s3" =>
         {
             realm_import::import(
                 &database_name()?,
@@ -547,7 +555,7 @@ fn main() -> Result<()> {
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 Path::new(directory),
-                false,
+                action == "import-private-realm-s3",
                 realm_import::Location::S3 {
                     uploads: uploads
                         .to_str()

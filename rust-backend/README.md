@@ -3910,6 +3910,9 @@ PGDATABASE=zulip zulip-db export-consented-realm example \
     /path/to/avatar-salt consented-export.tar.gz
 ```
 
+Use `export-consented-realm-s3` or `export-full-realm-s3` with the same
+bucket arguments and environment settings as `export-public-realm-s3`.
+
 ### Import a public organization archive
 
 Initialize the destination server and unpack a trusted Zulip public archive.
@@ -3974,6 +3977,9 @@ storage. It accepts the same local storage arguments and restores private
 account data, private channel and direct messages, scheduled messages and their
 attachments. It rebuilds conversation identifiers from the imported profiles and
 regenerates service tokens.
+
+Use `import-private-realm-s3` with the destination buckets and avatar salt
+when private archives will be restored to S3.
 
 ### Set a local account password
 
