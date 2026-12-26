@@ -1049,16 +1049,22 @@ SQL
     createdb --template=upgrade_0803 upgrade_0800
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0800 \
         -f "$(dirname "$0")/seed_native_upgrade_0800.sql"
-    createdb --template=upgrade_0800 conflict_0800
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0800 \
+    createdb --template=upgrade_0800 upgrade_0798
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0798 \
+        -f "$(dirname "$0")/seed_native_upgrade_0798.sql"
+    createdb --template=upgrade_0798 conflict_0798
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0798 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0800 "$zulip_db" upgrade; then
-        echo "Expected the 0800 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0798 "$zulip_db" upgrade; then
+        echo "Expected the 0798 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0800 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0798 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND name = '0803_delete_orphan_recipients_and_huddles')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0799' AND '0803')
+  AND (SELECT count(*) FROM zulip.zerver_pushdevicetoken WHERE ios_app_id = 'native.upgrade.0798') = 8
+  AND (SELECT count(*) FROM zulip.zerver_realmauditlog WHERE extra_data ? 'upgrade_0798'
+       AND extra_data ? 'realm_emoji') = 3
   AND (SELECT count(*) FROM zulip.zerver_message WHERE subject = 'Upgrade 0800 fixture') = 3
   AND (SELECT status FROM zulip.zerver_realmexport WHERE stats->>'fixture' = 'imported') = 3
   AND EXISTS (SELECT FROM zulip.zerver_draft WHERE topic = 'Upgrade 0800 fixture' AND recipient_id IS NOT NULL);
@@ -1144,6 +1150,18 @@ SELECT count(*) = 22 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0800 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0800-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0800-status.json"
+
+    PGDATABASE=upgrade_0798 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0798 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0798 <<'SQL' | diff -u <(printf '%s\n' t t) -
+SELECT array_agg(token ORDER BY token COLLATE "C") = ARRAY['aBcD30','aBcD40','aBcD50','aBcD60','aBcD70']::varchar[]
+FROM zulip.zerver_pushdevicetoken WHERE ios_app_id = 'native.upgrade.0798';
+SELECT jsonb_object_agg(extra_data->>'upgrade_0798', extra_data - 'upgrade_0798') =
+    '{"added":{"added_emoji":8},"removed":{"deactivated_emoji":7},"unrelated":{"realm_emoji":{"old":7}}}'
+FROM zulip.zerver_realmauditlog WHERE extra_data ? 'upgrade_0798';
+SQL
+    PGDATABASE=upgrade_0798 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0798-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0798-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

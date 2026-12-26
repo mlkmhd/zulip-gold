@@ -80,10 +80,12 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0801 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0799 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const PUSH_AND_AUDIT_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0798_to_0800.sql");
 const UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0812_to_0822.sql");
 const CHECK_EMPTY_DATABASE_SQL: &[u8] = include_bytes!("../../sql/check_empty_database.sql");
 const BOOTSTRAP_SQL: &[u8] = include_bytes!("../../sql/bootstrap_postgresql.sql");
@@ -360,7 +362,12 @@ fn main() -> Result<()> {
         }
         [action] if action == "upgrade" => run_sql(
             &database_name()?,
-            &[DATA_UPGRADE_SQL, EARLY_UPGRADE_SQL, UPGRADE_SQL],
+            &[
+                PUSH_AND_AUDIT_UPGRADE_SQL,
+                DATA_UPGRADE_SQL,
+                EARLY_UPGRADE_SQL,
+                UPGRADE_SQL,
+            ],
         ),
         [action] if action == "--help" || action == "-h" => {
             println!("{USAGE}");
