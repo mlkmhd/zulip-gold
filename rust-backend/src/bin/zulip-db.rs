@@ -18,6 +18,8 @@ mod attachments;
 mod export_snapshot;
 #[path = "zulip-db/first_realm.rs"]
 mod first_realm;
+#[path = "zulip-db/import_conversations.rs"]
+mod import_conversations;
 #[path = "zulip-db/import_directory.rs"]
 mod import_directory;
 #[path = "zulip-db/import_media.rs"]
@@ -87,6 +89,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
+  PGDATABASE=NAME zulip-db import-private-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db import-public-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
@@ -500,7 +503,8 @@ fn main() -> Result<()> {
             realm::local_status(&database_name()?)?,
         ),
         [action, subdomain, directory, options @ ..]
-            if action == "import-public-realm" && matches!(options.len(), 0 | 1 | 3) =>
+            if (action == "import-public-realm" || action == "import-private-realm")
+                && matches!(options.len(), 0 | 1 | 3) =>
         {
             realm_import::import(
                 &database_name()?,
@@ -508,6 +512,7 @@ fn main() -> Result<()> {
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 Path::new(directory),
+                action == "import-private-realm",
                 realm_import::Location::Local {
                     files: options.first().map(Path::new),
                     avatars: match options {
@@ -526,6 +531,7 @@ fn main() -> Result<()> {
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 Path::new(directory),
+                false,
                 realm_import::Location::S3 {
                     uploads: uploads
                         .to_str()

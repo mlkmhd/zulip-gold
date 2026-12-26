@@ -6,12 +6,14 @@ use std::{env, ffi::OsStr};
 use serde_json::{Map, Value};
 
 use super::{
-    Result, check_status,
+    Result, check_status, import_conversations,
     import_directory::ImportDirectory,
     import_media::{Media, allocate_users},
     import_s3,
     import_uploads::Uploads,
-    realm, run_sql_file, write_copy_line,
+    realm, run_sql_file,
+    table_export::read_query,
+    write_copy_line,
 };
 
 const IMPORT_SQL: &[u8] = include_bytes!("../../../sql/import_public_realm.sql");
@@ -20,7 +22,6 @@ const UNAVAILABLE_TABLES: &[&str] = &[
     "zerver_botconfigdata",
     "zerver_botstoragedata",
     "zerver_externalauthid",
-    "zerver_huddle",
     "zerver_muteduser",
     "zerver_navigationview",
     "zerver_onboardingstep",
@@ -37,6 +38,7 @@ pub(super) fn import(
     database: &str,
     subdomain: &str,
     directory: &Path,
+    allow_private: bool,
     destination: Location<'_>,
 ) -> Result<()> {
     if subdomain.len() < 3
@@ -55,7 +57,15 @@ pub(super) fn import(
     if report.import_source != "zulip" {
         return Err("Expected a Zulip organization archive".into());
     }
-    let data = read_realm_tables(directory)?;
+    let mut data = read_realm_tables(directory)?;
+    let has_direct_groups = match data.get("zerver_huddle") {
+        Some(Value::Array(rows)) => !rows.is_empty(),
+        None => false,
+        _ => return Err("Expected direct conversation records".into()),
+    };
+    if !allow_private && has_direct_groups {
+        return Err("Public archives cannot import direct conversations".into());
+    }
     let target;
     let (files, avatar_destination, s3) = match destination {
         Location::Local { files, avatars } => (files, avatars, None),
@@ -88,18 +98,22 @@ pub(super) fn import(
         .as_ref()
         .map(|media| media.user_ids.clone())
         .unwrap_or_default();
-    if s3.is_some() && realm_id.is_some() {
+    if has_direct_groups || (s3.is_some() && realm_id.is_some()) {
         let mut missing = BTreeSet::new();
         let users = data["zerver_userprofile"]
             .as_array()
             .ok_or("Missing exported profiles")?;
         for user in users {
-            let id = import_s3::profile_id(&user["id"])?;
+            let id = profile_id(&user["id"])?;
             if !profile_ids.contains_key(&id) {
                 missing.insert(id);
             }
         }
         profile_ids.extend(allocate_users(database, &missing)?);
+    }
+    if has_direct_groups {
+        let system_ids = system_profile_ids(database, &system_realm, &data, &profile_ids)?;
+        import_conversations::rekey(&mut data, &profile_ids, &system_ids)?;
     }
 
     let mut sql = tempfile::tempfile()?;
@@ -113,6 +127,11 @@ COPY pg_temp.zulip_import_settings FROM STDIN;
         )?;
         write_copy_line(&mut writer, "subdomain", subdomain)?;
         write_copy_line(&mut writer, "system_realm", &system_realm)?;
+        write_copy_line(
+            &mut writer,
+            "allow_private",
+            if allow_private { "true" } else { "false" },
+        )?;
         if let Some(realm_id) = realm_id {
             write_copy_line(&mut writer, "reserved_realm_id", &realm_id.to_string())?;
         }
@@ -276,4 +295,47 @@ fn copy_tables(writer: &mut impl Write, path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn profile_id(value: &Value) -> Result<i32> {
+    let id = value
+        .as_i64()
+        .filter(|id| *id > 0)
+        .ok_or("Expected a positive profile ID")?;
+    Ok(i32::try_from(id)?)
+}
+
+pub(super) fn system_profile_ids(
+    database: &str,
+    system_realm: &str,
+    data: &Map<String, Value>,
+    local_profiles: &BTreeMap<i32, i32>,
+) -> Result<BTreeMap<i32, i32>> {
+    let system_users: BTreeMap<String, i32> = read_query(
+        database.into(),
+        b"SELECT coalesce(json_object_agg(lower(u.email), u.id), '{}'::json)
+          FROM zulip.zerver_userprofile u
+          JOIN zulip.zerver_realm r ON r.id = u.realm_id
+          WHERE r.string_id = :'system_realm' AND u.is_bot
+            AND lower(u.email) IN ('notification-bot@zulip.com', 'emailgateway@zulip.com', 'welcome-bot@zulip.com');",
+        &[format!("--set=system_realm={system_realm}")],
+        |reader| Ok(serde_json::from_reader(reader)?),
+    )?;
+    let mut system_profiles = BTreeMap::new();
+    for row in data
+        .get("zerver_userprofile_crossrealm")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let email = row["email"].as_str().ok_or("Missing system bot email")?;
+        let old = profile_id(&row["id"])?;
+        let new = *system_users
+            .get(&email.to_lowercase())
+            .ok_or("Missing destination system bot")?;
+        if system_profiles.insert(old, new).is_some() || local_profiles.contains_key(&old) {
+            return Err("Duplicate archived system bot ID".into());
+        }
+    }
+    Ok(system_profiles)
 }

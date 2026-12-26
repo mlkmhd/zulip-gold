@@ -65,7 +65,7 @@ DECLARE
     tables constant text[] := ARRAY[
         'zerver_realm', 'zerver_realmuserdefault', 'zerver_usergroup',
         'zerver_namedusergroup', 'zerver_groupgroupmembership', 'zerver_channelfolder',
-        'zerver_stream', 'zerver_recipient', 'zerver_userprofile',
+        'zerver_stream', 'zerver_recipient', 'zerver_huddle', 'zerver_userprofile',
         'zerver_defaultstream', 'zerver_realmauthenticationmethod', 'zerver_presencesequence',
         'zerver_realmdomain', 'zerver_realmemoji', 'zerver_realmfilter', 'zerver_realmplayground',
         'zerver_customprofilefield', 'zerver_customprofilefieldvalue', 'zerver_usergroupmembership',
@@ -90,6 +90,8 @@ DECLARE
     new_avatar_urls text;
     subdomain text;
     system_realm text;
+    allow_private boolean;
+    recipient_type integer;
     group_ids jsonb;
     shared_client_id bigint;
     reserved_realm_id bigint;
@@ -102,6 +104,8 @@ BEGIN
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'subdomain';
     SELECT setting.value INTO STRICT system_realm
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'system_realm';
+    SELECT setting.value::boolean INTO STRICT allow_private
+    FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'allow_private';
     SELECT setting.value::bigint INTO reserved_realm_id
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'reserved_realm_id';
     IF EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = subdomain) THEN
@@ -229,15 +233,20 @@ BEGIN
                             ELSE 'user' || row_id || '@' || subdomain || '.example.invalid' END
                     );
                 WHEN 'zerver_recipient' THEN
-                    IF (source->>'type')::integer IS DISTINCT FROM 2 THEN
-                        RAISE EXCEPTION 'Public imports support channel recipients';
+                    recipient_type := (source->>'type')::integer;
+                    IF recipient_type IS DISTINCT FROM 2 AND (NOT allow_private OR recipient_type IS DISTINCT FROM 3) THEN
+                        RAISE EXCEPTION 'Unsupported recipient type for this import';
                     END IF;
                     source := jsonb_set(source, '{type_id}', to_jsonb(
-                        pg_temp.import_identifier('zerver_stream', (source->>'type_id')::bigint)
+                        pg_temp.import_identifier(CASE WHEN recipient_type = 2 THEN 'zerver_stream' ELSE 'zerver_huddle' END,
+                            (source->>'type_id')::bigint)
                     ));
                 WHEN 'zerver_message' THEN
-                    IF (source->>'is_channel_message')::boolean IS DISTINCT FROM true THEN
-                        RAISE EXCEPTION 'Public imports support channel messages';
+                    SELECT (r.data->>'type')::integer INTO STRICT recipient_type
+                    FROM pg_temp.zulip_import_rows r WHERE r.name = 'zerver_recipient'
+                        AND r.data->>'id' = coalesce(source->>'recipient_id', source->>'recipient');
+                    IF (source->>'is_channel_message')::boolean IS DISTINCT FROM (recipient_type = 2) THEN
+                        RAISE EXCEPTION 'Imported message type differs from its recipient';
                     END IF;
                     source := source || jsonb_build_object('search_tsvector', NULL, 'has_attachment', EXISTS (
                         SELECT FROM pg_temp.zulip_import_attachment_links AS l
@@ -350,12 +359,42 @@ BEGIN
         END LOOP;
     END LOOP;
 
-    IF EXISTS (
+    IF NOT allow_private AND EXISTS (
         SELECT FROM zulip.zerver_message AS m JOIN zulip.zerver_recipient AS r ON r.id = m.recipient_id
         JOIN zulip.zerver_stream AS s ON r.type = 2 AND s.id = r.type_id
         WHERE m.realm_id = realm_id_new AND s.invite_only
     ) THEN
         RAISE EXCEPTION 'Public archives cannot import messages in private channels';
+    END IF;
+
+    IF allow_private AND EXISTS (
+        SELECT FROM pg_temp.zulip_import_ids AS mapped
+        JOIN zulip.zerver_recipient AS recipient ON recipient.id = mapped.new_id
+        WHERE mapped.name = 'zerver_recipient' AND recipient.type = 3
+            AND NOT EXISTS (SELECT FROM zulip.zerver_huddle h
+                WHERE h.id = recipient.type_id AND h.recipient_id = recipient.id)
+    ) THEN
+        RAISE EXCEPTION 'Imported direct conversation has mismatched recipient';
+    END IF;
+
+    IF allow_private AND EXISTS (
+        SELECT FROM pg_temp.zulip_import_ids AS mapped
+        JOIN zulip.zerver_huddle AS h ON h.id = mapped.new_id
+        WHERE mapped.name = 'zerver_huddle'
+            AND NOT EXISTS (SELECT FROM zulip.zerver_recipient recipient
+                WHERE recipient.id = h.recipient_id AND recipient.type = 3 AND recipient.type_id = h.id)
+    ) THEN
+        RAISE EXCEPTION 'Imported direct conversation is missing its recipient';
+    END IF;
+
+    IF allow_private AND EXISTS (
+        SELECT FROM zulip.zerver_message AS m
+        JOIN zulip.zerver_recipient AS recipient ON recipient.id = m.recipient_id
+        WHERE m.realm_id = realm_id_new AND recipient.type = 3
+            AND NOT EXISTS (SELECT FROM zulip.zerver_subscription subscriber
+                WHERE subscriber.recipient_id = m.recipient_id AND subscriber.user_profile_id = m.sender_id)
+    ) THEN
+        RAISE EXCEPTION 'Imported direct message sender is outside the conversation';
     END IF;
 
     INSERT INTO zulip.zerver_attachment_messages (attachment_id, message_id)

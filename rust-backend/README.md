@@ -3957,6 +3957,12 @@ existing objects before writing. If PostgreSQL rejects the transaction, the
 importer removes the objects it created. If PostgreSQL disconnects before the
 commit result is known, the tool retains the objects and prints their prefixes.
 
+Use `import-private-realm` to restore an archive of published messages that
+includes private channels and direct conversations. It accepts the same local
+storage arguments and rebuilds direct conversation identifiers from the imported
+profiles. Archives containing scheduled messages or other private account data
+require their corresponding import support.
+
 ### Set a local account password
 
 Use the account's delivery email and the organization subdomain. Pass an

@@ -642,6 +642,52 @@ SELECT ARRAY(SELECT a->>'file_name' FROM jsonb_array_elements(pg_read_file(:'con
 SELECT ARRAY(SELECT a->>'file_name' FROM jsonb_array_elements(pg_read_file(:'full')::jsonb->'zerver_attachment') AS a
     ORDER BY a->>'file_name') = ARRAY['consented.txt', 'hidden.txt', 'public.txt'];
 SQL
+
+    mkdir "$scratch/private-avatars" "$scratch/private-restored-uploads"
+    printf '%s' 'fixture-private-avatar-salt' >"$scratch/private-salt"
+    PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" export-public-realm '' "$scratch/scoped-uploads" "$scratch/private-avatars" \
+        "$scratch/private-salt" "$scratch/private-source.tar.gz"
+    "$zulip_db" unpack-realm "$scratch/private-source.tar.gz" "$scratch/private-source"
+    PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" import-public-realm public-scope-fixture "$scratch/private-source" "$scratch/private-restored-uploads"
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture \
+        -v realm="$scratch/private-source/realm.json" -v settings="$scratch/scope-full-settings.json" \
+        -v accounts="$scratch/scope-full-accounts.json" -v metadata="$scratch/scope-full-content/message-metadata.json" \
+        >"$scratch/private-realm.json" <<'SQL'
+SELECT pg_read_file(:'realm')::jsonb || pg_read_file(:'settings')::jsonb
+    || pg_read_file(:'accounts')::jsonb || pg_read_file(:'metadata')::jsonb;
+SQL
+    mv "$scratch/private-realm.json" "$scratch/private-source/realm.json"
+    cp "$scratch/scope-full-content/attachment.json" "$scratch/scope-full-content/"messages-*.json "$scratch/private-source/"
+    cp -a "$scratch/scope-full-content/uploads/." "$scratch/private-source/uploads/"
+    if PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" import-public-realm rejected-scope-fixture "$scratch/private-source" "$scratch/private-restored-uploads"; then
+        echo 'Expected the public importer to reject direct conversations' >&2
+        exit 1
+    fi
+    PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" import-private-realm private-scope-fixture "$scratch/private-source" "$scratch/private-restored-uploads"
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*) = 5 AND count(*) FILTER (WHERE NOT message.is_channel_message) = 2
+FROM zulip.zerver_message message JOIN zulip.zerver_realm realm ON realm.id = message.realm_id
+WHERE realm.string_id = 'private-scope-fixture';
+SELECT count(*) = 3 FROM zulip.zerver_attachment attachment
+JOIN zulip.zerver_realm realm ON realm.id = attachment.realm_id WHERE realm.string_id = 'private-scope-fixture';
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = 'rejected-scope-fixture');
+SQL
+    read -r stored_hash participants < <(
+        psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture -F ' ' <<'SQL'
+SELECT huddle.huddle_hash, string_agg(subscriber.user_profile_id::text, ',' ORDER BY subscriber.user_profile_id)
+FROM zulip.zerver_message message JOIN zulip.zerver_realm realm ON realm.id = message.realm_id
+JOIN zulip.zerver_huddle huddle ON huddle.recipient_id = message.recipient_id
+JOIN zulip.zerver_subscription subscriber ON subscriber.recipient_id = huddle.recipient_id
+WHERE realm.string_id = 'private-scope-fixture' AND message.content = 'Consenting direct conversation'
+GROUP BY huddle.id;
+SQL
+    )
+    test -n "$participants"
+    test "$stored_hash" = "$(printf '%s' "$participants" | sha1sum | cut -d ' ' -f1)"
     dropdb private_export_fixture
 
     psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'

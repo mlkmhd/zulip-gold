@@ -7,8 +7,13 @@ use serde_json::{Map, Value};
 use tempfile::TempDir;
 
 use super::{
-    Result, import_media::Media, import_uploads::Uploads, local_files, realm_media::read_salt, s3,
-    table_export::read_query,
+    Result,
+    import_media::Media,
+    import_uploads::Uploads,
+    local_files,
+    realm_import::{profile_id, system_profile_ids},
+    realm_media::read_salt,
+    s3,
 };
 
 pub(super) struct Target {
@@ -169,27 +174,7 @@ impl<'a> Context<'a> {
         data: &'a Map<String, Value>,
         local_profiles: &'a BTreeMap<i32, i32>,
     ) -> Result<Self> {
-        let system_users: BTreeMap<String, i32> = read_query(
-            database.into(),
-            b"SELECT coalesce(json_object_agg(lower(u.email), u.id), '{}'::json)
-              FROM zulip.zerver_userprofile u
-              JOIN zulip.zerver_realm r ON r.id = u.realm_id
-              WHERE r.string_id = :'system_realm' AND u.is_bot
-                AND lower(u.email) IN ('notification-bot@zulip.com', 'emailgateway@zulip.com', 'welcome-bot@zulip.com');",
-            &[format!("--set=system_realm={system_realm}")],
-            |reader| Ok(serde_json::from_reader(reader)?),
-        )?;
-        let mut system_profiles = BTreeMap::new();
-        for row in rows(data, "zerver_userprofile_crossrealm") {
-            let email = row["email"].as_str().ok_or("Missing system bot email")?;
-            let old = profile_id(&row["id"])?;
-            let new = *system_users
-                .get(&email.to_lowercase())
-                .ok_or("Missing destination system bot")?;
-            if system_profiles.insert(old, new).is_some() || local_profiles.contains_key(&old) {
-                return Err("Duplicate archived system bot ID".into());
-            }
-        }
+        let system_profiles = system_profile_ids(database, system_realm, data, local_profiles)?;
         Ok(Self {
             realm_id,
             data,
@@ -222,14 +207,6 @@ fn rows<'a>(data: &'a Map<String, Value>, name: &str) -> &'a [Value] {
     data.get(name)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
-}
-
-pub(super) fn profile_id(value: &Value) -> Result<i32> {
-    let id = value
-        .as_i64()
-        .filter(|id| *id > 0)
-        .ok_or("Expected a positive profile ID")?;
-    Ok(i32::try_from(id)?)
 }
 
 fn attachment_objects(context: &Context<'_>, uploads: &Uploads) -> Result<Vec<Object>> {
