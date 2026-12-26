@@ -18,6 +18,7 @@ const EXPORT_SQL: &[u8] = concat!(
 const PRIVATE_EXPORT_SQL: &[u8] = concat!(
     include_str!("../../../sql/export_consent_scope.sql"),
     include_str!("../../../sql/export_private_message_scope.sql"),
+    include_str!("../../../sql/export_private_message_content.sql"),
     include_str!("../../../sql/export_public_messages.sql"),
 )
 .as_bytes();

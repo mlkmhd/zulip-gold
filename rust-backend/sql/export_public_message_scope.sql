@@ -27,8 +27,8 @@ WITH realm AS (
       AND m.sender_id IN (SELECT id FROM senders)
 ), consenting AS (
     SELECT id FROM members WHERE false
-), private_profiles AS (
-    SELECT id FROM members WHERE false
-), scheduled AS (
-    SELECT NULL::bigint AS id, NULL::integer AS sending_client_id WHERE false
+), scheduled_attachment_links AS (
+    SELECT NULL::bigint AS attachment_id, NULL::bigint AS scheduled_id WHERE false
+), private_clients AS (
+    SELECT NULL::integer AS id WHERE false
 )

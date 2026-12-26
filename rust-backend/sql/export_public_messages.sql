@@ -4,19 +4,11 @@
     FROM messages AS m JOIN zulip.zerver_attachment_messages AS link ON link.message_id = m.id
     WHERE :'include_content'::boolean
     UNION ALL
-    SELECT link.attachment_id, NULL::bigint, s.id
-    FROM scheduled s JOIN zulip.zerver_attachment_scheduled_messages link ON link.scheduledmessage_id = s.id
-    WHERE :'include_content'::boolean
+    SELECT attachment_id, NULL::bigint, scheduled_id FROM scheduled_attachment_links
 ), exported_clients AS (
     SELECT sending_client_id AS id FROM messages
     UNION
-    SELECT sending_client_id FROM scheduled
-    UNION
-    SELECT a.client_id FROM zulip.zerver_useractivity a JOIN private_profiles p ON p.id = a.user_profile_id
-    WHERE :'include_scheduled'::boolean
-    UNION
-    SELECT a.client_id FROM zulip.zerver_userstatus a JOIN private_profiles p ON p.id = a.user_profile_id
-    WHERE :'include_scheduled'::boolean
+    SELECT id FROM private_clients
 )
 SELECT batch, kind, body FROM (
     SELECT 0 AS batch, 'realm' AS kind, 0 AS id, NULL::text AS path, (SELECT id::text FROM realm) AS body
