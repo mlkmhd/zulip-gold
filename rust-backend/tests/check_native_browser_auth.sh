@@ -8,7 +8,7 @@ owner=${3:?Pass the disposable owner email}
 password_file=${4:?Pass the disposable password file}
 message_fixture=${5:-}
 messaging_mode=${6:-read}
-if [[ $messaging_mode != read && $messaging_mode != events && ( $messaging_mode != send || -z $message_fixture ) ]]; then
+if [[ $messaging_mode != read && $messaging_mode != events && ($messaging_mode != send || -z $message_fixture) ]]; then
     echo "Expected read mode, events mode, or send mode with a disposable messaging fixture" >&2
     exit 1
 fi
@@ -57,14 +57,14 @@ test "${#token}" = 64
 anonymous_csrf=$(awk '$6 == "__Host-zulip-csrf" { print $7 }' "$scratch/cookies")
 
 expect_status "$(printf '%s' "$(cat "$password_file")" | submit_login https://untrusted.invalid "$owner")" 403
-expect_status "$(printf '%s' "$(cat "$password_file")" |
-    request --header "Origin: $origin" --data-urlencode "username=$owner" \
+expect_status "$(printf '%s' "$(cat "$password_file")" \
+    | request --header "Origin: $origin" --data-urlencode "username=$owner" \
         --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode 'password@-' \
         --data-urlencode 'next=https://untrusted.invalid/' "$origin/accounts/login/")" 400
 expect_status "$(printf '%s' 'incorrect disposable password' | submit_login "$origin" "$owner")" 401
 grep -Fq 'Your email or password is incorrect.' "$scratch/body"
-expect_status "$(printf '%s' 'incorrect disposable password' |
-    submit_login "$origin" "unknown-${scratch##*.}@example.invalid")" 401
+expect_status "$(printf '%s' 'incorrect disposable password' \
+    | submit_login "$origin" "unknown-${scratch##*.}@example.invalid")" 401
 grep -Fq 'Your email or password is incorrect.' "$scratch/body"
 if grep -qi '^set-cookie: __Host-zulip-session=' "$scratch/headers"; then
     echo "Unexpected session cookie on failed sign-in" >&2
@@ -118,7 +118,7 @@ if [ "$messaging_mode" = send ]; then
     topic="Native send check ${scratch##*.}"
     content="Browser message ${scratch##*.}"
     form=(--data-urlencode type=channel --data-urlencode "to=$channel"
-          --data-urlencode "topic=$topic" --data-urlencode "content=$content")
+        --data-urlencode "topic=$topic" --data-urlencode "content=$content")
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
         --header "Origin: $origin" "${form[@]}" "$origin/json/messages")" 403
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
@@ -135,8 +135,8 @@ if [ "$messaging_mode" = send ]; then
     printf 'Native HTTPS session sent and read message %s.\n' "$sent"
     channel_sent=$sent
 
-    expect_status "$(printf '%s' "$(cat "$password_file")" |
-        request --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+    expect_status "$(printf '%s' "$(cat "$password_file")" \
+        | request --data-urlencode "username=$owner" --data-urlencode 'password@-' \
             --data-urlencode client=NativeMessageCheck "$origin/api/v1/fetch_api_key")" 200
     own_id=$(jq -er '.user_id | numbers' "$scratch/body")
     jq -er --arg owner "$owner" '
@@ -145,7 +145,7 @@ if [ "$messaging_mode" = send ]; then
     ' "$scratch/body" >"$scratch/api-auth"
     direct="API message ${scratch##*.}"
     direct_form=(--data-urlencode type=direct --data-urlencode "to=[$own_id]"
-                 --data-urlencode "content=$direct")
+        --data-urlencode "content=$direct")
     expect_status "$(request "${direct_form[@]}" "$origin/api/v1/messages")" 401
     expect_status "$(request --config "$scratch/api-auth" "${direct_form[@]}" "$origin/api/v1/messages")" 200
     sent=$(jq -er 'select(.result == "success") | .id | numbers' "$scratch/body")
@@ -171,7 +171,7 @@ if [ "$messaging_mode" = send ]; then
     if [ "$home_status" = 302 ] && grep -Fq 'data-message-edits="true"' "$scratch/home"; then
         edited="Edited native direct message ${scratch##*.}"
         patch=(--request PATCH --header "Origin: $origin" --header 'X-Requested-With: XMLHttpRequest'
-               --data-urlencode "content=$edited")
+            --data-urlencode "content=$edited")
         expect_status "$(request "${patch[@]}" "$origin/json/messages/$sent")" 403
         expect_status "$(request "${patch[@]}" --header "X-CSRFToken: $authenticated_csrf" \
             "$origin/json/messages/$sent")" 200
@@ -211,14 +211,17 @@ if [ "$messaging_mode" = send ]; then
         --data-urlencode "to=$private" --data-urlencode "topic=$topic" \
         --data-urlencode "content=Forbidden send ${scratch##*.}" "$origin/api/v1/messages")
     case "$private_status" in
-        400|403|404|501) ;;
-        *) printf 'Expected the private channel send to be rejected, received HTTP %s\n' "$private_status" >&2; exit 1 ;;
+        400 | 403 | 404 | 501) ;;
+        *)
+            printf 'Expected the private channel send to be rejected, received HTTP %s\n' "$private_status" >&2
+            exit 1
+            ;;
     esac
 fi
 
 if [ "$messaging_mode" = events ]; then
     register=(--data-urlencode 'event_types=["message","heartbeat"]'
-              --data-urlencode 'fetch_event_types=["message","alert_words"]')
+        --data-urlencode 'fetch_event_types=["message","alert_words"]')
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
         --header "Origin: $origin" "${register[@]}" "$origin/json/register")" 403
     expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["message","heartbeat"]' \

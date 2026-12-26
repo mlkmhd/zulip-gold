@@ -4,7 +4,8 @@ set -euo pipefail
 
 zulip_db=$(realpath "${1:?Pass the path to the zulip-db executable}")
 if ! command -v initdb >/dev/null; then
-    export PATH="$(pg_config --bindir):$PATH"
+    PATH="$(pg_config --bindir):$PATH"
+    export PATH
 fi
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGDATABASE PGPASSWORD PGPASSFILE PGOPTIONS PGSSLMODE
 
@@ -112,8 +113,9 @@ SQL
 PGDATABASE=export_fixture PGOPTIONS='-c TimeZone=Pacific/Auckland' \
     "$zulip_db" export-realm-analytics fixture "$scratch/analytics.json"
 test "$(stat -c %a "$scratch/analytics.json")" = 600
-analytics_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
-    -v analytics="$scratch/analytics.json" <<'SQL'
+analytics_result=$(
+    psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+        -v analytics="$scratch/analytics.json" <<'SQL'
 SELECT pg_read_file(:'analytics')::jsonb = '{
     "analytics_realmcount":[
         {"id":1,"realm":1,"property":"messages_sent:day","subgroup":null,"end_time":1577836800.123456,"value":12},
@@ -145,8 +147,9 @@ PGDATABASE=export_fixture "$zulip_db" export-public-messages fixture "$scratch/p
 test "$(stat -c %a "$scratch/public")" = 700
 test "$(stat -c %a "$scratch/public/messages-000001.json")" = 600
 test "$(find "$scratch/public" -type f | wc -l)" = 2
-public_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
-    -v first="$scratch/public/messages-000001.json" -v second="$scratch/public/messages-000002.json" <<'SQL'
+public_result=$(
+    psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+        -v first="$scratch/public/messages-000001.json" -v second="$scratch/public/messages-000002.json" <<'SQL'
 WITH files AS (
     SELECT pg_read_file(:'first')::jsonb AS first, pg_read_file(:'second')::jsonb AS second
 )
@@ -180,7 +183,7 @@ if PGDATABASE=export_fixture "$zulip_db" export-public-messages fixture "$scratc
 fi
 
 mkdir -p "$scratch/files/1/shared"
-printf '\000\377' > "$scratch/files/1/shared/file.bin"
+printf '\000\377' >"$scratch/files/1/shared/file.bin"
 touch -d @1577836800.123456 "$scratch/files/1/shared/file.bin"
 PGDATABASE=export_fixture "$zulip_db" export-public-content fixture "$scratch/files" "$scratch/content"
 diff "$scratch/public/messages-000001.json" "$scratch/content/messages-000001.json"
@@ -188,8 +191,9 @@ diff "$scratch/public/messages-000002.json" "$scratch/content/messages-000002.js
 cmp "$scratch/files/1/shared/file.bin" "$scratch/content/uploads/1/shared/file.bin"
 test "$(TZ=UTC stat -c '%y %a' "$scratch/content/uploads/1/shared/file.bin")" = '2020-01-01 00:00:00.123456000 +0000 600'
 test "$(find "$scratch/content/uploads" -type f | wc -l)" = 2
-uploads_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
-    -v attachments="$scratch/content/attachment.json" -v records="$scratch/content/uploads/records.json" <<'SQL'
+uploads_result=$(
+    psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+        -v attachments="$scratch/content/attachment.json" -v records="$scratch/content/uploads/records.json" <<'SQL'
 SELECT pg_read_file(:'attachments')::jsonb = '{"zerver_attachment":[{
     "id":1,"file_name":"file.bin","path_id":"1/shared/file.bin","owner":1,"realm":1,
     "create_time":1577923200.123456,"size":2,"content_type":"application/octet-stream",
@@ -202,8 +206,9 @@ SELECT pg_read_file(:'attachments')::jsonb = '{"zerver_attachment":[{
 SQL
 )
 test "$uploads_result" = t
-metadata_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
-    -v metadata="$scratch/content/message-metadata.json" <<'SQL'
+metadata_result=$(
+    psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+        -v metadata="$scratch/content/message-metadata.json" <<'SQL'
 SELECT pg_read_file(:'metadata')::jsonb = '{
     "zerver_client":[{"id":1,"name":"website"},{"id":2,"name":"reference client"}],
     "zerver_reaction":[
@@ -791,7 +796,8 @@ SQL
         exit 1
     fi
     "$zulip_db" import-public-realm imported-with-upload "$scratch/import-uploads" "$scratch/import-upload-target"
-    upload_path=$(psql -XAt -v ON_ERROR_STOP=1 <<'SQL'
+    upload_path=$(
+        psql -XAt -v ON_ERROR_STOP=1 <<'SQL'
 SELECT a.path_id
 FROM zulip.zerver_attachment AS a
 JOIN zulip.zerver_realm AS r ON r.id = a.realm_id
@@ -805,7 +811,7 @@ WHERE r.string_id = 'imported-with-upload'
     AND (m.edit_history::jsonb->0->>'user_id')::integer = u.id
     AND m.edit_history::jsonb->0->>'prev_content' = '[file](/user_uploads/' || a.path_id || ')';
 SQL
-)
+    )
     [[ "$upload_path" =~ ^[0-9]+/import/[[:alnum:]]{24}/example\.txt$ ]]
     cmp "$scratch/import-upload-source/21/fixture/example.txt" "$scratch/import-upload-target/$upload_path"
     if "$zulip_db" import-public-realm imported-with-upload "$scratch/import-uploads" "$scratch/import-upload-target"; then
@@ -825,15 +831,17 @@ INSERT INTO zulip.zerver_realmemoji (name, file_name, is_animated, deactivated, 
 VALUES ('media-fixture', 'fixture-media.png', false, false, 61, 21);
 SQL
     printf '%s' 'fixture-avatar-salt' >"$scratch/avatar-salt"
-    owner_hash=$(psql -XAt -d media_export_fixture <<'SQL'
+    owner_hash=$(
+        psql -XAt -d media_export_fixture <<'SQL'
 SELECT left(encode(sha256(convert_to('61:7:fixture-avatar-salt', 'UTF8')), 'hex'), 40);
 SQL
-)
-    bot_hash=$(psql -XAt -d media_export_fixture <<'SQL'
+    )
+    bot_hash=$(
+        psql -XAt -d media_export_fixture <<'SQL'
 SELECT left(encode(sha256(convert_to(id || ':3:fixture-avatar-salt', 'UTF8')), 'hex'), 40)
 FROM zulip.zerver_userprofile WHERE email = 'welcome-bot@zulip.com';
 SQL
-)
+    )
     mkdir -p "$scratch/avatar-source/21/realm" "$scratch/avatar-source/21/emoji/images"
     printf '%s\n' 'owner avatar original' >"$scratch/avatar-source/21/$owner_hash.original"
     printf '%s\n' 'owner avatar resized' >"$scratch/avatar-source/21/$owner_hash.png"
@@ -1002,7 +1010,8 @@ SQL
     mkdir "$scratch/restored-media" "$scratch/restored-files"
     "$zulip_db" import-public-realm media-imported "$scratch/import-media" "$scratch/restored-files" \
         "$scratch/restored-media" "$scratch/import-media-salt"
-    read -r restored_id restored_hash restored_attachment < <(psql -XAt -F ' ' -v ON_ERROR_STOP=1 <<'SQL'
+    read -r restored_id restored_hash restored_attachment < <(
+        psql -XAt -F ' ' -v ON_ERROR_STOP=1 <<'SQL'
 SELECT r.id,
     left(encode(sha256(convert_to(u.id || ':7:destination-avatar-salt', 'UTF8')), 'hex'), 40), a.path_id
 FROM zulip.zerver_realm AS r
@@ -1016,7 +1025,7 @@ WHERE r.string_id = 'media-imported' AND r.icon_source = 'U' AND u.id <> 61
     AND u.avatar_source = 'U' AND u.avatar_version = 7 AND e.name = 'media-fixture'
     AND m.rendered_content = '<img src="/user_avatars/' || r.id || '/emoji/images/fixture-media.png">';
 SQL
-)
+    )
     test "$restored_hash" != "$owner_hash"
     restored="$scratch/restored-media/$restored_id"
     for suffix in .original .png; do
@@ -1149,8 +1158,10 @@ SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
     AND table_name = 'zerver_stream' AND column_name = 'default_push_notifications');
 SQL
 
-    PGDATABASE=upgrade_0803 "$zulip_db" upgrade & first_pid=$!
-    PGDATABASE=upgrade_0803 "$zulip_db" upgrade & second_pid=$!
+    PGDATABASE=upgrade_0803 "$zulip_db" upgrade &
+    first_pid=$!
+    PGDATABASE=upgrade_0803 "$zulip_db" upgrade &
+    second_pid=$!
     wait "$first_pid"
     wait "$second_pid"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0803 -v unused_group="$unused_group" <<'SQL' | diff -u <(printf '%s\n' t t t t t t t t) -
@@ -1292,7 +1303,8 @@ SQL
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         avatars="$scratch/upgrade-0791-avatars"
-        realm_id=$(psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0791 <<'SQL'
+        realm_id=$(
+            psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0791 <<'SQL'
 INSERT INTO zulip.zerver_realmemoji (name, file_name, is_animated, deactivated, author_id, realm_id)
 SELECT 'legacy-0791', 'legacy.gif', false, false, id, realm_id
 FROM zulip.zerver_userprofile WHERE role = 100 AND is_active AND NOT is_bot ORDER BY id LIMIT 1

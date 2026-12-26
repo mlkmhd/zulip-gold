@@ -32,8 +32,8 @@ expect_status() {
     fi
 }
 
-expect_status "$(printf '%s' "$(cat "$password_file")" |
-    request credentials /api/v1/fetch_api_key --data-urlencode "username=$owner" \
+expect_status "$(printf '%s' "$(cat "$password_file")" \
+    | request credentials /api/v1/fetch_api_key --data-urlencode "username=$owner" \
         --data-urlencode 'password@-' --data-urlencode client=NativeEventCheck)" 200
 jq -er --arg owner "$owner" '
     select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
@@ -41,7 +41,7 @@ jq -er --arg owner "$owner" '
 ' "$scratch/credentials.json" >"$scratch/auth"
 auth=(--config "$scratch/auth")
 registration=(--data-urlencode 'event_types=["message","heartbeat"]'
-              --data-urlencode 'fetch_event_types=[]')
+    --data-urlencode 'fetch_event_types=[]')
 expect_status "$(request unauthorized /api/v1/register "${registration[@]}")" 401
 expect_status "$(request unreachable /internal/rust_event_notice --request POST)" 404
 expect_status "$(request register /api/v1/register "${auth[@]}" "${registration[@]}")" 200

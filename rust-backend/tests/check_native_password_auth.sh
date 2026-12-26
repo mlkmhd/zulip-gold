@@ -46,8 +46,8 @@ key=$(jq -er '.api_key | select(test("^[A-Za-z0-9]{32}$"))' "$scratch/success.js
 jq -e --arg email "$owner" '.result == "success" and .email == $email and .user_id > 0' \
     "$scratch/success.json" >/dev/null
 
-status=$(printf 'user = "%s:%s"\n' "$owner" "$key" |
-    curl --silent --show-error --max-time 10 --config - --header "Host: $host" \
+status=$(printf 'user = "%s:%s"\n' "$owner" "$key" \
+    | curl --silent --show-error --max-time 10 --config - --header "Host: $host" \
         --output "$scratch/alert-words.json" --write-out '%{http_code}' \
         "$base_url/api/v1/users/me/alert_words")
 expect_status "$status" 200
@@ -56,7 +56,7 @@ unset key
 
 # Success clears the first failed attempt. Case variations share the same quota.
 for attempt in 1 2 3 4 5; do
-    if (( attempt % 2 )); then username=${owner^^}; else username=$owner; fi
+    if ((attempt % 2)); then username=${owner^^}; else username=$owner; fi
     reject_password retry "$username"
 done
 status=$(printf '%s' 'incorrect disposable password' | password_request limited "$owner")

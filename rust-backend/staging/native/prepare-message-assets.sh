@@ -3,7 +3,7 @@ set -eu
 
 destination=${1:?Pass the new message assets directory}
 salt_file=${2:-}
-source_root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+source_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
 tzdata_file=${ZULIP_NATIVE_TZDATA_FILE:-/usr/share/zoneinfo/tzdata.zi}
 umask 077
 
@@ -29,10 +29,10 @@ if [ -n "$salt_file" ]; then
     install -m 600 "$salt_file" "$staging/avatar-salt"
 else
     salt=$(openssl rand -hex 32)
-    printf '%s' "$salt" > "$staging/avatar-salt"
+    printf '%s' "$salt" >"$staging/avatar-salt"
 fi
 
-cat > "$staging/policy.json" <<'JSON'
+cat >"$staging/policy.json" <<'JSON'
 {
     "system_bot_emails": ["emailgateway@zulip.com", "notification-bot@zulip.com", "welcome-bot@zulip.com"],
     "welcome_email": "welcome-bot@zulip.com",
@@ -46,7 +46,7 @@ cat > "$staging/policy.json" <<'JSON'
 }
 JSON
 
-cat > "$staging/staticfiles.json" <<'JSON'
+cat >"$staging/staticfiles.json" <<'JSON'
 {
     "version": "1.1",
     "paths": {

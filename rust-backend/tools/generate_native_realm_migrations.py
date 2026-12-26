@@ -1,5 +1,7 @@
 """Run in the reference checkout's Django shell against the baseline database."""
 
+# ruff: noqa: INP001
+
 import hashlib
 import json
 

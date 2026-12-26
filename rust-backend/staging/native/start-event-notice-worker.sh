@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 
+# shellcheck source=runtime-connections.sh
 . /opt/zulip/runtime-connections.sh
 configure_activity_broker
 export ZULIP_RUST_EVENT_NOTICE_SECRET

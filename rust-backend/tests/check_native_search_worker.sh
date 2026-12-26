@@ -47,13 +47,14 @@ query() {
 
 wait_index() {
     local found
-    for attempt in {1..8}; do
-        found=$(query --set=message="$1" <<'SQL'
+    for _attempt in {1..8}; do
+        found=$(
+            query --set=message="$1" <<'SQL'
 SELECT COALESCE(search_tsvector @@ to_tsquery('zulip.english_us_search', 'continuous & message'), false)
   AND NOT EXISTS (SELECT FROM zulip.fts_update_log WHERE message_id = m.id)
 FROM zulip.zerver_message m WHERE m.id = :'message'::integer;
 SQL
-)
+        )
         if [ "$found" = t ]; then
             return
         fi
@@ -63,8 +64,8 @@ SQL
     return 1
 }
 
-printf '%s' "$(cat "$password_file")" |
-    request /api/v1/fetch_api_key --data-urlencode "username=$owner" \
+printf '%s' "$(cat "$password_file")" \
+    | request /api/v1/fetch_api_key --data-urlencode "username=$owner" \
         --data-urlencode 'password@-' --data-urlencode client=NativeSearchCheck
 jq -er --arg owner "$owner" '
     select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
