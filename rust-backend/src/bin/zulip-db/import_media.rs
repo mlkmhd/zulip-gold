@@ -19,6 +19,7 @@ use super::{
 struct Record {
     realm_id: i32,
     path: String,
+    bucket: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,12 +112,19 @@ impl Media {
         if !users.is_empty() || !avatars.is_empty() {
             let salt = read_salt(salt_file)?;
             let source = local_files::open_root(&directory.join("avatars"))?;
+            let mut s3_originals = BTreeSet::new();
             for avatar in avatars {
                 let name = relative_file(&avatar.file, source_realm)?;
                 local_files::check_component(name)?;
                 let suffix = [".original", "-medium.png", ".png"]
                     .into_iter()
                     .find(|suffix| name.ends_with(suffix))
+                    .or_else(|| {
+                        (avatar.file.bucket.is_some()
+                            && name.len() == 40
+                            && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                        .then_some(".png")
+                    })
                     .ok_or("Unsupported avatar file")?;
                 let version = users
                     .get(&avatar.user_profile_id)
@@ -137,6 +145,9 @@ impl Media {
                 if local_files::copy(&source, &avatar.file.path, &target)?.len() != avatar.size {
                     return Err("Avatar file size does not match its record".into());
                 }
+                if suffix == ".original" && avatar.file.bucket.is_some() {
+                    s3_originals.insert(avatar.user_profile_id);
+                }
             }
             for (id, version) in users {
                 let base = avatar_storage::base_path(user_ids[&id], version, 0, &salt);
@@ -146,6 +157,10 @@ impl Media {
                 let original = storage.path().join(format!("{hash}.original"));
                 let small = storage.path().join(format!("{hash}.png"));
                 let medium = storage.path().join(format!("{hash}-medium.png"));
+                // Some legacy S3 exports skipped the optimized avatar object.
+                if !small.is_file() && s3_originals.contains(&id) {
+                    render_image(&original, &small, Shape::Square(100))?;
+                }
                 if !original.is_file() || !small.is_file() {
                     return Err(format!("Missing original or small avatar for user {id}").into());
                 }
@@ -199,6 +214,11 @@ impl Media {
             let source = local_files::open_root(&directory.join("realm_icons"))?;
             for icon in icons {
                 let name = relative_file(&icon, source_realm)?;
+                let name = if icon.bucket.is_some() {
+                    name.strip_prefix("realm/").unwrap_or(name)
+                } else {
+                    name
+                };
                 local_files::check_component(name)?;
                 if !matches!(
                     name,

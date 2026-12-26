@@ -3887,7 +3887,9 @@ PGDATABASE=zulip zulip-db import-public-realm imported example-export /path/to/u
 For uploaded avatars, custom emoji, icons and logos, also pass the local
 avatars directory and a file with the destination installation's exact avatar
 salt. Install libvips 42 to generate the medium avatar and animated emoji still
-images when importing those assets.
+images when importing those assets. Legacy S3 archives can contain extensionless
+avatar files and icons under a `realm` directory. When an S3 avatar record
+supplies only the original image, the importer also generates the small avatar.
 
 ```sh
 PGDATABASE=zulip zulip-db import-public-realm imported example-export \
