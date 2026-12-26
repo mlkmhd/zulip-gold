@@ -1070,16 +1070,21 @@ SQL
     createdb --template=upgrade_0780 upgrade_0772
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0772 \
         -f "$(dirname "$0")/seed_native_upgrade_0772.sql"
-    createdb --template=upgrade_0772 conflict_0772
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0772 \
+    createdb --template=upgrade_0772 upgrade_0770
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0770 \
+        -f "$(dirname "$0")/seed_native_upgrade_0770.sql"
+    createdb --template=upgrade_0770 conflict_0770
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0772 "$zulip_db" upgrade; then
-        echo "Expected the 0772 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0770 "$zulip_db" upgrade; then
+        echo "Expected the 0770 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0772 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0770 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0773' AND '0803')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0771' AND '0803')
+  AND (SELECT count(*) FROM zulip.zerver_realmemoji WHERE name LIKE '%owner-0771' AND author_id IS NULL) = 2
+  AND EXISTS (SELECT FROM zulip.zerver_imageattachment WHERE path_id = 'phase6-0772/orphan-image.png')
   AND to_regclass('zulip.zerver_device') IS NULL
   AND EXISTS (SELECT FROM zulip.zerver_pushdevice WHERE push_account_id = 772)
   AND NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zilencer'
@@ -1374,6 +1379,22 @@ SELECT EXISTS (SELECT FROM zulip.zilencer_remoterealm WHERE host = 'remote-0772.
 SQL
     PGDATABASE=upgrade_0772 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0772-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0772-status.json"
+
+    PGDATABASE=upgrade_0770 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0770 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0770 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*) = 3 AND bool_and(owner.role = 100 AND owner.realm_id = emoji.realm_id
+    AND owner.is_active = (emoji.name = 'active-owner-0771'))
+FROM zulip.zerver_realmemoji AS emoji
+JOIN zulip.zerver_userprofile AS owner ON owner.id = emoji.author_id
+WHERE emoji.name IN ('active-owner-0771', 'inactive-owner-0771', 'existing-owner-0771');
+SELECT is_nullable = 'NO' FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_realmemoji' AND column_name = 'author_id';
+SELECT array_agg(path_id ORDER BY path_id) = ARRAY['phase6-0772/archived-image.png', 'phase6-0772/live-image.png']
+FROM zulip.zerver_imageattachment WHERE path_id LIKE 'phase6-0772/%';
+SQL
+    PGDATABASE=upgrade_0770 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0770-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0770-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

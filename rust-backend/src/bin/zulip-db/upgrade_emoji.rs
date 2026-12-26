@@ -25,7 +25,7 @@ pub(super) fn prepare(database: &str, avatars: Option<&Path>) -> Result<Vec<u8>>
         database.into(),
         br"SELECT EXISTS (
                SELECT FROM zulip.django_migrations
-               WHERE app = 'zerver' AND substring(name FROM '^[0-9]{4}') BETWEEN '0772' AND '0791'
+               WHERE app = 'zerver' AND substring(name FROM '^[0-9]{4}') BETWEEN '0770' AND '0791'
            ) AND NOT EXISTS (
                SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND name IN (
                    '0792_fix_animated_emoji_still_images',
