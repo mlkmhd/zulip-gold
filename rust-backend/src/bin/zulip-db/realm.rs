@@ -65,7 +65,7 @@ struct MessageBatch {
 pub(super) struct ExportReport {
     zulip_version: String,
     pub(super) import_source: String,
-    realm_id: i64,
+    pub(super) realm_id: i64,
     users: usize,
     pub(super) attachments: usize,
     pub(super) message_batches: usize,

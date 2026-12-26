@@ -18,6 +18,8 @@ mod attachments;
 mod export_snapshot;
 #[path = "zulip-db/first_realm.rs"]
 mod first_realm;
+#[path = "zulip-db/import_uploads.rs"]
+mod import_uploads;
 #[path = "zulip-db/initialize.rs"]
 mod initialize;
 #[path = "zulip-db/local_files.rs"]
@@ -63,7 +65,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-realm-migration-status
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
-  PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY
+  PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR]
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade
 
@@ -160,10 +162,8 @@ fn sql_command(database: &str) -> Command {
     command
 }
 
-fn run_sql_file(database: &str, sql: File) -> Result<()> {
-    let mut command = sql_command(database);
-    let status = command.stdin(sql).status()?;
-    check_status(command.get_program(), status)
+fn run_sql_file(database: &str, sql: File) -> std::io::Result<ExitStatus> {
+    sql_command(database).stdin(sql).status()
 }
 
 fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
@@ -289,13 +289,18 @@ fn main() -> Result<()> {
             Path::new(directory),
             realm::local_status(&database_name()?)?,
         ),
-        [action, subdomain, directory] if action == "import-public-realm" => realm_import::import(
-            &database_name()?,
-            subdomain
-                .to_str()
-                .ok_or("Expected a UTF-8 realm subdomain")?,
-            Path::new(directory),
-        ),
+        [action, subdomain, directory, options @ ..]
+            if action == "import-public-realm" && options.len() <= 1 =>
+        {
+            realm_import::import(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Path::new(directory),
+                options.first().map(Path::new),
+            )
+        }
         [action, directory, server_status] if action == "check-realm-import" => {
             realm::check_import(
                 Path::new(directory),

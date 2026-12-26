@@ -739,6 +739,57 @@ SQL
         exit 1
     fi
     test "$(psql -XAt -c "SELECT count(*) FROM zulip.zerver_realm WHERE string_id = 'invalid-import'")" = 0
+    mkdir -p "$scratch/import-upload-source/21/fixture" "$scratch/import-upload-target"
+    printf 'attachment payload\n' >"$scratch/import-upload-source/21/fixture/example.txt"
+    psql -X -v ON_ERROR_STOP=1 <<'SQL' >/dev/null
+SET search_path = pg_catalog, zulip;
+WITH message AS (
+    UPDATE zulip.zerver_message SET
+        content = '[file](https://old.example.test/user_uploads/21/fixture/example.txt?download=1)',
+        rendered_content = '<a href="/user_uploads/21/fixture/example.txt">file</a>',
+        edit_history = '[{"user_id":61,"prev_content":"[file](/user_uploads/21/fixture/example.txt)"}]',
+        has_attachment = true
+    WHERE realm_id = 21 AND content = 'Native visible message' RETURNING id
+), attachment AS (
+    INSERT INTO zulip.zerver_attachment
+        (file_name, path_id, create_time, size, content_type, is_realm_public, is_web_public, owner_id, realm_id)
+    VALUES ('example.txt', '21/fixture/example.txt', now(), 19, 'text/plain', true, true, 61, 21)
+    RETURNING id
+)
+INSERT INTO zulip.zerver_attachment_messages (attachment_id, message_id)
+SELECT attachment.id, message.id FROM attachment CROSS JOIN message;
+SQL
+    "$zulip_db" export-public-realm '' "$scratch/import-upload-source" "$scratch/no-avatars" \
+        "$scratch/import-avatar-salt" "$scratch/import-uploads.tar.gz"
+    "$zulip_db" unpack-realm "$scratch/import-uploads.tar.gz" "$scratch/import-uploads"
+    if "$zulip_db" import-public-realm missing-local-root "$scratch/import-uploads"; then
+        echo "Expected a storage root to be required for attachment import" >&2
+        exit 1
+    fi
+    "$zulip_db" import-public-realm imported-with-upload "$scratch/import-uploads" "$scratch/import-upload-target"
+    upload_path=$(psql -XAt -v ON_ERROR_STOP=1 <<'SQL'
+SELECT a.path_id
+FROM zulip.zerver_attachment AS a
+JOIN zulip.zerver_realm AS r ON r.id = a.realm_id
+JOIN zulip.zerver_attachment_messages AS link ON link.attachment_id = a.id
+JOIN zulip.zerver_message AS m ON m.id = link.message_id AND m.realm_id = r.id
+JOIN zulip.zerver_userprofile AS u ON u.id = a.owner_id AND u.realm_id = r.id
+WHERE r.string_id = 'imported-with-upload'
+    AND u.id <> 61 AND m.has_attachment AND a.is_realm_public AND NOT a.is_web_public
+    AND m.content = '[file](/user_uploads/' || a.path_id || '?download=1)'
+    AND m.rendered_content = '<a href="/user_uploads/' || a.path_id || '">file</a>'
+    AND (m.edit_history::jsonb->0->>'user_id')::integer = u.id
+    AND m.edit_history::jsonb->0->>'prev_content' = '[file](/user_uploads/' || a.path_id || ')';
+SQL
+)
+    [[ "$upload_path" =~ ^[0-9]+/import/[[:alnum:]]{24}/example\.txt$ ]]
+    cmp "$scratch/import-upload-source/21/fixture/example.txt" "$scratch/import-upload-target/$upload_path"
+    if "$zulip_db" import-public-realm imported-with-upload "$scratch/import-uploads" "$scratch/import-upload-target"; then
+        echo "Expected a conflicting attachment import to roll back" >&2
+        exit 1
+    fi
+    test "$(find "$scratch/import-upload-target" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+    cmp "$scratch/import-upload-source/21/fixture/example.txt" "$scratch/import-upload-target/$upload_path"
     unset PGDATABASE ZULIP_SYSTEM_BOT_REALM
 
     createdb --template=second_server media_export_fixture

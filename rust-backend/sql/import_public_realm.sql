@@ -9,6 +9,14 @@ CREATE TEMP TABLE zulip_import_ids (
     new_id bigint NOT NULL,
     PRIMARY KEY (name, old_id)
 ) ON COMMIT DROP;
+CREATE TEMP TABLE zulip_import_attachment_links (
+    attachment_id bigint NOT NULL,
+    message_id bigint NOT NULL,
+    old_path text NOT NULL,
+    new_path text NOT NULL,
+    PRIMARY KEY (message_id, attachment_id)
+) ON COMMIT DROP;
+CREATE INDEX ON pg_temp.zulip_import_attachment_links (attachment_id);
 
 CREATE FUNCTION pg_temp.import_identifier(target text, original bigint)
 RETURNS bigint LANGUAGE plpgsql STABLE STRICT AS $lookup$
@@ -24,6 +32,34 @@ BEGIN
 END
 $lookup$;
 
+CREATE FUNCTION pg_temp.import_upload_link(body text, old_path text, new_path text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $rewrite$
+DECLARE
+    old_link text := 'user_uploads/' || old_path;
+    new_link text := 'user_uploads/' || new_path;
+    result text := '';
+    found_at integer;
+    prefix text;
+BEGIN
+    LOOP
+        found_at := strpos(body, old_link);
+        IF found_at = 0 THEN
+            RETURN result || body;
+        END IF;
+        prefix := left(body, found_at - 1);
+        body := substr(body, found_at + char_length(old_link));
+        -- Avoid replacing a path that is just a prefix of another URL.
+        IF left(body, 1) ~ '[[:alnum:]_./~%-]' THEN
+            result := result || prefix || old_link;
+        ELSE
+            -- Local links can be stored with the source server's origin.
+            prefix := regexp_replace(prefix, 'https?://[-[:alnum:].:]+/$', '/');
+            result := result || prefix || new_link;
+        END IF;
+    END LOOP;
+END
+$rewrite$;
+
 DO $import$
 DECLARE
     tables constant text[] := ARRAY[
@@ -34,7 +70,7 @@ DECLARE
         'zerver_realmdomain', 'zerver_realmemoji', 'zerver_realmfilter', 'zerver_realmplayground',
         'zerver_customprofilefield', 'zerver_customprofilefieldvalue', 'zerver_usergroupmembership',
         'zerver_subscription', 'zerver_client', 'zerver_message', 'zerver_usermessage',
-        'zerver_reaction', 'zerver_submessage', 'zerver_onboardingusermessage',
+        'zerver_attachment', 'zerver_reaction', 'zerver_submessage', 'zerver_onboardingusermessage',
         'zerver_realmauditlog', 'zerver_realmexport', 'zerver_userpresence',
         'analytics_realmcount', 'analytics_streamcount', 'analytics_usercount'
     ];
@@ -54,11 +90,18 @@ DECLARE
     system_realm text;
     group_ids jsonb;
     shared_client_id bigint;
+    reserved_realm_id bigint;
+    upload_link record;
+    edit jsonb;
+    history jsonb;
+    text_field text;
 BEGIN
     SELECT setting.value INTO STRICT subdomain
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'subdomain';
     SELECT setting.value INTO STRICT system_realm
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'system_realm';
+    SELECT setting.value::bigint INTO reserved_realm_id
+    FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'reserved_realm_id';
     IF EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = subdomain) THEN
         RAISE EXCEPTION 'Destination organization already exists';
     END IF;
@@ -73,7 +116,11 @@ BEGIN
     END IF;
 
     FOREACH table_name IN ARRAY tables LOOP
-        IF table_name = 'zerver_namedusergroup' THEN
+        IF table_name = 'zerver_realm' AND reserved_realm_id IS NOT NULL THEN
+            INSERT INTO pg_temp.zulip_import_ids
+            SELECT table_name, (data->>'id')::bigint, reserved_realm_id
+            FROM pg_temp.zulip_import_rows WHERE name = table_name;
+        ELSIF table_name = 'zerver_namedusergroup' THEN
             INSERT INTO pg_temp.zulip_import_ids
             SELECT table_name, (data->>'id')::bigint,
                 pg_temp.import_identifier('zerver_usergroup', (data->>'id')::bigint)
@@ -107,6 +154,20 @@ BEGIN
     WHERE source_bot.name = 'zerver_userprofile_crossrealm';
 
     SELECT new_id INTO STRICT realm_id_new FROM pg_temp.zulip_import_ids WHERE name = 'zerver_realm';
+
+    INSERT INTO pg_temp.zulip_import_attachment_links
+    SELECT (a.data->>'id')::bigint, archived_message.id::bigint, a.data->>'source_path_id', a.data->>'path_id'
+    FROM pg_temp.zulip_import_rows AS a
+    CROSS JOIN LATERAL jsonb_array_elements_text(a.data->'messages') AS archived_message(id)
+    WHERE a.name = 'zerver_attachment';
+    IF EXISTS (
+        SELECT FROM pg_temp.zulip_import_rows AS a WHERE a.name = 'zerver_attachment'
+        AND NOT EXISTS (
+            SELECT FROM pg_temp.zulip_import_attachment_links AS l WHERE l.attachment_id = (a.data->>'id')::bigint
+        )
+    ) THEN
+        RAISE EXCEPTION 'Every imported attachment must be linked to a message';
+    END IF;
 
     FOREACH table_name IN ARRAY tables LOOP
         IF table_name = 'zerver_client' THEN
@@ -168,10 +229,49 @@ BEGIN
                         pg_temp.import_identifier('zerver_stream', (source->>'type_id')::bigint)
                     ));
                 WHEN 'zerver_message' THEN
-                    IF (source->>'has_attachment')::boolean OR (source->>'is_channel_message')::boolean IS DISTINCT FROM true THEN
-                        RAISE EXCEPTION 'Public imports support channel messages without attachments';
+                    IF (source->>'is_channel_message')::boolean IS DISTINCT FROM true THEN
+                        RAISE EXCEPTION 'Public imports support channel messages';
                     END IF;
-                    source := source || jsonb_build_object('search_tsvector', NULL);
+                    source := source || jsonb_build_object('search_tsvector', NULL, 'has_attachment', EXISTS (
+                        SELECT FROM pg_temp.zulip_import_attachment_links AS l
+                        WHERE l.message_id = (source->>'id')::bigint
+                    ));
+                    FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_attachment_links AS l
+                        WHERE l.message_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
+                    LOOP
+                        FOREACH text_field IN ARRAY ARRAY['content', 'rendered_content'] LOOP
+                            IF source->>text_field IS NOT NULL THEN
+                                source := jsonb_set(source, ARRAY[text_field], to_jsonb(
+                                    pg_temp.import_upload_link(source->>text_field, upload_link.old_path, upload_link.new_path)
+                                ));
+                            END IF;
+                        END LOOP;
+                    END LOOP;
+                    IF nullif(source->>'edit_history', '') IS NOT NULL THEN
+                        history := '[]'::jsonb;
+                        FOR edit IN SELECT jsonb_array_elements((source->>'edit_history')::jsonb) LOOP
+                            IF edit->>'user_id' IS NOT NULL THEN
+                                edit := jsonb_set(edit, '{user_id}', to_jsonb(
+                                    pg_temp.import_identifier('zerver_userprofile', (edit->>'user_id')::bigint)
+                                ));
+                            END IF;
+                            FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_attachment_links AS l
+                                WHERE l.message_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
+                            LOOP
+                                FOREACH text_field IN ARRAY ARRAY['prev_content', 'prev_rendered_content'] LOOP
+                                    IF edit->>text_field IS NOT NULL THEN
+                                        edit := jsonb_set(edit, ARRAY[text_field], to_jsonb(
+                                            pg_temp.import_upload_link(edit->>text_field, upload_link.old_path, upload_link.new_path)
+                                        ));
+                                    END IF;
+                                END LOOP;
+                            END LOOP;
+                            history := history || jsonb_build_array(edit);
+                        END LOOP;
+                        source := jsonb_set(source, '{edit_history}', to_jsonb(history::text));
+                    END IF;
+                WHEN 'zerver_attachment' THEN
+                    source := source || jsonb_build_object('is_realm_public', false, 'is_web_public', false);
                 WHEN 'zerver_realmemoji' THEN
                     IF source->>'file_name' IS NOT NULL OR (source->>'deactivated')::boolean IS DISTINCT FROM true THEN
                         RAISE EXCEPTION 'Import of uploaded emoji is unavailable';
@@ -238,6 +338,23 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Public archives cannot import messages in private channels';
     END IF;
+
+    INSERT INTO zulip.zerver_attachment_messages (attachment_id, message_id)
+    SELECT pg_temp.import_identifier('zerver_attachment', attachment_id),
+        pg_temp.import_identifier('zerver_message', message_id)
+    FROM pg_temp.zulip_import_attachment_links;
+
+    UPDATE zulip.zerver_attachment AS a SET
+        is_realm_public = visibility.realm_public, is_web_public = visibility.web_public
+    FROM (
+        SELECT am.attachment_id, bool_or(NOT s.invite_only) AS realm_public,
+            bool_or(s.is_web_public) AS web_public
+        FROM zulip.zerver_attachment_messages AS am
+        JOIN zulip.zerver_message AS m ON m.id = am.message_id AND m.realm_id = realm_id_new
+        JOIN zulip.zerver_stream AS s ON s.recipient_id = m.recipient_id
+        GROUP BY am.attachment_id
+    ) AS visibility
+    WHERE a.id = visibility.attachment_id AND a.realm_id = realm_id_new;
 
     UPDATE zulip.zerver_stream AS s SET
         first_message_id = (SELECT min(m.id) FROM zulip.zerver_message AS m WHERE m.recipient_id = s.recipient_id),

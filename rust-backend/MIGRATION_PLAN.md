@@ -260,10 +260,10 @@ route families.
   [The public organization archive](README.md#export-a-public-organization-archive)
   combines these components and public organization history into one archive
   using a shared PostgreSQL snapshot.
-  [The public organization importer](README.md#import-a-file-free-public-organization-archive)
-  restores file-free archives into an initialized server and remaps IDs in a
-  transaction. Local media restore, object storage, consent-based and full
-  exports and imports still need native implementations.
+  [The public organization importer](README.md#import-a-public-organization-archive)
+  restores public data and local message attachments into an initialized server.
+  Local avatars, emoji images, and organization icons still need native restore
+  support, as do object storage and consent-based and full exports and imports.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior
