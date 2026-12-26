@@ -1191,6 +1191,8 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
         .into_response()
 }
 
+pub(super) mod native_events;
+
 #[derive(Clone)]
 pub(super) struct UserReads {
     database: Arc<Database>,
@@ -1207,6 +1209,7 @@ pub(super) struct UserReads {
     locales: Locales,
     rate_limiter: Option<RateLimiter>,
     activity: Option<ActivityPublisher>,
+    native_events: Option<native_events::NativeEvents>,
     alert_word_cache_manifest: Option<Arc<FsPath>>,
     linkifier_cache_manifest: Option<Arc<FsPath>>,
     realm_emoji_upload: Option<Arc<local_images::Config>>,
@@ -1274,6 +1277,17 @@ impl UserReads {
         settings: UserReadConfig<'_>,
         locales: Locales,
     ) -> Result<Self, Box<dyn Error>> {
+        let native_events = settings
+            .native_events_secret
+            .map(native_events::NativeEvents::load)
+            .transpose()?;
+        if native_events.is_some()
+            && (settings.activity.is_none()
+                || (settings.own_profile_rehearsal.is_none()
+                    && settings.peer_profile_rehearsal.is_none()))
+        {
+            return Err("Native message events require RabbitMQ and message profile assets".into());
+        }
         let sessions = settings
             .session
             .map(Sessions::new)
@@ -1651,6 +1665,7 @@ impl UserReads {
             locales,
             rate_limiter,
             activity,
+            native_events,
             alert_word_cache_manifest: settings.alert_word_cache_manifest.map(Arc::from),
             linkifier_cache_manifest: settings.linkifier_cache_manifest.map(Arc::from),
             realm_emoji_upload: settings.realm_emoji_upload.map(Arc::new),

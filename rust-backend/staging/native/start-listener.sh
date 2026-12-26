@@ -13,6 +13,11 @@ export ZULIP_RUST_DJANGO_SECRET_KEY_FILE=/run/zulip-session-key
 export ZULIP_LOCALE_DIR=/opt/zulip/locale
 install -m 400 -o nobody -g nogroup /run/secrets/session_key "$ZULIP_RUST_DJANGO_SECRET_KEY_FILE"
 
+if [ -f /run/secrets/event_notice_secret ]; then
+    export ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE=/run/zulip-event-notice-secret
+    install -m 400 -o nobody -g nogroup /run/secrets/event_notice_secret "$ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE"
+fi
+
 if [ -d /run/secrets/messaging-read ]; then
     profile=/run/zulip-message-profile
     install -d -m 700 -o nobody -g nogroup "$profile"

@@ -5,5 +5,5 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/zulip
-COPY start-listener.sh start-activity-worker.sh runtime-connections.sh /opt/zulip/
+COPY start-listener.sh start-activity-worker.sh start-event-notice-worker.sh runtime-connections.sh /opt/zulip/
 ENTRYPOINT ["/opt/zulip/start-listener.sh"]

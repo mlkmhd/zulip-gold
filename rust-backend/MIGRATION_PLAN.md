@@ -235,6 +235,10 @@ route families.
   The [messaging-write overlay](README.md#enable-native-messaging-writes)
   enables supported channel and direct-message sends over HTTPS and
   publishes their events to RabbitMQ.
+  The [messaging-events overlay](README.md#enable-native-api-message-events)
+  consumes message notices and delivers them to authenticated API queues.
+  Browser event setup, initial snapshots, and additional event types
+  still require native implementations.
 - [PostgreSQL search maintenance](README.md#process-pending-postgresql-search-updates)
   processes pending message index updates in bounded transactions.
   Continuous processing is still needed for a running installation.

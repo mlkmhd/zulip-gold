@@ -4007,6 +4007,42 @@ That check writes test messages. RabbitMQ receives events, and this
 profile still needs an event consumer and browser messaging UI for
 live delivery.
 
+### Enable native API message events
+
+The messaging-events overlay runs the existing Rust RabbitMQ consumer in
+the gateway's network namespace. The consumer forwards notices to the
+Rust listener over loopback. The listener authenticates clients with API
+keys and checks current message visibility before delivering message events.
+
+Build the consumer with
+`cargo build --locked --no-default-features --features event-notice-worker --bin zulip-event-notice-worker`
+from `rust-backend` and install the executable as
+`$ZULIP_NATIVE_FILES/bin/zulip-event-notice-worker`. Rebuild the HTTP
+listener from the same release. From `rust-backend/staging/native`, with
+the messaging-write overlay configured, run:
+
+```sh
+test -s "$ZULIP_NATIVE_FILES/secrets/event_notice_secret" ||
+  (umask 077; openssl rand -hex 32 > "$ZULIP_NATIVE_FILES/secrets/event_notice_secret")
+export COMPOSE_FILE="$COMPOSE_FILE:compose.messaging-events.yaml"
+docker compose up -d --build --wait
+```
+
+Clients register with `POST /api/v1/register` using
+`event_types=["message","heartbeat"]` and `fetch_event_types=[]`. Poll
+`GET /api/v1/events` with the returned queue and last event ID. Polling
+accepts `dont_block=true`. Delete a queue with `DELETE /api/v1/events`.
+Queues expire after ten idle minutes or when they exceed 256 pending events.
+Clients must also register again after the listener restarts. The queues are
+in memory and cover subscribed message recipients. Other event types,
+initial state snapshots, browser event registration and downstream
+notification delivery still require separate support.
+
+Run `rust-backend/tests/check_native_messaging_events.sh` with the HTTPS
+origin, trusted certificate or CA bundle, disposable owner email, and
+password file. The check sends a channel message and verifies delivery
+through a waiting API request.
+
 ### Process pending PostgreSQL search updates
 
 Run this maintenance command against the native PostgreSQL text-search

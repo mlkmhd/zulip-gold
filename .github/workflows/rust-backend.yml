@@ -38,6 +38,7 @@ jobs:
           cargo test --manifest-path rust-backend/Cargo.toml --locked
           cargo test --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features native-markdown
           cargo test --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features standalone-bundle --bin zulip-http-bundle
+          cargo test --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features http --lib native_events::tests
           cargo clippy --manifest-path rust-backend/Cargo.toml --all-targets --all-features --locked -- -D warnings
       - name: Compare with Python
         run: |
@@ -91,7 +92,8 @@ jobs:
             -f rust-backend/staging/native/compose.password-auth.yaml \
             -f rust-backend/staging/native/compose.browser-auth.yaml \
             -f rust-backend/staging/native/compose.messaging-read.yaml \
-            -f rust-backend/staging/native/compose.messaging-write.yaml config --quiet
+            -f rust-backend/staging/native/compose.messaging-write.yaml \
+            -f rust-backend/staging/native/compose.messaging-events.yaml config --quiet
           sh -n rust-backend/staging/native/database-admin.sh
           sh -n rust-backend/staging/native/start-listener.sh
           sh -n rust-backend/staging/native/runtime-connections.sh
@@ -100,6 +102,8 @@ jobs:
           bash -n rust-backend/tests/check_native_browser_auth.sh
           sh -n rust-backend/staging/native/prepare-message-assets.sh
           bash -n rust-backend/tests/check_native_messaging_read.sh
+          bash -n rust-backend/tests/check_native_messaging_events.sh
+          sh -n rust-backend/staging/native/start-event-notice-worker.sh
       - name: Build the Rust database utility
         run: |
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features database-admin --bin zulip-db

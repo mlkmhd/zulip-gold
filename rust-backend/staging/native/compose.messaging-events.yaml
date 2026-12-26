@@ -1,0 +1,29 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-messaging-events.conf:/etc/nginx/zulip-native/tls/messaging-events.conf:ro
+
+  listener:
+    secrets:
+      - event_notice_secret
+
+  event-notice-worker:
+    build: .
+    init: true
+    restart: on-failure
+    network_mode: service:gateway
+    entrypoint: ["/opt/zulip/start-event-notice-worker.sh"]
+    secrets:
+      - activity_broker_password
+      - event_notice_secret
+    volumes:
+      - ${ZULIP_NATIVE_FILES}/bin/zulip-event-notice-worker:/opt/zulip/zulip-event-notice-worker:ro
+    depends_on:
+      listener:
+        condition: service_healthy
+      auth-broker:
+        condition: service_healthy
+
+secrets:
+  event_notice_secret:
+    file: ${ZULIP_NATIVE_FILES}/secrets/event_notice_secret

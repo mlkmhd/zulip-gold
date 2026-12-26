@@ -221,6 +221,7 @@ pub fn router(locale_dir: &Path) -> Result<Router, Box<dyn Error>> {
 
 pub struct UserReadConfig<'a> {
     pub database: &'a str,
+    pub native_events_secret: Option<&'a Path>,
     pub external_host: &'a str,
     pub emoji_url_base: Option<&'a str>,
     pub user_group_read_pilot: bool,
@@ -844,6 +845,7 @@ pub async fn router_with_user_reads(
     {
         return Err("Web writes require Django sessions and an enabled write route".into());
     }
+    let native_events = config.native_events_secret.is_some();
     let user_reads = user_reads::UserReads::connect(config, locales.clone()).await?;
     let channel_folder_read = get(user_reads::get);
     let channel_folder_reorder = get(user_reads::get)
@@ -2107,6 +2109,16 @@ pub async fn router_with_user_reads(
                 },
             )
             .route(saved_snippets::SESSION_PATH, web_snippet_route);
+    }
+    if native_events {
+        use user_reads::native_events;
+        routes = routes
+            .route("/api/v1/register", post(native_events::register))
+            .route(
+                "/api/v1/events",
+                get(native_events::poll).delete(native_events::delete),
+            )
+            .route("/internal/rust_event_notice", post(native_events::receive));
     }
     Ok(compatibility_router(locales).merge(routes.with_state(user_reads)))
 }

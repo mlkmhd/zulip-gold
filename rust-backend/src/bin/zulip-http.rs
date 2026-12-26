@@ -1239,10 +1239,13 @@ async fn user_read_router(
         return Err("Invitation-list policy does not match the authorized deployment host".into());
     }
     let scheduled_writes = scheduled_write_config(emoji_url_base.as_deref())?;
+    let native_events_secret =
+        env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").map(PathBuf::from);
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
             database,
+            native_events_secret: native_events_secret.as_deref(),
             alert_word_cache_manifest,
             linkifier_cache_manifest: linkifier_cache_manifest.as_deref(),
             realm_emoji_upload: env::var_os("ZULIP_RUST_REALM_EMOJI_UPLOAD_CONFIG")
