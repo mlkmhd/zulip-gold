@@ -3770,19 +3770,22 @@ one database snapshot and writes a private file. Counts can include users
 and private channels of that organization. The public message export
 commands produce no analytics file.
 
-## Upgrade a database from zerver migration 0812
+## Upgrade a database from zerver migration 0803
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0812_delete_inaccessible_user_topics` applied, then run:
+`0803_delete_orphan_recipients_and_huddles` or a later migration in the
+supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies migrations 0813 through 0822 in order and records them
-in the existing migration ledger. It backfills deletion status for eligible
+The command applies pending migrations from 0804 through 0822 and records them
+in the existing migration ledger. It backfills audit records, updates the
+message indexes, and removes unused anonymous groups and inaccessible
+topic preferences. It also backfills deletion status for eligible
 users with matching audit records, updates existing full-width preferences,
 and preserves Django's distinction between one-time values for existing rows
 and database defaults for later inserts.

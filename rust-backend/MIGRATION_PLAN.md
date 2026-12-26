@@ -210,10 +210,10 @@ route families.
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
   include the database, settings, and uploads. The native tool also unpacks
   existing Zulip site archives containing regular files and directories.
-- [The first native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0812)
-  applies zerver migrations 0813 through 0822 and records them in the existing
-  migration ledger. Older schema versions still need their existing migration
-  paths.
+- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0803)
+  applies pending zerver migrations from 0804 through 0822 and records them in
+  the existing migration ledger. Older schemas still need their existing
+  migration paths.
 - [The embedded database baseline](README.md#regenerate-the-embedded-postgresql-baseline)
   creates the staged PostgreSQL schema, migration ledger, permissions and
   content types in an empty database through `zulip-db initialize`.

@@ -126,6 +126,7 @@ jobs:
             --mount "type=bind,src=$PWD/rust-backend/tests/check_native_database_admin.sh,dst=/tmp/check-native-database-admin.sh,readonly" \
             --mount "type=bind,src=$PWD/rust-backend/tests/check_native_realm_archives.sh,dst=/tmp/check-native-realm-archives.sh,readonly" \
             --mount "type=bind,src=$PWD/rust-backend/tests/seed_native_messaging_read.sql,dst=/tmp/seed_native_messaging_read.sql,readonly" \
+            --mount "type=bind,src=$PWD/rust-backend/tests/seed_native_upgrade_0803.sql,dst=/tmp/seed_native_upgrade_0803.sql,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/en_us.dict,dst=/usr/share/postgresql/17/tsearch_data/en_us.dict,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/en_us.affix,dst=/usr/share/postgresql/17/tsearch_data/en_us.affix,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/zulip_english.stop,dst=/usr/share/postgresql/17/tsearch_data/zulip_english.stop,readonly" \

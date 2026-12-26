@@ -550,6 +550,61 @@ SQL
     PGDATABASE=second_server "$zulip_db" process-search-batch >"$scratch/empty-search-batch.log"
     grep -Eq '^ +0 +\| +0 *$' "$scratch/empty-search-batch.log"
 
+    createdb --template=second_server upgrade_0803
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \
+        -f "$(dirname "$0")/seed_native_upgrade_0803.sql"
+    unused_group=$(psql -XAt -d upgrade_0803 -c 'SELECT max(id) FROM zulip.zerver_usergroup')
+    createdb --template=upgrade_0803 conflict_0803
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0803 \
+        -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
+    if PGDATABASE=conflict_0803 "$zulip_db" upgrade; then
+        echo "Expected the older upgrade to roll back after a late conflict" >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0803 <<'SQL' | grep -Fx t
+SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+    AND name = '0804_backfill_user_created_audit_logs')
+  AND EXISTS (SELECT FROM zulip.zerver_userprofile WHERE email = 'former@HTTPS://example.test')
+  AND (SELECT count(*) FROM zulip.zerver_usertopic) = 5
+  AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_stream' AND column_name = 'default_push_notifications');
+SQL
+
+    PGDATABASE=upgrade_0803 "$zulip_db" upgrade & first_pid=$!
+    PGDATABASE=upgrade_0803 "$zulip_db" upgrade & second_pid=$!
+    wait "$first_pid"
+    wait "$second_pid"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0803 -v unused_group="$unused_group" <<'SQL' | diff -u <(printf '%s\n' t t t t t t t t) -
+SELECT email = delivery_email FROM zulip.zerver_userprofile WHERE full_name = 'Former test user';
+SELECT array_agg(a.event_type ORDER BY a.event_type) = ARRAY[101, 103]::smallint[]
+    AND bool_and(a.event_type <> 101 OR a.event_time = p.date_joined)
+FROM zulip.zerver_realmauditlog a JOIN zulip.zerver_userprofile p ON p.id = a.modified_user_id
+WHERE p.full_name = 'Former test user' AND a.backfilled;
+SELECT array_agg(a.event_type ORDER BY a.event_type) = ARRAY[101]::smallint[]
+FROM zulip.zerver_realmauditlog a JOIN zulip.zerver_userprofile p ON p.id = a.modified_user_id
+WHERE p.full_name = 'Inactive test user' AND a.backfilled;
+SELECT array_agg(topic_name::text ORDER BY topic_name) =
+    ARRAY['retain public access', 'retain recursive access'] FROM zulip.zerver_usertopic;
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_usergroup WHERE id = :'unused_group'::bigint)
+    AND EXISTS (SELECT FROM zulip.zerver_stream AS s
+        JOIN zulip.zerver_groupgroupmembership AS m ON m.supergroup_id = s.can_subscribe_group_id
+        WHERE s.name = 'native private fixture');
+SELECT NOT bool_or(default_push_notifications) FROM zulip.zerver_stream;
+SELECT count(*) = 2 AND bool_and(search_tsvector IS NOT NULL) FROM zulip.zerver_message;
+SELECT count(*) = 19 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0804' AND '0822';
+SQL
+    for database in second_server upgrade_0803; do
+        psql -XAt -v ON_ERROR_STOP=1 -d "$database" <<'SQL' >"$scratch/$database-message-indexes"
+SELECT indexdef FROM pg_indexes WHERE schemaname = 'zulip'
+    AND tablename IN ('zerver_message', 'zerver_usertopic')
+ORDER BY indexname;
+SQL
+    done
+    diff -u "$scratch/second_server-message-indexes" "$scratch/upgrade_0803-message-indexes"
+    PGDATABASE=upgrade_0803 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0803-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0803-status.json"
+
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
 CREATE TABLE public.existing_application (value text);
