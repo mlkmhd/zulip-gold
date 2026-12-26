@@ -1046,6 +1046,23 @@ SQL
     createdb --template=second_server upgrade_0803
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \
         -f "$(dirname "$0")/seed_native_upgrade_0803.sql"
+    createdb --template=upgrade_0803 upgrade_0800
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0800 \
+        -f "$(dirname "$0")/seed_native_upgrade_0800.sql"
+    createdb --template=upgrade_0800 conflict_0800
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0800 \
+        -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
+    if PGDATABASE=conflict_0800 "$zulip_db" upgrade; then
+        echo "Expected the 0800 upgrade to roll back after a late conflict" >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0800 <<'SQL' | grep -Fx t
+SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+    AND name = '0803_delete_orphan_recipients_and_huddles')
+  AND (SELECT count(*) FROM zulip.zerver_message WHERE subject = 'Upgrade 0800 fixture') = 3
+  AND (SELECT status FROM zulip.zerver_realmexport WHERE stats->>'fixture' = 'imported') = 3
+  AND EXISTS (SELECT FROM zulip.zerver_draft WHERE topic = 'Upgrade 0800 fixture' AND recipient_id IS NOT NULL);
+SQL
     unused_group=$(psql -XAt -d upgrade_0803 -c 'SELECT max(id) FROM zulip.zerver_usergroup')
     createdb --template=upgrade_0803 conflict_0803
     psql -X -v ON_ERROR_STOP=1 -d conflict_0803 \
@@ -1097,6 +1114,36 @@ SQL
     diff -u "$scratch/second_server-message-indexes" "$scratch/upgrade_0803-message-indexes"
     PGDATABASE=upgrade_0803 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0803-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0803-status.json"
+
+    PGDATABASE=upgrade_0800 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0800 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0800 <<'SQL' | diff -u <(printf '%s\n' t t t t t t t t) -
+SELECT jsonb_object_agg(stats->>'fixture', status) =
+    '{"imported":6,"available":3,"command line":3,"legacy command line":3}'::jsonb
+FROM zulip.zerver_realmexport WHERE stats ? 'fixture';
+SELECT count(*) = 1 AND bool_and(huddle_hash = 'fixture live group' AND recipient_id IS NOT NULL)
+FROM zulip.zerver_huddle WHERE huddle_hash LIKE 'fixture % group';
+SELECT array_agg(message.content) = ARRAY['retain live message'] AND count(receipt.id) = 1
+FROM zulip.zerver_message AS message LEFT JOIN zulip.zerver_usermessage AS receipt ON receipt.message_id = message.id
+WHERE message.subject = 'Upgrade 0800 fixture';
+SELECT count(*) = 1 AND bool_and(recipient_id IS NULL)
+FROM zulip.zerver_draft WHERE topic = 'Upgrade 0800 fixture';
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_archivedmessage WHERE subject = 'Upgrade 0800 fixture')
+    AND NOT EXISTS (SELECT FROM zulip.zerver_recipient WHERE type = 2 AND type_id = -800);
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_scheduledmessage WHERE subject = 'remove delivered scheduled fixture')
+    AND EXISTS (SELECT FROM zulip.zerver_attachment WHERE path_id = 'fixture/0800/schedule.txt')
+    AND NOT EXISTS (SELECT FROM zulip.zerver_attachment_scheduled_messages AS link
+        JOIN zulip.zerver_attachment AS attachment ON attachment.id = link.attachment_id
+        WHERE attachment.path_id = 'fixture/0800/schedule.txt');
+SELECT count(*) = 1 AND bool_and(NOT subscription.active)
+FROM zulip.zerver_huddle AS huddle
+JOIN zulip.zerver_subscription AS subscription ON subscription.recipient_id = huddle.recipient_id
+WHERE huddle.huddle_hash = 'fixture live group';
+SELECT count(*) = 22 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0801' AND '0822';
+SQL
+    PGDATABASE=upgrade_0800 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0800-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0800-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
