@@ -1241,6 +1241,9 @@ SQL
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0750 \
         -f "$(dirname "$0")/seed_native_upgrade_0750.sql" \
         -c 'DELETE FROM zulip.zerver_pushdevice'
+    createdb --template=upgrade_0750 upgrade_0747
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0747 \
+        -f "$(dirname "$0")/seed_native_upgrade_0747.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1670,6 +1673,28 @@ SELECT to_regclass('zulip.zerver_usermessage_message_active_mobile_push_notifica
 SQL
     PGDATABASE=upgrade_0750 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0750-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0750-status.json"
+
+    PGDATABASE=upgrade_0747 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0747 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0747 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+WITH fixture AS (
+    SELECT name, is_archived, realm_id, row_number() OVER (PARTITION BY realm_id ORDER BY "order") AS position
+    FROM zulip.zerver_channelfolder WHERE name IN ('Alpha-phase6-upgrade', 'beta-phase6-upgrade', 'zeta-phase6-upgrade')
+)
+SELECT count(*) >= 3 AND bool_and(position = CASE name
+    WHEN 'Alpha-phase6-upgrade' THEN 1
+    WHEN 'beta-phase6-upgrade' THEN 2
+    WHEN 'zeta-phase6-upgrade' THEN 3 END)
+    AND count(*) FILTER (WHERE is_archived) = count(DISTINCT realm_id)
+FROM fixture;
+SELECT count(*) > 0 AND bool_and(welcome_message_custom_text = '') FROM zulip.zerver_realm;
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_multiuseinvite WHERE welcome_message_custom_text IS NOT NULL)
+    AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser WHERE welcome_message_custom_text IS NOT NULL);
+SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_scheduledmessage' AND column_name = 'reminder_note' AND is_nullable = 'YES');
+SQL
+    PGDATABASE=upgrade_0747 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0747-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0747-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

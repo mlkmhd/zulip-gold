@@ -3767,7 +3767,7 @@ files stable while exporting. The arrays in `message-metadata.json` have the
 same format as the client, reaction and submessage tables in Zulip's
 `realm.json`. The client list only includes clients used by the exported
 messages. For an S3 upload bucket, use `export-public-content-s3` with the
-[S3 connection settings](#upgrade-a-database-from-zerver-migration-0750):
+[S3 connection settings](#upgrade-a-database-from-zerver-migration-0747):
 
 ```sh
 PGDATABASE=zulip zulip-db export-public-content-s3 example-org uploads-bucket /path/to/new-content-directory
@@ -3997,21 +3997,23 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0750
+## Upgrade a database from zerver migration 0747
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0750_multiuseinvite_welcome_message_custom_text_and_more` or a later migration in the
-supported chain applied, then run:
+`0747_realmcreationstatus` or a later migration in the supported chain applied.
+Databases before zerver 0750 must already have confirmation migration
+`0017_delete_realmcreationkey`. Then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0751 through 0822 and records them
-in the existing migration ledger. It copies reused anonymous channel permissions
-into their own groups and migrates legacy Google emoji preferences. Migration
+The command applies pending zerver migrations from 0748 through 0822 and records them
+in the existing migration ledger. It initializes channel folder order by name,
+copies reused anonymous channel permissions into their own groups, and migrates
+legacy Google emoji preferences. Migration
 0758 requires an empty legacy push device table. The upgrade also sets channel folder preferences,
 classifies existing accounts and invitations, and preserves channel event messages
 for existing organizations. For a database before 0792 with organization
