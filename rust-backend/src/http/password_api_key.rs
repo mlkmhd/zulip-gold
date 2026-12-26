@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use rand::distr::{Alphanumeric, SampleString};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio_postgres::{Client, Error, Row};
@@ -30,11 +31,14 @@ pub(super) struct Config {
     rate_limiting: bool,
     send_login_emails: bool,
     rules: Vec<(u64, u64)>,
+    #[serde(default)]
+    standalone: bool,
 }
 
 pub struct Policy {
     config: Config,
     hash_slots: Arc<Semaphore>,
+    missing_account_hash: Option<String>,
 }
 
 pub(super) struct Account {
@@ -60,10 +64,50 @@ impl Policy {
                 "Invalid password authentication rate limits",
             ));
         }
+        let missing_account_hash = if config.standalone {
+            if config.rules.is_empty() {
+                return Err(io::Error::other(
+                    "Standalone password authentication requires rate limits",
+                ));
+            }
+            let dummy_password = Alphanumeric.sample_string(&mut rand::rng(), 32);
+            let encoded =
+                super::user_create_profile::hash_password(&dummy_password).ok_or_else(|| {
+                    io::Error::other("Could not initialize standalone password authentication")
+                })?;
+            Some(
+                current_hash(&encoded)
+                    .ok_or_else(|| io::Error::other("Invalid standalone password hash"))?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
         Ok(Self {
             config,
             hash_slots: Arc::new(Semaphore::new(2)),
+            missing_account_hash,
         })
+    }
+
+    pub(super) fn standalone(&self) -> bool {
+        self.config.standalone
+    }
+
+    pub(super) fn missing_account_hash(&self) -> Option<&str> {
+        self.missing_account_hash.as_deref()
+    }
+
+    pub(super) fn unsupported_request(&self) -> Response {
+        if self.standalone() {
+            (
+                StatusCode::BAD_REQUEST,
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                "{\"result\":\"error\",\"msg\":\"Expected an email address and password\",\"code\":\"BAD_REQUEST\"}\n",
+            ).into_response()
+        } else {
+            django_fallback()
+        }
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -164,26 +208,7 @@ pub(super) fn credentials(form: &Form) -> Option<(&str, &str)> {
     standard_email(email).then_some((email, password))
 }
 
-pub(super) fn standard_email(email: &str) -> bool {
-    let Some((local, domain)) = email.split_once('@') else {
-        return false;
-    };
-    let valid_local = local.split('.').all(|word| {
-        !word.is_empty()
-            && word
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b))
-    });
-    let valid_domain = domain.contains('.')
-        && domain.split('.').all(|word| {
-            !word.is_empty()
-                && word.len() <= 63
-                && !word.starts_with('-')
-                && !word.ends_with('-')
-                && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
-    email.len() <= 320 && valid_local && valid_domain
-}
+pub(super) use crate::account_identity::standard_email;
 
 pub(super) fn django_fallback() -> Response {
     (

@@ -5,6 +5,8 @@
 
 # Large test fixtures:
 corporate/tests/stripe_fixtures/*.json -diff
+rust-backend/sql/bootstrap_postgresql.sql linguist-generated=true
+rust-backend/sql/bootstrap_realm_migrations.json linguist-generated=true
 
 
 # FORMATTING

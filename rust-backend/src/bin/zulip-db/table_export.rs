@@ -1,0 +1,120 @@
+use std::io::{BufRead, BufReader, Seek, Write};
+use std::process::{ChildStdout, Command, Stdio};
+
+use super::{Result, check_status};
+
+pub(super) fn read_realm_query<T>(
+    database: &str,
+    subdomain: &str,
+    sql: &[u8],
+    settings: &[String],
+    read: impl FnOnce(BufReader<ChildStdout>) -> Result<T>,
+) -> Result<T> {
+    let mut query = tempfile::tempfile()?;
+    query.write_all(sql)?;
+    query.rewind()?;
+
+    let mut command = Command::new("psql");
+    let mut child = command
+        .args([
+            "--no-password",
+            "--no-psqlrc",
+            "--quiet",
+            "--no-align",
+            "--tuples-only",
+            "--field-separator=\t",
+            "--set=ON_ERROR_STOP=1",
+            "--set=FETCH_COUNT=1000",
+            "--file=-",
+        ])
+        .arg(format!("--dbname={database}"))
+        .arg(format!("--set=realm={subdomain}"))
+        .args(settings)
+        .env("PGCLIENTENCODING", "UTF8")
+        .stdin(query)
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let output = child.stdout.take().expect("psql stdout is piped");
+    let result = {
+        let mut reader = BufReader::new(output);
+        read_realm_header(&mut reader, subdomain).and_then(|_| read(reader))
+    };
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    let result = result?;
+    check_status(command.get_program(), status)?;
+    Ok(result)
+}
+
+fn read_realm_header(reader: &mut impl BufRead, subdomain: &str) -> Result<()> {
+    let header = reader
+        .lines()
+        .next()
+        .transpose()?
+        .ok_or("Missing realm result from PostgreSQL")?;
+    let id = header
+        .strip_prefix("0\trealm\t")
+        .ok_or("Invalid realm result from PostgreSQL")?;
+    if id.is_empty() {
+        return Err(format!("No realm with subdomain {subdomain:?}").into());
+    }
+    id.parse::<i64>()?;
+    Ok(())
+}
+
+// PostgreSQL orders the records by table name and row ID. Fill in empty tables
+// so the resulting JSON object always has all of the declared arrays.
+pub(super) struct TableArrays<W> {
+    tables: &'static [&'static str],
+    file: W,
+    table: usize,
+    has_record: bool,
+}
+
+impl<W: Write> TableArrays<W> {
+    pub(super) fn new(mut file: W, tables: &'static [&'static str]) -> Result<Self> {
+        write!(file, "{{\"{}\":[", tables[0])?;
+        Ok(Self {
+            tables,
+            file,
+            table: 0,
+            has_record: false,
+        })
+    }
+
+    pub(super) fn write(&mut self, kind: &str, json: &str) -> Result<()> {
+        let table = self
+            .tables
+            .iter()
+            .position(|name| *name == kind)
+            .ok_or("Unexpected table in PostgreSQL export")?;
+        if table < self.table {
+            return Err("Out-of-order tables in PostgreSQL export".into());
+        }
+        self.advance(table)?;
+        if self.has_record {
+            self.file.write_all(b",")?;
+        }
+        self.file.write_all(json.as_bytes())?;
+        self.has_record = true;
+        Ok(())
+    }
+
+    fn advance(&mut self, table: usize) -> Result<()> {
+        while self.table < table {
+            self.table += 1;
+            write!(self.file, "],\"{}\":[", self.tables[self.table])?;
+            self.has_record = false;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self) -> Result<W> {
+        self.advance(self.tables.len() - 1)?;
+        self.file.write_all(b"]}\n")?;
+        self.file.flush()?;
+        Ok(self.file)
+    }
+}

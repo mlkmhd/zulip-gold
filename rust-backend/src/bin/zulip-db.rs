@@ -1,0 +1,239 @@
+use std::env;
+use std::error::Error;
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
+
+use tempfile::NamedTempFile;
+
+#[path = "zulip-db/analytics.rs"]
+mod analytics;
+#[path = "zulip-db/archive.rs"]
+mod archive;
+#[path = "zulip-db/attachments.rs"]
+mod attachments;
+#[path = "zulip-db/first_realm.rs"]
+mod first_realm;
+#[path = "zulip-db/initialize.rs"]
+mod initialize;
+#[path = "zulip-db/messages.rs"]
+mod messages;
+#[path = "zulip-db/realm.rs"]
+mod realm;
+#[path = "zulip-db/site.rs"]
+mod site;
+#[path = "zulip-db/table_export.rs"]
+mod table_export;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+const USAGE: &str = "Usage:
+  PGDATABASE=NAME zulip-db initialize
+  PGDATABASE=NAME zulip-db initialize-server
+  PGDATABASE=NAME zulip-db create-first-realm HOST REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
+  PGDATABASE=NAME zulip-db backup ARCHIVE
+  PGDATABASE=NAME zulip-db restore ARCHIVE_OR_DIRECTORY
+  PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
+  zulip-db unpack-site ARCHIVE NEW_DIRECTORY
+  zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
+  zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-realm-analytics REALM_SUBDOMAIN NEW_FILE
+  PGDATABASE=NAME zulip-db export-realm-migration-status
+  PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
+  zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
+  PGDATABASE=NAME zulip-db process-search-batch
+  PGDATABASE=NAME zulip-db upgrade
+
+Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variables.
+Initialize installs the staged PostgreSQL baseline in an empty database.
+Initialize-server also creates the internal organization and system bots.
+Restore into a separately provisioned database using a trusted PostgreSQL archive.
+Upgrade applies zerver migrations 0813 through 0822 to an existing database.";
+
+const UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0812_to_0822.sql");
+const CHECK_EMPTY_DATABASE_SQL: &[u8] = include_bytes!("../../sql/check_empty_database.sql");
+const BOOTSTRAP_SQL: &[u8] = include_bytes!("../../sql/bootstrap_postgresql.sql");
+const PROCESS_SEARCH_BATCH_SQL: &[u8] = include_bytes!("../../sql/process_search_batch.sql");
+
+fn database_name() -> Result<String> {
+    let name = env::var("PGDATABASE").map_err(|_| "Set PGDATABASE to an explicit database name")?;
+    if name.trim().is_empty()
+        || name.contains('=')
+        || name.starts_with("postgres://")
+        || name.starts_with("postgresql://")
+    {
+        return Err("Set PGDATABASE to an explicit database name".into());
+    }
+    Ok(name)
+}
+
+fn check_status(program: &OsStr, status: ExitStatus) -> Result<()> {
+    if !status.success() {
+        return Err(format!("{} exited with {status}", program.display()).into());
+    }
+    Ok(())
+}
+
+fn output_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn dump_command(database: &str, format: &str) -> Command {
+    let mut command = Command::new("pg_dump");
+    command
+        .arg("--no-password")
+        .arg(format!("--format={format}"))
+        .arg(format!("--dbname={database}"))
+        .stdin(Stdio::null());
+    command
+}
+
+fn backup(database: &str, archive: &Path) -> Result<()> {
+    if archive.symlink_metadata().is_ok() {
+        return Err(format!("Archive already exists: {}", archive.display()).into());
+    }
+    let temporary = NamedTempFile::new_in(output_parent(archive))?;
+    let status = dump_command(database, "custom")
+        .stdout(temporary.reopen()?)
+        .status()?;
+    check_status(OsStr::new("pg_dump"), status)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist_noclobber(archive)?;
+    Ok(())
+}
+
+fn restore(database: &str, archive: &Path) -> Result<()> {
+    let mut command = Command::new("pg_restore");
+    command
+        .args(["--no-password", "--single-transaction", "--exit-on-error"])
+        .arg(format!("--dbname={database}"));
+    if archive.is_dir() {
+        command
+            .arg("--format=directory")
+            .arg("--")
+            .arg(archive.canonicalize()?)
+            .stdin(Stdio::null());
+    } else {
+        command.arg("--format=custom").stdin(File::open(archive)?);
+    }
+    let status = command.status()?;
+    check_status(command.get_program(), status)
+}
+
+fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
+    let mut child = Command::new("psql")
+        .args([
+            "--no-password",
+            "--no-psqlrc",
+            "--single-transaction",
+            "--set=ON_ERROR_STOP=1",
+            "--file=-",
+        ])
+        .arg(format!("--dbname={database}"))
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let written = {
+        let mut stdin = child.stdin.take().expect("psql has piped stdin");
+        scripts
+            .iter()
+            .try_for_each(|script| stdin.write_all(script))
+    };
+    check_status(OsStr::new("psql"), child.wait()?)?;
+    written?;
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [action] if action == "initialize" => run_sql(
+            &database_name()?,
+            &[CHECK_EMPTY_DATABASE_SQL, BOOTSTRAP_SQL],
+        ),
+        [action] if action == "initialize-server" => initialize::server(&database_name()?),
+        [action, host, realm_name, email, owner_name, password_file]
+            if action == "create-first-realm" =>
+        {
+            first_realm::create(
+                &database_name()?,
+                host.to_str().ok_or("Expected a UTF-8 hostname")?,
+                realm_name
+                    .to_str()
+                    .ok_or("Expected a UTF-8 organization name")?,
+                email.to_str().ok_or("Expected a UTF-8 email address")?,
+                owner_name.to_str().ok_or("Expected a UTF-8 owner name")?,
+                Path::new(password_file),
+            )
+        }
+        [action, archive] if action == "backup" => backup(&database_name()?, Path::new(archive)),
+        [action, archive] if action == "restore" => restore(&database_name()?, Path::new(archive)),
+        [action, archive, settings, uploads] if action == "backup-site" => site::backup(
+            &database_name()?,
+            Path::new(archive),
+            Path::new(settings),
+            Path::new(uploads),
+        ),
+        [action, archive, directory] if action == "unpack-site" => {
+            site::unpack(Path::new(archive), Path::new(directory))
+        }
+        [action, directory, archive] if action == "pack-realm" => {
+            realm::pack(Path::new(directory), Path::new(archive))
+        }
+        [action, archive, directory] if action == "unpack-realm" => {
+            realm::unpack(Path::new(archive), Path::new(directory))
+        }
+        [action, subdomain, directory] if action == "export-public-messages" => messages::export(
+            &database_name()?,
+            subdomain
+                .to_str()
+                .ok_or("Expected a UTF-8 realm subdomain")?,
+            None,
+            Path::new(directory),
+        ),
+        [action, subdomain, files, directory] if action == "export-public-content" => {
+            messages::export(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Some(Path::new(files)),
+                Path::new(directory),
+            )
+        }
+        [action, subdomain, output] if action == "export-realm-analytics" => analytics::export(
+            &database_name()?,
+            subdomain
+                .to_str()
+                .ok_or("Expected a UTF-8 realm subdomain")?,
+            Path::new(output),
+        ),
+        [action] if action == "export-realm-migration-status" => {
+            realm::export_migration_status(&database_name()?)
+        }
+        [action, directory] if action == "check-realm-import" => realm::check_import(
+            Path::new(directory),
+            realm::local_status(&database_name()?)?,
+        ),
+        [action, directory, server_status] if action == "check-realm-import" => {
+            realm::check_import(
+                Path::new(directory),
+                realm::read_status(Path::new(server_status))?,
+            )
+        }
+        [action] if action == "process-search-batch" => {
+            run_sql(&database_name()?, &[PROCESS_SEARCH_BATCH_SQL])
+        }
+        [action] if action == "upgrade" => run_sql(&database_name()?, &[UPGRADE_SQL]),
+        [action] if action == "--help" || action == "-h" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}

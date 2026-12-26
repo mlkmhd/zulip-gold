@@ -6,18 +6,27 @@ const SECRET_LENGTH: usize = 32;
 const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 pub(super) fn new_cookie_and_form_token() -> (String, String) {
-    let mut rng = rand::rng();
-    let secret = Alphanumeric.sample_string(&mut rng, SECRET_LENGTH);
-    let mut token = Alphanumeric.sample_string(&mut rng, SECRET_LENGTH);
+    let secret = Alphanumeric.sample_string(&mut rand::rng(), SECRET_LENGTH);
+    let token = mask_secret(secret.as_bytes().try_into().expect("fixed length secret"));
+    (secret, token)
+}
+
+pub(super) fn form_token_for_cookie(cookie: &str) -> Option<String> {
+    Some(mask_secret(&token_secret(cookie).ok()?))
+}
+
+fn mask_secret(secret: &[u8; SECRET_LENGTH]) -> String {
+    let mut token = Alphanumeric.sample_string(&mut rand::rng(), SECRET_LENGTH);
     let cipher: String = secret
-        .bytes()
+        .iter()
+        .copied()
         .zip(token.bytes())
         .map(|(secret, mask)| {
             char::from(ALPHABET[(alphabet_index(secret) + alphabet_index(mask)) % ALPHABET.len()])
         })
         .collect();
     token.push_str(&cipher);
-    (secret, token)
+    token
 }
 
 #[derive(Clone, Copy)]

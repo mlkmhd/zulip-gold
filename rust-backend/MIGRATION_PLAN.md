@@ -11,7 +11,7 @@ the corresponding behavior and side effects have been verified.
 | 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff       |
 | 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Verified for staged behavior. See [phase 5 coverage](#phase-5-coverage-and-verification).              |
-| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Pending                                                                                                |
+| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | In progress. Native staged listener installation, PostgreSQL backup and restore, and a schema upgrade are available. |
 
 For each supported unit, record the Python reference with error messages,
 run diff, benchmark both sides, and run gate. Keep generated scaffolding
@@ -199,3 +199,56 @@ effect comparisons, local benchmarks, activation conditions and rollback
 checks. Enable the applicable listener routes or extension flags for each
 staging profile. The [API inventory](API_INVENTORY.md) records the phase 5
 route families.
+
+## Phase 6 operational tools
+
+- [The Rust bundle tool](README.md#build-an-offline-bundle-for-the-staged-read-pilots)
+  verifies the staged archive and installs the HTTP listener executable.
+  The archive still targets the staged read deployment.
+- [The Rust database utility](README.md#back-up-and-restore-the-postgresql-database)
+  runs a logical database dump and transactional restore with PostgreSQL's
+  client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
+  include the database, settings, and uploads. The native tool also unpacks
+  existing Zulip site archives containing regular files and directories.
+- [The first native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0812)
+  applies zerver migrations 0813 through 0822 and records them in the existing
+  migration ledger. Older schema versions still need their existing migration
+  paths.
+- [The embedded database baseline](README.md#regenerate-the-embedded-postgresql-baseline)
+  creates the staged PostgreSQL schema, migration ledger, permissions and
+  content types in an empty database through `zulip-db initialize`.
+  `zulip-db initialize-server` also creates the internal realm, system groups,
+  authentication methods and bots with credentials generated at install time.
+  `zulip-db create-first-realm` creates the root organization, its owner,
+  permissions and default channel subscriptions.
+- [The native Compose profile](README.md#run-the-native-listener-with-postgresql-and-nginx)
+  initializes or restores PostgreSQL and runs the staged HTTP service behind
+  nginx. It exposes the compatibility, readiness, and authenticated alert-word
+  reads. The [password-auth overlay](README.md#enable-native-password-authentication)
+  also exposes password-to-API-key exchange and runs the native request
+  activity worker with Redis and RabbitMQ.
+  The [browser-auth overlay](README.md#enable-native-browser-authentication)
+  adds HTTPS sign-in, a PostgreSQL-backed session, the session-authenticated
+  alert-word read and sign-out for the root organization.
+  The [messaging-read overlay](README.md#enable-native-messaging-reads)
+  enables authenticated channel, topic and message reads over HTTPS.
+  The [messaging-write overlay](README.md#enable-native-messaging-writes)
+  enables supported channel and direct-message sends over HTTPS and
+  publishes their events to RabbitMQ.
+- [PostgreSQL search maintenance](README.md#process-pending-postgresql-search-updates)
+  processes pending message index updates in bounded transactions.
+  Continuous processing is still needed for a running installation.
+- [Organization archive preparation](README.md#package-and-check-an-organization-export)
+  packages and unpacks existing Zulip exports and checks files,
+  message batches and migration compatibility. Public channel message
+  batches and their eligible user flags can be extracted from PostgreSQL.
+  The local storage exporter includes attachments and uploaded files,
+  reactions, submessages and client records associated with those messages.
+  The organization, channel and user count tables can be separately
+  exported as `analytics.json`.
+  Remaining organization metadata, object storage uploads and organization
+  import still need native implementations.
+
+The full fresh-install and upgrade gates still require support for older
+schemas, remaining service configuration, and application and worker behavior
+that runs without the Python runtime.

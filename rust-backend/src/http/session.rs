@@ -383,6 +383,23 @@ impl Sessions {
         cookie(headers, &self.csrf_cookie_name)
     }
 
+    pub(super) fn has_session_cookie(&self, headers: &HeaderMap) -> bool {
+        cookie(headers, &self.cookie_name).is_some()
+    }
+
+    pub(super) fn unique_csrf_cookie<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        let mut values = headers
+            .get(header::COOKIE)?
+            .to_str()
+            .ok()?
+            .split(';')
+            .filter_map(|pair| pair.split_once('='))
+            .filter(|(name, _)| name.trim() == self.csrf_cookie_name)
+            .map(|(_, value)| value.trim());
+        let value = values.next()?;
+        values.next().is_none().then_some(value)
+    }
+
     // Django replaces a malformed CSRF cookie even on safe methods.
     pub(super) fn refresh_csrf_cookie(&self, headers: &HeaderMap) -> Option<HeaderValue> {
         let value = cookie(headers, &self.csrf_cookie_name)?;
@@ -393,8 +410,12 @@ impl Sessions {
     }
 
     fn new_csrf_cookie(&self, now: SystemTime) -> HeaderValue {
-        let name = &self.csrf_cookie_name;
         let token = Alphanumeric.sample_string(&mut rand::rng(), 32);
+        self.csrf_cookie_header(&token, now)
+    }
+
+    pub(super) fn csrf_cookie_header(&self, token: &str, now: SystemTime) -> HeaderValue {
+        let name = &self.csrf_cookie_name;
         let expires = httpdate::fmt_http_date(now + Duration::from_secs(CSRF_COOKIE_AGE));
         let secure = secure_attribute(name);
         HeaderValue::try_from(format!(

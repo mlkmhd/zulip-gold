@@ -1,0 +1,104 @@
+name: zulip-native
+
+services:
+  database:
+    image: postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      POSTGRES_DB: zulip
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+    secrets:
+      - database_password
+    volumes:
+      - database:/var/lib/postgresql/data
+      - database-socket:/var/run/postgresql
+      - type: bind
+        source: ${ZULIP_NATIVE_FILES:?Set ZULIP_NATIVE_FILES}/tsearch_data/en_us.dict
+        target: /usr/share/postgresql/17/tsearch_data/en_us.dict
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ZULIP_NATIVE_FILES}/tsearch_data/en_us.affix
+        target: /usr/share/postgresql/17/tsearch_data/en_us.affix
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ZULIP_NATIVE_FILES}/tsearch_data/zulip_english.stop
+        target: /usr/share/postgresql/17/tsearch_data/zulip_english.stop
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "zulip"]
+      interval: 2s
+      timeout: 1s
+      retries: 20
+
+  database-admin:
+    image: postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    profiles: [maintenance]
+    network_mode: none
+    entrypoint: ["/opt/zulip/database-admin.sh"]
+    environment:
+      PGHOST: /var/run/postgresql
+      PGUSER: postgres
+      PGDATABASE: zulip
+    secrets:
+      - database_password
+      - listener_password
+    volumes:
+      - database-socket:/var/run/postgresql
+      - ./database-admin.sh:/opt/zulip/database-admin.sh:ro
+      - ${ZULIP_NATIVE_FILES}/bin/zulip-db:/opt/zulip/zulip-db:ro
+      - ${ZULIP_NATIVE_FILES}/backups:/backups
+    depends_on:
+      database:
+        condition: service_healthy
+
+  gateway:
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:${ZULIP_NATIVE_PORT:-8089}:8080"
+
+  listener:
+    build: .
+    init: true
+    network_mode: service:gateway
+    environment:
+      ZULIP_RUST_EXTERNAL_HOST: ${ZULIP_NATIVE_HOST:?Set ZULIP_NATIVE_HOST}
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: ${ZULIP_RUST_DJANGO_AUTH_BACKENDS:-["zproject.backends.EmailAuthBackend"]}
+    secrets:
+      - listener_password
+      - session_key
+    volumes:
+      - database-socket:/var/run/postgresql:ro
+      - ${ZULIP_NATIVE_FILES}/bin/zulip-http:/opt/zulip/zulip-http:ro
+      - ${ZULIP_NATIVE_FILES}/locale:/opt/zulip/locale:ro
+    depends_on:
+      database:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "2", "http://127.0.0.1:9997/health/rust-alert-words"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  database:
+  database-socket:
+
+secrets:
+  database_password:
+    file: ${ZULIP_NATIVE_FILES}/secrets/database_password
+  listener_password:
+    file: ${ZULIP_NATIVE_FILES}/secrets/listener_password
+  session_key:
+    file: ${ZULIP_NATIVE_FILES}/secrets/session_key

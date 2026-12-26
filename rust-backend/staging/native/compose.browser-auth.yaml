@@ -1,0 +1,21 @@
+services:
+  gateway:
+    secrets:
+      - browser_tls_certificate
+      - browser_tls_key
+    ports:
+      - "127.0.0.1:${ZULIP_NATIVE_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./nginx-browser-auth.conf:/etc/nginx/conf.d/browser-auth.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_BROWSER_ORIGIN: "${ZULIP_NATIVE_BROWSER_ORIGIN:?Set ZULIP_NATIVE_BROWSER_ORIGIN}"
+      ZULIP_RUST_SESSION_COOKIE_NAME: __Host-zulip-session
+      ZULIP_RUST_CSRF_COOKIE_NAME: __Host-zulip-csrf
+
+secrets:
+  browser_tls_certificate:
+    file: ${ZULIP_NATIVE_FILES}/secrets/browser_tls_certificate
+  browser_tls_key:
+    file: ${ZULIP_NATIVE_FILES}/secrets/browser_tls_key

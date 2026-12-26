@@ -37,6 +37,7 @@ jobs:
           cargo fmt --manifest-path rust-backend/Cargo.toml --check
           cargo test --manifest-path rust-backend/Cargo.toml --locked
           cargo test --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features native-markdown
+          cargo test --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features standalone-bundle --bin zulip-http-bundle
           cargo clippy --manifest-path rust-backend/Cargo.toml --all-targets --all-features --locked -- -D warnings
       - name: Compare with Python
         run: |
@@ -65,3 +66,61 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r rust-backend/tests/requirements-redirects.txt
           PYTHONPATH=. python rust-backend/tests/check_deployment_redirects.py \
             --rust-http rust-backend/target/debug/zulip-http --nginx /usr/sbin/nginx
+
+  database-admin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the native Compose profile
+        env:
+          ZULIP_NATIVE_HOST: example.test
+          ZULIP_NATIVE_BROWSER_ORIGIN: "https://example.test:8443"
+          ZULIP_NATIVE_MESSAGE_REALM_URLS: '{"2":"https://example.test:8443"}'
+        run: |
+          export ZULIP_NATIVE_FILES="$RUNNER_TEMP/zulip-native"
+          docker compose -f rust-backend/staging/native/compose.yaml config --quiet
+          docker compose -f rust-backend/staging/native/compose.yaml \
+            -f rust-backend/staging/native/compose.password-auth.yaml config --quiet
+          docker compose -f rust-backend/staging/native/compose.yaml \
+            -f rust-backend/staging/native/compose.password-auth.yaml \
+            -f rust-backend/staging/native/compose.browser-auth.yaml \
+            -f rust-backend/staging/native/compose.messaging-read.yaml config --quiet
+          docker compose -f rust-backend/staging/native/compose.yaml \
+            -f rust-backend/staging/native/compose.password-auth.yaml \
+            -f rust-backend/staging/native/compose.browser-auth.yaml \
+            -f rust-backend/staging/native/compose.messaging-read.yaml \
+            -f rust-backend/staging/native/compose.messaging-write.yaml config --quiet
+          sh -n rust-backend/staging/native/database-admin.sh
+          sh -n rust-backend/staging/native/start-listener.sh
+          sh -n rust-backend/staging/native/runtime-connections.sh
+          sh -n rust-backend/staging/native/start-activity-worker.sh
+          bash -n rust-backend/tests/check_native_password_auth.sh
+          bash -n rust-backend/tests/check_native_browser_auth.sh
+          sh -n rust-backend/staging/native/prepare-message-assets.sh
+          bash -n rust-backend/tests/check_native_messaging_read.sh
+      - name: Build the Rust database utility
+        run: |
+          cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features database-admin --bin zulip-db
+          install -m 755 rust-backend/target/debug/zulip-db "$RUNNER_TEMP/zulip-db"
+      - name: Test database, site and organization data tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends hunspell-en-us
+          install -m 644 /usr/share/hunspell/en_US.dic "$RUNNER_TEMP/en_us.dict"
+          install -m 644 /usr/share/hunspell/en_US.aff "$RUNNER_TEMP/en_us.affix"
+          install -m 644 puppet/zulip/files/postgresql/zulip_english.stop "$RUNNER_TEMP/zulip_english.stop"
+          docker run --rm --network none --user postgres \
+            --env ZULIP_TEST_DATABASE_BOOTSTRAP=1 \
+            --mount "type=bind,src=$RUNNER_TEMP/zulip-db,dst=/tmp/zulip-db,readonly" \
+            --mount "type=bind,src=$PWD/rust-backend/tests/check_native_database_admin.sh,dst=/tmp/check-native-database-admin.sh,readonly" \
+            --mount "type=bind,src=$PWD/rust-backend/tests/check_native_realm_archives.sh,dst=/tmp/check-native-realm-archives.sh,readonly" \
+            --mount "type=bind,src=$PWD/rust-backend/tests/seed_native_messaging_read.sql,dst=/tmp/seed_native_messaging_read.sql,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/en_us.dict,dst=/usr/share/postgresql/17/tsearch_data/en_us.dict,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/en_us.affix,dst=/usr/share/postgresql/17/tsearch_data/en_us.affix,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/zulip_english.stop,dst=/usr/share/postgresql/17/tsearch_data/zulip_english.stop,readonly" \
+            postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 \
+            bash -euc 'if command -v python || command -v python3; then exit 1; fi
+              bash /tmp/check-native-database-admin.sh /tmp/zulip-db
+              exec bash /tmp/check-native-realm-archives.sh /tmp/zulip-db'

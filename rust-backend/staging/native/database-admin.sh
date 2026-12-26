@@ -1,0 +1,108 @@
+#!/bin/sh
+set -eu
+
+export PGPASSWORD
+PGPASSWORD=$(cat /run/secrets/database_password)
+case "${1:-}" in
+    root-realm-id)
+        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 \
+            --command="SELECT id FROM zulip.zerver_realm WHERE string_id = ''"
+        ;;
+    configure-messaging-write)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+ALTER FUNCTION zulip.append_to_fts_update_log()
+    SET search_path = pg_catalog, zulip, pg_temp;
+GRANT SELECT ON
+    zulip.zerver_device, zulip.zerver_muteduser,
+    zulip.zerver_pushdevicetoken, zulip.zerver_usergroup, zulip.zerver_userpresence
+TO zulip_listener;
+GRANT INSERT (message_id) ON zulip.fts_update_log TO zulip_listener;
+GRANT INSERT (
+    sender_id, recipient_id, realm_id, type, subject, content, rendered_content,
+    rendered_content_version, date_sent, sending_client_id,
+    has_attachment, has_image, has_link, is_channel_message
+) ON zulip.zerver_message TO zulip_listener;
+GRANT INSERT (user_profile_id, message_id, flags) ON zulip.zerver_usermessage TO zulip_listener;
+GRANT UPDATE (first_message_id, is_recently_active) ON zulip.zerver_stream TO zulip_listener;
+GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
+GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;
+GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top)
+    ON zulip.zerver_subscription TO zulip_listener;
+GRANT INSERT (user_profile_id, stream_id, recipient_id, topic_name, last_updated, visibility_policy),
+    UPDATE (last_updated, visibility_policy) ON zulip.zerver_usertopic TO zulip_listener;
+GRANT USAGE ON SEQUENCE
+    zulip.fts_update_log_id_seq, zulip.zerver_huddle_id_seq,
+    zulip.zerver_message_id_seq, zulip.zerver_recipient_id_seq, zulip.zerver_subscription_id_seq,
+    zulip.zerver_usermessage_id_seq, zulip.zerver_usertopic_id_seq
+TO zulip_listener;
+SQL
+        ;;
+    configure-messaging-read)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT ON
+    zulip.analytics_streamcount, zulip.zerver_defaultstream, zulip.zerver_groupgroupmembership,
+    zulip.zerver_huddle, zulip.zerver_message, zulip.zerver_namedusergroup, zulip.zerver_reaction,
+    zulip.zerver_realmfilter, zulip.zerver_recipient, zulip.zerver_stream, zulip.zerver_submessage,
+    zulip.zerver_subscription, zulip.zerver_usergroupmembership, zulip.zerver_usermessage,
+    zulip.zerver_usertopic
+TO zulip_listener;
+SQL
+        ;;
+    configure-browser-auth)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT UPDATE (last_login) ON zulip.zerver_userprofile TO zulip_listener;
+-- Revocation locks the session row before checking and deleting it.
+GRANT INSERT (session_key, session_data, expire_date), UPDATE (expire_date), DELETE
+    ON zulip.django_session TO zulip_listener;
+SQL
+        ;;
+    configure-password-auth)
+        export ACTIVITY_DATABASE_PASSWORD
+        ACTIVITY_DATABASE_PASSWORD=$(cat /run/secrets/activity_database_password)
+        if [ -z "$ACTIVITY_DATABASE_PASSWORD" ]; then
+            echo "The activity database password is empty" >&2
+            exit 1
+        fi
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+\getenv activity_password ACTIVITY_DATABASE_PASSWORD
+SELECT 'CREATE ROLE zulip_activity LOGIN'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'zulip_activity') \gexec
+ALTER ROLE zulip_activity PASSWORD :'activity_password';
+GRANT SELECT ON zulip.zerver_realmauthenticationmethod, zulip.zerver_client TO zulip_listener;
+GRANT INSERT (name) ON zulip.zerver_client TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_client_id_seq TO zulip_listener;
+GRANT USAGE ON SCHEMA zulip TO zulip_activity;
+GRANT SELECT (user_profile_id, client_id, query, count, last_visit),
+      INSERT (user_profile_id, client_id, query, count, last_visit),
+      UPDATE (count, last_visit) ON zulip.zerver_useractivity TO zulip_activity;
+GRANT USAGE ON SEQUENCE zulip.zerver_useractivity_id_seq TO zulip_activity;
+SQL
+        ;;
+    prepare-listener | configure-listener)
+        export LISTENER_PASSWORD
+        LISTENER_PASSWORD=$(cat /run/secrets/listener_password)
+        if [ -z "$LISTENER_PASSWORD" ]; then
+            echo "The listener database password is empty" >&2
+            exit 1
+        fi
+        grant_permissions=false
+        if [ "$1" = configure-listener ]; then
+            grant_permissions=true
+        fi
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --set=grant_permissions="$grant_permissions" --file=- <<'SQL'
+\getenv listener_password LISTENER_PASSWORD
+SELECT 'CREATE ROLE zulip_listener LOGIN'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'zulip_listener') \gexec
+ALTER ROLE zulip_listener PASSWORD :'listener_password';
+\if :grant_permissions
+GRANT USAGE ON SCHEMA zulip TO zulip_listener;
+GRANT SELECT ON
+    zulip.zerver_userprofile, zulip.zerver_realm, zulip.zerver_alertword, zulip.django_session
+TO zulip_listener;
+\endif
+SQL
+        ;;
+    *)
+        exec /opt/zulip/zulip-db "$@"
+        ;;
+esac

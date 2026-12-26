@@ -1,0 +1,564 @@
+#!/usr/bin/env bash
+# Exercise the Rust CLI against a disposable PostgreSQL cluster as a non-root user.
+set -euo pipefail
+
+zulip_db=$(realpath "${1:?Pass the path to the zulip-db executable}")
+if ! command -v initdb >/dev/null; then
+    export PATH="$(pg_config --bindir):$PATH"
+fi
+unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGDATABASE PGPASSWORD PGPASSFILE PGOPTIONS PGSSLMODE
+
+scratch=$(mktemp -d)
+cleanup() {
+    pg_ctl -D "$scratch/data" -m fast -w stop >/dev/null 2>&1 || true
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+initdb -D "$scratch/data" -U postgres -A trust >/dev/null
+pg_ctl -D "$scratch/data" -o "-c listen_addresses= -k $scratch" -w start >/dev/null
+export PGHOST=$scratch PGUSER=postgres PGPORT=5432
+for database in source restored conflict export_fixture; do
+    createdb "$database"
+done
+
+psql -X -v ON_ERROR_STOP=1 -d export_fixture <<'SQL'
+CREATE SCHEMA zulip;
+CREATE TABLE zulip.zerver_realm (id integer PRIMARY KEY, string_id text UNIQUE);
+CREATE TABLE zulip.zerver_userprofile (
+    id integer PRIMARY KEY, realm_id integer, email text, is_mirror_dummy boolean,
+    email_address_visibility integer
+);
+CREATE TABLE zulip.zerver_recipient (id integer PRIMARY KEY, type integer, type_id integer);
+CREATE TABLE zulip.zerver_stream (id integer PRIMARY KEY, realm_id integer, invite_only boolean);
+CREATE TABLE zulip.zerver_message (
+    id integer PRIMARY KEY, sender_id integer, recipient_id integer, realm_id integer,
+    type integer, subject text, content text, rendered_content text, rendered_content_version integer,
+    date_sent timestamptz, sending_client_id integer, last_edit_time timestamptz, edit_history text,
+    has_attachment boolean, has_image boolean, has_link boolean, is_channel_message boolean,
+    search_tsvector tsvector
+);
+CREATE TABLE zulip.zerver_usermessage (id integer PRIMARY KEY, user_profile_id integer, message_id integer, flags integer);
+CREATE TABLE zulip.zerver_attachment (
+    id bigint PRIMARY KEY, file_name text, path_id text UNIQUE, owner_id integer, realm_id integer,
+    create_time timestamptz, size integer, content_type text, is_realm_public boolean, is_web_public boolean
+);
+CREATE TABLE zulip.zerver_attachment_messages (attachment_id bigint, message_id integer);
+CREATE TABLE zulip.zerver_client (id integer PRIMARY KEY, name text);
+CREATE TABLE zulip.zerver_reaction (
+    id bigint PRIMARY KEY, user_profile_id integer, emoji_name text, reaction_type text,
+    emoji_code text, message_id integer
+);
+CREATE TABLE zulip.zerver_submessage (
+    id bigint PRIMARY KEY, sender_id integer, msg_type text, content text, message_id integer
+);
+CREATE TABLE zulip.analytics_realmcount (
+    id bigint PRIMARY KEY, realm_id integer, property text, subgroup text,
+    end_time timestamptz, value bigint
+);
+CREATE TABLE zulip.analytics_streamcount (LIKE zulip.analytics_realmcount, stream_id bigint);
+CREATE TABLE zulip.analytics_usercount (LIKE zulip.analytics_realmcount, user_id integer);
+
+INSERT INTO zulip.zerver_realm VALUES (1, 'fixture'), (2, 'other'), (3, 'empty');
+INSERT INTO zulip.zerver_userprofile VALUES
+    (1, 1, 'human@example.test', false, 1),
+    (2, 1, 'hidden@example.test', false, 4),
+    (3, 1, 'mirror@example.test', true, 1),
+    (4, 2, 'other@example.test', false, 1),
+    (5, 2, 'welcome-bot@zulip.com', false, 1);
+INSERT INTO zulip.zerver_stream VALUES (1, 1, false), (2, 1, true), (3, 2, false);
+INSERT INTO zulip.zerver_recipient VALUES (1, 2, 1), (2, 2, 2), (3, 2, 3), (4, 1, 1);
+INSERT INTO zulip.zerver_message
+SELECT id, 1, 1, 1, 1, 'topic', E'Unicode α\t tab\n line', NULL, NULL,
+       '2020-01-01 01:00:00.123456+01', 1, NULL, NULL, false, false, false, true, 'topic'
+FROM generate_series(1, 1006) AS id;
+UPDATE zulip.zerver_message SET sender_id = 5 WHERE id = 1001;
+UPDATE zulip.zerver_message SET recipient_id = 2 WHERE id = 1002;
+UPDATE zulip.zerver_message SET recipient_id = 4 WHERE id = 1003;
+UPDATE zulip.zerver_message SET recipient_id = 3 WHERE id = 1004;
+UPDATE zulip.zerver_message SET sender_id = 4 WHERE id = 1005;
+UPDATE zulip.zerver_message SET realm_id = 2 WHERE id = 1006;
+UPDATE zulip.zerver_message SET sending_client_id = 2 WHERE id = 1001;
+UPDATE zulip.zerver_message SET sending_client_id = 3 WHERE id > 1001;
+INSERT INTO zulip.zerver_usermessage VALUES
+    (10, 1, 1000, 3), (11, 1, 1, 4), (12, 2, 1, 8), (13, 3, 1, 16), (14, 4, 1, 32),
+    (15, 1, 1002, 64);
+INSERT INTO zulip.zerver_attachment VALUES
+    (1, 'file.bin', '1/shared/file.bin', 1, 1, '2020-01-02 00:00:00.123456+00', 2, 'application/octet-stream', NULL, false),
+    (2, 'private.bin', '1/private.bin', 1, 1, '2020-01-02 00:00:00+00', 2, NULL, false, false),
+    (3, 'foreign.bin', '2/foreign.bin', 4, 2, '2020-01-02 00:00:00+00', 2, NULL, true, false);
+INSERT INTO zulip.zerver_attachment_messages VALUES (1, 1002), (1, 1001), (1, 1), (2, 1002), (3, 1);
+INSERT INTO zulip.zerver_client VALUES (1, 'website'), (2, 'reference client'), (3, 'private client');
+INSERT INTO zulip.zerver_reaction VALUES
+    (5, 1, 'smile', 'unicode_emoji', '1f604', 1001),
+    (3, 2, 'thumbs_up', 'unicode_emoji', '1f44d', 1),
+    (9, 1, 'smile', 'unicode_emoji', '1f604', 1003);
+INSERT INTO zulip.zerver_submessage VALUES
+    (3, 1, 'widget', '{"item":"α"}', 1),
+    (2, 5, 'widget', '{"item":"β"}', 1001),
+    (5, 1, 'widget', 'private content', 1002);
+INSERT INTO zulip.analytics_realmcount VALUES
+    (2, 1, 'messages_sent:day', 'human', '2020-01-02 00:00:00+00', 4294967296),
+    (1, 1, 'messages_sent:day', NULL, '2020-01-01 01:00:00.123456+01', 12),
+    (3, 2, 'messages_sent:day', NULL, '2020-01-01 00:00:00+00', 99);
+INSERT INTO zulip.analytics_streamcount VALUES
+    (1, 1, 'messages_sent:day', NULL, '2020-01-01 00:00:00+00', 2, 2),
+    (2, 2, 'messages_sent:day', NULL, '2020-01-01 00:00:00+00', 99, 3);
+INSERT INTO zulip.analytics_usercount VALUES
+    (1, 1, 'messages_sent:day', 'bot', '2020-01-01 00:00:00+00', 1, 2),
+    (2, 2, 'messages_sent:day', NULL, '2020-01-01 00:00:00+00', 99, 4);
+SQL
+
+PGDATABASE=export_fixture PGOPTIONS='-c TimeZone=Pacific/Auckland' \
+    "$zulip_db" export-realm-analytics fixture "$scratch/analytics.json"
+test "$(stat -c %a "$scratch/analytics.json")" = 600
+analytics_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+    -v analytics="$scratch/analytics.json" <<'SQL'
+SELECT pg_read_file(:'analytics')::jsonb = '{
+    "analytics_realmcount":[
+        {"id":1,"realm":1,"property":"messages_sent:day","subgroup":null,"end_time":1577836800.123456,"value":12},
+        {"id":2,"realm":1,"property":"messages_sent:day","subgroup":"human","end_time":1577923200,"value":4294967296}
+    ],
+    "analytics_streamcount":[
+        {"id":1,"realm":1,"stream":2,"property":"messages_sent:day","subgroup":null,"end_time":1577836800,"value":2}
+    ],
+    "analytics_usercount":[
+        {"id":1,"realm":1,"user":2,"property":"messages_sent:day","subgroup":"bot","end_time":1577836800,"value":1}
+    ]
+}'::jsonb;
+SQL
+)
+test "$analytics_result" = t
+PGDATABASE=export_fixture "$zulip_db" export-realm-analytics empty "$scratch/empty-analytics.json"
+test "$(cat "$scratch/empty-analytics.json")" = '{"analytics_realmcount":[],"analytics_streamcount":[],"analytics_usercount":[]}'
+if PGDATABASE=export_fixture "$zulip_db" export-realm-analytics "missing' OR true --" "$scratch/missing-analytics.json"; then
+    echo "Expected analytics export to reject a missing realm" >&2
+    exit 1
+fi
+test ! -e "$scratch/missing-analytics.json"
+if PGDATABASE=export_fixture "$zulip_db" export-realm-analytics fixture "$scratch/analytics.json"; then
+    echo "Expected the existing analytics export to be preserved" >&2
+    exit 1
+fi
+
+PGDATABASE=export_fixture "$zulip_db" export-public-messages fixture "$scratch/public"
+test "$(stat -c %a "$scratch/public")" = 700
+test "$(stat -c %a "$scratch/public/messages-000001.json")" = 600
+test "$(find "$scratch/public" -type f | wc -l)" = 2
+public_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+    -v first="$scratch/public/messages-000001.json" -v second="$scratch/public/messages-000002.json" <<'SQL'
+WITH files AS (
+    SELECT pg_read_file(:'first')::jsonb AS first, pg_read_file(:'second')::jsonb AS second
+)
+SELECT jsonb_array_length(first->'zerver_message') = 1000
+    AND first #>> '{zerver_message,0,id}' = '1'
+    AND first #>> '{zerver_message,999,id}' = '1000'
+    AND first #>> '{zerver_message,0,content}' = E'Unicode α\t tab\n line'
+    AND first #>> '{zerver_message,0,date_sent}' = '1577836800.123456'
+    AND first #>> '{zerver_message,0,search_tsvector}' = '''topic'''
+    AND first->'zerver_usermessage' =
+        '[{"id":10,"user_profile":1,"flags_mask":3,"message":1000},
+          {"id":11,"user_profile":1,"flags_mask":4,"message":1}]'
+    AND jsonb_array_length(second->'zerver_message') = 1
+    AND second #>> '{zerver_message,0,id}' = '1001'
+    AND second #>> '{zerver_message,0,sender}' = '5'
+    AND second->'zerver_usermessage' = '[]'
+FROM files;
+SQL
+)
+test "$public_result" = t
+PGDATABASE=export_fixture "$zulip_db" export-public-messages empty "$scratch/empty"
+test -z "$(ls -A "$scratch/empty")"
+if PGDATABASE=export_fixture "$zulip_db" export-public-messages "missing' OR true --" "$scratch/missing"; then
+    echo "Expected a missing realm to be rejected" >&2
+    exit 1
+fi
+test ! -e "$scratch/missing"
+if PGDATABASE=export_fixture "$zulip_db" export-public-messages fixture "$scratch/public"; then
+    echo "Expected the existing message export to be preserved" >&2
+    exit 1
+fi
+
+mkdir -p "$scratch/files/1/shared"
+printf '\000\377' > "$scratch/files/1/shared/file.bin"
+touch -d @1577836800.123456 "$scratch/files/1/shared/file.bin"
+PGDATABASE=export_fixture "$zulip_db" export-public-content fixture "$scratch/files" "$scratch/content"
+diff "$scratch/public/messages-000001.json" "$scratch/content/messages-000001.json"
+diff "$scratch/public/messages-000002.json" "$scratch/content/messages-000002.json"
+cmp "$scratch/files/1/shared/file.bin" "$scratch/content/uploads/1/shared/file.bin"
+test "$(TZ=UTC stat -c '%y %a' "$scratch/content/uploads/1/shared/file.bin")" = '2020-01-01 00:00:00.123456000 +0000 600'
+test "$(find "$scratch/content/uploads" -type f | wc -l)" = 2
+uploads_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+    -v attachments="$scratch/content/attachment.json" -v records="$scratch/content/uploads/records.json" <<'SQL'
+SELECT pg_read_file(:'attachments')::jsonb = '{"zerver_attachment":[{
+    "id":1,"file_name":"file.bin","path_id":"1/shared/file.bin","owner":1,"realm":1,
+    "create_time":1577923200.123456,"size":2,"content_type":"application/octet-stream",
+    "is_realm_public":null,"is_web_public":false,"messages":[1,1001],"scheduled_messages":[]
+}]}'::jsonb
+    AND pg_read_file(:'records')::jsonb = '[{
+        "realm_id":1,"user_profile_id":1,"s3_path":"1/shared/file.bin","path":"1/shared/file.bin",
+        "size":2,"last_modified":1577836800.123456,"content_type":null
+    }]'::jsonb;
+SQL
+)
+test "$uploads_result" = t
+metadata_result=$(psql -XAt -v ON_ERROR_STOP=1 -d export_fixture \
+    -v metadata="$scratch/content/message-metadata.json" <<'SQL'
+SELECT pg_read_file(:'metadata')::jsonb = '{
+    "zerver_client":[{"id":1,"name":"website"},{"id":2,"name":"reference client"}],
+    "zerver_reaction":[
+        {"id":3,"user_profile":2,"emoji_name":"thumbs_up","reaction_type":"unicode_emoji","emoji_code":"1f44d","message":1},
+        {"id":5,"user_profile":1,"emoji_name":"smile","reaction_type":"unicode_emoji","emoji_code":"1f604","message":1001}
+    ],
+    "zerver_submessage":[
+        {"id":2,"sender":5,"msg_type":"widget","content":"{\"item\":\"β\"}","message":1001},
+        {"id":3,"sender":1,"msg_type":"widget","content":"{\"item\":\"α\"}","message":1}
+    ]
+}'::jsonb;
+SQL
+)
+test "$metadata_result" = t
+test "$(stat -c %a "$scratch/content/message-metadata.json")" = 600
+PGDATABASE=export_fixture "$zulip_db" export-public-content empty "$scratch/files" "$scratch/empty-content"
+test "$(cat "$scratch/empty-content/attachment.json")" = '{"zerver_attachment":[]}'
+test "$(cat "$scratch/empty-content/uploads/records.json")" = '[]'
+test "$(cat "$scratch/empty-content/message-metadata.json")" = '{"zerver_client":[],"zerver_reaction":[],"zerver_submessage":[]}'
+
+mv "$scratch/files/1/shared" "$scratch/outside"
+if PGDATABASE=export_fixture "$zulip_db" export-public-content fixture "$scratch/files" "$scratch/missing-file"; then
+    echo "Expected the missing upload to be rejected" >&2
+    exit 1
+fi
+test ! -e "$scratch/missing-file"
+ln -s "$scratch/outside" "$scratch/files/1/shared"
+if PGDATABASE=export_fixture "$zulip_db" export-public-content fixture "$scratch/files" "$scratch/linked-file"; then
+    echo "Expected the symlinked upload directory to be rejected" >&2
+    exit 1
+fi
+test ! -e "$scratch/linked-file"
+psql -X -v ON_ERROR_STOP=1 -d export_fixture <<'SQL'
+UPDATE zulip.zerver_attachment SET path_id = '../outside/file.bin' WHERE id = 1;
+SQL
+if PGDATABASE=export_fixture "$zulip_db" export-public-content fixture "$scratch/files" "$scratch/escaped-file"; then
+    echo "Expected the escaping upload path to be rejected" >&2
+    exit 1
+fi
+test ! -e "$scratch/escaped-file"
+
+psql -X -v ON_ERROR_STOP=1 -d source <<'SQL'
+CREATE SCHEMA zulip;
+CREATE TABLE zulip.django_migrations (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    app varchar(255) NOT NULL,
+    name varchar(255) NOT NULL,
+    applied timestamptz NOT NULL
+);
+CREATE TABLE zulip.zerver_realm (id bigint PRIMARY KEY);
+CREATE TABLE zulip.zerver_realmuserdefault (
+    id bigint PRIMARY KEY, fluid_layout_width boolean NOT NULL
+);
+CREATE TABLE zulip.zerver_userprofile (
+    id bigint PRIMARY KEY, realm_id bigint NOT NULL, fluid_layout_width boolean NOT NULL,
+    is_mirror_dummy boolean NOT NULL, is_active boolean NOT NULL, is_deleted boolean NOT NULL
+);
+CREATE TABLE zulip.zerver_stream (id bigint PRIMARY KEY);
+CREATE TABLE zulip.zerver_preregistrationuser (
+    external_auth_id varchar(255), external_auth_method_name varchar(100)
+);
+CREATE TABLE zulip.zerver_realmauditlog (
+    realm_id bigint NOT NULL, modified_user_id bigint NOT NULL, event_type smallint NOT NULL
+);
+INSERT INTO zulip.zerver_realm VALUES (1);
+INSERT INTO zulip.zerver_realmuserdefault VALUES (1, false);
+INSERT INTO zulip.zerver_userprofile VALUES
+    (1, 1, false, true, false, false),
+    (2, 1, false, true, true, false);
+INSERT INTO zulip.zerver_realmauditlog VALUES (1, 1, 106), (1, 2, 107);
+INSERT INTO zulip.zerver_preregistrationuser VALUES ('external-id', 'auth-method');
+INSERT INTO zulip.zerver_stream VALUES (1);
+INSERT INTO zulip.django_migrations (app, name, applied)
+VALUES
+    ('zerver', '0801_realmexport_backfill_export_from_prior_server_status', now()),
+    ('zerver', '0812_delete_inaccessible_user_topics', now());
+SQL
+
+archive="$scratch/database.dump"
+PGDATABASE=source "$zulip_db" backup "$archive"
+test "$(stat -c %a "$archive")" = 600
+if PGDATABASE=source "$zulip_db" backup "$archive"; then
+    echo "Backup unexpectedly replaced an existing archive" >&2
+    exit 1
+fi
+PGDATABASE=restored "$zulip_db" restore "$archive"
+test "$(psql -XAt -d restored -c 'SELECT id FROM zulip.zerver_realm')" = 1
+
+PGDATABASE=restored "$zulip_db" upgrade &
+first_pid=$!
+PGDATABASE=restored "$zulip_db" upgrade &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+psql -X -v ON_ERROR_STOP=1 -d restored <<'SQL'
+INSERT INTO zulip.zerver_realm (id) VALUES (2);
+INSERT INTO zulip.zerver_userprofile
+    (id, realm_id, fluid_layout_width, is_mirror_dummy, is_active, is_deleted,
+     web_ui_version, web_calendar, web_font)
+VALUES (3, 1, true, false, true, false, '', 'auto', 'auto');
+SQL
+test "$(psql -XAt -d restored -c 'SELECT is_deleted FROM zulip.zerver_userprofile WHERE id < 3 ORDER BY id')" = $'t\nf'
+test "$(psql -XAt -d restored -c 'SELECT pg_typeof(external_auth_id), external_auth_id
+    FROM zulip.zerver_preregistrationuser')" = 'text|external-id'
+test "$(psql -XAt -d restored -c 'SELECT fluid_layout_width
+    FROM zulip.zerver_realmuserdefault')" = t
+test "$(psql -XAt -d restored -c 'SELECT fluid_layout_width, web_ui_version, web_calendar, web_font
+    FROM zulip.zerver_userprofile WHERE id = 1')" = 't||auto|auto'
+test "$(psql -XAt -d restored -c 'SELECT icon_key IS NULL FROM zulip.zerver_stream')" = t
+test "$(psql -XAt -d restored -c "SELECT count(*) FROM information_schema.columns
+    WHERE table_schema='zulip' AND table_name='zerver_userprofile'
+        AND column_name IN ('web_ui_version', 'web_calendar', 'web_font')
+        AND column_default IS NULL")" = 3
+test "$(psql -XAt -d restored -c 'SELECT enable_reaction_notifications, expire_saved_messages
+    FROM zulip.zerver_realm ORDER BY id')" = $'t|f\nt|f'
+test "$(psql -XAt -d restored -c 'SELECT web_left_sidebar_show_avatars
+    FROM zulip.zerver_userprofile ORDER BY id')" = $'t\nt\nt'
+test "$(psql -XAt -d restored -c 'SELECT count(*) FROM zulip.django_migrations')" = 12
+
+PGDATABASE=conflict "$zulip_db" restore "$archive"
+psql -X -v ON_ERROR_STOP=1 -d conflict \
+    -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
+if PGDATABASE=conflict "$zulip_db" upgrade; then
+    echo "Upgrade unexpectedly accepted a conflicting column" >&2
+    exit 1
+fi
+test "$(psql -XAt -d conflict -c 'SELECT count(*) FROM zulip.django_migrations')" = 2
+test "$(psql -XAt -d conflict -c 'SELECT fluid_layout_width, is_deleted
+    FROM zulip.zerver_userprofile WHERE id = 1')" = 'f|f'
+test "$(psql -XAt -d conflict -c "SELECT count(*) FROM information_schema.columns
+    WHERE table_schema='zulip' AND table_name='zerver_realm'")" = 1
+
+mkdir -p "$scratch/site/settings" "$scratch/site/uploads/nested folder"
+printf 'server=fixture.example.test\n' >"$scratch/site/settings/zulip.conf"
+printf '\000fixture upload\377' >"$scratch/site/uploads/nested folder/upload"
+truncate -s 65536 "$scratch/site/uploads/sparse"
+site_archive="$scratch/site.tar.gz"
+PGDATABASE=source "$zulip_db" backup-site "$site_archive" "$scratch/site/settings" "$scratch/site/uploads"
+test "$(stat -c %a "$site_archive")" = 600
+"$zulip_db" unpack-site "$site_archive" "$scratch/unpacked"
+test "$(stat -c %a "$scratch/unpacked")" = 700
+cmp "$scratch/site/settings/zulip.conf" "$scratch/unpacked/settings/zulip.conf"
+cmp "$scratch/site/uploads/nested folder/upload" "$scratch/unpacked/uploads/nested folder/upload"
+cmp "$scratch/site/uploads/sparse" "$scratch/unpacked/uploads/sparse"
+test "$(stat -c %a "$scratch/unpacked/settings/zulip.conf")" = 600
+createdb site_restored
+PGDATABASE=site_restored "$zulip_db" restore "$scratch/unpacked/database"
+test "$(psql -XAt -d site_restored -c 'SELECT id FROM zulip.zerver_realm')" = 1
+
+if "$zulip_db" unpack-site "$site_archive" "$scratch/unpacked"; then
+    echo "Unpack unexpectedly accepted an existing destination" >&2
+    exit 1
+fi
+head -c -8 "$site_archive" >"$scratch/truncated.tar.gz"
+if "$zulip_db" unpack-site "$scratch/truncated.tar.gz" "$scratch/truncated"; then
+    echo "Unpack unexpectedly accepted a truncated archive" >&2
+    exit 1
+fi
+test ! -e "$scratch/truncated"
+
+mkdir -p "$scratch/legacy/zulip-backup"
+cp -r "$scratch/site/settings" "$scratch/legacy/zulip-backup/settings"
+pg_dump -d source -Fd -f "$scratch/legacy/zulip-backup/database"
+tar -czf "$scratch/legacy.tar.gz" -C "$scratch/legacy" zulip-backup/settings zulip-backup/database
+"$zulip_db" unpack-site "$scratch/legacy.tar.gz" "$scratch/legacy-unpacked"
+createdb legacy_restored
+PGDATABASE=legacy_restored "$zulip_db" restore "$scratch/legacy-unpacked/database"
+test "$(psql -XAt -d legacy_restored -c 'SELECT id FROM zulip.zerver_realm')" = 1
+
+ln -s ../settings/zulip.conf "$scratch/site/uploads/linked-settings"
+if PGDATABASE=source "$zulip_db" backup-site "$scratch/linked.tar.gz" "$scratch/site/settings" "$scratch/site/uploads"; then
+    echo "Backup unexpectedly accepted a symbolic link" >&2
+    exit 1
+fi
+test ! -e "$scratch/linked.tar.gz"
+tar -czf "$scratch/legacy-linked.tar.gz" \
+    --transform='s|^linked-settings$|zulip-backup/settings/linked-settings|' \
+    -C "$scratch/site/uploads" linked-settings
+if "$zulip_db" unpack-site "$scratch/legacy-linked.tar.gz" "$scratch/legacy-linked"; then
+    echo "Unpack unexpectedly accepted a symbolic link" >&2
+    exit 1
+fi
+test ! -e "$scratch/legacy-linked"
+
+# These tests use PostgreSQL's Zulip text-search dictionaries.
+if [ "${ZULIP_TEST_DATABASE_BOOTSTRAP:-0}" = 1 ]; then
+    createdb initialized
+    PGDATABASE=initialized "$zulip_db" initialize >"$scratch/first-initialize.log" 2>&1 &
+    first_pid=$!
+    PGDATABASE=initialized "$zulip_db" initialize >"$scratch/second-initialize.log" 2>&1 &
+    second_pid=$!
+    successes=0
+    if wait "$first_pid"; then successes=$((successes + 1)); fi
+    if wait "$second_pid"; then successes=$((successes + 1)); fi
+    if [ "$successes" -ne 1 ]; then
+        cat "$scratch/first-initialize.log" "$scratch/second-initialize.log" >&2
+        exit 1
+    fi
+
+    psql -XAt -v ON_ERROR_STOP=1 -d initialized <<'SQL' | diff -u <(printf '%s\n' 0 0 106 424 1009 424 t) -
+SELECT count(*) FROM zulip.zerver_realm;
+SELECT count(*) FROM zulip.zerver_userprofile;
+SELECT count(*) FROM zulip.django_content_type;
+SELECT count(*) FROM zulip.auth_permission;
+SELECT count(*) FROM zulip.django_migrations;
+SELECT last_value FROM zulip.auth_permission_id_seq;
+SELECT EXISTS (
+    SELECT FROM zulip.django_migrations
+    WHERE app = 'zerver' AND name = '0822_userprofile_web_left_sidebar_show_avatars'
+);
+SQL
+
+    PGDATABASE=initialized "$zulip_db" export-realm-migration-status >"$scratch/native-status.json"
+    grep -Fq '"[X] 0822_userprofile_web_left_sidebar_show_avatars"' "$scratch/native-status.json"
+    if PGDATABASE=source "$zulip_db" export-realm-migration-status; then
+        echo "Migration status unexpectedly accepted an older database" >&2
+        exit 1
+    fi
+
+    createdb initialized_server
+    PGDATABASE=initialized_server "$zulip_db" initialize-server >"$scratch/first-server.log" 2>&1 &
+    first_pid=$!
+    PGDATABASE=initialized_server "$zulip_db" initialize-server >"$scratch/second-server.log" 2>&1 &
+    second_pid=$!
+    successes=0
+    if wait "$first_pid"; then successes=$((successes + 1)); fi
+    if wait "$second_pid"; then successes=$((successes + 1)); fi
+    if [ "$successes" -ne 1 ]; then
+        cat "$scratch/first-server.log" "$scratch/second-server.log" >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d initialized_server <<'SQL' | diff -u <(printf '%s\n' t t '1|0' 8 6 14 12 43 5) -
+SELECT name = 'System bot realm' AND string_id = 'zulipinternal'
+    AND uuid_owner_secret ~ '^zuliprealm_[A-Za-z0-9]{32}$'
+    AND date_created > now() - interval '5 minutes'
+FROM zulip.zerver_realm;
+SELECT count(*) = 7 AND count(DISTINCT uuid) = 7 AND count(DISTINCT api_key) = 7
+    AND bool_and(is_bot AND is_active AND bot_owner_id = id AND avatar_source = 'U'
+        AND password ~ '^![A-Za-z0-9]{40}$' AND api_key ~ '^[A-Za-z0-9]{32}$'
+        AND date_joined = last_login AND can_forge_sender = (email = 'emailgateway@zulip.com'))
+FROM zulip.zerver_userprofile;
+SELECT realm_id, last_update_id FROM zulip.zerver_presencesequence;
+SELECT count(*) FROM zulip.zerver_namedusergroup WHERE is_system_group;
+SELECT count(*) FROM zulip.zerver_groupgroupmembership;
+SELECT count(*) FROM zulip.zerver_usergroupmembership;
+SELECT count(*) FROM zulip.zerver_realmauthenticationmethod;
+SELECT count(*) FROM zulip.zerver_realmauditlog;
+WITH new_client AS (
+    INSERT INTO zulip.zerver_client (name) VALUES ('post-install client') RETURNING id
+)
+SELECT id FROM new_client;
+SQL
+
+    createdb second_server
+    if PGDATABASE=second_server ZULIP_SYSTEM_BOT_REALM='bad.subdomain' "$zulip_db" initialize-server; then
+        echo "Expected an invalid system organization subdomain to be rejected" >&2
+        exit 1
+    fi
+    test -z "$(psql -XAt -d second_server -c "SELECT nspname FROM pg_namespace WHERE nspname = 'zulip'")"
+    PGDATABASE=second_server ZULIP_SYSTEM_BOT_REALM=system-test "$zulip_db" initialize-server >"$scratch/custom-server.log"
+    test "$(psql -XAt -d second_server -c 'SELECT string_id FROM zulip.zerver_realm')" = system-test
+    for database in initialized_server second_server; do
+        psql -XAt -v ON_ERROR_STOP=1 -d "$database" <<'SQL' | LC_ALL=C sort >"$scratch/$database-fingerprints"
+SELECT encode(sha256(convert_to(api_key, 'UTF8')), 'hex') FROM zulip.zerver_userprofile
+UNION ALL
+SELECT encode(sha256(convert_to(uuid_owner_secret, 'UTF8')), 'hex') FROM zulip.zerver_realm;
+SQL
+    done
+    test -z "$(LC_ALL=C comm -12 "$scratch/initialized_server-fingerprints" "$scratch/second_server-fingerprints")"
+
+    # Force new identifiers to differ from the reference organization.
+    psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL' >/dev/null
+SELECT setval('zulip.zerver_realm_id_seq', 20);
+SELECT setval('zulip.zerver_usergroup_id_seq', 40);
+SELECT setval('zulip.zerver_userprofile_id_seq', 60);
+SELECT setval('zulip.zerver_stream_id_seq', 80);
+SELECT setval('zulip.zerver_recipient_id_seq', 100);
+SQL
+    printf 'synthetic owner password\n' >"$scratch/owner-password"
+    if PGDATABASE=second_server ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" create-first-realm example.test 'Test organization' 'welcome-bot@zulip.com' 'Test Owner' "$scratch/owner-password"; then
+        echo "Expected the internal bot email to be rejected" >&2
+        exit 1
+    fi
+    for attempt in 1 2; do
+        PGDATABASE=second_server ZULIP_SYSTEM_BOT_REALM=system-test \
+            "$zulip_db" create-first-realm example.test 'Test organization' 'Owner@EXAMPLE.TEST' 'Test Owner' - \
+            <"$scratch/owner-password" >"$scratch/first-realm-$attempt.log" 2>&1 &
+        if [ "$attempt" = 1 ]; then first_pid=$!; else second_pid=$!; fi
+    done
+    successes=0
+    if wait "$first_pid"; then successes=$((successes + 1)); fi
+    if wait "$second_pid"; then successes=$((successes + 1)); fi
+    if [ "$successes" -ne 1 ]; then
+        cat "$scratch/first-realm-"*.log >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d second_server <<'SQL' | diff -u <(printf '%s\n' t t 3 3 1 29 t 1) -
+SELECT name = 'Test organization' AND id = 21
+    AND new_stream_announcements_stream_id = zulip_update_announcements_stream_id
+    AND EXISTS (SELECT FROM zulip.zerver_stream s
+                WHERE s.id = r.new_stream_announcements_stream_id AND s.realm_id = r.id AND s.name = 'general')
+FROM zulip.zerver_realm r WHERE string_id = '';
+SELECT id = 61 AND email = 'user61@example.test' AND delivery_email = 'Owner@example.test'
+    AND full_name = 'Test Owner' AND role = 100 AND is_active AND NOT is_bot
+    AND password LIKE 'argon2$argon2id$%' AND api_key ~ '^[A-Za-z0-9]{32}$'
+FROM zulip.zerver_userprofile WHERE realm_id = 21;
+SELECT count(*) FROM zulip.zerver_defaultstream d
+JOIN zulip.zerver_stream s ON s.id = d.stream_id AND s.realm_id = d.realm_id
+JOIN zulip.zerver_recipient r ON r.id = s.recipient_id AND r.type = 2 AND r.type_id = s.id
+WHERE d.realm_id = 21 AND NOT s.invite_only;
+SELECT count(*) FROM zulip.zerver_subscription u
+JOIN zulip.zerver_stream s ON s.recipient_id = u.recipient_id
+WHERE s.realm_id = 21 AND u.user_profile_id = 61 AND u.active;
+SELECT count(*) FROM zulip.zerver_usergroupmembership m
+JOIN zulip.zerver_namedusergroup g ON g.usergroup_ptr_id = m.user_group_id
+WHERE m.user_profile_id = 61 AND g.realm_id = 21 AND g.name = 'role:owners';
+SELECT count(*) FROM zulip.zerver_realmauditlog WHERE realm_id = 21;
+SELECT count(*) = 12 AND bool_and(g.realm_id IS NOT DISTINCT FROM 21)
+FROM zulip.zerver_realmauditlog a
+CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(a.extra_data->'supergroup_ids', a.extra_data->'subgroup_ids')) ids
+LEFT JOIN zulip.zerver_usergroup g ON g.id = ids::bigint
+WHERE a.realm_id = 21;
+SELECT count(*) FROM zulip.zerver_onboardingstep WHERE user_id = 61 AND onboarding_step = 'visibility_policy_banner';
+SQL
+
+    psql -X -v ON_ERROR_STOP=1 -d second_server \
+        -f "$(dirname "$0")/seed_native_messaging_read.sql"
+    psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'
+INSERT INTO zulip.fts_update_log (message_id)
+SELECT id FROM zulip.zerver_message WHERE content = 'Native visible message';
+INSERT INTO zulip.fts_update_log (message_id) VALUES (-1);
+SQL
+    PGDATABASE=second_server "$zulip_db" process-search-batch >"$scratch/search-batch.log"
+    grep -Eq '^ +4 +\| +2 *$' "$scratch/search-batch.log"
+    psql -XAt -v ON_ERROR_STOP=1 -d second_server <<'SQL' | grep -Fx t
+SELECT count(*) = 2 AND bool_and(
+    search_tsvector IS NOT NULL AND
+    search_tsvector @@ to_tsquery('zulip.english_us_search', 'native & message')
+) AND NOT EXISTS (SELECT FROM zulip.fts_update_log)
+FROM zulip.zerver_message
+WHERE content IN ('Native visible message', 'Native private message');
+SQL
+    PGDATABASE=second_server "$zulip_db" process-search-batch >"$scratch/empty-search-batch.log"
+    grep -Eq '^ +0 +\| +0 *$' "$scratch/empty-search-batch.log"
+
+    createdb occupied
+    psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
+CREATE TABLE public.existing_application (value text);
+INSERT INTO public.existing_application VALUES ('untouched');
+SQL
+    if PGDATABASE=occupied "$zulip_db" initialize; then
+        echo "Initialization unexpectedly accepted an occupied database" >&2
+        exit 1
+    fi
+    test "$(psql -XAt -d occupied -c 'SELECT value FROM public.existing_application')" = untouched
+    test -z "$(psql -XAt -d occupied -c "SELECT nspname FROM pg_namespace WHERE nspname = 'zulip'")"
+fi

@@ -1,0 +1,153 @@
+#!/bin/bash
+# Use the root organization's disposable owner on the local TLS overlay.
+set -Eeuo pipefail
+
+origin=${1:?Pass the HTTPS organization origin}
+certificate=${2:?Pass the trusted server certificate or CA bundle}
+owner=${3:?Pass the disposable owner email}
+password_file=${4:?Pass the disposable password file}
+message_fixture=${5:-}
+messaging_mode=${6:-read}
+if [[ $messaging_mode != read && ( $messaging_mode != send || -z $message_fixture ) ]]; then
+    echo "Expected read mode or send mode with a disposable messaging fixture" >&2
+    exit 1
+fi
+if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
+    echo "Expected a canonical HTTPS origin" >&2
+    exit 1
+fi
+host=${BASH_REMATCH[1]}
+port=${BASH_REMATCH[3]:-443}
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'printf "Browser authentication check failed at line %s\n" "$LINENO" >&2' ERR
+touch "$scratch/cookies"
+
+request() {
+    curl --silent --show-error --max-time 12 --noproxy '*' \
+        --cacert "$certificate" --resolve "$host:$port:127.0.0.1" \
+        --output "$scratch/body" --dump-header "$scratch/headers" \
+        --cookie "$scratch/cookies" --cookie-jar "$scratch/cookies" \
+        --write-out '%{http_code}' "$@"
+}
+
+form_token() {
+    sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/body"
+}
+
+expect_status() {
+    if [ "$1" != "$2" ]; then
+        printf 'Expected HTTP %s, received %s\n' "$2" "$1" >&2
+        return 1
+    fi
+}
+
+submit_login() {
+    request --header "Origin: $1" --data-urlencode "username=$2" \
+        --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode 'password@-' \
+        "$origin/accounts/login/"
+}
+
+expect_status "$(request "$origin/")" 302
+grep -qi '^location: /login/' "$scratch/headers"
+expect_status "$(request "$origin/login/")" 200
+grep -qi '^set-cookie: __Host-zulip-csrf=.*httponly.*path=/.*samesite=lax.*secure' "$scratch/headers"
+token=$(form_token)
+test "${#token}" = 64
+anonymous_csrf=$(awk '$6 == "__Host-zulip-csrf" { print $7 }' "$scratch/cookies")
+
+expect_status "$(printf '%s' "$(cat "$password_file")" | submit_login https://untrusted.invalid "$owner")" 403
+expect_status "$(printf '%s' "$(cat "$password_file")" |
+    request --header "Origin: $origin" --data-urlencode "username=$owner" \
+        --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode 'password@-' \
+        --data-urlencode 'next=https://untrusted.invalid/' "$origin/accounts/login/")" 400
+expect_status "$(printf '%s' 'incorrect disposable password' | submit_login "$origin" "$owner")" 401
+grep -Fq 'Your email or password is incorrect.' "$scratch/body"
+expect_status "$(printf '%s' 'incorrect disposable password' |
+    submit_login "$origin" "unknown-${scratch##*.}@example.invalid")" 401
+grep -Fq 'Your email or password is incorrect.' "$scratch/body"
+if grep -qi '^set-cookie: __Host-zulip-session=' "$scratch/headers"; then
+    echo "Unexpected session cookie on failed sign-in" >&2
+    exit 1
+fi
+
+expect_status "$(printf '%s' "$(cat "$password_file")" | submit_login "$origin" "$owner")" 302
+grep -qi '^location: /' "$scratch/headers"
+grep -qi '^set-cookie: __Host-zulip-session=.*httponly.*path=/.*samesite=lax.*secure' "$scratch/headers"
+authenticated_csrf=$(awk '$6 == "__Host-zulip-csrf" { print $7 }' "$scratch/cookies")
+test "${#anonymous_csrf}" = 32
+test "${#authenticated_csrf}" = 32
+test "$anonymous_csrf" != "$authenticated_csrf"
+cp "$scratch/cookies" "$scratch/before-logout"
+expect_status "$(request "$origin/")" 200
+grep -Fq '<h1>Signed in</h1>' "$scratch/body"
+token=$(form_token)
+test "${#token}" = 64
+expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' "$origin/json/users/me/alert_words")" 200
+jq -e '.result == "success" and (.alert_words | type == "array")' "$scratch/body" >/dev/null
+if [ -n "$message_fixture" ]; then
+    bash "$(dirname -- "$0")/check_native_messaging_read.sh" \
+        "$origin" "$certificate" "$scratch/cookies" "$message_fixture" "$messaging_mode"
+fi
+if [ "$messaging_mode" = send ]; then
+    channel=$(jq -er '.channel | numbers' "$message_fixture")
+    topic="Native send check ${scratch##*.}"
+    content="Browser message ${scratch##*.}"
+    form=(--data-urlencode type=channel --data-urlencode "to=$channel"
+          --data-urlencode "topic=$topic" --data-urlencode "content=$content")
+    expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
+        --header "Origin: $origin" "${form[@]}" "$origin/json/messages")" 403
+    expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
+        --header "Origin: $origin" --header "X-CSRFToken: $authenticated_csrf" \
+        "${form[@]}" "$origin/json/messages")" 200
+    sent=$(jq -er --arg origin "$origin/" '
+        select(.result == "success" and (.message_url | startswith($origin))) | .id | numbers
+    ' "$scratch/body")
+    expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
+        "$origin/json/messages/$sent?apply_markdown=false")" 200
+    jq -e --arg content "$content" --arg topic "$topic" --argjson sent "$sent" '
+        .message.id == $sent and .message.content == $content and .message.subject == $topic
+    ' "$scratch/body" >/dev/null
+    printf 'Native HTTPS session sent and read message %s.\n' "$sent"
+
+    expect_status "$(printf '%s' "$(cat "$password_file")" |
+        request --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+            --data-urlencode client=NativeMessageCheck "$origin/api/v1/fetch_api_key")" 200
+    own_id=$(jq -er '.user_id | numbers' "$scratch/body")
+    jq -er --arg owner "$owner" '
+        select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
+        | "user = \"" + .email + ":" + .api_key + "\""
+    ' "$scratch/body" >"$scratch/api-auth"
+    direct="API message ${scratch##*.}"
+    direct_form=(--data-urlencode type=direct --data-urlencode "to=[$own_id]"
+                 --data-urlencode "content=$direct")
+    expect_status "$(request "${direct_form[@]}" "$origin/api/v1/messages")" 401
+    expect_status "$(request --config "$scratch/api-auth" "${direct_form[@]}" "$origin/api/v1/messages")" 200
+    sent=$(jq -er 'select(.result == "success") | .id | numbers' "$scratch/body")
+    expect_status "$(request --config "$scratch/api-auth" \
+        "$origin/api/v1/messages/$sent?apply_markdown=false")" 200
+    jq -e --arg content "$direct" --argjson sent "$sent" '
+        .message.id == $sent and .message.type == "private" and .message.content == $content
+    ' "$scratch/body" >/dev/null
+    printf 'Native HTTPS API sent and read direct message %s.\n' "$sent"
+
+    private=$(jq -er '.private_channel | numbers' "$message_fixture")
+    private_status=$(request --config "$scratch/api-auth" --data-urlencode type=channel \
+        --data-urlencode "to=$private" --data-urlencode "topic=$topic" \
+        --data-urlencode "content=Forbidden send ${scratch##*.}" "$origin/api/v1/messages")
+    case "$private_status" in
+        400|403|404|501) ;;
+        *) printf 'Expected the private channel send to be rejected, received HTTP %s\n' "$private_status" >&2; exit 1 ;;
+    esac
+fi
+
+expect_status "$(request --header "Origin: $origin" --data-urlencode csrfmiddlewaretoken=invalid \
+    "$origin/accounts/logout/")" 403
+expect_status "$(request --header "Origin: $origin" --data-urlencode "csrfmiddlewaretoken=$token" \
+    "$origin/accounts/logout/")" 302
+grep -qi '^set-cookie: __Host-zulip-session=.*max-age=0.*secure' "$scratch/headers"
+cp "$scratch/before-logout" "$scratch/cookies"
+expect_status "$(request "$origin/")" 302
+grep -qi '^location: /login/' "$scratch/headers"
+
+echo "Native HTTPS sign-in, session-authenticated API access, CSRF checks and session revocation passed."

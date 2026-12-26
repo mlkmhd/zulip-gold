@@ -11,22 +11,22 @@ use axum::{
     Router,
     body::to_bytes,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use serde::Deserialize;
 
 use super::{
     RateLimitConfig, SessionConfig,
     api_key_write::CacheManifest,
-    csrf::WebPostScheme,
+    csrf::{self, WebPostScheme},
     database::Database,
     form::Form,
     locale::Locales,
     password_api_key,
     rate_limit::RateLimiter,
-    session::{EMAIL_BACKEND, SessionCache, Sessions},
+    session::{EMAIL_BACKEND, SessionCache, SessionLookup, Sessions},
     user_reads::NEVER_CACHE,
     user_settings_write::UserCache,
     video_call_create::origin,
@@ -34,6 +34,8 @@ use super::{
 
 const LOGIN: &str = "/accounts/login/";
 const SHORT_LOGIN: &str = "/login/";
+const LOGOUT: &str = "/accounts/logout/";
+const DEFAULT_SESSION_AGE: u32 = 14 * 24 * 60 * 60;
 const FIELDS: &[&str] = &["username", "password", "next", "csrfmiddlewaretoken"];
 
 #[derive(Deserialize)]
@@ -57,7 +59,7 @@ struct Login {
     password: password_api_key::Policy,
     sessions: Sessions,
     limiter: RateLimiter,
-    cache: CacheManifest,
+    cache: Option<CacheManifest>,
     session_cache: Option<SessionCache>,
     host: HeaderValue,
     realm_id: i32,
@@ -102,7 +104,7 @@ pub async fn router(
         password,
         sessions,
         limiter: RateLimiter::connect(rate_limit).await?,
-        cache: CacheManifest::load(&policy.cache_manifest)?,
+        cache: Some(CacheManifest::load(&policy.cache_manifest)?),
         session_cache: policy.session_cache,
         host: host.parse()?,
         realm_id: policy.realm_id,
@@ -123,8 +125,76 @@ pub async fn router(
     Ok(router.with_state(state))
 }
 
+pub async fn native_router(
+    database: &str,
+    session: SessionConfig<'_>,
+    rate_limit: RateLimitConfig<'_>,
+    canonical_origin: &str,
+    password_policy: &Path,
+) -> Result<Router, Box<dyn Error>> {
+    let Some(host) = canonical_origin.strip_prefix("https://") else {
+        return Err("Native browser login requires a canonical HTTPS origin".into());
+    };
+    if origin(canonical_origin).as_deref() != Some(canonical_origin)
+        || !session.cookie_name.starts_with("__Host-")
+        || !session.csrf_cookie_name.starts_with("__Host-")
+    {
+        return Err(
+            "Native browser login requires a canonical HTTPS origin and __Host- cookies".into(),
+        );
+    }
+    let sessions = Sessions::new(session)?;
+    let password = password_api_key::Policy::from_file(password_policy)?;
+    if !password.enabled() || !password.standalone() || !sessions.allows_backend(EMAIL_BACKEND) {
+        return Err(
+            "Native browser login requires the standalone email and password policy".into(),
+        );
+    }
+    let database = Database::connect(database, false).await?;
+    let realm_id = database
+        .client()
+        .await?
+        .query_opt(
+            "SELECT id FROM zulip.zerver_realm WHERE string_id = '' AND NOT deactivated",
+            &[],
+        )
+        .await?
+        .ok_or("Native browser login requires the active root organization")?
+        .try_get("id")?;
+    Ok(Router::new()
+        .route("/", get(native_home))
+        .route(LOGIN, get(native_login_page).post(login))
+        .route(SHORT_LOGIN, get(native_login_page).post(login))
+        .route(LOGOUT, post(native_logout))
+        .with_state(Arc::new(Login {
+            database,
+            password,
+            sessions,
+            limiter: RateLimiter::connect(rate_limit).await?,
+            cache: None,
+            session_cache: None,
+            host: host.parse()?,
+            realm_id,
+            realm_subdomain: String::new(),
+            session_age: DEFAULT_SESSION_AGE,
+            languages: HashSet::new(),
+        })))
+}
+
 async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
+    let standalone = state.cache.is_none();
+    let reject = |status| {
+        if standalone {
+            if native_host(&state, &parts.headers) {
+                native_login_form(&state, &parts.headers, status)
+            } else {
+                StatusCode::BAD_REQUEST.into_response()
+            }
+        } else {
+            fallback()
+        }
+    };
     let (language, vary) = if matches!(parts.uri.path(), LOGIN | SHORT_LOGIN) {
         (
             Locales::for_request(&parts.headers),
@@ -149,7 +219,12 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         || hosts.next().is_some()
         || parts.uri.query().is_some()
         || parts.headers.contains_key(header::AUTHORIZATION)
-        || !state.sessions.has_only_csrf_cookie(&parts.headers)
+        || if standalone {
+            state.sessions.has_session_cookie(&parts.headers)
+        } else {
+            !state.sessions.has_only_csrf_cookie(&parts.headers)
+        }
+        || parts.headers.get_all(header::COOKIE).iter().count() > 1
         || parts.headers.get_all(header::ORIGIN).iter().count() > 1
         || parts.headers.get_all(header::REFERER).iter().count() > 1
         || parts
@@ -157,65 +232,102 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             .get(header::CONTENT_TYPE)
             .is_none_or(|value| value != "application/x-www-form-urlencoded")
     {
-        return fallback();
+        return reject(StatusCode::BAD_REQUEST);
     }
     let Ok(body) = to_bytes(body, 8192).await else {
-        return fallback();
+        return reject(StatusCode::BAD_REQUEST);
     };
     let Ok(form) = Form::from_urlencoded(None, &body) else {
-        return fallback();
+        return reject(StatusCode::BAD_REQUEST);
     };
-    if !form.ignored_parameters(FIELDS).is_empty()
-        || WebPostScheme::Https
-            .validate(
-                &parts.headers,
-                state.sessions.csrf_cookie(&parts.headers),
-                form.post_value("csrfmiddlewaretoken"),
-            )
-            .is_err()
+    if !form.ignored_parameters(FIELDS).is_empty() {
+        return reject(StatusCode::BAD_REQUEST);
+    }
+    let csrf_cookie = if standalone {
+        state.sessions.unique_csrf_cookie(&parts.headers)
+    } else {
+        state.sessions.csrf_cookie(&parts.headers)
+    };
+    if WebPostScheme::Https
+        .validate(
+            &parts.headers,
+            csrf_cookie,
+            form.post_value("csrfmiddlewaretoken"),
+        )
+        .is_err()
     {
-        return fallback();
+        return reject(StatusCode::FORBIDDEN);
     }
     let Some((username, password)) = password_api_key::credentials(&form) else {
-        return fallback();
+        return reject(StatusCode::BAD_REQUEST);
     };
     let Some(location) = destination(form.post_value("next")) else {
-        return fallback();
+        return reject(StatusCode::BAD_REQUEST);
     };
+    let unavailable = || reject(StatusCode::SERVICE_UNAVAILABLE);
     let Ok(database) = state.database.client().await else {
-        return fallback();
+        return unavailable();
     };
-    let Ok(Some(account)) = state
+    let account = match state
         .password
         .account(&database, &state.realm_subdomain, username)
         .await
-    else {
-        return fallback();
+    {
+        Ok(Some(account)) => Some(account),
+        Ok(None) if standalone => None,
+        _ => return unavailable(),
     };
     let rules = state.password.rules();
-    if !state
+    let quota_username = if standalone {
+        std::borrow::Cow::Owned(username.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(username)
+    };
+    let Some(slot) = state.password.verification_slot() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let native_limit = if standalone {
+        let Ok(limit) = state
+            .limiter
+            .check_password_authentication(&quota_username, rules)
+            .await
+        else {
+            return unavailable();
+        };
+        if let Some(retry) = limit.retry_after {
+            let mut response = reject(StatusCode::TOO_MANY_REQUESTS);
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(retry.ceil() as u64));
+            limit.set_headers(response.headers_mut());
+            return response;
+        }
+        Some(limit)
+    } else if state
         .limiter
         .peek_password_authentication(username, rules)
         .await
         .is_ok_and(|limit| limit.retry_after.is_none())
     {
+        None
+    } else {
         return fallback();
-    }
-    let Some(slot) = state.password.verification_slot() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let candidate = password.to_owned();
-    let hash = account.password_hash.clone();
-    if !matches!(
-        tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            password_api_key::verify(&candidate, &hash)
-        })
-        .await,
-        Ok(true)
-    ) {
-        return fallback();
-    }
+    let hash = account
+        .as_ref()
+        .map(|account| account.password_hash.as_str())
+        .or_else(|| state.password.missing_account_hash())
+        .expect("Missing accounts are only handled by the standalone policy")
+        .to_owned();
+    let valid = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        password_api_key::verify(&candidate, &hash)
+    })
+    .await;
+    let (Ok(true), Some(account)) = (valid, account) else {
+        return reject(StatusCode::UNAUTHORIZED);
+    };
     let unavailable = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let Ok(mut writer) = state.database.writer().await else {
         return unavailable();
@@ -224,9 +336,11 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         return unavailable();
     };
     let django_hash = format!("argon2{}", account.password_hash);
+    let realm_lock = if standalone { "" } else { " FOR SHARE OF r" };
     let row = tx
         .query_opt(
-            "SELECT u.email, u.delivery_email, u.api_key, u.enable_login_emails
+            &format!(
+                "SELECT u.email, u.delivery_email, u.api_key, u.enable_login_emails
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
          WHERE u.id = $1 AND r.id = $2 AND r.string_id = $3 AND u.password = $4
            AND NOT r.deactivated AND r.default_language = 'en'
@@ -236,7 +350,8 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
              SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
              WHERE m.realm_id = r.id AND m.name = 'Email'
            )
-         FOR NO KEY UPDATE OF u FOR SHARE OF r",
+         FOR NO KEY UPDATE OF u{realm_lock}"
+            ),
             &[
                 &account.id,
                 &state.realm_id,
@@ -248,7 +363,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         .await;
     let row = match row {
         Ok(Some(row)) => row,
-        Ok(None) => return fallback(),
+        Ok(None) => return reject(StatusCode::UNAUTHORIZED),
         Err(_) => return unavailable(),
     };
     let (Ok(email), Ok(delivery), Ok(key), Ok(email_enabled)) = (
@@ -260,20 +375,24 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         return unavailable();
     };
     if state.password.sends_login_emails() && email_enabled {
-        return fallback();
+        return reject(StatusCode::UNAUTHORIZED);
     }
-    let limit = match state
-        .limiter
-        .check_password_authentication(username, rules)
-        .await
-    {
-        Ok(limit) if limit.retry_after.is_none() => limit,
-        Ok(_) => return fallback(),
-        Err(_) => return unavailable(),
+    let limit = if let Some(limit) = native_limit {
+        limit
+    } else {
+        match state
+            .limiter
+            .check_password_authentication(username, rules)
+            .await
+        {
+            Ok(limit) if limit.retry_after.is_none() => limit,
+            Ok(_) => return fallback(),
+            Err(_) => return unavailable(),
+        }
     };
     if state
         .limiter
-        .clear_password_authentication(username)
+        .clear_password_authentication(&quota_username)
         .await
         .is_err()
     {
@@ -293,7 +412,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         )
         .await
         .is_err()
-        || state.cache.invalidate(&cache).await.is_err()
+        || invalidate_cache(&state.cache, &cache).await.is_err()
     {
         return unavailable();
     }
@@ -311,7 +430,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     else {
         return unavailable();
     };
-    if tx.commit().await.is_err() || state.cache.invalidate(&cache).await.is_err() {
+    if tx.commit().await.is_err() || invalidate_cache(&state.cache, &cache).await.is_err() {
         return unavailable();
     }
     let cookies = session.cache_after_commit().await;
@@ -337,6 +456,224 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     }
     limit.set_headers(response.headers_mut());
     response
+}
+
+async fn invalidate_cache(cache: &Option<CacheManifest>, keys: &UserCache) -> std::io::Result<()> {
+    if let Some(cache) = cache {
+        cache.invalidate(keys).await?;
+    }
+    Ok(())
+}
+
+fn native_host(state: &Login, headers: &HeaderMap) -> bool {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    hosts.next() == Some(&state.host) && hosts.next().is_none()
+}
+
+async fn native_session(state: &Login, headers: &HeaderMap) -> Result<bool, StatusCode> {
+    if !native_host(state, headers) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    state
+        .sessions
+        .lookup(&state.database, headers)
+        .await
+        .map(|session| {
+            matches!(session, SessionLookup::User(user, _)
+            if user.realm_id == state.realm_id && user.active && !user.realm_deactivated
+               && !user.is_bot)
+        })
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
+
+async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
+    match native_session(&state, &headers).await {
+        Ok(true) => native_redirect("/"),
+        Ok(false) => {
+            let mut response = native_login_form(&state, &headers, StatusCode::OK);
+            if state.sessions.has_session_cookie(&headers) {
+                response
+                    .headers_mut()
+                    .append(header::SET_COOKIE, state.sessions.delete_cookie_header());
+            }
+            response
+        }
+        Err(status) => status.into_response(),
+    }
+}
+
+async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
+    match native_session(&state, &headers).await {
+        Ok(true) => {
+            let (token, cookie) = csrf_for_page(&state, &headers);
+            native_page(
+                StatusCode::OK,
+                "Signed in",
+                &format!(
+                    r#"<form method="post" action="{LOGOUT}">
+                <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
+                <button type="submit">Sign out</button></form>"#
+                ),
+                cookie,
+            )
+        }
+        Ok(false) => native_redirect(SHORT_LOGIN),
+        Err(status) => status.into_response(),
+    }
+}
+
+async fn native_logout(State(state): State<Arc<Login>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    if !native_host(&state, headers)
+        || parts.uri.query().is_some()
+        || headers.contains_key(header::AUTHORIZATION)
+        || headers.get_all(header::COOKIE).iter().count() > 1
+        || headers.get_all(header::ORIGIN).iter().count() > 1
+        || headers.get_all(header::REFERER).iter().count() > 1
+        || headers
+            .get(header::CONTENT_TYPE)
+            .is_none_or(|value| value != "application/x-www-form-urlencoded")
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Ok(body) = to_bytes(body, 8192).await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Ok(form) = Form::from_urlencoded(None, &body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if WebPostScheme::Https
+        .validate(
+            headers,
+            state.sessions.unique_csrf_cookie(headers),
+            form.post_value("csrfmiddlewaretoken"),
+        )
+        .is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let unavailable = || StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let Ok(mut writer) = state.database.writer().await else {
+        return unavailable();
+    };
+    let Ok(tx) = writer.transaction().await else {
+        return unavailable();
+    };
+    match state
+        .sessions
+        .revoke_email_session(&tx, headers, &state.realm_subdomain)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(_) => return unavailable(),
+    }
+    if tx.commit().await.is_err() {
+        return unavailable();
+    }
+    let mut response = native_redirect(SHORT_LOGIN);
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, state.sessions.delete_cookie_header());
+    response
+}
+
+fn csrf_for_page(state: &Login, headers: &HeaderMap) -> (String, Option<HeaderValue>) {
+    if let Some(token) = state
+        .sessions
+        .unique_csrf_cookie(headers)
+        .and_then(csrf::form_token_for_cookie)
+    {
+        return (token, None);
+    }
+    let (secret, token) = csrf::new_cookie_and_form_token();
+    (
+        token,
+        Some(
+            state
+                .sessions
+                .csrf_cookie_header(&secret, SystemTime::now()),
+        ),
+    )
+}
+
+fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> Response {
+    let (token, cookie) = csrf_for_page(state, headers);
+    let message = match status {
+        StatusCode::OK => "",
+        StatusCode::UNAUTHORIZED => r#"<p role="alert">Your email or password is incorrect.</p>"#,
+        StatusCode::FORBIDDEN => r#"<p role="alert">This sign-in form expired. Try again.</p>"#,
+        StatusCode::TOO_MANY_REQUESTS => {
+            r#"<p role="alert">Too many attempts. Try again later.</p>"#
+        }
+        StatusCode::SERVICE_UNAVAILABLE => {
+            r#"<p role="alert">Sign-in is temporarily unavailable.</p>"#
+        }
+        _ => r#"<p role="alert">Enter a valid email address and password.</p>"#,
+    };
+    native_page(
+        status,
+        "Sign in",
+        &format!(
+            r#"{message}<form method="post" action="{LOGIN}">
+        <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
+        <label>Email <input type="email" name="username" autocomplete="username" required></label>
+        <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button></form>"#
+        ),
+        cookie,
+    )
+}
+
+fn native_page(
+    status: StatusCode,
+    title: &str,
+    content: &str,
+    cookie: Option<HeaderValue>,
+) -> Response {
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Zulip</title>
+<style>
+body {{ font: 1rem system-ui, sans-serif; color: #17243b; background: #f0f3f8; margin: 0 }}
+main {{ max-width: 24rem; margin: 10vh auto; padding: 2rem; background: white; border: 1px solid #d5deed; border-radius: .75rem }}
+h1 {{ margin: 0 0 1.5rem; font-size: 1.65rem }}
+label {{ display: block; margin: 1rem 0 }}
+input {{ box-sizing: border-box; display: block; width: 100%; margin-top: .35rem; padding: .6rem; font: inherit }}
+button {{ font: inherit; padding: .65rem 1.2rem; background: #214da2; color: white; border: none; border-radius: .3rem; cursor: pointer }}
+:focus-visible {{ outline: .15rem solid #7a32a0; outline-offset: .15rem }}
+[role=alert] {{ color: #93242d }}
+@media (max-width: 480px) {{ main {{ margin: 2rem 1rem; padding: 1.25rem }} }}
+</style></head><body><main><h1>{title}</h1>{content}</main></body></html>"#
+    );
+    let mut response = (
+        status,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, NEVER_CACHE),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+            (header::REFERRER_POLICY, "same-origin"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        html,
+    ).into_response();
+    if let Some(cookie) = cookie {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+fn native_redirect(location: &'static str) -> Response {
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, location),
+            (header::CACHE_CONTROL, NEVER_CACHE),
+        ],
+    )
+        .into_response()
 }
 
 fn destination(value: Option<&str>) -> Option<&str> {

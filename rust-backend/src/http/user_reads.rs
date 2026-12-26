@@ -3341,29 +3341,22 @@ pub(super) async fn fetch_password_key(
     request: Request,
 ) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
-    let Ok(form) = Form::parse(request).await else {
-        return password_api_key::django_fallback();
-    };
-    let Some((username, password)) = password_api_key::credentials(&form) else {
-        return password_api_key::django_fallback();
-    };
-    let Some(realm) = subdomain(&headers, &state.external_host) else {
-        return password_api_key::django_fallback();
-    };
     let policy = state
         .password_api_key_policy
         .as_ref()
         .expect("Password exchange configured");
+    let Ok(form) = Form::parse(request).await else {
+        return policy.unsupported_request();
+    };
+    let Some((username, password)) = password_api_key::credentials(&form) else {
+        return policy.unsupported_request();
+    };
+    let Some(realm) = subdomain(&headers, &state.external_host) else {
+        return policy.unsupported_request();
+    };
     if !policy.enabled() {
-        return password_api_key::django_fallback();
+        return policy.unsupported_request();
     }
-    let Ok(db) = state.database.client().await else {
-        return password_api_key::django_fallback();
-    };
-    let Ok(Some(account)) = policy.account(&db, &realm, username).await else {
-        return password_api_key::django_fallback();
-    };
-
     let language = Locales::for_request(&headers);
     let unavailable = || {
         (
@@ -3372,6 +3365,19 @@ pub(super) async fn fetch_password_key(
             "{\"result\":\"error\",\"msg\":\"Service unavailable\",\"code\":\"SERVICE_UNAVAILABLE\"}\n",
         ).into_response()
     };
+    let Ok(db) = state.database.client().await else {
+        return if policy.standalone() {
+            unavailable()
+        } else {
+            password_api_key::django_fallback()
+        };
+    };
+    let account = match policy.account(&db, &realm, username).await {
+        Ok(Some(account)) => Some(account),
+        Ok(None) if policy.standalone() => None,
+        Err(_) if policy.standalone() => return unavailable(),
+        _ => return password_api_key::django_fallback(),
+    };
     let Some(slot) = policy.verification_slot() else {
         return unavailable();
     };
@@ -3379,8 +3385,13 @@ pub(super) async fn fetch_password_key(
         .rate_limiter
         .as_ref()
         .expect("Password exchange requires Redis");
+    let quota_username = if policy.standalone() {
+        std::borrow::Cow::Owned(username.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(username)
+    };
     let Ok(limit) = limiter
-        .check_password_authentication(username, policy.rules())
+        .check_password_authentication(&quota_username, policy.rules())
         .await
     else {
         return unavailable();
@@ -3406,7 +3417,12 @@ pub(super) async fn fetch_password_key(
     }
 
     let candidate = password.to_owned();
-    let hash = account.password_hash.clone();
+    let hash = account
+        .as_ref()
+        .map(|account| account.password_hash.as_str())
+        .or_else(|| policy.missing_account_hash())
+        .expect("Missing accounts are only handled by the standalone policy")
+        .to_owned();
     let Ok(valid) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         password_api_key::verify(&candidate, &hash)
@@ -3415,7 +3431,7 @@ pub(super) async fn fetch_password_key(
     else {
         return unavailable();
     };
-    let fresh_account = if valid {
+    let fresh_account = if let (true, Some(account)) = (valid, &account) {
         let Ok(fresh) = policy.account(&db, &realm, username).await else {
             return unavailable();
         };
@@ -3428,10 +3444,12 @@ pub(super) async fn fetch_password_key(
     } else {
         "failed"
     };
-    eprintln!(
-        "Password API authentication subdomain={realm};user_id={};outcome={outcome}",
-        account.id
-    );
+    if let Some(account) = account {
+        eprintln!(
+            "Password API authentication subdomain={realm};user_id={};outcome={outcome}",
+            account.id
+        );
+    }
     let Some(account) = fresh_account else {
         let msg = state
             .locales
@@ -3451,7 +3469,7 @@ pub(super) async fn fetch_password_key(
         return response;
     };
     if limiter
-        .clear_password_authentication(username)
+        .clear_password_authentication(&quota_username)
         .await
         .is_err()
     {

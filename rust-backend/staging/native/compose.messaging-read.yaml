@@ -1,0 +1,17 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-messaging-read.conf:/etc/nginx/zulip-native/tls/messaging-read.conf:ro
+      - ${ZULIP_NATIVE_FILES}/message-profile/static:/opt/zulip/messaging/static:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_OWN_PROFILE_PILOT_DIR: /run/zulip-message-profile
+      ZULIP_RUST_CHANNEL_LIST_READ_PILOT: "1"
+      ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT: "1"
+      ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE: /run/zulip-message-profile/lowercase.json
+      ZULIP_RUST_MESSAGE_FETCH_READ: "1"
+      ZULIP_RUST_MESSAGE_READ_ONE: "1"
+    volumes:
+      - ${ZULIP_NATIVE_FILES}/message-profile:/run/secrets/messaging-read:ro
+      - ${ZULIP_NATIVE_FILES}/message-profile/static:/run/zulip-public-static:ro

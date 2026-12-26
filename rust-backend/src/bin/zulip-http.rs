@@ -118,6 +118,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let public_pages = env::var_os("ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT");
     let realm_selector = env::var_os("ZULIP_RUST_REALM_SELECTOR_CONFIG");
     let browser_login_policy = env::var_os("ZULIP_RUST_BROWSER_LOGIN_POLICY");
+    let native_browser_origin = optional_env("ZULIP_RUST_NATIVE_BROWSER_ORIGIN")?;
+    if native_browser_origin.is_some() && browser_login_policy.is_some() {
+        return Err("Configure only one browser login mode".into());
+    }
     let browser_jwt_policy = env::var_os("ZULIP_RUST_BROWSER_JWT_POLICY");
     let browser_handoff_policy = env::var_os("ZULIP_RUST_BROWSER_HANDOFF_POLICY");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
@@ -178,6 +182,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             };
             let app = if let Some(path) = browser_login_policy {
                 app.merge(browser_login_router(&database, Path::new(&path)).await?)
+            } else {
+                app
+            };
+            let app = if let Some(origin) = native_browser_origin {
+                app.merge(native_browser_login_router(&database, &origin).await?)
             } else {
                 app
             };
@@ -348,6 +357,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Err(env::VarError::NotPresent) => {
             if browser_login_policy.is_some()
+                || native_browser_origin.is_some()
                 || browser_jwt_policy.is_some()
                 || browser_handoff_policy.is_some()
             {
@@ -800,6 +810,43 @@ async fn browser_login_router(database: &str, policy: &Path) -> Result<Router, B
             debug_rate_limiting: false,
         },
         policy,
+    )
+    .await
+}
+
+async fn native_browser_login_router(
+    database: &str,
+    origin: &str,
+) -> Result<Router, Box<dyn Error>> {
+    let secret = PathBuf::from(
+        env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
+            .ok_or("Browser sign-in requires a signing key")?,
+    );
+    let policy = PathBuf::from(
+        env::var_os("ZULIP_RUST_PASSWORD_API_KEY_CONFIG")
+            .ok_or("Native browser sign-in requires a standalone password policy")?,
+    );
+    let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
+    let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+    let redis = env::var("ZULIP_RUST_REDIS_URL")?;
+    let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
+    _zulip_backend::http::browser_login::native_router(
+        database,
+        SessionConfig {
+            secret_file: &secret,
+            backends: r#"["zproject.backends.EmailAuthBackend"]"#,
+            cookie_name: &cookie_name,
+            csrf_cookie_name: &csrf_cookie_name,
+        },
+        RateLimitConfig {
+            url: &redis,
+            rules: "[]",
+            key_prefix: &prefix,
+            client_ip_source: ClientIpSource::Unspecified,
+            debug_rate_limiting: false,
+        },
+        origin,
+        &policy,
     )
     .await
 }

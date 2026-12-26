@@ -2942,6 +2942,9 @@ the existing Redis and RabbitMQ configuration. Enable
 `password-api-key-map.conf` and `password-api-key-routes.conf` for the
 staged host. Run `check_realm_domain_writes.py --password-api-key` to
 compare successful and failed authentication, Redis, activity, and rollback.
+The [native Compose overlay](#enable-native-password-authentication) sets
+`standalone: true` so the password endpoint handles authentication failures
+directly.
 
 ## Run slash commands through Rust
 
@@ -3559,6 +3562,33 @@ ZULIP_RUST_HTTP_BIN="$PWD/rust-backend/target/debug/zulip-http" \
 
 ## Build an offline bundle for the staged read pilots
 
+The Rust bundle tool builds and verifies the staged archive and can install
+its executable into an existing directory. On Ubuntu 24.04 x86-64, build it
+with the locked dependencies, then run it from a clean checkout:
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml \
+    --no-default-features --features standalone-bundle --bin zulip-http-bundle
+rust-backend/target/debug/zulip-http-bundle build . /path/to/bundle.tar.gz
+```
+
+Give the installer the full commit and archive SHA-256 obtained through a
+trusted channel. It verifies the archive and publishes the executable at
+the requested path only if that path is vacant. Use an install directory
+controlled by the account performing the installation.
+
+```sh
+zulip-http-bundle verify /path/to/bundle.tar.gz "$EXPECTED_COMMIT" "$EXPECTED_BUNDLE_SHA256"
+zulip-http-bundle install /path/to/bundle.tar.gz "$EXPECTED_COMMIT" "$EXPECTED_BUNDLE_SHA256" \
+    /path/to/bin/zulip-http
+```
+
+This installs the staged listener executable. The
+[native Compose profile](#run-the-native-listener-with-postgresql-and-nginx)
+configures PostgreSQL and nginx for the staged routes. The Ubuntu build also
+needs a C toolchain, pkg-config, and the OpenSSL and libcurl development
+packages.
+
 The Python wheel and ordinary Zulip release archive do not provide the
 standalone HTTP executable. To prepare it separately from an exact clean
 checkout on Ubuntu 24.04 x86-64, using an already provisioned Rust toolchain
@@ -3608,9 +3638,429 @@ The separate
 [group-detail TLS rehearsal](#rehearse-opt-in-group-detail-routing-and-rollback-locally)
 and [single-user membership rehearsal](#rehearse-one-users-group-membership-read-and-rollback)
 also cover mobile API and web sessions, HEAD requests, and error responses.
+
+## Back up and restore the PostgreSQL database
+
+Build the Rust database utility with the locked dependencies:
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml \
+    --no-default-features --features database-admin --bin zulip-db
+```
+
+Provide PostgreSQL client tools (`pg_dump` and `pg_restore`) on `PATH`
+and set the connection parameters using the standard libpq environment
+variables. Supply database names explicitly and use a PostgreSQL password
+file if the server requires a password.
+
+```sh
+PGDATABASE=zulip zulip-db backup /path/to/zulip.dump
+PGDATABASE=zulip_restore zulip-db restore /path/to/zulip.dump
+```
+
+The archive uses PostgreSQL's custom format. The utility publishes a private
+file after a successful dump and refuses to replace an existing archive.
+Create the restore database separately and provision the required PostgreSQL
+roles and extension packages first. Use an empty target and a trusted archive.
+Restore runs in one transaction and stops at the first error.
+
+## Back up and recover a local site
+
+`zulip-db backup-site` packages the PostgreSQL directory-format dump,
+settings and local uploads into one private `tar.gz` file. Pause application
+writes and keep the settings and upload directories stable until the
+backup completes:
+
+```sh
+PGDATABASE=zulip zulip-db backup-site /path/to/site.tar.gz /etc/zulip /path/to/uploads
+```
+
+Use the settings and upload directories from the deployment being backed
+up. The output must go outside those directories. The command stages its
+database dump and publishes the archive after the whole backup succeeds.
+
+Recover a trusted archive into a new private directory. Provision an empty
+database and the PostgreSQL roles and extension packages required by the
+archive, then restore its database component:
+
+```sh
+zulip-db unpack-site /path/to/site.tar.gz /path/to/recovered
+PGDATABASE=zulip_restore zulip-db restore /path/to/recovered/database
+```
+
+This also reads existing Zulip site tarballs with regular files and
+directories. The recovery directory is published only after the archive
+has been read and validated. The directory uses mode `0700` and recovered
+files use `0600`. Review and apply the recovered settings and uploads
+to the new deployment before starting application services. PostgreSQL
+restore uses one transaction.
+
+## Package and check an organization export
+
+The database utility can package an existing Zulip organization export
+directory, unpack an export tarball produced by Zulip, and check its
+compatibility with the destination database:
+
+```sh
+zulip-db pack-realm /path/to/realm-export /path/to/realm-export.tar.gz
+zulip-db unpack-realm /path/to/realm-export.tar.gz /path/to/staged-realm
+PGDATABASE=zulip zulip-db check-realm-import /path/to/staged-realm
+```
+
+Keep the input directory stable while packing. The commands validate the
+realm and attachment metadata, the referenced files, and the contiguous
+message batches. Output archives and directories are private and are
+published after validation succeeds. Each command prints a JSON summary
+with row counts.
+
+`check-realm-import` compares the export's major version and migration rows
+with the destination's migration status. By default the utility checks the
+live PostgreSQL migration ledger against the embedded release baseline
+before using its status. To compare with an explicitly provided
+`migration_status.json` from another target, pass that file as the second
+argument to `check-realm-import`. Export the status of an initialized
+native database with:
+
+```sh
+PGDATABASE=zulip zulip-db export-realm-migration-status > /path/to/migration_status.json
+```
+
+To extract the public channel message batches from PostgreSQL, supply the
+organization's subdomain (use an empty string for the root organization).
+Use `ZULIP_SYSTEM_BOT_REALM` if the installation overrides the default
+`zulipinternal` system organization.
+
+```sh
+PGDATABASE=zulip zulip-db export-public-messages example-org /path/to/new-message-directory
+```
+
+The command writes `messages-000001.json` and any subsequent batches in
+message-ID order. It reads messages and their eligible user flags from one
+database snapshot and publishes a private directory when the export succeeds.
+Treat the output as sensitive because it contains per-user message flags.
+
+On installations with local uploads, use `export-public-content` to include
+`attachment.json`, `uploads/records.json`, the corresponding files, and
+`message-metadata.json` with the message batches. The second argument is the
+`files` subdirectory of `LOCAL_UPLOADS_DIR`.
+
+```sh
+PGDATABASE=zulip zulip-db export-public-content example-org /path/to/zulip-uploads/files /path/to/new-content-directory
+```
+
+The command selects attachments linked to the exported messages and retains
+only those message references. It requires the referenced local uploads and
+their paths must be regular files reached without symbolic links. Keep those
+files stable while exporting. The arrays in `message-metadata.json` have the
+same format as the client, reaction and submessage tables in Zulip's
+`realm.json`. The client list only includes clients used by the exported
+messages. Other organization metadata, object storage uploads and database
+insertion are tracked in the
+[migration plan](MIGRATION_PLAN.md#phase-6-operational-tools).
+
+To extract the organization, user, and channel counts in Zulip's
+`analytics.json` format, use:
+
+```sh
+PGDATABASE=zulip zulip-db export-realm-analytics example-org /path/to/analytics.json
+```
+
+The command reads the three count tables for the specified organization in
+one database snapshot and writes a private file. Counts can include users
+and private channels of that organization. The public message export
+commands produce no analytics file.
+
+## Upgrade a database from zerver migration 0812
+
+Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
+Stop application services and other migration runners during the upgrade.
+Point libpq at an existing database with zerver migration
+`0812_delete_inaccessible_user_topics` applied, then run:
+
+```sh
+PGDATABASE=zulip zulip-db upgrade
+```
+
+The command applies migrations 0813 through 0822 in order and records them
+in the existing migration ledger. It backfills deletion status for eligible
+users with matching audit records, updates existing full-width preferences,
+and preserves Django's distinction between one-time values for existing rows
+and database defaults for later inserts.
+The upgrade uses one transaction and can be rerun after success. This
+upgrade starts from an already provisioned database.
 Returning to Django requires a manual reconfiguration; a stopped Rust
 listener returns the normal proxy error instead of switching back automatically.
 A local rehearsal is not a production readiness gate.
+
+## Run the native listener with PostgreSQL and nginx
+
+The Compose profile in `rust-backend/staging/native` runs the Rust listener,
+PostgreSQL 17 and nginx. The published HTTP port defaults to
+`127.0.0.1:8089`. nginx forwards `/compatibility`,
+`/health/rust-alert-words` and the read methods on
+`/api/v1/users/me/alert_words`. The latter accepts Zulip's API Basic
+authentication for users in the recovered database. The listener and
+administration utility connect to PostgreSQL over an authenticated Unix
+socket. The listener runs as an unprivileged user with a read-only database
+role for the routed operations.
+
+Set `ZULIP_NATIVE_FILES` to an absolute directory outside the Compose build
+context. Prepare these inputs:
+
+| Path under `ZULIP_NATIVE_FILES` | Input |
+| ------------------------------ | ----- |
+| `bin/zulip-http` | Executable installed by the verified bundle tool above. |
+| `bin/zulip-db` | Executable built with the `database-admin` feature. |
+| `locale/` | Compiled message catalogs, or an empty directory for English. |
+| `backups/` | A directory for logical backups. It can start empty. |
+| `tsearch_data/en_us.dict`, `en_us.affix`, `zulip_english.stop` | The PostgreSQL text-search dictionary files. Use the English dictionary and affix files from `hunspell-en-us` and Zulip's stopword file in `puppet/zulip/files/postgresql`. |
+| `secrets/database_password`, `listener_password`, `session_key` | Three private files, each containing one value. Use distinct database passwords and a private signing key. |
+
+Make the binaries executable, the dictionary and locale files readable,
+and the locale directories traversable by their service users. Set
+`ZULIP_NATIVE_HOST` to the installation's base hostname and use the
+organization's subdomain in HTTP requests once an organization exists.
+Set `ZULIP_NATIVE_PORT` when you need a different local port.
+
+From `rust-backend/staging/native`, create a fresh database volume,
+initialize it, and grant the listener its read permissions:
+
+```sh
+docker compose up -d --wait database
+docker compose run --rm database-admin initialize-server
+docker compose run --rm -T database-admin create-first-realm "$ZULIP_NATIVE_HOST" \
+    "Example organization" owner@example.com "Organization Owner" - < /path/to/owner-password
+docker compose run --rm database-admin configure-listener
+docker compose up -d --build --wait gateway listener
+curl -fsS http://127.0.0.1:8089/health/rust-alert-words
+```
+
+The database utility embeds a schema and framework seed data for migration
+`0822_userprofile_web_left_sidebar_show_avatars`. `initialize-server` also
+creates Zulip's internal organization, groups, authentication methods and
+system bots. It generates new credentials for each installation and
+sets unusable passwords for the bots. Set `ZULIP_SYSTEM_BOT_REALM` in the
+utility's environment to override the default `zulipinternal` subdomain.
+Use `initialize` if you only need
+the schema and framework data. Both initialization commands require an
+empty database and run in one transaction. If a command fails, correct
+the inputs and retry. On subsequent starts, run `docker compose up -d --wait`.
+
+The `create-first-realm` command creates the first organization at the
+installation's root hostname and creates its owner and three subscribed
+default channels. Run it while the internal organization is the only one
+in the database. The last argument takes a private password file or `-`
+to read from standard input. The password uses Zulip's Argon2id format.
+The default channels use plain HTML descriptions. Welcome messages,
+welcome emails and generated avatar images are pending.
+
+To recover an existing deployment, restore a trusted, compatible custom
+archive into a separate empty volume with
+`docker compose run --rm database-admin restore /backups/initial.dump`,
+then configure the listener. Run `docker compose run --rm database-admin
+prepare-listener` before restoring a dump that grants privileges to
+`zulip_listener`. Use `docker compose run --rm database-admin backup
+/backups/current.dump` for a logical backup. To apply a supported schema
+upgrade, stop the listener, run `docker compose run --rm database-admin
+upgrade`, and start the listener again.
+
+For a site archive, place the settings and upload input directories under
+the mounted `backups/` directory and run `backup-site` through the same
+utility. To recover the archive into a fresh Compose volume:
+
+```sh
+docker compose run --rm database-admin unpack-site /backups/site.tar.gz /backups/recovered
+docker compose run --rm database-admin prepare-listener
+docker compose run --rm database-admin restore /backups/recovered/database
+docker compose run --rm database-admin configure-listener
+```
+
+Apply the recovered files to the new deployment and then start the services.
+
+The profile runs without a Python runtime or an upstream Django service and
+covers the listener routes listed above. A full web and worker deployment
+remains part of
+[the migration plan](MIGRATION_PLAN.md#phase-6-operational-tools).
+
+### Enable native password authentication
+
+The optional `compose.password-auth.yaml` overlay adds
+`POST /api/v1/fetch_api_key`, Redis for rate limits, RabbitMQ for the activity
+queue, and the Rust activity worker. Use both Compose files for this
+deployment. The overlay supports accounts using Zulip's email authentication
+and Argon2id passwords, including the first owner created by
+`create-first-realm`. Login email delivery is disabled in this profile.
+
+Build the activity worker with `cargo build --locked --no-default-features
+--features activity-worker --bin zulip-activity-worker` from `rust-backend`.
+Place the executable in `$ZULIP_NATIVE_FILES/bin/zulip-activity-worker`.
+Create three separate private secret files in `$ZULIP_NATIVE_FILES/secrets`
+named `activity_database_password`, `activity_broker_password`, and
+`password_redis_password`. Use a separate `openssl rand -hex 32` value
+for each. The Redis and RabbitMQ ports are on an internal container network.
+
+After initializing the database and configuring the listener, run:
+
+```sh
+docker compose -f compose.yaml -f compose.password-auth.yaml run --rm database-admin configure-password-auth
+docker compose -f compose.yaml -f compose.password-auth.yaml up -d --build --wait
+```
+
+In an isolated installation, run `rust-backend/tests/check_native_password_auth.sh`
+with the gateway URL, organization hostname, disposable owner's email, and
+password file. The check uses `curl` and `jq` and intentionally exhausts the
+disposable account's password quota. To verify that activity has been
+consumed, inspect its `/api/v1/fetch_api_key` entry in
+`zulip.zerver_useractivity`.
+
+### Enable native browser authentication
+
+Add `compose.browser-auth.yaml` on top of the base and password-auth
+Compose files. The browser overlay serves an HTTPS sign-in form and a
+signed-in landing page for the root organization. It also exposes the
+session-authenticated alert-word read and handles sign-out.
+
+Put a certificate and private key for the organization hostname in
+`$ZULIP_NATIVE_FILES/secrets/browser_tls_certificate` and
+`$ZULIP_NATIVE_FILES/secrets/browser_tls_key`. Set
+`ZULIP_NATIVE_BROWSER_ORIGIN` to the canonical HTTPS origin, including
+the port if applicable. Set `ZULIP_NATIVE_HTTPS_PORT` when you need a
+different loopback port from the default `8443`. Use a signing key
+from the base profile and create the root organization before startup.
+
+```sh
+export COMPOSE_FILE=compose.yaml:compose.password-auth.yaml:compose.browser-auth.yaml
+docker compose run --rm database-admin configure-browser-auth
+docker compose up -d --build --wait
+```
+
+In an isolated installation, run `rust-backend/tests/check_native_browser_auth.sh`
+with the HTTPS origin, trusted certificate or CA bundle, disposable owner's
+email, and password file. The check connects to the gateway on loopback,
+uses HTTP cookies, and verifies that a revoked session cannot be reused.
+The deployment uses PostgreSQL-backed sessions and secure host-only cookies.
+The landing page provides sign-out. The full Zulip messaging interface
+is tracked in the migration plan.
+
+### Enable native messaging reads
+
+Add `compose.messaging-read.yaml` on top of the three browser profile
+Compose files. The HTTPS gateway then exposes the API and signed-session
+GET and HEAD routes for channel listings, channel details, topics, message
+pages and individual messages. Each read uses the existing Rust visibility
+rules. Forms or narrow expressions outside the supported
+[message read contract](#read-message-pages-through-rust) can return HTTP 501
+in this profile.
+
+From `rust-backend/staging/native`, prepare the presentation data and grant
+the listener access to the messaging tables:
+
+```sh
+./prepare-message-assets.sh "$ZULIP_NATIVE_FILES/message-profile"
+export COMPOSE_FILE=compose.yaml:compose.password-auth.yaml:compose.browser-auth.yaml:compose.messaging-read.yaml
+docker compose run --rm database-admin configure-messaging-read
+docker compose up -d --build --wait
+```
+
+The asset preparation script uses the release's static avatars, a
+precomputed Unicode lowercase table, and the system `tzdata.zi`. If needed,
+point `ZULIP_NATIVE_TZDATA_FILE` at another `tzdata.zi` file. For a restored
+database, pass the existing avatar salt file as the second argument to
+preserve the stored avatar URLs. The gateway serves the bundled static
+avatars. Local uploaded and generated avatar storage still needs its own
+serving configuration.
+
+For an isolated desktop or CI fixture, seed an empty test organization with
+`rust-backend/tests/seed_native_messaging_read.sql` and capture the resulting
+JSON. Pass that JSON file as the fifth argument to
+`rust-backend/tests/check_native_browser_auth.sh`. The test uses the
+authenticated browser session to check that a private channel stays
+hidden and that a message in that channel stays inaccessible even with
+an old receipt.
+
+### Enable native messaging writes
+
+The messaging-write overlay adds the supported Rust sends to
+`POST /api/v1/messages` with an API key and `POST /json/messages` with
+an HTTPS session and CSRF token. It uses Memcached on the gateway's
+loopback interface and publishes events to RabbitMQ.
+
+With the messaging-read profile configured, run the following from
+`rust-backend/staging/native`. Use the deployment's HTTPS origin from the
+browser-auth profile:
+
+```sh
+realm_id=$(docker compose run --rm -T database-admin root-realm-id)
+test -n "$realm_id"
+export ZULIP_NATIVE_MESSAGE_REALM_URLS="{\"$realm_id\":\"$ZULIP_NATIVE_BROWSER_ORIGIN\"}"
+export COMPOSE_FILE="$COMPOSE_FILE:compose.messaging-write.yaml"
+docker compose run --rm database-admin configure-messaging-write
+docker compose up -d --wait
+```
+
+The overlay supports the existing Rust message send contract for channel
+messages and numeric direct-message recipients. Unsupported message forms
+and authorization paths can return HTTP 501. Uploaded attachments are
+outside this profile. For a disposable organization, pass `send` as the
+sixth argument to `check_native_browser_auth.sh` after the fixture path.
+That check writes test messages. RabbitMQ receives events, and this
+profile still needs an event consumer and browser messaging UI for
+live delivery.
+
+### Process pending PostgreSQL search updates
+
+Run this maintenance command against the native PostgreSQL text-search
+schema to index up to 1,000 queued updates per invocation:
+
+```sh
+docker compose run --rm database-admin process-search-batch
+```
+
+The command reports the number of queue entries consumed and distinct
+messages indexed. It commits index updates and removes their queue entries
+in the same transaction. An entry for a deleted message is consumed without
+indexing a message. The command can be run again until the queue is empty.
+It uses the embedded schema's PostgreSQL text-search configuration.
+
+### Regenerate the embedded PostgreSQL baseline
+
+Use the release's source checkout and an isolated reference database
+prepared by its Django migrations and `createcachetable third_party_api_results`.
+The reference configuration uses PostgreSQL's English full-text search.
+Set the libpq connection parameters for that reference database, then
+generate a candidate SQL file with the exact reference commit as its label:
+
+```sh
+rust-backend/tools/generate_native_database_baseline.sh "$REFERENCE_COMMIT" \
+    > /path/to/bootstrap_postgresql.sql
+```
+
+The generator takes the `zulip` schema and limits row data to the three
+framework seed tables listed above. Compare a fresh initialization with the
+reference schema and seed rows before replacing
+`rust-backend/sql/bootstrap_postgresql.sql`. Generating the reference
+database is a release-time step. Deployment uses the embedded SQL.
+
+For the system realm template, use a separate database prepared in the
+same way, with the default production self-hosted settings and an isolated
+cache. Invoke `zerver.lib.server_initialization.create_internal_realm()`
+in the release's Django shell, then generate and compare the template:
+
+```sh
+rust-backend/tools/generate_native_system_realm.sh > /path/to/system_realm_template.json
+```
+
+The template omits credentials, UUIDs and installation timestamps.
+
+Generate the matching realm migration manifest from the same reference
+database, using that checkout's Django shell:
+
+```sh
+./manage.py shell -c "import runpy; runpy.run_path('rust-backend/tools/generate_native_realm_migrations.py', run_name='__main__')" \
+    > /path/to/bootstrap_realm_migrations.json
+```
+
+Store the verified manifest as `rust-backend/sql/bootstrap_realm_migrations.json`.
 
 ## Stage saved-snippet reads in nginx
 

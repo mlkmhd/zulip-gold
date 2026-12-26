@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+. /opt/zulip/runtime-connections.sh
+configure_database_url zulip_listener /run/secrets/listener_password
+if [ -n "${ZULIP_RUST_PASSWORD_API_KEY_CONFIG:-}" ] && [ -f /run/secrets/password_redis_password ]; then
+    configure_activity_broker
+    redis_token=$(read_access_token /run/secrets/password_redis_password)
+    export ZULIP_RUST_REDIS_URL="redis://:$redis_token@auth-redis:6379/0"
+    unset redis_token
+fi
+export ZULIP_RUST_DJANGO_SECRET_KEY_FILE=/run/zulip-session-key
+export ZULIP_LOCALE_DIR=/opt/zulip/locale
+install -m 400 -o nobody -g nogroup /run/secrets/session_key "$ZULIP_RUST_DJANGO_SECRET_KEY_FILE"
+
+if [ -d /run/secrets/messaging-read ]; then
+    profile=/run/zulip-message-profile
+    install -d -m 700 -o nobody -g nogroup "$profile"
+    for file in policy.json avatar-salt lowercase.json tzdata.zi staticfiles.json; do
+        install -m 600 -o nobody -g nogroup "/run/secrets/messaging-read/$file" "$profile/$file"
+    done
+    ln -sfn /run/zulip-public-static "$profile/static"
+fi
+
+exec setpriv --reuid=nobody --regid=nogroup --clear-groups /opt/zulip/zulip-http 127.0.0.1:9997
