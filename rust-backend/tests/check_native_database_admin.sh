@@ -1058,6 +1058,9 @@ SQL
     createdb --template=upgrade_0797 upgrade_0792
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0792 \
         -f "$(dirname "$0")/seed_native_upgrade_0792.sql"
+    createdb --template=upgrade_0792 upgrade_0791
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0791 \
+        -c "DELETE FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0792_fix_animated_emoji_still_images'"
     createdb --template=upgrade_0792 conflict_0792
     psql -X -v ON_ERROR_STOP=1 -d conflict_0792 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1241,6 +1244,34 @@ FROM zulip.zerver_userprofile WHERE delivery_email = 'peer-0792@example.test';
 SQL
     PGDATABASE=upgrade_0792 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0792-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0792-status.json"
+
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        avatars="$scratch/upgrade-0791-avatars"
+        realm_id=$(psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0791 <<'SQL'
+INSERT INTO zulip.zerver_realmemoji (name, file_name, is_animated, deactivated, author_id, realm_id)
+SELECT 'legacy-0791', 'legacy.gif', false, false, id, realm_id
+FROM zulip.zerver_userprofile WHERE role = 100 AND is_active AND NOT is_bot ORDER BY id LIMIT 1
+RETURNING realm_id;
+SQL
+        )
+        images="$avatars/$realm_id/emoji/images"
+        mkdir -p "$images"
+        base64 -d >"$images/legacy.gif" <<'GIF'
+R0lGODlhDAAGAPAAAPBAMAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAADAAG
+AAACB4SPqcvtrwoAIfkEAAwAAAAsAAAAAAwABgCAMEDwAAAAAgeEj6nL7a8KADs=
+GIF
+        if PGDATABASE=upgrade_0791 "$zulip_db" upgrade; then
+            echo "Expected legacy emoji to require the local avatar directory" >&2
+            exit 1
+        fi
+        PGDATABASE=upgrade_0791 "$zulip_db" upgrade "$avatars"
+        test "$(od -An -tx1 -j16 -N8 "$images/still/legacy.png" | tr -d ' \n')" = 0000004000000040
+        psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0791 \
+            -c "SELECT is_animated FROM zulip.zerver_realmemoji WHERE name = 'legacy-0791'" | grep -Fx t
+    fi
+    PGDATABASE=upgrade_0791 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0791 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0791-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0791-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

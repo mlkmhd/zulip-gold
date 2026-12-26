@@ -3902,20 +3902,27 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0792
+## Upgrade a database from zerver migration 0791
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0792_fix_animated_emoji_still_images` or a later migration in the
+`0791_alter_archivedusermessage_user_profile_and_more` or a later migration in the
 supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending migrations from 0793 through 0822 and records them
-in the existing migration ledger. It updates recipient indexes, renames
+The command applies pending migrations from 0792 through 0822 and records them
+in the existing migration ledger. For a database at 0791 with organization
+emoji in local storage, run `zulip-db upgrade LOCAL_AVATARS_DIR` with libvips
+42 available. It regenerates the still PNGs before applying the database
+migrations. A repeated upgrade can regenerate those PNGs after a database
+rollback. For object storage, first apply migration 0792 using the existing
+deployment's migration runner.
+
+The upgrade updates recipient indexes, renames
 the built-in social profile field, repairs cross-organization group creator
 references, and adds account deletion status. It converts personal recipients
 still referenced by messages, archived messages, scheduled messages, or drafts
@@ -4017,6 +4024,12 @@ services after the database passes the migration check. By default, the
 listener derives message origins for the active organizations from the
 canonical HTTPS origin. Set `ZULIP_NATIVE_MESSAGE_REALM_URLS` to supply
 installation-specific organization origins.
+
+For a database at 0791 with organization emoji in local storage, set
+`ZULIP_NATIVE_LOCAL_AVATARS_DIR` to the existing avatar directory before
+running `zulip-native upgrade`. This mounts the directory in the
+maintenance container with libvips for the legacy emoji migration.
+
 The browser sign-in page is enabled when the database has an active root
 organization. Installations with only subdomain organizations still serve
 their API routes over HTTPS.

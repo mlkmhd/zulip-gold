@@ -13,6 +13,7 @@ Usage:
 Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
 Use - as PASSWORD_FILE to read the password from standard input.
+Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
 USAGE
 }
 
@@ -120,6 +121,14 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
+avatar_upgrade=()
+if [ "$1" = upgrade ] && [ -n "${ZULIP_NATIVE_LOCAL_AVATARS_DIR:-}" ]; then
+    export ZULIP_NATIVE_LOCAL_AVATARS_DIR
+    ZULIP_NATIVE_LOCAL_AVATARS_DIR=$(CDPATH= cd -- "$ZULIP_NATIVE_LOCAL_AVATARS_DIR" && pwd)
+    avatar_upgrade=(-f "$directory/compose.local-avatar-upgrade.yaml")
+    "${compose[@]}" "${avatar_upgrade[@]}" config --quiet </dev/null
+fi
+
 admin_with_input() {
     "${compose[@]}" run --rm --no-deps -T database-admin "$@"
 }
@@ -157,7 +166,12 @@ case "$1" in
         ;;
     upgrade)
         "${compose[@]}" stop listener activity-worker event-notice-worker search-worker
-        admin upgrade
+        if [ "${#avatar_upgrade[@]}" -ne 0 ]; then
+            "${compose[@]}" "${avatar_upgrade[@]}" run --build --rm --no-deps -T \
+                database-admin upgrade /avatars </dev/null
+        else
+            admin upgrade
+        fi
         admin export-realm-migration-status >/dev/null
         ;;
     start)

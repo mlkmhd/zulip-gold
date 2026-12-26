@@ -4,6 +4,11 @@ pub enum Shape {
     FitDown { width: i32, height: i32 },
 }
 
+pub enum EmojiStill {
+    Unchanged,
+    Rendered(Vec<u8>),
+}
+
 #[derive(Clone, Copy)]
 pub enum AttachmentImage {
     Png,
@@ -13,7 +18,7 @@ pub enum AttachmentImage {
 // Render local images with the same libvips operations as Django.
 #[cfg(unix)]
 mod linux {
-    use super::{AttachmentImage, Shape};
+    use super::{AttachmentImage, EmojiStill, Shape};
     use std::{
         ffi::{c_char, c_int, c_void},
         ptr,
@@ -26,6 +31,8 @@ mod linux {
     type Thumbnail =
         unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, c_int, ...) -> c_int;
     type SavePng = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut usize, ...) -> c_int;
+    type Gravity =
+        unsafe extern "C" fn(*mut c_void, *mut *mut c_void, c_int, c_int, c_int, ...) -> c_int;
 
     struct Vips {
         new_image: NewImage,
@@ -33,6 +40,11 @@ mod linux {
         load_jpeg: LoadImage,
         thumbnail: Thumbnail,
         save_png: SavePng,
+        has_alpha: unsafe extern "C" fn(*const c_void) -> c_int,
+        add_alpha: unsafe extern "C" fn(*mut c_void, *mut *mut c_void, ...) -> c_int,
+        gravity: Gravity,
+        array_double: unsafe extern "C" fn(*const f64, c_int) -> *mut c_void,
+        area_unref: unsafe extern "C" fn(*mut c_void),
         width: unsafe extern "C" fn(*const c_void) -> c_int,
         height: unsafe extern "C" fn(*const c_void) -> c_int,
         pages: unsafe extern "C" fn(*const c_void) -> c_int,
@@ -72,6 +84,20 @@ mod linux {
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SavePng),
+                has_alpha: symbol!(
+                    c"vips_image_hasalpha",
+                    unsafe extern "C" fn(*const c_void) -> c_int
+                ),
+                add_alpha: symbol!(
+                    c"vips_addalpha",
+                    unsafe extern "C" fn(*mut c_void, *mut *mut c_void, ...) -> c_int
+                ),
+                gravity: symbol!(c"vips_gravity", Gravity),
+                array_double: symbol!(
+                    c"vips_array_double_new",
+                    unsafe extern "C" fn(*const f64, c_int) -> *mut c_void
+                ),
+                area_unref: symbol!(c"vips_area_unref", unsafe extern "C" fn(*mut c_void)),
                 width: symbol!(
                     c"vips_image_get_width",
                     unsafe extern "C" fn(*const c_void) -> c_int
@@ -140,6 +166,10 @@ mod linux {
             if status != 0 {
                 return None;
             }
+            self.png(&image)
+        }
+
+        fn png(&self, image: &Image<'_>) -> Option<Vec<u8>> {
             let mut bytes = ptr::null_mut();
             let mut size = 0;
             // The encoder allocates the returned buffer with glib's allocator.
@@ -247,6 +277,18 @@ mod linux {
         allow_animation: bool,
     ) -> Option<[Vec<u8>; N]> {
         let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let [_, _, pages] = dimensions(vips, data)?;
+        if !allow_animation && pages != 1 {
+            return None;
+        }
+        let images = shapes
+            .into_iter()
+            .map(|shape| vips.thumbnail_for(data, shape))
+            .collect::<Option<Vec<_>>>()?;
+        images.try_into().ok()
+    }
+
+    fn dimensions(vips: &Vips, data: &[u8]) -> Option<[i32; 3]> {
         // The input remains borrowed for the lifetime of the libvips image.
         let original = Image::new(
             unsafe {
@@ -266,18 +308,82 @@ mod linux {
                 (vips.pages)(original.value),
             ]
         };
-        if width <= 0
-            || height <= 0
-            || (!allow_animation && pages != 1)
-            || width as u64 * height as u64 > MAX_PIXELS
-        {
+        if width <= 0 || height <= 0 || width as u64 * height as u64 > MAX_PIXELS {
             return None;
         }
-        let images = shapes
-            .into_iter()
-            .map(|shape| vips.thumbnail_for(data, shape))
-            .collect::<Option<Vec<_>>>()?;
-        images.try_into().ok()
+        Some([width, height, pages])
+    }
+
+    pub(super) fn emoji_still(data: &[u8], original: bool, animated: bool) -> Option<EmojiStill> {
+        const SIZE: c_int = 64;
+        const CENTRE: c_int = 0;
+        const BACKGROUND: c_int = 5;
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let [width, height, pages] = dimensions(vips, data)?;
+        if pages == 1 || (original && animated && width == height) {
+            return Some(EmojiStill::Unchanged);
+        }
+
+        let mut result = ptr::null_mut();
+        let status = unsafe {
+            (vips.thumbnail)(
+                data.as_ptr().cast(),
+                data.len(),
+                &mut result,
+                SIZE,
+                c"height".as_ptr(),
+                SIZE,
+                ptr::null::<c_char>(),
+            )
+        };
+        let thumbnail = Image::new(result, vips)?;
+        if status != 0 {
+            return None;
+        }
+        if unsafe { (vips.width)(thumbnail.value) == (vips.height)(thumbnail.value) } {
+            return vips.png(&thumbnail).map(EmojiStill::Rendered);
+        }
+
+        let with_alpha = if unsafe { (vips.has_alpha)(thumbnail.value) } == 0 {
+            let mut result = ptr::null_mut();
+            let status =
+                unsafe { (vips.add_alpha)(thumbnail.value, &mut result, ptr::null::<c_char>()) };
+            let image = Image::new(result, vips)?;
+            if status != 0 {
+                return None;
+            }
+            Some(image)
+        } else {
+            None
+        };
+        let thumbnail = with_alpha.as_ref().unwrap_or(&thumbnail);
+        let background = [0.0; 4];
+        let background = unsafe { (vips.array_double)(background.as_ptr(), 4) };
+        if background.is_null() {
+            return None;
+        }
+        let mut result = ptr::null_mut();
+        let status = unsafe {
+            let status = (vips.gravity)(
+                thumbnail.value,
+                &mut result,
+                CENTRE,
+                SIZE,
+                SIZE,
+                c"extend".as_ptr(),
+                BACKGROUND,
+                c"background".as_ptr(),
+                background,
+                ptr::null::<c_char>(),
+            );
+            (vips.area_unref)(background);
+            status
+        };
+        let padded = Image::new(result, vips)?;
+        if status != 0 {
+            return None;
+        }
+        vips.png(&padded).map(EmojiStill::Rendered)
     }
 }
 
@@ -315,6 +421,17 @@ pub fn render_first_frame(data: &[u8], shape: Shape) -> Option<Vec<u8>> {
     #[cfg(not(unix))]
     {
         let _ = (data, shape);
+        None
+    }
+}
+
+/// Regenerate the padded first frame used by the legacy organization emoji layout.
+pub fn emoji_still(data: &[u8], original: bool, animated: bool) -> Option<EmojiStill> {
+    #[cfg(unix)]
+    return linux::emoji_still(data, original, animated);
+    #[cfg(not(unix))]
+    {
+        let _ = (data, original, animated);
         None
     }
 }

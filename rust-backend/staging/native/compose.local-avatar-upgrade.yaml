@@ -1,0 +1,12 @@
+services:
+  database-admin:
+    image: zulip-native-database-admin-media
+    build:
+      context: .
+      dockerfile: Dockerfile.database-admin-media
+    volumes:
+      - type: bind
+        source: ${ZULIP_NATIVE_LOCAL_AVATARS_DIR:?Set ZULIP_NATIVE_LOCAL_AVATARS_DIR}
+        target: /avatars
+        bind:
+          create_host_path: false

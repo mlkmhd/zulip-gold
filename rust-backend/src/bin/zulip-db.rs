@@ -48,6 +48,8 @@ mod realm_settings;
 mod site;
 #[path = "zulip-db/table_export.rs"]
 mod table_export;
+#[path = "zulip-db/upgrade_emoji.rs"]
+mod upgrade_emoji;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -74,16 +76,17 @@ const USAGE: &str = "Usage:
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db process-search-batch
-  PGDATABASE=NAME zulip-db upgrade
+  PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
 
 Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variables.
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0793 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0792 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const EMOJI_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0791_to_0792.sql");
 const PUSH_AND_AUDIT_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0798_to_0800.sql");
 const PERSONAL_RECIPIENT_UPGRADE_SQL: &[u8] =
@@ -366,18 +369,24 @@ fn main() -> Result<()> {
         [action] if action == "process-search-batch" => {
             run_sql(&database_name()?, &[PROCESS_SEARCH_BATCH_SQL])
         }
-        [action] if action == "upgrade" => run_sql(
-            &database_name()?,
-            &[
-                DELETE_ORPHAN_RECIPIENTS_SQL,
-                RECIPIENT_SCHEMA_UPGRADE_SQL,
-                PERSONAL_RECIPIENT_UPGRADE_SQL,
-                PUSH_AND_AUDIT_UPGRADE_SQL,
-                DATA_UPGRADE_SQL,
-                EARLY_UPGRADE_SQL,
-                UPGRADE_SQL,
-            ],
-        ),
+        [action, options @ ..] if action == "upgrade" && options.len() <= 1 => {
+            let database = database_name()?;
+            let emoji = upgrade_emoji::prepare(&database, options.first().map(Path::new))?;
+            run_sql(
+                &database,
+                &[
+                    &emoji,
+                    EMOJI_UPGRADE_SQL,
+                    DELETE_ORPHAN_RECIPIENTS_SQL,
+                    RECIPIENT_SCHEMA_UPGRADE_SQL,
+                    PERSONAL_RECIPIENT_UPGRADE_SQL,
+                    PUSH_AND_AUDIT_UPGRADE_SQL,
+                    DATA_UPGRADE_SQL,
+                    EARLY_UPGRADE_SQL,
+                    UPGRADE_SQL,
+                ],
+            )
+        }
         [action] if action == "--help" || action == "-h" => {
             println!("{USAGE}");
             Ok(())

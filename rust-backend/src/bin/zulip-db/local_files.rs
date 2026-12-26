@@ -1,9 +1,9 @@
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
-use rustix::fs::{Dir, Mode, OFlags, open, openat};
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, mkdirat, open, openat, renameat, unlinkat};
 use rustix::io::Errno;
 
 use super::Result;
@@ -30,6 +30,52 @@ pub(super) fn check_component(part: &str) -> Result<()> {
         return Err("Expected a relative storage path with normal components".into());
     }
     Ok(())
+}
+
+pub(super) fn read_optional(root: &File, relative: &str) -> Result<Option<Vec<u8>>> {
+    let mut file = match open_file(root, relative) {
+        Ok(file) => file,
+        Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(format!("Stored file {relative:?}: {error}").into()),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(format!("Expected a regular stored file: {relative:?}").into());
+    }
+    let mut data = Vec::new();
+    file.read_to_end(&mut data)?;
+    Ok(Some(data))
+}
+
+pub(super) fn replace_still(root: &File, images: &str, name: &str, data: &[u8]) -> Result<()> {
+    check_component(name)?;
+    let mut directory = root.try_clone()?;
+    for part in images.split('/') {
+        check_component(part)?;
+        directory = File::from(openat(&directory, part, DIRECTORY_FLAGS, Mode::empty())?);
+    }
+    match mkdirat(&directory, "still", Mode::from_bits_truncate(0o755)) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let directory = File::from(openat(&directory, "still", DIRECTORY_FLAGS, Mode::empty())?);
+    let temporary = format!(".zulip-still-{:032x}", rand::random::<u128>());
+    let mut output = File::from(openat(
+        &directory,
+        temporary.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0o644),
+    )?);
+    let result = (|| -> Result<()> {
+        output.write_all(data)?;
+        output.sync_all()?;
+        renameat(&directory, temporary.as_str(), &directory, name)?;
+        directory.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = unlinkat(&directory, temporary.as_str(), AtFlags::empty());
+    }
+    result
 }
 
 pub(super) fn list_files(root: &File, path: &str) -> Result<Vec<String>> {
