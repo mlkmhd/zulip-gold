@@ -129,6 +129,13 @@ js_rules = RuleList(
                 "web/src/state_data.ts",
                 "web/tests/",
             },
+            "exclude_line": {
+                # The native messaging client accepts the legacy API field.
+                (
+                    "rust-backend/src/http/browser_login/messaging_page/messages.js",
+                    "const topic_name = item.topic ?? item.subject;",
+                ),
+            },
             "exclude_pattern": "emails",
             "description": "avoid subject in JS code",
             "good_lines": ["topic_name"],
