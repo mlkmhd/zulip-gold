@@ -21,18 +21,16 @@ pub(super) async fn matching_recipients(
     }
     let Some(text) = preprocess(content) else {
         // Fenced block expansion inserts boundaries and replaces code with
-        // placeholders. An absent plain word cannot start matching after
-        // those changes. Control markers can join words when stripped.
+        // placeholders. An absent plain term cannot start matching after
+        // those changes, even when it is part of a phrase. Control markers
+        // can join words when stripped.
         if content.contains(['\0', '\x02', '\x03']) {
             return Ok(None);
         }
         let lower = content.to_lowercase();
         for row in &rows {
             let word: &str = row.try_get("word")?;
-            if word.is_empty()
-                || !word.bytes().all(|byte| byte.is_ascii_alphabetic())
-                || lower.contains(&word.to_ascii_lowercase())
-            {
+            if might_match_unprocessed(word, &lower) {
                 return Ok(None);
             }
         }
@@ -55,6 +53,17 @@ pub(super) async fn matching_recipients(
     let mut matched: Vec<_> = matcher.match_user_ids(&text).into_iter().collect();
     matched.sort_unstable();
     Ok(Some(matched))
+}
+
+fn might_match_unprocessed(word: &str, lower: &str) -> bool {
+    if !word
+        .bytes()
+        .all(|byte| byte.is_ascii_alphabetic() || byte == b' ')
+    {
+        return true;
+    }
+    let mut terms = word.split(' ').filter(|term| !term.is_empty()).peekable();
+    terms.peek().is_none() || terms.all(|term| lower.contains(&term.to_ascii_lowercase()))
 }
 
 fn preprocess(content: &str) -> Option<Vec<u8>> {
@@ -83,4 +92,22 @@ fn preprocess(content: &str) -> Option<Vec<u8>> {
         lower.extend(line.iter().map(u8::to_ascii_lowercase));
     }
     Some(lower)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_only_alert_words_with_an_absent_plain_term_in_unprocessed_content() {
+        let lower = "a native reminder in a ```quote block";
+        assert!(!might_match_unprocessed("Native snapshot", lower));
+        assert!(!might_match_unprocessed("event snapshot marker", lower));
+        assert!(might_match_unprocessed("NATIVE reminder", lower));
+        assert!(might_match_unprocessed("reminder native", lower));
+        assert!(might_match_unprocessed("  ", lower));
+        assert!(might_match_unprocessed("snapshot-marker", lower));
+        assert!(might_match_unprocessed("snapshot\tmarker", lower));
+        assert!(might_match_unprocessed("سلام", lower));
+    }
 }
