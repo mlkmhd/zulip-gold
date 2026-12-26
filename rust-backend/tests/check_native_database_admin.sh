@@ -1076,6 +1076,9 @@ SQL
     createdb --template=upgrade_0770 upgrade_0769
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0769 \
         -f "$(dirname "$0")/seed_native_upgrade_0769.sql"
+    createdb --template=upgrade_0769 upgrade_0762
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0762 \
+        -f "$(dirname "$0")/seed_native_upgrade_0762.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1430,6 +1433,29 @@ SQL
     fi
     PGDATABASE=upgrade_0769 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0769-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0769-status.json"
+
+    avatars="$scratch/upgrade-0762-avatars"
+    mkdir "$avatars"
+    PGDATABASE=upgrade_0762 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0762 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0762 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) > 0 AND bool_and((group_policy.is_system_group AND group_policy.name = 'role:everyone'
+    AND group_policy.realm_id = stream.realm_id) IS TRUE)
+FROM zulip.zerver_stream AS stream
+LEFT JOIN zulip.zerver_namedusergroup AS group_policy ON group_policy.usergroup_ptr_id = stream.can_create_topic_group_id;
+SELECT EXISTS (SELECT FROM zulip.zerver_realm WHERE gif_rating_policy = 4)
+    AND EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = 'upgrade-0792-peer' AND gif_rating_policy = 1);
+SELECT EXISTS (SELECT FROM zulip.zerver_userprofile
+    WHERE third_party_api_state = '{"zoom":{"access_token":"synthetic-value"}}')
+    AND EXISTS (SELECT FROM zulip.zerver_userprofile WHERE delivery_email = 'peer-0792@example.test'
+        AND third_party_api_state = '{"zoom":null}');
+SELECT EXISTS (SELECT FROM zulip.zerver_customprofilefield WHERE "order" = 761
+    AND name = 'X username' AND field_data = '{"subtype":"x"}')
+    AND EXISTS (SELECT FROM zulip.zerver_customprofilefield WHERE "order" = 762
+        AND name = 'Other Twitter username' AND field_data = '{"subtype":"twitter"}');
+SQL
+    PGDATABASE=upgrade_0762 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0762-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0762-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

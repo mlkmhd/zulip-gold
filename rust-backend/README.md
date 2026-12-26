@@ -3902,19 +3902,19 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0769
+## Upgrade a database from zerver migration 0762
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0769_rename_profile_field_twitter_to_x` or a later migration in the
+`0762_realm_owner_full_content_access` or a later migration in the
 supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0770 through 0822 and records them
+The command applies pending zerver migrations from 0763 through 0822 and records them
 in the existing migration ledger. For a database before 0792 with organization
 emoji in local storage, run `zulip-db upgrade LOCAL_AVATARS_DIR` with libvips
 42 available. It regenerates the still PNGs before applying the database
@@ -3922,7 +3922,9 @@ migrations. A repeated upgrade can regenerate those PNGs after a database
 rollback. For object storage, first apply migration 0792 using the existing
 deployment's migration runner.
 
-The upgrade restores missing organization emoji from audit records and assigns
+The upgrade updates GIF ratings and channel permissions, moves existing Zoom
+tokens into the provider configuration, and updates audit and profile fields.
+It restores missing organization emoji from audit records and assigns
 missing emoji authors to organization owners. It deletes
 image preview records that have no current or archived attachment. It updates
 organization and navigation settings, replaces the legacy
