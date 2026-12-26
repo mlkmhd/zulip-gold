@@ -16,7 +16,10 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
-use super::{Form, Locales, UserReads, error_response, read_message};
+use super::{
+    ApiError, Form, Locales, NEVER_CACHE, SessionLookup, UserReads, alert_words, error_response,
+    event_register, read_message, subdomain,
+};
 
 const QUEUE_LIMIT: usize = 4096;
 const USER_QUEUE_LIMIT: usize = 16;
@@ -224,7 +227,10 @@ fn failure(status: StatusCode, code: &'static str, message: &'static str) -> Que
 fn json_response(status: StatusCode, value: Value) -> Response {
     (
         status,
-        [(header::CONTENT_TYPE, "application/json")],
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, NEVER_CACHE),
+        ],
         value.to_string(),
     )
         .into_response()
@@ -262,6 +268,7 @@ pub(in crate::http) async fn delete(State(state): State<UserReads>, request: Req
 async fn client_request(state: UserReads, request: Request, action: Action) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
+    let browser = path.starts_with("/json/");
     let render_error = |error| {
         error_response(
             error,
@@ -269,24 +276,12 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
             Locales::for_request(&headers),
             &headers,
             &path,
-            false,
+            browser,
         )
     };
-    let (database, user) = match state.authenticate(&headers).await {
+    let (database, owner, rules) = match authenticate(&state, &headers, browser).await {
         Ok(authenticated) => authenticated,
         Err(error) => return render_error(error),
-    };
-    let mut limit = None;
-    if let Err(error) = state.limit(user.id, &user.rate_limits, &mut limit).await {
-        let mut response = render_error(error);
-        if let Some(limit) = limit {
-            limit.set_headers(response.headers_mut());
-        }
-        return response;
-    }
-    let owner = Owner {
-        realm: user.realm_id,
-        user: user.id,
     };
     let events = state
         .native_events
@@ -296,16 +291,48 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
         Action::Poll => Form::from_query(request.uri().query()),
         Action::Register | Action::Delete => Form::parse_without_uploads(request).await,
     };
-    let Ok(form) = form else {
-        return failure(
+    let bad_form = || {
+        failure(
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "Invalid request parameters",
         )
-        .into_response();
+        .into_response()
+    };
+    if browser && !matches!(action, Action::Poll) {
+        let Ok(form) = &form else {
+            return bad_form();
+        };
+        let sessions = state
+            .sessions
+            .as_ref()
+            .expect("browser event sessions configured");
+        let scheme = state
+            .web_post_scheme
+            .expect("browser event writes configured");
+        let form_token = match action {
+            Action::Register => form.post_value("csrfmiddlewaretoken"),
+            _ => None,
+        };
+        if let Err(error) =
+            scheme.validate(&headers, sessions.unique_csrf_cookie(&headers), form_token)
+        {
+            return render_error(ApiError::Csrf(error));
+        }
+    }
+    let mut limit = None;
+    if let Err(error) = state.limit(owner.user, &rules, &mut limit).await {
+        let mut response = render_error(error);
+        if let Some(limit) = limit {
+            limit.set_headers(response.headers_mut());
+        }
+        return response;
+    }
+    let Ok(form) = form else {
+        return bad_form();
     };
     let response = match action {
-        Action::Register => register_queue(events, owner, &form),
+        Action::Register => register_queue(events, &database, owner, &form, browser).await,
         Action::Delete => delete_queue(events, owner, &form),
         Action::Poll => poll_events(&state, &database, events, owner, &form).await,
     };
@@ -319,7 +346,71 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
     response
 }
 
-fn register_queue(events: &NativeEvents, owner: Owner, form: &Form) -> Result<Value, QueueError> {
+async fn authenticate(
+    state: &UserReads,
+    headers: &HeaderMap,
+    browser: bool,
+) -> Result<(Arc<tokio_postgres::Client>, Owner, String), ApiError> {
+    if !browser {
+        let (database, user) = state.authenticate(headers).await?;
+        return Ok((
+            database,
+            Owner {
+                realm: user.realm_id,
+                user: user.id,
+            },
+            user.rate_limits,
+        ));
+    }
+    let target = subdomain(headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
+    if headers.contains_key(header::AUTHORIZATION)
+        || [
+            header::COOKIE,
+            header::ORIGIN,
+            header::REFERER,
+            header::HeaderName::from_static("x-csrftoken"),
+        ]
+        .into_iter()
+        .any(|name| headers.get_all(name).iter().count() > 1)
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid browser event request headers",
+        ));
+    }
+    let sessions = state
+        .sessions
+        .as_ref()
+        .expect("browser event sessions configured");
+    let SessionLookup::User(user, database) = sessions
+        .lookup(&state.database, headers)
+        .await
+        .map_err(ApiError::database_unavailable)?
+    else {
+        return Err(ApiError::MissingAuthentication);
+    };
+    if user.realm_deactivated {
+        return Err(ApiError::DeactivatedRealm);
+    }
+    if user.subdomain != target || !user.active || user.is_bot {
+        return Err(ApiError::MissingAuthentication);
+    }
+    Ok((
+        database,
+        Owner {
+            realm: user.realm_id,
+            user: user.id,
+        },
+        user.rate_limits,
+    ))
+}
+
+async fn register_queue(
+    events: &NativeEvents,
+    database: &tokio_postgres::Client,
+    owner: Owner,
+    form: &Form,
+    browser: bool,
+) -> Result<Value, QueueError> {
     let parse_list = |field| {
         form.value(field)
             .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
@@ -327,19 +418,26 @@ fn register_queue(events: &NativeEvents, owner: Owner, form: &Form) -> Result<Va
     let Some(types) = parse_list("event_types") else {
         return Err(unsupported());
     };
+    let Some(snapshot) = parse_list("fetch_event_types") else {
+        return Err(unsupported());
+    };
+    let mut fields = vec![
+        "client",
+        "apply_markdown",
+        "event_types",
+        "fetch_event_types",
+    ];
+    if browser {
+        fields.push("csrfmiddlewaretoken");
+    }
     if !types.iter().any(|kind| kind == "message")
         || types
             .iter()
             .any(|kind| !matches!(kind.as_str(), "message" | "heartbeat"))
-        || !parse_list("fetch_event_types").is_some_and(|types| types.is_empty())
-        || !form
-            .ignored_parameters(&[
-                "client",
-                "apply_markdown",
-                "event_types",
-                "fetch_event_types",
-            ])
-            .is_empty()
+        || snapshot
+            .iter()
+            .any(|kind| !matches!(kind.as_str(), "message" | "alert_words"))
+        || !form.ignored_parameters(&fields).is_empty()
     {
         return Err(unsupported());
     }
@@ -354,7 +452,44 @@ fn register_queue(events: &NativeEvents, owner: Owner, form: &Form) -> Result<Va
             "Too many active event queues",
         )
     })?;
-    Ok(json!({"result":"success","msg":"","queue_id":queue_id,"last_event_id":-1}))
+    // Queue messages before reading the initial state so a concurrent send
+    // can still be fetched from the initial cursor.
+    let state = initial_snapshot(database, owner, &snapshot).await;
+    let Ok(mut state) = state else {
+        events
+            .queues
+            .lock()
+            .expect("event registry lock")
+            .remove(&queue_id);
+        return Err(failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Initial event state unavailable",
+        ));
+    };
+    state["result"] = "success".into();
+    state["msg"] = "".into();
+    state["queue_id"] = queue_id.into();
+    state["last_event_id"] = (-1).into();
+    state["idle_queue_timeout_secs"] = IDLE_TIMEOUT.as_secs().into();
+    Ok(state)
+}
+
+async fn initial_snapshot(
+    database: &tokio_postgres::Client,
+    owner: Owner,
+    types: &[String],
+) -> Result<Value, tokio_postgres::Error> {
+    let mut state = json!({});
+    if types.iter().any(|kind| kind == "message") {
+        state["max_message_id"] = event_register::max_message_id(database, owner.user)
+            .await?
+            .into();
+    }
+    if types.iter().any(|kind| kind == "alert_words") {
+        state["alert_words"] = json!(alert_words::list(database, owner.user).await?);
+    }
+    Ok(state)
 }
 
 fn unsupported() -> QueueError {

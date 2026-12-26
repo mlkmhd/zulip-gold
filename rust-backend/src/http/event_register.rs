@@ -39,6 +39,18 @@ pub(super) const FIELDS: &[&str] = &[
     "slim_presence",
 ];
 
+pub(super) async fn max_message_id(database: &Client, user: i32) -> Result<i32, Error> {
+    let id: Option<i32> = database
+        .query_one(
+            "SELECT (SELECT message_id FROM zulip.zerver_usermessage
+             WHERE user_profile_id = $1 ORDER BY message_id DESC LIMIT 1)",
+            &[&user],
+        )
+        .await?
+        .try_get(0)?;
+    Ok(id.unwrap_or(-1))
+}
+
 const TORNADO_CAPABILITIES: &[&str] = &[
     "bulk_message_deletion",
     "stream_typing_notifications",
@@ -261,12 +273,10 @@ impl Input {
         ]);
         for kind in &self.types {
             let (field, data) = match kind.as_str() {
-                "message" => {
-                    let max: Option<i32> = database.query_one(
-                        "SELECT (SELECT message_id FROM zulip.zerver_usermessage WHERE user_profile_id=$1 ORDER BY message_id DESC LIMIT 1)", &[&user],
-                    ).await?.try_get(0)?;
-                    ("max_message_id", max.unwrap_or(-1).into())
-                }
+                "message" => (
+                    "max_message_id",
+                    max_message_id(database, user).await?.into(),
+                ),
                 "alert_words" => (
                     "alert_words",
                     json!(alert_words::list(database, user).await?),

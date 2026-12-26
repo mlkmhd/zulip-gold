@@ -45,7 +45,10 @@ registration=(--data-urlencode 'event_types=["message","heartbeat"]'
 expect_status "$(request unauthorized /api/v1/register "${registration[@]}")" 401
 expect_status "$(request unreachable /internal/rust_event_notice --request POST)" 404
 expect_status "$(request register /api/v1/register "${auth[@]}" "${registration[@]}")" 200
-queue=$(jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/register.json")
+queue=$(jq -er '
+    select(.last_event_id == -1 and (has("max_message_id") | not) and (has("alert_words") | not))
+    | .queue_id | strings
+' "$scratch/register.json")
 poll=("/api/v1/events" "${auth[@]}" --get --data-urlencode "queue_id=$queue")
 expect_status "$(request initial "${poll[@]}" --data-urlencode last_event_id=-1 \
     --data-urlencode dont_block=true)" 200

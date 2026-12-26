@@ -8,8 +8,8 @@ owner=${3:?Pass the disposable owner email}
 password_file=${4:?Pass the disposable password file}
 message_fixture=${5:-}
 messaging_mode=${6:-read}
-if [[ $messaging_mode != read && ( $messaging_mode != send || -z $message_fixture ) ]]; then
-    echo "Expected read mode or send mode with a disposable messaging fixture" >&2
+if [[ $messaging_mode != read && $messaging_mode != events && ( $messaging_mode != send || -z $message_fixture ) ]]; then
+    echo "Expected read mode, events mode, or send mode with a disposable messaging fixture" >&2
     exit 1
 fi
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
@@ -85,9 +85,10 @@ token=$(form_token)
 test "${#token}" = 64
 expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' "$origin/json/users/me/alert_words")" 200
 jq -e '.result == "success" and (.alert_words | type == "array")' "$scratch/body" >/dev/null
+alert_words=$(jq -c '.alert_words' "$scratch/body")
 if [ -n "$message_fixture" ]; then
     bash "$(dirname -- "$0")/check_native_messaging_read.sh" \
-        "$origin" "$certificate" "$scratch/cookies" "$message_fixture" "$messaging_mode"
+        "$origin" "$certificate" "$scratch/cookies" "$message_fixture" "${messaging_mode/events/read}"
 fi
 if [ "$messaging_mode" = send ]; then
     channel=$(jq -er '.channel | numbers' "$message_fixture")
@@ -141,6 +142,48 @@ if [ "$messaging_mode" = send ]; then
     esac
 fi
 
+if [ "$messaging_mode" = events ]; then
+    register=(--data-urlencode 'event_types=["message","heartbeat"]'
+              --data-urlencode 'fetch_event_types=["message","alert_words"]')
+    web_write=(--header "Origin: $origin" --header "X-CSRFToken: $authenticated_csrf")
+    expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
+        --header "Origin: $origin" "${register[@]}" "$origin/json/register")" 403
+    expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["message","heartbeat"]' \
+        --data-urlencode 'fetch_event_types=["realm"]' "$origin/json/register")" 501
+    expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
+    grep -qi '^cache-control: .*no-store' "$scratch/headers"
+    queue=$(jq -er --argjson words "$alert_words" '
+        select(.last_event_id == -1 and .idle_queue_timeout_secs > 0
+               and (.max_message_id | type == "number") and .alert_words == $words)
+        | .queue_id | strings
+    ' "$scratch/body")
+
+    content="Native browser event ${scratch##*.}"
+    expect_status "$(request "${web_write[@]}" --data-urlencode type=channel \
+        --data-urlencode to=general --data-urlencode 'topic=Browser event check' \
+        --data-urlencode "content=$content" "$origin/json/messages")" 200
+    sent=$(jq -er '.id | numbers' "$scratch/body")
+    expect_status "$(request --get --data-urlencode "queue_id=$queue" \
+        --data-urlencode last_event_id=-1 --data-urlencode client_gravatar=true \
+        --data-urlencode slim_presence=true "$origin/json/events")" 200
+    jq -e --arg content "$content" --argjson sent "$sent" '
+        .events[0].id == 0 and .events[0].type == "message"
+        and .events[0].message.id == $sent and .events[0].message.content == $content
+    ' "$scratch/body" >/dev/null
+
+    expect_status "$(request --request DELETE --header "Origin: $origin" \
+        --data-urlencode "queue_id=$queue" "$origin/json/events")" 403
+    expect_status "$(request "${web_write[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue" "$origin/json/events")" 200
+    expect_status "$(request --get --data-urlencode "queue_id=$queue" \
+        --data-urlencode last_event_id=0 --data-urlencode dont_block=true "$origin/json/events")" 400
+    jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/body" >/dev/null
+
+    expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
+    queue=$(jq -er --argjson sent "$sent" 'select(.max_message_id == $sent) | .queue_id | strings' "$scratch/body")
+    echo 'Native browser sessions registered an event queue, received a message, and read the updated snapshot.'
+fi
+
 expect_status "$(request --header "Origin: $origin" --data-urlencode csrfmiddlewaretoken=invalid \
     "$origin/accounts/logout/")" 403
 expect_status "$(request --header "Origin: $origin" --data-urlencode "csrfmiddlewaretoken=$token" \
@@ -149,5 +192,10 @@ grep -qi '^set-cookie: __Host-zulip-session=.*max-age=0.*secure' "$scratch/heade
 cp "$scratch/before-logout" "$scratch/cookies"
 expect_status "$(request "$origin/")" 302
 grep -qi '^location: /login/' "$scratch/headers"
+if [ "$messaging_mode" = events ]; then
+    expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1 \
+        --data-urlencode dont_block=true "$origin/json/events")" 401
+fi
 
 echo "Native HTTPS sign-in, session-authenticated API access, CSRF checks and session revocation passed."

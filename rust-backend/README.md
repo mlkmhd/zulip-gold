@@ -4199,19 +4199,25 @@ docker compose up -d --build --wait
 ```
 
 Clients register with `POST /api/v1/register` using
-`event_types=["message","heartbeat"]` and `fetch_event_types=[]`. Poll
+`event_types=["message","heartbeat"]`. Pass `fetch_event_types=[]` for
+queue-only registration or request `message` and `alert_words` to get
+the current account's `max_message_id` and `alert_words`. Poll
 `GET /api/v1/events` with the returned queue and last event ID. Polling
 accepts `dont_block=true`. Delete a queue with `DELETE /api/v1/events`.
+Browser sessions can use the corresponding `/json/register` and
+`/json/events` endpoints. Queue registration and deletion require CSRF.
 Queues expire after ten idle minutes or when they exceed 256 pending events.
 Clients must also register again after the listener restarts. The queues are
 in memory and cover subscribed message recipients. Other event types,
-initial state snapshots, browser event registration and downstream
-notification delivery still require separate support.
+additional initial state fields, integration with the full messaging page,
+and downstream notification delivery still require separate support.
 
 Run `rust-backend/tests/check_native_messaging_events.sh` with the HTTPS
 origin, trusted certificate or CA bundle, disposable owner email, and
 password file. The check sends a channel message and verifies delivery
 through a waiting API request.
+To test the browser event endpoints, pass an empty fifth argument and
+`events` as the sixth argument to `check_native_browser_auth.sh`.
 
 ### Process pending PostgreSQL search updates
 

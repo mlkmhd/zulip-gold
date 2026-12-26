@@ -846,6 +846,9 @@ pub async fn router_with_user_reads(
         return Err("Web writes require Django sessions and an enabled write route".into());
     }
     let native_events = config.native_events_secret.is_some();
+    if native_events && event_register {
+        return Err("Configure only one event registration service".into());
+    }
     let user_reads = user_reads::UserReads::connect(config, locales.clone()).await?;
     let channel_folder_read = get(user_reads::get);
     let channel_folder_reorder = get(user_reads::get)
@@ -2119,6 +2122,14 @@ pub async fn router_with_user_reads(
                 get(native_events::poll).delete(native_events::delete),
             )
             .route("/internal/rust_event_notice", post(native_events::receive));
+        if browser_enabled && web_writes_enabled {
+            routes = routes
+                .route("/json/register", post(native_events::register))
+                .route(
+                    "/json/events",
+                    get(native_events::poll).delete(native_events::delete),
+                );
+        }
     }
     Ok(compatibility_router(locales).merge(routes.with_state(user_reads)))
 }
